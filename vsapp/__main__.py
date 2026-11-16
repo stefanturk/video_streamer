@@ -36,7 +36,7 @@ def default_hls_dir() -> str:
 def main(argv=None):
     ap = argparse.ArgumentParser(prog="vsapp")
     ap.add_argument("--port", type=int, default=9200)
-    ap.add_argument("--settings", default=os.path.join(HERE, "settings.json"))
+    ap.add_argument("--settings", default=None, help="default: settings.json here (with --sim: in the sim dir)")
     ap.add_argument("--assets", default=os.path.join(HERE, "assets"))
     ap.add_argument("--srt-base", type=int, default=9000, help="first SRT port; one per angle")
     ap.add_argument("--lights", default="http://127.0.0.1:9000/state", help="stage_lighting /state (mixer levels)")
@@ -57,14 +57,14 @@ def main(argv=None):
     if a.docker:
         ffmpeg_cmd = "docker run --rm -p {port}:{port}/udp videostreamer-receiver ffmpeg"
     sim_files = {}
-    assets_dir, settings = a.assets, a.settings
+    assets_dir, settings = a.assets, a.settings or os.path.join(HERE, "settings.json")
     audio = None
     if a.sim:
         from . import sim
         print("building sim media (first run takes a few seconds)...", flush=True)
         m = sim.build(a.sim_dir, n=max(1, min(8, a.sim_phones)))
         sim_files, assets_dir = m["files"], m["assets"]
-        settings = os.path.join(a.sim_dir, "settings.json")
+        settings = a.settings or os.path.join(a.sim_dir, "settings.json")
         audio = SimAudio(channels=12)
     else:
         audio = LightsAudio(a.lights); audio.start()

@@ -53,6 +53,28 @@ class AutoCycle(Base):
         self.assertEqual("b", dec.next)
         self.assertEqual({"a", "b"}, dec.streaming)
 
+    def test_cut_schedule_does_not_drift_by_the_start_time(self):
+        """Each cut takes 0.5 s to land; "every 6 s" must still mean a cut every 6 s, not every 6.5 s."""
+        self.step()                                            # a lands at once at t=0
+        cuts = []
+        on = "a"
+        for _ in range(int(40 / 0.1)):
+            self.clock.t += 0.1
+            dec = self.d.update(available=ANGLES, current=on, silent=False, smart_choice=None)
+            if dec.target != on and self.clock.t - self.d.requested_at >= 0.5 - 1e-9:
+                on = dec.target                                # the switcher shows it 0.5 s after the ask
+                cuts.append(self.clock.t)
+        gaps = [round(b - a, 1) for a, b in zip(cuts, cuts[1:])]
+        self.assertTrue(gaps and all(abs(g - 6.0) <= 0.15 for g in gaps), gaps)
+
+    def test_a_slow_start_shortens_its_own_turn_not_the_next(self):
+        self.step()
+        self.step(6.1)                                         # asks for b at t=6.1
+        self.step(2.5, current="a")                            # b takes 2.5 s to land (under the 3 s rollback)
+        self.step(0.0, current="b")
+        self.assertEqual("b", self.step(3.3, current="b").target)   # 5.8 s after the ask: still b
+        self.assertEqual("c", self.step(0.4, current="b").target)   # 6.2 s after the ask: next cut, on schedule
+
     def test_only_one_phone_streams_in_steady_state(self):
         self.step()
         self.step(6.1)                             # cut to b lands at once
@@ -68,13 +90,6 @@ class AutoCycle(Base):
         self.assertEqual({"a", "b"}, dec.streaming)
         dec = self.step(1.1, current="b")
         self.assertEqual({"b"}, dec.streaming)
-
-    def test_interval_counts_from_when_the_cut_lands(self):
-        self.step()
-        self.step(6.1, current="a")                # wants b, not landed
-        self.step(2.0, current="b")                # lands 2 s late
-        self.assertEqual("b", self.step(5.0, current="b").target)
-        self.assertEqual("c", self.step(1.1).target)
 
     def test_skips_angles_that_are_not_available(self):
         self.step()
@@ -147,6 +162,30 @@ class Hold(Base):
         self.assertEqual("a", dec.target)
         self.assertIsNone(dec.held)
 
+    def test_holding_the_on_air_angle_stays_on_it_after_an_earlier_hold(self):
+        self.step()
+        self.d.hold("c"); self.step(0.5)
+        self.d.release(); self.assertEqual("a", self.step(0.5).target)    # first hold: back to a
+        self.d.hold("a"); self.step(0.5)                                   # now hold the one on air
+        self.d.release()
+        self.assertEqual("a", self.step(0.5).target)                       # not the stale "c"
+
+    def test_hold_during_a_cut_that_has_not_landed_returns_to_what_was_shown(self):
+        self.step()
+        self.step(6.1, current="a")                 # auto asks for b; the TV still shows a
+        self.assertEqual("b", self.d.target)
+        self.d.hold("c")
+        self.step(0.2, current="a"); self.step(0.0, current="c")
+        self.d.release()
+        self.assertEqual("a", self.step(0.3, current="c").target)
+
+    def test_a_second_finger_hold_still_returns_to_the_original(self):
+        self.step()
+        self.d.hold("b"); self.step(0.5)
+        self.d.hold("c"); self.step(0.5)
+        self.d.release()
+        self.assertEqual("a", self.step(0.5).target)
+
     def test_auto_does_not_cut_away_while_held(self):
         self.step()
         self.d.hold("c")
@@ -203,6 +242,21 @@ class Silence(Base):
         self.step(10.0)
         self.assertEqual("a", self.step(5.0).target)
         self.assertEqual("b", self.step(1.1).target)
+
+    def test_a_cut_asked_for_under_the_logo_is_not_called_a_failure(self):
+        """Release a hold while the band is quiet: the TV shows the logo, so the angle cannot 'arrive'. That is not its fault."""
+        self.step()
+        self.d.hold("c"); self.step(0.5)
+        self.d.release()
+        self.step(0.1, silent=True, current="logo")          # asks for a; the logo is on the TV
+        dec = self.step(5.0, silent=True, current="logo")
+        self.assertEqual("a", dec.target)
+        self.assertEqual(set(), dec.failed)
+        dec = self.step(1.0, current="logo")                 # music back: gets a fresh start time ...
+        self.assertEqual(set(), dec.failed)
+        dec = self.step(0.3, current="a")                    # ... and lands
+        self.assertTrue(dec.landed)
+        self.assertEqual(set(), dec.failed)
 
 
 class StartFailure(Base):

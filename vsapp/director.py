@@ -96,7 +96,7 @@ class Director:
     def _check_landed(self, current: Optional[str]):
         if self.target is not None and not self.landed and current == self.target:
             self.landed = True
-            self.target_since = self.now()
+            self.target_since = self.requested_at       # the turn counts from the ask, so start time does not stretch the cycle
             if self.leaving:
                 self.leaving_until = self.now() + self.overlap
 
@@ -138,6 +138,9 @@ class Director:
         avail = [a for a in available if a not in self.failed]
         self._check_landed(current)
 
+        # under the logo a requested angle cannot show up, so its start clock waits for the music to come back
+        if silent and self.target is not None and not self.landed:
+            self.requested_at = t
         # a requested angle that never showed up: roll back
         if self.target is not None and not self.landed and t - self.requested_at > self.start_timeout:
             avail = self._fail(self.target, available, avail, current, back_to_current=(self.mode == "manual"))
@@ -171,8 +174,9 @@ class Director:
         if self._hold is not None:
             h, self._hold = self._hold, None
             if h in avail:
+                if self.held is None:                  # a second finger keeps the original "go back to"
+                    self.before_hold = current if (not self.landed and current in avail) else self.target   # what was shown
                 self.held = h
-                self.before_hold = self.target if self.held != self.target else self.before_hold
                 self._go(h, current)
         if self._tap is not None:
             x, self._tap = self._tap, None

@@ -68,8 +68,12 @@ class ServerTests(unittest.TestCase):
 
     def test_pick_control_output_band_angle_endpoints(self):
         self.js("/api/phone/report", {"id": "a"})
-        self.assertEqual(self.js("/api/pick", {"angle": "a"})[1]["state"]["control"], "manual")
-        self.assertEqual(self.js("/api/control", {"mode": "hold"})[1]["state"]["control"], "hold")
+        self.assertEqual(self.js("/api/pick", {"angle": "a"})[1]["state"]["control"], "auto")
+        self.assertEqual(self.js("/api/control", {"mode": "manual"})[1]["state"]["control"], "manual")
+        self.assertEqual(self.js("/api/interval", {"seconds": 9})[1]["state"]["interval"], 9)
+        self.assertEqual(self.call("/api/interval", {"seconds": 0})[0], 400)
+        self.assertEqual(self.js("/api/hold", {"angle": "a"})[0], 200)
+        self.assertEqual(self.js("/api/release", {})[0], 200)
         self.assertEqual(self.js("/api/output", {"mode": "both"})[1]["state"]["output"], "both")
         st = self.js("/api/angle", {"id": "a", "name": "Horns", "audio_channels": [1, 2], "phone_mode": "record"})[1]["state"]
         self.assertEqual((st["angles"][0]["name"], st["angles"][0]["phone_mode"]), ("Horns", "record"))
@@ -83,6 +87,13 @@ class ServerTests(unittest.TestCase):
         self.assertEqual(self.call("/api/phone/report", raw=b"[1,2]")[0], 400)
         self.assertEqual(self.call("/api/nope", {})[0], 404)
         self.assertEqual(self.call("/state")[0], 200)
+
+    def test_phone_long_poll_answers_with_the_same_reply_as_report(self):
+        code, r = self.js("/api/phone/poll?wait=0.2", {"id": "a", "model": "Pixel 7a", "streaming": False})
+        self.assertEqual(code, 200)
+        self.assertEqual(r["stream_to"], "127.0.0.1:9000")
+        self.assertIn("size", r)
+        self.assertEqual(self.call("/api/phone/poll?wait=0.1", {"model": "x"})[0], 400)
 
     def test_path_traversal_is_not_possible_for_snapshots(self):
         self.assertEqual(self.call("/snapshot/../../etc/passwd.jpg")[0], 404)

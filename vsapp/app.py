@@ -8,25 +8,36 @@ from typing import Callable, Dict, List, Optional
 
 from . import assets as assets_mod
 from .brain import SilenceDetector, SmartPicker
+from .director import MODES as CONTROLS, Director
 from .engine import OUTPUTS
 from .registry import Registry
 
-CONTROLS = ("auto", "manual", "hold", "smart")
 PHONE_MODES = ("record_stream", "record", "idle")
-COMMANDS = ("rec_start", "rec_stop", "zoom", "snapshot", "set_snapshot_every", "level")
+COMMANDS = ("rec_start", "rec_stop", "zoom", "snapshot", "set_snapshot_every", "level", "keyframe")
 LOGO = "logo"          # engine source name of the current band's logo clip
+CONTACT_S = 15.0       # a phone silent for longer than this is not put on air
+POLL_WAIT = 4.0        # long-poll: answer at once on a change, else after this long (that is also the status cadence)
 
-DEFAULTS = {"show": False, "output": "neither", "control": "auto", "band": None, "hold_s": 6.0, "silence_s": 4.0, "snapshot_every": 60,
-            "angles": {}}
+DEFAULTS = {"show": False, "output": "neither", "control": "auto", "band": None, "interval": 6.0, "silence_s": 4.0, "snapshot_every": 60,
+            "size": "1080p", "angles": {}}
 
 
 class App:
     def __init__(self, settings_path: str, engine, registry: Registry, audio, assets_dir: str = "assets",
-                 now: Callable[[], float] = time.time, srt_base: int = 9000):
+                 now: Callable[[], float] = time.time, srt_base: int = 9000, log_path: Optional[str] = None):
         self.path, self.engine, self.registry, self.audio = settings_path, engine, registry, audio
         self.assets_dir, self.now, self.srt_base = assets_dir, now, srt_base
+        self.log_path = log_path or os.path.join(os.path.dirname(os.path.abspath(settings_path)), "showlog.jsonl")
         self.lock = threading.RLock()
+        self.changed = threading.Condition(self.lock)        # long-polls wait on this
         self.s = self._load()
+        self.director = Director(interval=self.s["interval"], now=now)
+        self.director.set_mode(self.s["control"])
+        self._decision = None
+        self._picked: Optional[str] = None
+        self._silent = False
+        self._told: Dict[str, bool] = {}          # last stream flag each phone was given
+        self._early: Dict[str, float] = {}        # when a poll last answered early because the phone disagreed
         self.assets: Dict = {}
         self.silence = SilenceDetector(self.s["silence_s"])
         self.picker: Optional[SmartPicker] = None
@@ -37,7 +48,7 @@ class App:
         for aid, a in self.s["angles"].items():
             if a.get("enabled", True):
                 self.engine.define(aid, "phone", port=a["port"])
-        self.engine.set_control(self._engine_mode())
+        self.engine.set_control("manual")              # the Director decides; the switcher only executes
         self.engine.set_output(self.s["output"])
         self._rebuild_picker()
 
@@ -49,9 +60,21 @@ class App:
                 loaded = json.load(fh)
             if isinstance(loaded, dict):
                 s.update({k: v for k, v in loaded.items() if k in DEFAULTS})
+                if "interval" not in loaded and isinstance(loaded.get("hold_s"), (int, float)):
+                    s["interval"] = float(loaded["hold_s"])
         except (OSError, ValueError):
             pass
+        if s["control"] not in CONTROLS:                 # 'hold' from older versions
+            s["control"] = "manual"
         return s
+
+    def log(self, ev: str, **kw):
+        """Show log: one JSON line per event (cuts, holds, show start/stop). Debugging now, an edit list later."""
+        try:
+            with open(self.log_path, "a") as fh:
+                fh.write(json.dumps(dict({"t": round(self.now(), 3), "ev": ev}, **kw)) + "\n")
+        except OSError:
+            pass
 
     def _save(self):
         tmp = self.path + ".tmp"
@@ -84,12 +107,72 @@ class App:
                     and self.now() - self._last_start.get(aid, -1e9) >= 10:
                 self._last_start[aid] = self.now()          # show is on and this phone is not recording: start it (also late joiners)
                 cmds = cmds + [{"cmd": "rec_start"}]
-            want = self._want_stream(a)
-            return {"ok": True, "stream_to": f"{server_ip}:{a['port']}", "stream": want,
-                    "snapshot_every": a.get("snapshot_every", self.s["snapshot_every"]), "commands": cmds}
+            self._decide()
+            reply = self._reply(aid, server_ip, cmds)
+            self._told[aid] = reply["stream"]
+            return reply
 
-    def _want_stream(self, a: dict) -> bool:
+    def _reply(self, aid: str, server_ip: str, cmds: List[dict]) -> dict:
+        a = self.s["angles"][aid]
+        return {"ok": True, "stream_to": f"{server_ip}:{a['port']}", "stream": self._want_stream(aid), "size": self.s["size"],
+                "snapshot_every": a.get("snapshot_every", self.s["snapshot_every"]), "commands": cmds}
+
+    def poll(self, r: dict, server_ip: str, wait: float = POLL_WAIT) -> dict:
+        """Long-poll: like report, but if nothing is new for this phone, hold the answer until something is (a command, or it
+        is wanted on / off air) or `wait` seconds pass. This is what makes a tap reach the phone in well under 100 ms.
+        Answers at once (at most every 2 s) when the phone's own streaming state disagrees, e.g. after its app restarted."""
+        deadline = time.monotonic() + max(0.0, min(float(wait), 25.0))
+        with self.lock:
+            aid = str(r.get("id"))
+            last = self._told.get(aid)
+            reply = self.report(r, server_ip)
+            disagrees = reply["stream"] != bool(r.get("streaming"))
+            if disagrees and time.monotonic() - self._early.get(aid, -1e9) >= 2.0:
+                self._early[aid] = time.monotonic()
+            else:
+                while not reply["commands"] and reply["stream"] == last:
+                    left = deadline - time.monotonic()
+                    if left <= 0:
+                        break
+                    self.changed.wait(left)
+                    reply = self._reply(aid, server_ip, self.registry.take(aid))
+            self._told[aid] = reply["stream"]
+            return reply
+
+    def _want_stream(self, aid: str) -> bool:
+        a = self.s["angles"].get(aid) or {}
+        return self._may_stream(aid, a) and self._decision is not None and aid in self._decision.streaming
+
+    def _may_stream(self, aid: str, a: dict) -> bool:
         return self.s["show"] and a.get("enabled", True) and a.get("phone_mode") == "record_stream" and self.s["output"] != "neither"
+
+    def _available(self) -> List[str]:
+        out = []
+        for aid, a in sorted(self.s["angles"].items(), key=lambda kv: kv[1].get("order", 0)):
+            age = self.registry.age(aid)
+            if self._may_stream(aid, a) and age is not None and age <= CONTACT_S:
+                out.append(aid)
+        return out
+
+    def _decide(self):
+        """Run the Director and push the result to the engine; wake long-polls when anything a phone cares about changed."""
+        st = self.engine.status()
+        before = self._decision
+        smart = self._smart_pick if self.s["control"] == "smart" else None
+        d = self.director.update(self._available(), st.get("current"), silent=self._silent, smart_choice=smart)
+        self._decision = d
+        if d.target != self._picked:
+            self._picked = d.target
+            self.engine.pick(d.target)
+            if d.target:
+                self.log("cut", angle=d.target, held=bool(d.held))
+                if before is not None and d.target in before.streaming:
+                    self.registry.queue(d.target, {"cmd": "keyframe"})     # already sending: cut on a fresh IDR, not the next GOP
+                    self.changed.notify_all()
+        if hasattr(self.engine, "set_streaming"):
+            self.engine.set_streaming(d.streaming)
+        if before is None or before.streaming != d.streaming:
+            self.changed.notify_all()
 
     def set_angle(self, aid: str, fields: dict):
         with self.lock:
@@ -112,23 +195,31 @@ class App:
                     self.engine.undefine(aid)
             self._save()
             self._rebuild_picker()
+            self._decide()
 
     def command(self, aid: str, cmd: dict):
         if cmd.get("cmd") not in COMMANDS:
             raise ValueError("unknown command")
-        self.registry.queue(aid, {k: v for k, v in cmd.items() if k in ("cmd", "value", "seconds")})
+        with self.lock:
+            self.registry.queue(aid, {k: v for k, v in cmd.items() if k in ("cmd", "value", "seconds")})
+            self.changed.notify_all()
 
     # --- the show ---------------------------------------------------------------------------
     def start_show(self):
         with self.lock:
             self.s["show"] = True; self._save()
+            self.log("show", on=True)
+            self._decide()
 
     def stop_show(self):
         """Explicit stop by the operator: tell every phone to stop recording, once."""
         with self.lock:
             self.s["show"] = False; self._save()
+            self.log("show", on=False)
             for aid in self.s["angles"]:
                 self.registry.queue(aid, {"cmd": "rec_stop"})
+            self._decide()
+            self.changed.notify_all()
 
     # --- modes ------------------------------------------------------------------------------
     def set_output(self, mode: str):
@@ -137,22 +228,39 @@ class App:
         with self.lock:
             self.s["output"] = mode; self._save()
             self.engine.set_output(mode)
-
-    def _engine_mode(self) -> str:
-        return "manual" if self.s["control"] == "smart" else self.s["control"]
+            self._decide()
 
     def set_control(self, mode: str):
         if mode not in CONTROLS:
             raise ValueError("bad control mode")
         with self.lock:
             self.s["control"] = mode; self._save()
-            self.engine.set_control(self._engine_mode())
+            self.director.set_mode(mode)
+            self.engine.set_control("manual")
+            self._decide()
+
+    def set_interval(self, seconds: float):
+        with self.lock:
+            self.director.set_interval(seconds)           # validates
+            self.s["interval"] = float(seconds); self._save()
 
     def pick(self, aid: str):
+        """Tap: on air now. In auto/smart it holds for one interval, then cycling resumes; in manual it stays."""
         with self.lock:
-            self.s["control"] = "manual"; self._save()
-            self.engine.set_control("manual")
-            self.engine.pick(aid)
+            self.director.tap(aid)
+            self._decide()
+
+    def hold(self, aid: str):
+        """Finger down on a tile: that angle while held."""
+        with self.lock:
+            self.director.hold(aid)
+            self.log("hold", angle=aid)
+            self._decide()
+
+    def release(self):
+        with self.lock:
+            self.director.release()
+            self._decide()
 
     def set_band(self, band: Optional[str]):
         with self.lock:
@@ -179,20 +287,20 @@ class App:
         self.picker = SmartPicker(angles) if angles else None
 
     def tick(self):
-        """Once a second: audio -> silence logo / smart pick."""
+        """A few times a second: audio -> silence logo / smart pick, then the Director (auto cuts, prewarm, rollback)."""
         with self.lock:
             levels, no_signal = self.audio.get()
             self._last_audio = (levels, no_signal)
             self.silence.quiet_s = self.s["silence_s"]
             silent = self.silence.update(no_signal, self.now())
             has_logo = assets_mod.logo_for(self.assets, self.s["band"]) is not None
+            self._silent = bool(silent and has_logo)
             if has_logo:
                 self.engine.set_override(LOGO if silent else None)
+            self._smart_pick = None
             if self.s["control"] == "smart" and self.picker and levels and not silent:
-                choice = self.picker.update(levels, self.now())
-                if choice and choice != self._smart_pick:
-                    self._smart_pick = choice
-                    self.engine.pick(choice)
+                self._smart_pick = self.picker.update(levels, self.now())
+            self._decide()
 
     def run_forever(self, stop: threading.Event):
         while not stop.is_set():
@@ -200,7 +308,7 @@ class App:
                 self.tick()
             except Exception as e:      # the brain must never take the server down
                 print("tick error:", e, flush=True)
-            stop.wait(1.0)
+            stop.wait(0.25)
 
     # --- view -------------------------------------------------------------------------------
     def state(self) -> dict:
@@ -210,20 +318,22 @@ class App:
             angles: List[dict] = []
             n_alerts = 0
             for aid, a in sorted(self.s["angles"].items(), key=lambda kv: kv[1].get("order", 0)):
-                v = self.registry.view(aid, self._want_stream(a), a.get("phone_mode", "record_stream") if self.s["show"] else "idle")
+                v = self.registry.view(aid, self._want_stream(aid), a.get("phone_mode", "record_stream") if self.s["show"] else "idle")
                 if v:
                     n_alerts += len(v["alerts"])
                 angles.append({"id": aid, "name": a["name"], "kind": "phone", "port": a["port"], "phone_mode": a["phone_mode"],
                                "audio_channels": a["audio_channels"], "enabled": a.get("enabled", True),
                                "snapshot_every": a.get("snapshot_every", self.s["snapshot_every"]),
-                               "phone": v, "live": aid in live, "on_air": st.get("current") == aid})
+                               "phone": v, "live": aid in live, "on_air": st.get("current") == aid,
+                               "streaming": self._want_stream(aid), "failed": bool(self._decision and aid in self._decision.failed)})
             levels, no_signal = self._last_audio
             return {"show": self.s["show"], "output": self.s["output"], "control": self.s["control"], "band": self.s["band"], "bands": sorted(self.assets),
                     "has_logo": assets_mod.logo_for(self.assets, self.s["band"]) is not None, "angles": angles,
                     "engine": st, "on_air": st.get("current"), "on_air_name": self._name_of(st.get("current")),
                     "audio": {"online": bool(getattr(self.audio, "online", True)), "levels": levels, "no_signal": no_signal,
                               "silent": self.silence.silent},
-                    "alert_count": n_alerts, "server_time": self.now(), "hold_s": self.s["hold_s"]}
+                    "alert_count": n_alerts, "server_time": self.now(), "interval": self.s["interval"], "size": self.s["size"],
+                    "director": self.director.status(), "smart_ok": self.picker is not None and bool(levels)}
 
     def _name_of(self, aid: Optional[str]) -> Optional[str]:
         if aid == LOGO:

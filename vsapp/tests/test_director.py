@@ -1,0 +1,258 @@
+"""The Director decides what should be on air and which phones must stream. Pure: the test drives the clock and the inputs."""
+import unittest
+
+from vsapp.director import Director
+
+
+class Clock:
+    def __init__(self):
+        self.t = 1000.0
+
+    def __call__(self):
+        return self.t
+
+
+ANGLES = ["a", "b", "c"]
+
+
+class Base(unittest.TestCase):
+    def setUp(self):
+        self.clock = Clock()
+        self.d = Director(interval=6.0, prewarm=2.0, start_timeout=3.0, overlap=1.0, now=self.clock)
+
+    def step(self, dt=0.0, available=ANGLES, current="__same__", silent=False, smart=None):
+        """Advance time, then update. `current` = what the switcher actually shows; default: whatever the Director wants
+        (i.e. every cut lands instantly)."""
+        self.clock.t += dt
+        if current != "__same__":
+            return self.d.update(available=available, current=current, silent=silent, smart_choice=smart)
+        dec = self.d.update(available=available, current=self.d.target, silent=silent, smart_choice=smart)
+        if dec.target != self.d.target or not dec.landed:              # the switcher cuts at once: report it in the same instant
+            dec = self.d.update(available=available, current=dec.target, silent=silent, smart_choice=smart)
+        return dec
+
+
+class AutoCycle(Base):
+    def test_starts_on_the_first_available_angle(self):
+        dec = self.step()
+        self.assertEqual("a", dec.target)
+        self.assertIn("a", dec.streaming)
+
+    def test_cycles_in_rotation_order_every_interval(self):
+        self.step()
+        self.assertEqual("a", self.step(5.9).target)
+        self.assertEqual("b", self.step(0.2).target)
+        self.assertEqual("c", self.step(6.1).target)
+        self.assertEqual("a", self.step(6.1).target)
+
+    def test_prewarms_the_next_angle_before_the_cut(self):
+        self.step()
+        dec = self.step(3.0)
+        self.assertEqual({"a"}, dec.streaming)
+        dec = self.step(1.5)                       # 4.5 s in: inside the 2 s prewarm window
+        self.assertEqual("b", dec.next)
+        self.assertEqual({"a", "b"}, dec.streaming)
+
+    def test_only_one_phone_streams_in_steady_state(self):
+        self.step()
+        self.step(6.1)                             # cut to b lands at once
+        dec = self.step(1.5)                       # past the 1 s overlap
+        self.assertEqual({"b"}, dec.streaming)
+
+    def test_old_angle_keeps_streaming_until_the_new_one_lands_plus_overlap(self):
+        self.step()
+        dec = self.step(6.1, current="a")          # Director wants b, switcher still shows a (b not arrived)
+        self.assertEqual("b", dec.target)
+        self.assertEqual({"a", "b"}, dec.streaming)
+        dec = self.step(0.5, current="b")          # b landed
+        self.assertEqual({"a", "b"}, dec.streaming)
+        dec = self.step(1.1, current="b")
+        self.assertEqual({"b"}, dec.streaming)
+
+    def test_interval_counts_from_when_the_cut_lands(self):
+        self.step()
+        self.step(6.1, current="a")                # wants b, not landed
+        self.step(2.0, current="b")                # lands 2 s late
+        self.assertEqual("b", self.step(5.0, current="b").target)
+        self.assertEqual("c", self.step(1.1).target)
+
+    def test_skips_angles_that_are_not_available(self):
+        self.step()
+        self.assertEqual("c", self.step(6.1, available=["a", "c"]).target)
+
+    def test_a_single_angle_just_stays(self):
+        self.step(available=["a"])
+        dec = self.step(30, available=["a"])
+        self.assertEqual("a", dec.target)
+        self.assertEqual({"a"}, dec.streaming)
+
+    def test_nothing_available_means_no_target_and_no_streams(self):
+        dec = self.step(available=[])
+        self.assertIsNone(dec.target)
+        self.assertEqual(set(), dec.streaming)
+
+    def test_set_interval_changes_the_cadence(self):
+        self.d.set_interval(10)
+        self.step()
+        self.assertEqual("a", self.step(9.0).target)
+        self.assertEqual("b", self.step(1.1).target)
+
+
+class Taps(Base):
+    def test_tap_in_auto_cuts_now_and_cycling_resumes_one_interval_later(self):
+        self.step()
+        self.step(2.0)
+        self.d.tap("c")
+        self.assertEqual("c", self.step().target)
+        self.assertEqual("c", self.step(5.9).target)
+        self.assertEqual("a", self.step(0.2).target)   # rotation continues after c
+
+    def test_tap_in_manual_stays_forever(self):
+        self.d.set_mode("manual")
+        self.step()
+        self.d.tap("b")
+        self.step()
+        self.assertEqual("b", self.step(120).target)
+
+    def test_manual_without_a_tap_stays_on_what_was_on(self):
+        self.step()
+        self.step(6.1)                     # b
+        self.d.set_mode("manual")
+        self.assertEqual("b", self.step(60).target)
+
+    def test_tap_on_an_unknown_angle_is_ignored(self):
+        self.step()
+        self.d.tap("zzz")
+        self.assertEqual("a", self.step().target)
+
+    def test_tap_on_an_unavailable_angle_waits_for_it_without_breaking_air(self):
+        self.d.set_mode("manual")
+        self.step()
+        self.d.tap("b")
+        dec = self.step(available=["a", "c"])
+        self.assertEqual("a", dec.target)            # b cannot stream: stay on a
+
+
+class Hold(Base):
+    def test_hold_shows_the_angle_and_release_returns_to_the_previous(self):
+        self.step()
+        self.step(1.0)
+        self.d.hold("c")
+        dec = self.step()
+        self.assertEqual("c", dec.target)
+        self.assertEqual("c", dec.held)
+        self.assertIn("a", dec.streaming)          # previous stays warm so release is instant
+        self.d.release()
+        dec = self.step(0.5)
+        self.assertEqual("a", dec.target)
+        self.assertIsNone(dec.held)
+
+    def test_auto_does_not_cut_away_while_held(self):
+        self.step()
+        self.d.hold("c")
+        self.assertEqual("c", self.step(30).target)
+
+    def test_release_restarts_the_auto_timer(self):
+        self.step()
+        self.step(5.0)
+        self.d.hold("c")
+        self.step(3.0)
+        self.d.release()
+        self.assertEqual("a", self.step(0.1).target)
+        self.assertEqual("a", self.step(5.5).target)
+        self.assertEqual("b", self.step(0.6).target)
+
+    def test_release_without_hold_is_harmless(self):
+        self.step()
+        self.d.release()
+        self.assertEqual("a", self.step().target)
+
+
+class Silence(Base):
+    def test_silence_freezes_the_rotation_and_keeps_one_phone_warm(self):
+        self.step()
+        dec = self.step(1.0, silent=True)
+        self.assertTrue(dec.logo)
+        self.assertEqual({"a"}, dec.streaming)
+        dec = self.step(30, silent=True)
+        self.assertEqual("a", dec.target)            # no cycling under the logo
+        self.assertFalse(self.step(1.0).logo)
+
+    def test_music_back_starts_a_fresh_interval(self):
+        self.step()
+        self.step(5.0, silent=True)
+        self.step(10.0)
+        self.assertEqual("a", self.step(5.0).target)
+        self.assertEqual("b", self.step(1.1).target)
+
+
+class StartFailure(Base):
+    def test_an_angle_that_never_arrives_is_rolled_back_and_skipped(self):
+        self.step()
+        self.step(6.1, current="a")                  # wants b
+        dec = self.step(3.1, current="a")            # b never showed up within 3 s
+        self.assertEqual("c", dec.target)            # move on (auto)
+        self.assertIn("b", dec.failed)
+        self.assertNotIn("b", dec.streaming)
+
+    def test_manual_pick_that_never_arrives_goes_back_to_what_was_showing(self):
+        self.d.set_mode("manual")
+        self.step()
+        self.d.tap("b")
+        self.step(0.0, current="a")
+        dec = self.step(3.1, current="a")
+        self.assertEqual("a", dec.target)
+        self.assertIn("b", dec.failed)
+
+    def test_failed_angle_is_retried_later(self):
+        self.step()
+        self.step(6.1, current="a")
+        self.step(3.1, current="a")                  # b failed, on c now
+        self.step(0.1, current="c")
+        dec = self.step(31.0)
+        self.assertNotIn("b", dec.failed)
+
+
+class Smart(Base):
+    def test_smart_follows_the_picker(self):
+        self.d.set_mode("smart")
+        self.step()
+        self.assertEqual("c", self.step(0.5, smart="c").target)
+
+    def test_smart_without_a_choice_cycles_like_auto(self):
+        self.d.set_mode("smart")
+        self.step()
+        self.assertEqual("b", self.step(6.1).target)
+
+    def test_no_countdown_while_smart_follows_a_player(self):
+        self.d.set_mode("smart")
+        self.step(smart="c")
+        self.assertIsNone(self.d.status()["next_cut_in"])
+
+    def test_a_tap_in_smart_holds_for_one_interval(self):
+        self.d.set_mode("smart")
+        self.step(smart="c")
+        self.d.tap("a")
+        self.assertEqual("a", self.step(1.0, smart="c").target)
+        self.assertEqual("a", self.step(5.5, smart="c").target)      # tap was seen at +1.0: still inside its 6 s
+        self.assertEqual("c", self.step(0.6, smart="c").target)
+
+
+class View(Base):
+    def test_status_reports_mode_interval_and_when_the_next_cut_is_due(self):
+        self.step()
+        self.step(2.0)
+        st = self.d.status()
+        self.assertEqual("auto", st["mode"])
+        self.assertEqual(6.0, st["interval"])
+        self.assertAlmostEqual(4.0, st["next_cut_in"], places=3)
+
+    def test_bad_mode_and_interval_are_rejected(self):
+        with self.assertRaises(ValueError):
+            self.d.set_mode("random")
+        with self.assertRaises(ValueError):
+            self.d.set_interval(0.5)
+
+
+if __name__ == "__main__":
+    unittest.main()

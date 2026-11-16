@@ -6,7 +6,7 @@ import subprocess
 import sys
 import threading
 import time
-from typing import Callable, Dict, List, Optional
+from typing import Callable, Dict, Iterable, List, Optional, Set
 
 from vsswitch.core import Switcher
 from vsswitch.run import file_reader, srt_reader
@@ -65,9 +65,12 @@ class Sink:
 class Engine:
     def __init__(self, ffmpeg_cmd: str = "ffmpeg", hold: float = 6.0, hdmi_cmd: Optional[str] = None,
                  stream_cmd: Optional[str] = None, dead_after: float = 2.0, log: Callable = lambda *a: None,
-                 sim_files: Optional[Dict[str, str]] = None):
+                 sim_files: Optional[Dict[str, str]] = None, sim_start_delay: float = 0.4, srt_latency_ms: int = 120):
         self.ffmpeg_cmd, self.log = ffmpeg_cmd, log
         self.sim_files = sim_files or {}            # dev: a phone angle that replays a .ts file instead of listening on SRT
+        self.sim_start_delay = sim_start_delay      # dev: how long a sim phone takes to start sending once told
+        self.srt_latency_ms = srt_latency_ms
+        self.streaming: Set[str] = set()            # phones the Director wants sending (real phones are told via the uplink)
         self.sw = Switcher(hold=hold, dead_after=dead_after)
         self.lock = threading.Lock()
         self.q: "queue.Queue" = queue.Queue(maxsize=3000)
@@ -86,7 +89,26 @@ class Engine:
         with self.lock:
             self.sources[name] = {"kind": kind, "port": port, "path": path}
             self.sw.set_kind(name, "clip" if kind == "clip" else "phone")
-        if self._receiving() and name not in self._stops:
+        if self._receiving() and name not in self._stops and self._wanted(name):
+            self._start_source(name)
+
+    def _wanted(self, name: str) -> bool:
+        """Real SRT listeners and clips always run while receiving (an idle listener costs nothing; the phone decides when to
+        send). A sim phone only 'sends' while the Director wants it, like a real one would."""
+        return name not in self.sim_files or name in self.streaming
+
+    def set_streaming(self, names: Iterable[str]):
+        names = set(names)
+        with self.lock:
+            old, self.streaming = self.streaming, names
+        for n in self.sim_files:
+            if n in names and n not in old and n in self.sources and self._receiving():
+                t = threading.Timer(self.sim_start_delay, self._sim_start, args=(n,)); t.daemon = True; t.start()
+            elif n not in names and n in old:
+                self._stop_source(n)
+
+    def _sim_start(self, name: str):
+        if name in self.streaming and name not in self._stops and name in self.sources and self._receiving():
             self._start_source(name)
 
     def undefine(self, name: str):
@@ -99,7 +121,7 @@ class Engine:
         self.output = mode
         if self._receiving():
             for name in list(self.sources):
-                if name not in self._stops:
+                if name not in self._stops and self._wanted(name):
                     self._start_source(name)
         else:
             for name in list(self._stops):
@@ -134,7 +156,7 @@ class Engine:
     def status(self) -> dict:
         with self.lock:
             st = self.sw.status()
-        st.update(output=self.output, frames_in=self.frames_in,
+        st.update(output=self.output, frames_in=self.frames_in, streaming=sorted(self.streaming),
                   sinks={k: {"on": s.thread is not None, "bytes": s.bytes, "dropped": s.dropped, "configured": bool(s.cmd)}
                          for k, s in self.sinks.items()})
         return st
@@ -158,7 +180,7 @@ class Engine:
         if src["kind"] == "clip" or name in self.sim_files:
             target, args = file_reader, (name, src["path"] or self.sim_files[name], self.q, ev)
         else:
-            target, args = srt_reader, (name, src["port"], self.ffmpeg_cmd, self.q, ev)
+            target, args = srt_reader, (name, src["port"], self.ffmpeg_cmd, self.q, ev, self.srt_latency_ms)
         threading.Thread(target=target, args=args, daemon=True).start()
 
     def _stop_source(self, name: str):

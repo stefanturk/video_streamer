@@ -1,6 +1,8 @@
 import json
 import os
 import tempfile
+import threading
+import time
 import unittest
 
 from vsapp.app import App
@@ -14,10 +16,12 @@ class FakeEngine:
     def undefine(self, name): self.defined.pop(name, None); self.calls.append(("undefine", name))
     def set_output(self, m): self.output = m; self.calls.append(("output", m))
     def set_control(self, m): self.calls.append(("control", m))
-    def pick(self, n): self.calls.append(("pick", n))
+    def pick(self, n): self.calls.append(("pick", n)); self.current = n      # cuts land at once
     def set_override(self, n): self.calls.append(("override", n))
     def set_fallback(self, n): self.calls.append(("fallback", n))
-    def status(self): return {"current": None, "live": [], "output": self.output}
+    current = None
+    def status(self): return {"current": self.current, "live": [], "output": self.output}
+    def set_streaming(self, names): self.calls.append(("streaming", set(names)))
     def last(self, kind): return [c for c in self.calls if c[0] == kind][-1][1]
 
 
@@ -125,18 +129,122 @@ class AppTests(unittest.TestCase):
         with self.assertRaises(ValueError):
             self.app.command("a", {"cmd": "format_phone"})
 
-    def test_tapping_an_angle_switches_to_manual_and_picks_it(self):
-        self.app.report(rep("a"), "1.2.3.4")
-        self.app.pick("a")
-        self.assertEqual(self.app.state()["control"], "manual")
+    def live(self, *pids):
+        """Show on, HDMI out, these phones reporting."""
+        self.app.set_output("hdmi"); self.app.start_show()
+        for p in pids:
+            self.app.report(rep(p), "1.2.3.4")
+
+    def test_only_the_on_air_phone_is_told_to_stream(self):
+        self.live("a", "b", "c")
+        wants = {p: self.app.report(rep(p), "1.2.3.4")["stream"] for p in ("a", "b", "c")}
+        self.assertEqual(wants, {"a": True, "b": False, "c": False})
         self.assertEqual(self.eng.last("pick"), "a")
 
-    def test_control_modes_map_to_the_engine(self):
-        self.app.set_control("hold"); self.assertEqual(self.eng.last("control"), "hold")
-        self.app.set_control("auto"); self.assertEqual(self.eng.last("control"), "auto")
-        self.app.set_control("smart"); self.assertEqual(self.eng.last("control"), "manual")
-        with self.assertRaises(ValueError):
-            self.app.set_control("nonsense")
+    def test_tap_in_auto_cuts_and_stays_in_auto(self):
+        self.live("a", "b")
+        self.app.pick("b")
+        self.assertEqual(self.app.state()["control"], "auto")
+        self.assertEqual(self.eng.last("pick"), "b")
+        self.assertTrue(self.app.report(rep("b"), "1.2.3.4")["stream"])
+
+    def test_hold_is_temporary_and_release_goes_back(self):
+        self.live("a", "b")
+        self.app.hold("b")
+        self.assertEqual(self.eng.last("pick"), "b")
+        self.app.release()
+        self.assertEqual(self.eng.last("pick"), "a")
+
+    def test_auto_cycles_on_the_interval_from_settings(self):
+        self.app.set_interval(4)
+        self.live("a", "b")
+        self.eng.current = "a"
+        for _ in range(5):
+            self.t[0] += 1; self.app.tick()
+        self.assertEqual(self.eng.last("pick"), "b")
+        app2 = App(self.path, FakeEngine(), Registry(), FakeAudio(), assets_dir=self.dir, now=lambda: 0)
+        self.assertEqual(app2.state()["interval"], 4)
+
+    def test_a_phone_that_went_quiet_is_not_put_on_air(self):
+        self.live("a", "b")
+        self.t[0] += 20
+        self.app.report(rep("b"), "1.2.3.4")        # a has not reported for 20 s
+        self.app.tick()
+        self.assertEqual(self.eng.last("pick"), "b")
+
+    def test_engine_always_runs_manual_and_the_director_owns_the_mode(self):
+        for m in ("auto", "manual", "smart"):
+            self.app.set_control(m)
+            self.assertEqual(self.eng.last("control"), "manual")
+            self.assertEqual(self.app.state()["control"], m)
+        for bad in ("hold", "nonsense"):
+            with self.assertRaises(ValueError):
+                self.app.set_control(bad)
+
+    def test_old_hold_setting_loads_as_manual(self):
+        json.dump({"control": "hold"}, open(self.path, "w"))
+        app = App(self.path, FakeEngine(), Registry(), FakeAudio(), assets_dir=self.dir, now=lambda: 0)
+        self.assertEqual(app.state()["control"], "manual")
+
+    def test_poll_returns_at_once_when_a_command_is_waiting(self):
+        self.app.report(rep("a"), "1.2.3.4")
+        self.app.command("a", {"cmd": "snapshot"})
+        t0 = time.monotonic()
+        reply = self.app.poll(rep("a"), "1.2.3.4", wait=2.0)
+        self.assertLess(time.monotonic() - t0, 0.5)
+        self.assertEqual([c["cmd"] for c in reply["commands"]], ["snapshot"])
+
+    def test_poll_waits_when_nothing_changed(self):
+        self.app.report(rep("a", streaming=False), "1.2.3.4")
+        t0 = time.monotonic()
+        self.app.poll(rep("a", streaming=False), "1.2.3.4", wait=0.3)
+        self.assertGreaterEqual(time.monotonic() - t0, 0.29)
+
+    def test_poll_answers_at_once_when_the_phone_disagrees_with_what_is_wanted(self):
+        self.live("a")                                       # a is wanted on air ...
+        self.app.report(rep("a"), "1.2.3.4")
+        t0 = time.monotonic()
+        reply = self.app.poll(rep("a", streaming=False), "1.2.3.4", wait=2.0)   # ... but says it is not streaming (app restarted)
+        self.assertTrue(reply["stream"])
+        self.assertLess(time.monotonic() - t0, 0.5)
+
+    def test_a_phone_slow_to_start_does_not_make_the_poll_spin(self):
+        self.live("a")
+        self.app.poll(rep("a", streaming=False), "1.2.3.4", wait=0.01)
+        t0 = time.monotonic()
+        self.app.poll(rep("a", streaming=False), "1.2.3.4", wait=0.3)        # asked once already: wait for real now
+        self.assertGreaterEqual(time.monotonic() - t0, 0.29)
+
+    def test_poll_wakes_the_moment_the_phone_is_wanted_on_air(self):
+        self.live("a", "b")
+        self.app.poll(rep("b"), "1.2.3.4", wait=0.01)                 # b learns it is not wanted
+        out = {}
+        def waiter():
+            t0 = time.monotonic(); out["r"] = self.app.poll(rep("b"), "1.2.3.4", wait=3.0); out["dt"] = time.monotonic() - t0
+        th = threading.Thread(target=waiter); th.start()
+        time.sleep(0.15)
+        self.app.pick("b")
+        th.join(4)
+        self.assertTrue(out["r"]["stream"])
+        self.assertLess(out["dt"], 0.6)
+
+    def test_cutting_to_a_prewarmed_phone_asks_it_for_a_keyframe_now(self):
+        self.live("a", "b")
+        self.app.poll(rep("b", streaming=False), "1.2.3.4", wait=0)
+        for _ in range(5):                                  # into the prewarm window: b streams but is not on air
+            self.t[0] += 1; self.app.tick()
+        self.assertTrue(self.app.report(rep("b"), "1.2.3.4")["stream"])
+        self.t[0] += 1.1; self.app.tick()                   # the cut
+        self.assertEqual(self.eng.last("pick"), "b")
+        self.assertIn("keyframe", [c["cmd"] for c in self.app.report(rep("b"), "1.2.3.4")["commands"]])
+
+    def test_show_log_records_show_and_cuts(self):
+        self.live("a", "b")
+        self.app.pick("b")
+        lines = [json.loads(l) for l in open(self.app.log_path)]
+        evs = [(l["ev"], l.get("angle"), l.get("on")) for l in lines]
+        self.assertIn(("show", None, True), evs)
+        self.assertIn(("cut", "b", None), evs)
 
     def test_output_modes_are_validated(self):
         with self.assertRaises(ValueError):
@@ -168,6 +276,7 @@ class AppTests(unittest.TestCase):
         for pid in ("a", "b"):
             self.app.report(rep(pid), "1.2.3.4")
         self.app.set_angle("a", {"audio_channels": [0]}); self.app.set_angle("b", {"audio_channels": [1]})
+        self.live("a", "b")
         self.app.set_control("smart")
         self.audio.v = ([0.05, 0.9, 0, 0], False)
         for _ in range(5):
@@ -175,7 +284,7 @@ class AppTests(unittest.TestCase):
         self.assertEqual(self.eng.last("pick"), "b")
         self.audio.v = ([0.9, 0.05, 0, 0], False)
         for _ in range(6):
-            self.t[0] += 1; self.app.tick()
+            self.t[0] += 1; self.app.report(rep("a"), "1.2.3.4"); self.app.report(rep("b"), "1.2.3.4"); self.app.tick()
         self.assertEqual(self.eng.last("pick"), "a")
 
     def test_disabled_angle_is_removed_from_the_engine_and_stops_streaming(self):

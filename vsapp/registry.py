@@ -71,6 +71,16 @@ class Registry:
             cmds = self._cmds.pop(pid, [])
         return cmds[:MAX_QUEUED]
 
+    def take(self, pid: str) -> List[dict]:
+        """The commands waiting for a phone (cleared), without a new status report: used while a long-poll waits."""
+        with self._lock:
+            return self._cmds.pop(pid, [])[:MAX_QUEUED]
+
+    def age(self, pid: str) -> Optional[float]:
+        with self._lock:
+            seen = self._seen.get(pid)
+        return None if seen is None else self.now() - seen
+
     def queue(self, pid: str, cmd: dict):
         with self._lock:
             q = self._cmds.setdefault(pid, [])

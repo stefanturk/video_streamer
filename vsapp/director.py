@@ -1,0 +1,212 @@
+"""The Director: the one place that decides what should be on air and which phones must stream to get it there.
+
+Pure logic (no I/O, injected clock), driven by App a few times a second. The vsswitch Switcher only executes: it cuts to the
+Director's target at that source's next keyframe and shows the band logo on silence / when nothing is live.
+
+Rules (agreed 2026-11-16):
+- auto:   cycle the available angles every `interval` s; the next one is told to stream `prewarm` s early so the cut is on time.
+          A tap puts that angle on air for one interval, then cycling resumes from it.
+- manual: a tap stays on air until the next tap.
+- smart:  follow the SmartPicker (needs multitrack mixer levels); a tap holds for one interval; no choice -> behave like auto.
+- hold:   finger down = that angle now, finger up = back to what was on before (that one stays warm meanwhile).
+- silence (logo on air): rotation freezes, one phone stays warm; music back starts a fresh interval.
+- make-before-break: the outgoing phone keeps streaming until the new one's picture lands, plus `overlap` s.
+- an angle that has not landed `start_timeout` s after being asked is rolled back and skipped for `retry_after` s.
+"""
+import time
+from dataclasses import dataclass, field
+from typing import Callable, Dict, List, Optional, Set
+
+MODES = ("auto", "manual", "smart")
+
+
+@dataclass
+class Decision:
+    target: Optional[str]
+    next: Optional[str] = None
+    streaming: Set[str] = field(default_factory=set)
+    held: Optional[str] = None
+    logo: bool = False
+    landed: bool = False
+    failed: Set[str] = field(default_factory=set)
+
+
+class Director:
+    def __init__(self, interval: float = 6.0, prewarm: float = 2.0, start_timeout: float = 3.0, overlap: float = 1.0,
+                 retry_after: float = 30.0, now: Callable[[], float] = time.monotonic):
+        self.interval, self.prewarm, self.start_timeout, self.overlap, self.retry_after = interval, prewarm, start_timeout, overlap, retry_after
+        self.now = now
+        self.mode = "auto"
+        self.target: Optional[str] = None
+        self.landed = False
+        self.requested_at = 0.0
+        self.target_since = 0.0
+        self.leaving: Optional[str] = None          # the outgoing angle, kept streaming until the cut lands + overlap
+        self.leaving_until: Optional[float] = None
+        self.held: Optional[str] = None
+        self.before_hold: Optional[str] = None
+        self.wish: Optional[str] = None             # manual: the last tap, applied once that angle can stream
+        self.tapped_until = 0.0                     # smart: a tap wins until then
+        self.failed: Dict[str, float] = {}
+        self._tap: Optional[str] = None
+        self._hold: Optional[str] = None
+        self._release = False
+        self._was_silent = False
+        self._following = False                     # smart is following the picker (no timed cut coming)
+        self._last: Decision = Decision(None)
+
+    # --- inputs from the iPad ---------------------------------------------------------------
+    def set_mode(self, mode: str):
+        if mode not in MODES:
+            raise ValueError("bad mode")
+        self.mode = mode
+        self.wish = None
+        self.tapped_until = 0.0
+        self.target_since = self.now()
+
+    def set_interval(self, seconds: float):
+        seconds = float(seconds)
+        if not 1.0 <= seconds <= 600.0:
+            raise ValueError("interval must be 1-600 s")
+        self.interval = seconds
+
+    def tap(self, angle: str):
+        self._tap = angle
+
+    def hold(self, angle: str):
+        self._hold = angle
+
+    def release(self):
+        self._release = True
+
+    # --- the decision -----------------------------------------------------------------------
+    def _go(self, angle: Optional[str], current: Optional[str]):
+        if angle == self.target:
+            return
+        self.leaving = current if current not in (None, angle) else None
+        self.leaving_until = None
+        self.target, self.requested_at = angle, self.now()
+        self.landed = False
+        self._check_landed(current)
+
+    def _check_landed(self, current: Optional[str]):
+        if self.target is not None and not self.landed and current == self.target:
+            self.landed = True
+            self.target_since = self.now()
+            if self.leaving:
+                self.leaving_until = self.now() + self.overlap
+
+    @staticmethod
+    def _after(angle: Optional[str], avail: List[str]) -> Optional[str]:
+        if not avail:
+            return None
+        if angle in avail:
+            return avail[(avail.index(angle) + 1) % len(avail)]
+        return avail[0]
+
+    def update(self, available: List[str], current: Optional[str], silent: bool = False,
+               smart_choice: Optional[str] = None) -> Decision:
+        """available: angles that can stream right now, in rotation order. current: what the switcher shows."""
+        t = self.now()
+        self.failed = {a: ft for a, ft in self.failed.items() if t - ft < self.retry_after}
+        avail = [a for a in available if a not in self.failed]
+        self._check_landed(current)
+
+        # a requested angle that never showed up: roll back
+        if self.target is not None and not self.landed and t - self.requested_at > self.start_timeout:
+            bad = self.target
+            self.failed[bad] = t
+            avail = [a for a in avail if a != bad]
+            if self.wish == bad:
+                self.wish = None
+            if self.held == bad:
+                self.held = None
+                back = self.before_hold
+            elif self.mode == "manual":
+                back = current
+            else:                                   # auto/smart: move on to the one after it in the rotation
+                order = [a for a in available if a not in self.failed or a == bad]
+                back = self._after(bad, order) if bad in order else None
+            if back not in avail:
+                back = current if current in avail else self._after(None, avail)
+            self.target = None                      # so _go treats it as a change even when going back to `current`
+            self._go(back, current)
+
+        # iPad inputs
+        if self._release:
+            self._release, self._hold = False, None
+            if self.held is not None:
+                back, self.held = self.before_hold, None
+                if back in avail:
+                    self._go(back, current)
+                    if self.landed:
+                        self.target_since = t
+        if self._hold is not None:
+            h, self._hold = self._hold, None
+            if h in avail:
+                self.held = h
+                self.before_hold = self.target if self.held != self.target else self.before_hold
+                self._go(h, current)
+        if self._tap is not None:
+            x, self._tap = self._tap, None
+            if self.mode == "manual":
+                self.wish = x
+            elif x in avail:
+                self._go(x, current)
+                self.tapped_until = t + self.interval
+
+        if self.held is not None and self.held not in avail:     # the held phone died: behave as if released
+            self.held = None
+            if self.before_hold in avail:
+                self._go(self.before_hold, current)
+
+        # the rules
+        nxt = None
+        self._following = False
+        if self.held is None:
+            if silent:
+                self._was_silent = True
+            else:
+                if self._was_silent:
+                    self._was_silent = False
+                    self.target_since = t
+                if self.target not in avail:                   # nothing yet, or the on-air phone died
+                    first = smart_choice if (self.mode == "smart" and smart_choice in avail) else self._after(self.target, avail)
+                    self._go(first, current)
+                elif self.mode == "manual":
+                    if self.wish in avail and self.wish != self.target:
+                        self._go(self.wish, current)
+                elif self.mode == "smart" and t < self.tapped_until:
+                    pass
+                elif self.mode == "smart" and smart_choice is not None:
+                    self._following = True
+                    if smart_choice in avail and smart_choice != self.target:
+                        self._go(smart_choice, current)
+                else:                                          # auto (or smart with nothing to follow)
+                    if self.landed and t >= self.target_since + self.interval:
+                        self._go(self._after(self.target, avail), current)
+                    elif self.landed and t >= self.target_since + self.interval - self.prewarm:
+                        n = self._after(self.target, avail)
+                        nxt = n if n != self.target else None
+        self._check_landed(current)
+
+        streaming: Set[str] = set()
+        for a in (self.target, nxt, self.before_hold if self.held else None):
+            if a:
+                streaming.add(a)
+        if self.leaving and (not self.landed or (self.leaving_until is not None and t < self.leaving_until)):
+            streaming.add(self.leaving)
+        elif self.landed and self.leaving_until is not None and t >= self.leaving_until:
+            self.leaving, self.leaving_until = None, None
+        streaming &= set(available) - set(self.failed)
+        self._last = Decision(self.target, nxt, streaming, self.held, bool(silent) and self.held is None, self.landed, set(self.failed))
+        return self._last
+
+    def status(self) -> dict:
+        t = self.now()
+        due = None
+        if self.mode != "manual" and self.landed and self.held is None and not self._was_silent and not self._following:
+            due = max(0.0, self.target_since + self.interval - t)
+        d = self._last
+        return {"mode": self.mode, "interval": self.interval, "target": d.target, "next": d.next, "held": d.held,
+                "streaming": sorted(d.streaming), "landed": d.landed, "failed": sorted(d.failed), "next_cut_in": due}

@@ -73,5 +73,29 @@ class EngineTests(unittest.TestCase):
         self.assertEqual(e.frames_in, n)
 
 
+    def sim_engine(self):
+        e = Engine(sim_files={"red": self.p["red"], "blue": self.p["blue"]}, sim_start_delay=0.3)
+        e.define("red", "phone", port=1); e.define("blue", "phone", port=2)
+        e.start(); self.addCleanup(e.stop); e.set_output("hdmi"); e.set_control("manual")
+        return e
+
+    def test_sim_phone_sends_nothing_until_told_to_stream(self):
+        e = self.sim_engine()
+        time.sleep(0.8)
+        self.assertEqual(e.frames_in, 0)
+        e.set_streaming({"red"}); e.pick("red")
+        self.assertTrue(wait_for(lambda: e.status()["current"] == "red", 5))
+        self.assertEqual(e.status()["live"], ["red"])
+
+    def test_sim_phone_stops_when_no_longer_wanted(self):
+        e = self.sim_engine()
+        e.set_streaming({"red"}); e.pick("red")
+        wait_for(lambda: e.status()["current"] == "red", 5)
+        e.set_streaming({"blue"}); e.pick("blue")
+        self.assertTrue(wait_for(lambda: e.status()["current"] == "blue", 5))
+        self.assertTrue(wait_for(lambda: e.status()["live"] == ["blue"], 5))
+        self.assertEqual(e.status()["streaming"], ["blue"])
+
+
 if __name__ == "__main__":
     unittest.main()

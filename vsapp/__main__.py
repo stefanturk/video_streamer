@@ -30,6 +30,8 @@ def main(argv=None):
     ap.add_argument("--docker", action="store_true", help="Mac: run the SRT listeners in the videostreamer-receiver image")
     ap.add_argument("--sim", action="store_true", help="fake phones + fake band for development")
     ap.add_argument("--sim-dir", default=os.path.join(HERE, "out", "sim"))
+    ap.add_argument("--sim-phones", type=int, default=3, help="how many fake phones (1-8)")
+    ap.add_argument("--srt-latency", type=int, default=120, help="SRT receive latency in ms")
     a = ap.parse_args(argv)
 
     ffmpeg_cmd = a.ffmpeg_cmd
@@ -41,23 +43,24 @@ def main(argv=None):
     if a.sim:
         from . import sim
         print("building sim media (first run takes a few seconds)...", flush=True)
-        m = sim.build(a.sim_dir)
+        m = sim.build(a.sim_dir, n=max(1, min(8, a.sim_phones)))
         sim_files, assets_dir = m["files"], m["assets"]
         settings = os.path.join(a.sim_dir, "settings.json")
-        audio = SimAudio()
+        audio = SimAudio(channels=12)
     else:
         audio = LightsAudio(a.lights); audio.start()
 
-    engine = Engine(ffmpeg_cmd=ffmpeg_cmd, hdmi_cmd=a.hdmi_cmd, stream_cmd=a.stream_cmd, sim_files=sim_files)
+    engine = Engine(ffmpeg_cmd=ffmpeg_cmd, hdmi_cmd=a.hdmi_cmd, stream_cmd=a.stream_cmd, sim_files=sim_files, srt_latency_ms=a.srt_latency)
     engine.start()
     app = App(settings, engine, Registry(), audio, assets_dir=assets_dir, srt_base=a.srt_base if not a.sim else 9300)
     srv = serve(app, a.port)
     if a.sim:
         if not app.s["band"]:
             app.set_band(m["band"])
-        sim.start_phones(f"http://127.0.0.1:{a.port}", m["snaps"])
-        time.sleep(2.5)
-        for pid, name, chans in (("sim-horns", "Horns", [0, 1]), ("sim-stefan", "the owner + Noah", [2, 3]), ("sim-wide", "Wide", [4, 5, 6, 7])):
+        n = max(1, min(8, a.sim_phones))
+        sim.start_phones(f"http://127.0.0.1:{a.port}", m["snaps"], n)
+        time.sleep(1.5)
+        for pid, name, chans in sim.angle_names(n):
             if pid in app.s["angles"] and app.s["angles"][pid]["name"] in ("Pixel 8a", "Pixel 7a"):
                 app.set_angle(pid, {"name": name, "audio_channels": chans})
     print(f"host.local on http://localhost:{a.port}  (settings: {settings})", flush=True)

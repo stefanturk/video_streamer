@@ -22,10 +22,10 @@ def log(*a):
     print(*a, file=sys.stderr, flush=True)
 
 
-def srt_reader(name, port, ffmpeg_cmd, q, stop):
+def srt_reader(name, port, ffmpeg_cmd, q, stop, latency_ms=300):
     while not stop.is_set():
         cmd = shlex.split(ffmpeg_cmd.format(port=port)) + [
-            "-hide_banner", "-nostdin", "-loglevel", "error", "-probesize", "65536", "-analyzeduration", "0", "-i", f"srt://0.0.0.0:{port}?mode=listener&latency=300", "-map", "0:v:0", "-c", "copy",
+            "-hide_banner", "-nostdin", "-loglevel", "error", "-probesize", "65536", "-analyzeduration", "0", "-i", f"srt://0.0.0.0:{port}?mode=listener&latency={int(latency_ms) * 1000}", "-map", "0:v:0", "-c", "copy",
             "-flush_packets", "1", "-f", "mpegts", "-"]
         log(f"[{name}] waiting for phone on port {port}")
         err = open(f"/tmp/vsswitch_{name}.log", "w") if os.environ.get("VS_DEBUG") else subprocess.DEVNULL

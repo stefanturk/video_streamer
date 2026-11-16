@@ -79,6 +79,12 @@ def make_handler(app):
                     if not r.get("id"):
                         raise ValueError("id required")
                     return self._send(200, app.report(r, self.connection.getsockname()[0]))
+                if path == "/api/phone/poll":
+                    r = self._json()
+                    if not r.get("id"):
+                        raise ValueError("id required")
+                    m = re.search(r"(?:^|&)wait=([\d.]+)", query)
+                    return self._send(200, app.poll(r, self.connection.getsockname()[0], float(m.group(1)) if m else 4.0))
                 if path == "/api/phone/snapshot":
                     m = re.search(r"(?:^|&)id=([\w.\-]+)", query)
                     if not m:
@@ -91,6 +97,12 @@ def make_handler(app):
                 body = self._json()
                 if path == "/api/pick":
                     app.pick(str(body["angle"]))
+                elif path == "/api/hold":
+                    app.hold(str(body["angle"]))
+                elif path == "/api/release":
+                    app.release()
+                elif path == "/api/interval":
+                    app.set_interval(float(body["seconds"]))
                 elif path == "/api/show":
                     app.start_show() if body.get("on") else app.stop_show()
                 elif path == "/api/control":

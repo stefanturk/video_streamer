@@ -110,5 +110,18 @@ class RegistryTests(unittest.TestCase):
         self.assertEqual([a["kind"] for a in self.reg.view("p1", True)["alerts"]], ["battery"])
 
 
+    def test_take_returns_and_clears_queued_commands_without_a_report(self):
+        self.reg.report(report())
+        self.reg.queue("p1", {"cmd": "snapshot"})
+        self.assertEqual(self.reg.take("p1"), [{"cmd": "snapshot"}])
+        self.assertEqual(self.reg.take("p1"), [])
+
+    def test_age_is_seconds_since_the_last_report_or_none(self):
+        self.assertIsNone(self.reg.age("p1"))
+        self.reg.report(report())
+        self.t[0] += 7
+        self.assertEqual(self.reg.age("p1"), 7)
+
+
 if __name__ == "__main__":
     unittest.main()

@@ -97,6 +97,29 @@
 - [ ] **Step 5: On the phone, record 4K and run the stream encoder at the same time for 30 s with frames dumped to a debug file `stream_debug.h264`.** Pull it; `ffprobe -show_entries stream=width,height` must show 1280x720; bitrate = file size / 30 s must be ~3 Mbps (raw .h264 gives no reliable ffprobe bitrate); keyframes ~1 s apart (`-show_frames`). This is the real proof of two independent encodes: the 4K file from Task 2's check must still show 3840x2160 and >= 35 Mbps in the same run.
 - [ ] **Step 6: Commit.**
 
+### Task 3b: Live monitor and zoom (added at the owner's request)
+
+the owner must be able to see the shot (low quality is fine) and switch zoom between **0.5x, 1x and 2x**.
+
+**Design (ruling):** the on-screen monitor is the **decoded 720p stream**, not a third camera surface. A third PRIV surface next to the 4K recorder and the 720p encoder is not a guaranteed combination, but a hardware decoder drawing the encoder's own output to a `SurfaceView` costs no camera surface. It shows exactly what is streamed. The decoder runs only while the Activity is visible.
+
+**Files:**
+- Create: `app/src/main/java/org/videostreamer/app/stream/MonitorDecoder.kt`
+- Modify: `RigCamera.kt` (keep the `Camera` returned by `bindToLifecycle`; add `fun setZoom(ratio: Float)`, `val zoomRange: ClosedFloatingPointRange<Float>`), `RigService.kt` (exposes frames to the Activity), `MainActivity.kt` (SurfaceView + buttons 0.5x / 1x / 2x, current zoom highlighted)
+- Test: `app/src/test/java/org/videostreamer/app/ZoomPolicyTest.kt`; `ZoomPolicy.kt`
+
+**Interfaces:**
+- `object ZoomPolicy { val PRESETS = listOf(0.5f, 1f, 2f); fun clamp(ratio: Float, min: Float, max: Float): Float; fun availablePresets(min: Float, max: Float): List<Float> }`
+- `class MonitorDecoder(surface: Surface)` with `fun feed(frame: EncodedFrame)`, `fun release()`.
+- Zoom changes use `CameraControl.setZoomRatio` (a capture parameter, no rebind) and apply to both the 4K file and the stream.
+
+- [ ] **Step 1: Write the failing tests** `presetsAreHalfOneTwo`, `clampKeepsRatioInsideCameraRange`, `availablePresetsDropsHalfWhenCameraHasNoUltrawide` (min 1.0 gives 1x, 2x only).
+- [ ] **Step 2: Run tests.** Expected: FAIL (ZoomPolicy missing).
+- [ ] **Step 3: Implement `ZoomPolicy`, `RigCamera.setZoom`, `MonitorDecoder`, UI.**
+- [ ] **Step 4: Run tests.** Expected: PASS.
+- [ ] **Step 5: On the phone:** screenshot at 0.5x, 1x, 2x shows a visibly different field of view; the monitor shows a live picture; the 4K recording during a zoom change still passes `check_recording.sh` including the not-black check (this closes the Task 2 black-frame item).
+- [ ] **Step 6: Commit.**
+
 ### Task 4: MPEG-TS muxer and SRT sender
 
 **Files:**

@@ -18,7 +18,7 @@ import sys,re
 t=sys.argv[1]; x=sys.stdin.read()
 for m in re.finditer(r"<node[^>]*>",x):
     n=m.group(0)
-    if f"text=\"{t}\"" in n or f"content-desc=\"{t}\"" in n:
+    if f"text=\"{t}\"".lower() in n.lower() or f"content-desc=\"{t}\"".lower() in n.lower():
         b=re.search(r"bounds=\"\[(\d+),(\d+)\]\[(\d+),(\d+)\]\"",n)
         a=list(map(int,b.groups())); print((a[0]+a[2])//2,(a[1]+a[3])//2); break
 ' "$2"); [ -z "$XY" ] && { echo "no element '$2'" >&2; exit 1; }; $A shell input tap $XY; echo "tapped $2 at $XY";;

@@ -1,0 +1,52 @@
+package org.videostreamer.app.camera
+
+import android.content.Context
+import android.util.Range
+import androidx.camera.core.CameraSelector
+import androidx.camera.core.Preview
+import androidx.camera.lifecycle.ProcessCameraProvider
+import androidx.camera.video.Quality
+import androidx.camera.video.QualitySelector
+import androidx.camera.video.Recorder
+import androidx.camera.video.VideoCapture
+import androidx.core.content.ContextCompat
+import androidx.lifecycle.LifecycleOwner
+
+/**
+ * Owns the camera use cases. Both are created once and bound once at Start; never rebound while recording
+ * (rebinding rebuilds the capture session and would kill the 4K file).
+ */
+class RigCamera(private val context: Context, private val lifecycleOwner: LifecycleOwner) {
+    val recorder: Recorder = Recorder.Builder()
+        .setQualitySelector(QualitySelector.from(Quality.UHD))
+        .setTargetVideoEncodingBitRate(TARGET_BITRATE)
+        .build()
+
+    val videoCapture: VideoCapture<Recorder> = VideoCapture.Builder(recorder)
+        .setTargetFrameRate(Range(30, 30))
+        .build()
+
+    private var provider: ProcessCameraProvider? = null
+
+    fun bind(previewSurfaceProvider: Preview.SurfaceProvider?, onError: (String) -> Unit) {
+        val future = ProcessCameraProvider.getInstance(context)
+        future.addListener({
+            try {
+                val p = future.get()
+                provider = p
+                val cases = mutableListOf<androidx.camera.core.UseCase>(videoCapture)
+                if (previewSurfaceProvider != null) {
+                    cases += Preview.Builder().build().also { it.setSurfaceProvider(previewSurfaceProvider) }
+                }
+                p.unbindAll()
+                p.bindToLifecycle(lifecycleOwner, CameraSelector.DEFAULT_BACK_CAMERA, *cases.toTypedArray())
+            } catch (e: Exception) {
+                onError("camera bind failed: ${e.message}")
+            }
+        }, ContextCompat.getMainExecutor(context))
+    }
+
+    fun unbind() { provider?.unbindAll() }
+
+    companion object { const val TARGET_BITRATE = 50_000_000 }
+}

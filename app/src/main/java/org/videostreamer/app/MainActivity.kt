@@ -17,7 +17,9 @@ import android.widget.LinearLayout
 import android.widget.TextView
 import kotlinx.coroutines.cancel
 import kotlinx.coroutines.launch
+import android.widget.EditText
 import org.videostreamer.app.stream.MonitorDecoder
+import org.videostreamer.app.stream.SendState
 
 /** 16:9 SurfaceView for the monitor. */
 class AspectSurfaceView(context: Context) : SurfaceView(context) {
@@ -31,6 +33,9 @@ class AspectSurfaceView(context: Context) : SurfaceView(context) {
 class MainActivity : Activity() {
     private lateinit var recButton: Button
     private lateinit var status: TextView
+    private lateinit var dest: EditText
+    private lateinit var streamButton: Button
+    private lateinit var liveBar: TextView
     private val zoomButtons = mutableMapOf<Float, Button>()
     private var currentZoom = 1f
     private var scope: kotlinx.coroutines.CoroutineScope? = null
@@ -48,6 +53,12 @@ class MainActivity : Activity() {
             override fun surfaceDestroyed(h: SurfaceHolder) { RigHub.monitor?.release(); RigHub.monitor = null }
         })
         status = TextView(this).apply { textSize = 15f; setTextColor(Color.WHITE); gravity = Gravity.CENTER }
+        dest = EditText(this).apply {
+            hint = "mac-ip:9000"; setSingleLine(); setTextColor(Color.WHITE); setHintTextColor(Color.GRAY); textSize = 16f
+            setText(getSharedPreferences("vs", MODE_PRIVATE).getString("dest", ""))
+        }
+        streamButton = Button(this).apply { textSize = 20f; setOnClickListener { toggleStream() } }
+        liveBar = TextView(this).apply { text = "LIVE"; textSize = 22f; setTextColor(Color.WHITE); gravity = Gravity.CENTER; setBackgroundColor(Color.RED); visibility = View.INVISIBLE }
         recButton = Button(this).apply { textSize = 28f; setOnClickListener { toggle() } }
         val zoomRow = LinearLayout(this).apply {
             orientation = LinearLayout.HORIZONTAL
@@ -58,7 +69,8 @@ class MainActivity : Activity() {
         }
         val side = LinearLayout(this).apply {
             orientation = LinearLayout.VERTICAL; gravity = Gravity.CENTER; setPadding(8, 110, 8, 24)
-            addView(status); addView(zoomRow, LinearLayout.LayoutParams(-1, -2)); addView(recButton, LinearLayout.LayoutParams(-1, 0, 1f))
+            addView(liveBar, LinearLayout.LayoutParams(-1, -2)); addView(status); addView(zoomRow, LinearLayout.LayoutParams(-1, -2))
+            addView(dest, LinearLayout.LayoutParams(-1, -2)); addView(streamButton, LinearLayout.LayoutParams(-1, -2)); addView(recButton, LinearLayout.LayoutParams(-1, 0, 1f))
         }
         setContentView(LinearLayout(this).apply {
             orientation = LinearLayout.HORIZONTAL; setBackgroundColor(Color.BLACK)
@@ -79,10 +91,15 @@ class MainActivity : Activity() {
                 startService(RigService.intent(this, RigService.ACTION_REC_START))   // queued until the camera is bound
                 intent.removeExtra("autostart")
             }
+            intent.getStringExtra("stream")?.let { d ->
+                dest.setText(d); startService(RigService.intent(this, RigService.ACTION_STREAM_START).putExtra("dest", d))
+                intent.removeExtra("stream")
+            }
         }
         scope = kotlinx.coroutines.MainScope().also { sc ->
             sc.launch { RigHub.running.collect { refresh() } }
             sc.launch { RigHub.recording.collect { refresh() } }
+            sc.launch { RigHub.sendState.collect { refresh() } }
         }
     }
 
@@ -98,6 +115,14 @@ class MainActivity : Activity() {
         startService(RigService.intent(this, action))
     }
 
+    private fun toggleStream() {
+        if (RigHub.sendState.value != null) { startService(RigService.intent(this, RigService.ACTION_STREAM_STOP)); return }
+        val d = dest.text.toString().trim()
+        if (d.isEmpty()) { status.text = "type the Mac address first"; return }
+        getSharedPreferences("vs", MODE_PRIVATE).edit().putString("dest", d).apply()
+        startService(RigService.intent(this, RigService.ACTION_STREAM_START).putExtra("dest", d))
+    }
+
     private fun setZoom(z: Float) {
         currentZoom = z
         RigHub.camera?.setZoom(z)
@@ -108,9 +133,21 @@ class MainActivity : Activity() {
     private fun refresh() {
         val rec = RigHub.recording.value
         val on = RigHub.running.value
+        val send = RigHub.sendState.value
         recButton.text = if (rec) "Stop" else "Record"
         recButton.isEnabled = on
-        status.text = if (rec) "REC 4K + stream 720p" else if (on) "live view" else "starting camera..."
+        streamButton.text = if (send != null) "Stop stream" else "Stream"
+        streamButton.isEnabled = on
+        liveBar.visibility = if (send is SendState.Connected) View.VISIBLE else View.INVISIBLE
+        status.text = buildString {
+            append(if (rec) "REC 4K" else if (on) "live view" else "starting camera...")
+            when (send) {
+                null -> {}
+                is SendState.Connecting -> append(" | stream: connecting")
+                is SendState.Connected -> append(" | streaming 720p")
+                is SendState.Disconnected -> append(" | stream down, retrying")
+            }
+        }
         for ((z, b) in zoomButtons) b.alpha = if (z == currentZoom) 1f else 0.5f
     }
 }

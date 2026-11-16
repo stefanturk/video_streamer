@@ -1,0 +1,8 @@
+.superpowers/
+dist/
+.gradle/
+build/
+local.properties
+*.apk
+soak_*.csv
+__pycache__/

@@ -25,7 +25,25 @@
 | Network | wired only: eth0 192.168.8.161. wlan0 is off |
 | video_streamer | not installed |
 
-## Step 1: Pi install (needs your OK, because it changes the lights Pi)
+## Step 1: Pi install (OK'd 2026-11-16; progress below)
+- Done:
+  - `apt install ffmpeg mpv` (ffmpeg 5.1 with SRT, mpv 0.35);
+  - the code copied with `tools/pi_install.sh --sim --no-start`.
+- 10-min soak on the Pi:
+  - taps median 0.76 s (worst 1.02 s);
+  - auto cuts median 0.07 s late;
+  - at most 3 phones streaming;
+  - the lights stayed at about 15% CPU, 39 °C, never throttled.
+- The soak flagged memory (78 → 156 MB). Cause: glibc's per-thread malloc pools, not a Python leak.
+  - With `MALLOC_ARENA_MAX=2` it held flat at 95-130 MB for 15 min.
+  - The unit sets that, plus `MemoryMax=500M` as a backstop for the lights.
+  - Lesson: any test run on the Pi goes under a memory cap (`systemd-run --scope -p MemoryMax=...`). An uncapped
+    tracemalloc run reached 1.3 GB before I stopped it; the lights were unaffected.
+- **Live since 12:16:** `video_streamer.service` is enabled and running on the Pi at `http://192.168.8.161:9200`.
+  - The band is set to Band AeBungus.
+  - Idle use: 22 MB, about 2% CPU.
+- Update it any time with `tools/pi_install.sh` (it never touches stage_lighting).
+- Still to do: the `host.local` name on the router (needs a separate OK).
 I'd do these in order and stop at the first surprise:
 1. `sudo apt install ffmpeg mpv`.
    - This needs internet on the Pi. If the Pi has none, I'll bring the .debs from the Mac.
@@ -54,9 +72,12 @@ I'd do these in order and stop at the first surprise:
 - Fix whatever the real test shows (first priority).
 - The iPad control room: adjust it to exactly how you want it after you've used it with real phones.
 
-## Open question for you
-- **Tap while the logo is up (band quiet):** right now the logo stays on, and your pick shows when the music comes back.
-  Should a tap override the logo instead (e.g. to show someone talking between songs)? This is easy to change either way.
+## Answered: the logo never locks you out (0.15c)
+- the owner: "I'm the controller", and it should work like Auto Dim in the lights.
+- **Auto logo** switch in the top bar (on by default): quiet shows the logo by itself.
+- A tap on a camera always wins. Under the logo it shows at once, and the logo comes back one interval later if it is still quiet.
+- Auto logo off: the cameras keep going through quiet moments.
+- Tapping the Logo tile puts the logo on until you tap a camera (the band choice is on its ⚙).
 
 ## Nice-to-haves (unchanged order)
 1. Mixer audio to TVs (stage_lighting tap: needs OK).

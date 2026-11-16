@@ -58,6 +58,11 @@ WorkingDirectory=/home/stefan/video_streamer
 ExecStart=/usr/bin/python3 -u -m vsapp --port 9200 --srt-base 9100 --hdmi pi --lights http://127.0.0.1:9000/state
 Restart=always
 RestartSec=3
+# glibc gives each thread its own malloc arena; with ~32 threads that crept from 120 to 220+ MB in 12 min on the Pi.
+# Two arenas held it flat at 95-130 MB over 15 min (2026-11-16). The cap is a backstop so the lights never starve.
+Environment=MALLOC_ARENA_MAX=2
+MemoryMax=500M
+MemorySwapMax=0
 # The lights always win: lower CPU and IO priority than stage_lighting.
 Nice=5
 IOSchedulingClass=best-effort

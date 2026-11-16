@@ -1,0 +1,125 @@
+package org.videostreamer.app
+
+import org.json.JSONObject
+import org.junit.Assert.*
+import org.junit.Test
+
+class UplinkProtocolTest {
+    private fun report(
+        id: String = "pixel-8a-3f9c", battery: Int = 82, minutesLeft: Int? = 214, tilt: Int? = 2, error: String? = null,
+    ) = StatusReport(id, "Pixel 8a", "0.12", battery, false, minutesLeft, 36.5, 0, 41.2, 105, -58, 433, true, 642, true, true, 1.0f, tilt, "landscape", error)
+
+    @Test fun reportJsonHasEveryFieldTheServerExpects() {
+        val j = JSONObject(report().toJson())
+        for (k in listOf("id", "model", "app", "battery_pct", "charging", "minutes_left", "temp_c", "thermal", "free_gb", "storage_minutes_left",
+            "wifi_rssi", "wifi_mbps", "recording", "rec_seconds", "streaming", "stream_ok", "zoom", "tilt_deg", "orientation"))
+            assertTrue("missing $k", j.has(k))
+        assertEquals("pixel-8a-3f9c", j.getString("id"))
+        assertEquals(82, j.getInt("battery_pct"))
+        assertEquals(41.2, j.getDouble("free_gb"), 0.01)
+        assertTrue(j.getBoolean("recording"))
+    }
+
+    @Test fun unknownValuesAreJsonNullNotZero() {
+        val j = JSONObject(report(minutesLeft = null, tilt = null).toJson())
+        assertTrue(j.isNull("minutes_left")); assertTrue(j.isNull("tilt_deg")); assertTrue(j.isNull("error"))
+    }
+
+    @Test fun errorTextIsEscaped() {
+        val j = JSONObject(report(error = "camera \"busy\"\nretrying").toJson())
+        assertEquals("camera \"busy\"\nretrying", j.getString("error"))
+    }
+
+    @Test fun replyIsParsed() {
+        val r = parseReply("""{"ok":true,"stream_to":"192.168.8.161:9001","stream":true,"snapshot_every":60,
+            "commands":[{"cmd":"zoom","value":2.0},{"cmd":"snapshot"},{"cmd":"set_snapshot_every","seconds":15}]}""")!!
+        assertEquals("192.168.8.161:9001", r.streamTo); assertTrue(r.stream); assertEquals(60, r.snapshotEvery)
+        assertEquals(listOf("zoom", "snapshot", "set_snapshot_every"), r.commands.map { it.cmd })
+        assertEquals(2.0, r.commands[0].value!!, 0.0); assertEquals(15, r.commands[2].seconds)
+    }
+
+    @Test fun garbageReplyIsNullNotACrash() {
+        assertNull(parseReply("")); assertNull(parseReply("<html>")); assertNull(parseReply("[1]"))
+    }
+
+    @Test fun replyWithoutOptionalFieldsUsesSafeDefaults() {
+        val r = parseReply("""{"ok":true}""")!!
+        assertNull(r.streamTo); assertFalse(r.stream); assertEquals(0, r.commands.size)
+    }
+
+    // --- what to do about the stream ---------------------------------------------------------
+    @Test fun startsStreamWhenWantedAndNotSending() =
+        assertEquals(StreamAction.Start("h:9000"), streamAction(true, "h:9000", sending = false, lastDest = null, cameraOn = true, suppressed = false))
+
+    @Test fun restartsWhenTheServerMovesTheDestination() =
+        assertEquals(StreamAction.Start("h:9005"), streamAction(true, "h:9005", sending = true, lastDest = "h:9000", cameraOn = true, suppressed = false))
+
+    @Test fun leavesAnAlreadyRunningStreamAlone() =
+        assertEquals(StreamAction.None, streamAction(true, "h:9000", sending = true, lastDest = "h:9000", cameraOn = true, suppressed = false))
+
+    @Test fun stopsWhenNotWanted() =
+        assertEquals(StreamAction.Stop, streamAction(false, "h:9000", sending = true, lastDest = "h:9000", cameraOn = true, suppressed = false))
+
+    @Test fun doesNothingWhenNotWantedAndNotSending() =
+        assertEquals(StreamAction.None, streamAction(false, "h:9000", sending = false, lastDest = null, cameraOn = true, suppressed = false))
+
+    @Test fun noStreamWithoutCameraOrDestinationOrAfterTheUserPressedStop() {
+        assertEquals(StreamAction.None, streamAction(true, "h:9000", false, null, cameraOn = false, suppressed = false))
+        assertEquals(StreamAction.None, streamAction(true, null, false, null, cameraOn = true, suppressed = false))
+        assertEquals(StreamAction.None, streamAction(true, "h:9000", false, null, cameraOn = true, suppressed = true))
+    }
+
+    // --- battery time left -------------------------------------------------------------------
+    @Test fun noEstimateUntilThereIsEnoughHistory() {
+        val t = BatteryTrend(); t.add(0, 90, false); t.add(60_000, 90, false)
+        assertNull(t.minutesLeft(90))
+    }
+
+    @Test fun estimateFromDrainRate() {
+        val t = BatteryTrend()
+        t.add(0, 90, false); t.add(10 * 60_000, 88, false); t.add(20 * 60_000, 86, false)   // 2 % per 10 min
+        assertEquals(430, t.minutesLeft(86))       // 86 / 0.2 per minute
+    }
+
+    @Test fun chargingMeansNoEstimateAndResetsHistory() {
+        val t = BatteryTrend(); t.add(0, 50, false); t.add(600_000, 48, false)
+        t.add(700_000, 49, true)
+        assertNull(t.minutesLeft(49))
+        t.add(800_000, 49, false); t.add(900_000, 49, false)
+        assertNull(t.minutesLeft(49))               // history restarted
+    }
+
+    @Test fun oldSamplesFallOutOfTheWindow() {
+        val t = BatteryTrend()
+        t.add(0, 100, false); t.add(60 * 60_000, 60, false)           // fast drain an hour ago...
+        t.add(70 * 60_000, 59, false); t.add(100 * 60_000, 57, false)  // ...slow now (window is the last 30 min)
+        assertEquals(57 / (2.0 / 30)  , t.minutesLeft(57)!!.toDouble(), 3.0)
+    }
+
+    @Test fun noDropMeansNoEstimate() {
+        val t = BatteryTrend(); t.add(0, 70, false); t.add(10 * 60_000, 70, false)
+        assertNull(t.minutesLeft(70))
+    }
+
+    // --- storage / tilt ----------------------------------------------------------------------
+    @Test fun storageMinutesAtTheRecordingBitrate() {
+        assertEquals(1025, storageMinutesLeft(400_000_000_000L))
+        assertEquals(0, storageMinutesLeft(0))
+    }
+
+    @Test fun tiltIsTheAngleBetweenTheGravityAtStartAndNow() {
+        assertEquals(0f, tiltDegrees(floatArrayOf(0f, 9.8f, 0f), floatArrayOf(0f, 9.8f, 0f))!!, 0.1f)
+        assertEquals(90f, tiltDegrees(floatArrayOf(0f, 9.8f, 0f), floatArrayOf(9.8f, 0f, 0f))!!, 0.1f)
+        assertEquals(45f, tiltDegrees(floatArrayOf(0f, 9.8f, 0f), floatArrayOf(6.93f, 6.93f, 0f))!!, 0.2f)
+    }
+
+    @Test fun tiltIsUnknownForABrokenSensor() {
+        assertNull(tiltDegrees(floatArrayOf(0f, 0f, 0f), floatArrayOf(0f, 9.8f, 0f)))
+        assertNull(tiltDegrees(null, floatArrayOf(0f, 9.8f, 0f)))
+    }
+
+    @Test fun phoneIdIsAUrlSafeSlug() {
+        assertEquals("pixel-8a-3f9c", phoneId("Pixel 8a", "3F9C1234"))
+        assertEquals("a-b-0000", phoneId("A/B ", ""))
+    }
+}

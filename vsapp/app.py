@@ -13,7 +13,7 @@ from .registry import Registry
 
 CONTROLS = ("auto", "manual", "hold", "smart")
 PHONE_MODES = ("record_stream", "record", "idle")
-COMMANDS = ("rec_start", "rec_stop", "zoom", "snapshot", "set_snapshot_every")
+COMMANDS = ("rec_start", "rec_stop", "zoom", "snapshot", "set_snapshot_every", "level")
 LOGO = "logo"          # engine source name of the current band's logo clip
 
 DEFAULTS = {"output": "neither", "control": "auto", "band": None, "hold_s": 6.0, "silence_s": 4.0, "snapshot_every": 60,

@@ -1,0 +1,102 @@
+package org.videostreamer.app
+
+import org.json.JSONArray
+import org.json.JSONObject
+import kotlin.math.acos
+import kotlin.math.sqrt
+
+/** The phone's status as sent to host.local every few seconds. Unknown values are null (never a made-up zero). */
+data class StatusReport(
+    val id: String, val model: String, val app: String,
+    val batteryPct: Int, val charging: Boolean, val minutesLeft: Int?,
+    val tempC: Double?, val thermal: Int, val freeGb: Double, val storageMinutesLeft: Int,
+    val wifiRssi: Int?, val wifiMbps: Int?,
+    val recording: Boolean, val recSeconds: Int, val streaming: Boolean, val streamOk: Boolean, val zoom: Float,
+    val tiltDeg: Int?, val orientation: String, val error: String?,
+) {
+    fun toJson(): String = JSONObject().apply {
+        put("id", id); put("model", model); put("app", app)
+        put("battery_pct", batteryPct); put("charging", charging); put("minutes_left", minutesLeft ?: JSONObject.NULL)
+        put("temp_c", tempC ?: JSONObject.NULL); put("thermal", thermal)
+        put("free_gb", freeGb); put("storage_minutes_left", storageMinutesLeft)
+        put("wifi_rssi", wifiRssi ?: JSONObject.NULL); put("wifi_mbps", wifiMbps ?: JSONObject.NULL)
+        put("recording", recording); put("rec_seconds", recSeconds); put("streaming", streaming); put("stream_ok", streamOk)
+        put("zoom", zoom.toDouble()); put("tilt_deg", tiltDeg ?: JSONObject.NULL); put("orientation", orientation)
+        put("error", error ?: JSONObject.NULL)
+    }.toString()
+}
+
+data class UplinkCommand(val cmd: String, val value: Double? = null, val seconds: Int? = null)
+
+data class UplinkReply(val streamTo: String?, val stream: Boolean, val snapshotEvery: Int, val commands: List<UplinkCommand>)
+
+fun parseReply(body: String): UplinkReply? = try {
+    val j = JSONObject(body)
+    val cmds = j.optJSONArray("commands") ?: JSONArray()
+    UplinkReply(
+        streamTo = if (j.isNull("stream_to")) null else j.optString("stream_to").ifEmpty { null },
+        stream = j.optBoolean("stream", false),
+        snapshotEvery = j.optInt("snapshot_every", 60),
+        commands = (0 until cmds.length()).mapNotNull { i ->
+            cmds.optJSONObject(i)?.let { c ->
+                UplinkCommand(c.optString("cmd"), if (c.has("value")) c.optDouble("value") else null, if (c.has("seconds")) c.optInt("seconds") else null)
+            }
+        },
+    )
+} catch (e: Exception) { null }
+
+sealed class StreamAction {
+    object None : StreamAction()
+    object Stop : StreamAction()
+    data class Start(val dest: String) : StreamAction()
+}
+
+/**
+ * Follow the server's wish about the stream, with two safeties: a stream the person stopped by hand stays stopped
+ * (`suppressed`), and nothing happens without a camera. The 4K recording is never touched here.
+ */
+fun streamAction(want: Boolean, streamTo: String?, sending: Boolean, lastDest: String?, cameraOn: Boolean, suppressed: Boolean): StreamAction = when {
+    !cameraOn -> StreamAction.None
+    want && streamTo != null && !suppressed && (!sending || lastDest != streamTo) -> StreamAction.Start(streamTo)
+    !want && sending -> StreamAction.Stop
+    else -> StreamAction.None
+}
+
+/** Time left from the recent drain rate (last 30 min of samples). Charging clears the history. */
+class BatteryTrend {
+    private val samples = ArrayDeque<Pair<Long, Int>>()
+    fun add(nowMs: Long, pct: Int, charging: Boolean) {
+        if (charging) { samples.clear(); return }
+        samples.addLast(nowMs to pct)
+        while (samples.isNotEmpty() && nowMs - samples.first().first > WINDOW_MS) samples.removeFirst()
+    }
+    fun minutesLeft(pct: Int): Int? {
+        if (samples.size < 2) return null
+        val (t0, p0) = samples.first(); val (t1, p1) = samples.last()
+        val minutes = (t1 - t0) / 60_000.0
+        val drop = p0 - p1
+        if (minutes < 3 || drop < 1) return null
+        return (pct / (drop / minutes)).toInt()
+    }
+    companion object { const val WINDOW_MS = 30 * 60_000L }
+}
+
+const val REC_BYTES_PER_SEC = 6_500_000L   // ~50 Mbps 4K plus margin
+
+fun storageMinutesLeft(freeBytes: Long): Int = (freeBytes / REC_BYTES_PER_SEC / 60).toInt().coerceAtLeast(0)
+
+/** Angle between the gravity vector when the phone was set up and now. Null if a sensor reading is unusable. */
+fun tiltDegrees(ref: FloatArray?, cur: FloatArray): Float? {
+    if (ref == null) return null
+    val a = sqrt(ref[0] * ref[0] + ref[1] * ref[1] + ref[2] * ref[2]); val b = sqrt(cur[0] * cur[0] + cur[1] * cur[1] + cur[2] * cur[2])
+    if (a < 1f || b < 1f) return null
+    val cos = ((ref[0] * cur[0] + ref[1] * cur[1] + ref[2] * cur[2]) / (a * b)).coerceIn(-1f, 1f)
+    return Math.toDegrees(acos(cos).toDouble()).toFloat()
+}
+
+/** Stable id from the model plus a few characters of the Android id, safe in URLs: "pixel-8a-3f9c". */
+fun phoneId(model: String, androidId: String): String {
+    val slug = model.trim().lowercase().replace(Regex("[^a-z0-9]+"), "-").trim('-')
+    val suffix = androidId.lowercase().filter { it.isLetterOrDigit() }.take(4).padEnd(4, '0')
+    return "$slug-$suffix"
+}

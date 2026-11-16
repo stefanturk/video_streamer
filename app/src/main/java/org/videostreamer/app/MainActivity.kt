@@ -125,18 +125,21 @@ class MainActivity : Activity() {
         if (RigHub.recording.value || RigHub.sendState.value != null) {
             startService(RigService.intent(this, RigService.ACTION_REC_STOP))
             startService(RigService.intent(this, RigService.ACTION_STREAM_STOP))
-        } else startSession()
+            RigHub.uplink?.streamSuppressed = true     // a hand-pressed Stop stays stopped until the next Start
+        } else { RigHub.uplink?.streamSuppressed = false; startSession() }
     }
 
     private fun editDestination() {
-        val et = EditText(this).apply { hint = "mac-ip:9000"; setSingleLine(); setText(destination()) }
-        AlertDialog.Builder(this).setTitle("Stream destination").setView(et)
-            .setPositiveButton("Save") { _, _ -> prefs().edit().putString("dest", et.text.toString().trim()).apply(); refresh() }
+        val server = EditText(this).apply { hint = "http://host.local"; setSingleLine(); setText(prefs().getString("server", RigService.DEFAULT_SERVER)) }
+        val et = EditText(this).apply { hint = "optional fixed stream address, e.g. 192.168.8.161:9000"; setSingleLine(); setText(destination()) }
+        val box = LinearLayout(this).apply { orientation = LinearLayout.VERTICAL; setPadding(40, 10, 40, 0); addView(TextView(context).apply { text = "host.local address" }); addView(server); addView(TextView(context).apply { text = "Stream address (only used without host.local)" }); addView(et) }
+        AlertDialog.Builder(this).setTitle("Settings").setView(box)
+            .setPositiveButton("Save") { _, _ -> prefs().edit().putString("server", server.text.toString().trim().ifEmpty { RigService.DEFAULT_SERVER }).putString("dest", et.text.toString().trim()).apply(); refresh() }
             .setNegativeButton("Cancel", null).show()
     }
 
     private fun setZoom(z: Float) {
-        currentZoom = z
+        currentZoom = z; RigHub.zoom = z
         RigHub.camera?.setZoom(z)
         Log.i("VS", "zoom $z range=${RigHub.camera?.zoomRange()}")
         refresh()
@@ -175,7 +178,7 @@ class MainActivity : Activity() {
         liveBar.visibility = if (isLive(send, flowing)) View.VISIBLE else View.INVISIBLE
         val secs = if (rec && RigHub.recSince > 0) (System.currentTimeMillis() - RigHub.recSince) / 1000 else 0L
         status.text = if (!on && notice == null) "starting camera..." else statusLine(rec, secs, send, notice, flowing) +
-            (if (!rec && destination().isEmpty()) "\nhold here to set stream address" else "")
+            (if (!rec && destination().isEmpty()) "\nhold here for settings" else "")
         for ((z, b) in zoomButtons) b.alpha = if (z == currentZoom) 1f else 0.5f
     }
 }

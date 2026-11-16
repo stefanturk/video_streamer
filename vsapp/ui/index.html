@@ -280,7 +280,8 @@ function openSheet(id){
     <label>Camera</label>
     <div class="row">
       <button class="btn" data-z="0.5">0.5×</button><button class="btn" data-z="1.0">1×</button><button class="btn" data-z="2.0">2×</button>
-      <button class="btn" id="s_snap">Photo now</button></div>
+      <button class="btn" id="s_snap">Photo now</button><button class="btn" id="s_level">Set level</button></div>
+    <div class="hint">“Set level” tells the phone its current angle is normal; it will warn if it later tips over.</div>
     <label>Photo every</label>
     <div class="seg" id="s_every" style="display:flex">
       <button data-v="0">Off</button><button data-v="15">15 s</button><button data-v="60">1 min</button><button data-v="300">5 min</button></div>
@@ -293,6 +294,7 @@ function openSheet(id){
   $("#s_mode").onclick = e => { const b = e.target.closest("button"); if (b) api("/api/angle", {id, phone_mode:b.dataset.v}); };
   $("#s_every").onclick = e => { const b = e.target.closest("button"); if (b) api("/api/angle", {id, snapshot_every:+b.dataset.v}).then(() => api("/api/cmd", {id, cmd:"set_snapshot_every", seconds:+b.dataset.v})); };
   sh.querySelectorAll("[data-z]").forEach(b => b.onclick = () => api("/api/cmd", {id, cmd:"zoom", value:+b.dataset.z}).then(() => toast("Zoom " + b.dataset.z + "×")));
+  $("#s_level").onclick = () => api("/api/cmd", {id, cmd:"level"}).then(() => toast("Level set"));
   $("#s_snap").onclick = () => api("/api/cmd", {id, cmd:"snapshot"}).then(() => toast("Photo requested"));
   $("#s_rec").onclick = () => api("/api/cmd", {id, cmd:"rec_start"}).then(() => toast("Start recording sent"));
   $("#s_stop").onclick = () => { if (confirm("Stop recording on this phone? The 4K file is the safe copy.")) api("/api/cmd", {id, cmd:"rec_stop"}).then(() => toast("Stop sent")); };

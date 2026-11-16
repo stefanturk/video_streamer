@@ -20,6 +20,8 @@ import org.videostreamer.app.camera.RecState
 import org.videostreamer.app.camera.Recorder4k
 import org.videostreamer.app.camera.RigCamera
 import org.videostreamer.app.stream.EncodedFrameQueue
+import org.videostreamer.app.stream.SendState
+import org.videostreamer.app.stream.SnapshotMaker
 import org.videostreamer.app.stream.SrtSender
 import org.videostreamer.app.stream.StreamEncoder
 
@@ -42,6 +44,30 @@ class RigService : LifecycleService() {
     @Volatile private var lastFrameMs = 0L
     private var wakeLock: PowerManager.WakeLock? = null
     private val cameraRetry = CameraRetry(3)
+    private val snapshots = SnapshotMaker({ sizePart(0) }, { sizePart(1) })
+    private var uplink: Uplink? = null
+    private fun sizePart(i: Int) = encoder?.configuredSize?.substringBefore(' ')?.split('x')?.getOrNull(i)?.toIntOrNull() ?: if (i == 0) 1280 else 720
+
+    private fun startUplink() {
+        if (uplink != null) return
+        val host = object : UplinkHost {
+            override fun cameraOn() = bound
+            override fun recording() = RigHub.recording.value
+            override fun recSeconds() = if (RigHub.recSince > 0) ((System.currentTimeMillis() - RigHub.recSince) / 1000).toInt() else 0
+            override fun sending() = RigHub.sendState.value != null
+            override fun streamOk() = RigHub.sendState.value is SendState.Connected && RigHub.videoFlowing.value
+            override fun zoom() = RigHub.zoom
+            override fun notice() = RigHub.notice.value
+            override fun startStream(dest: String) { main.post { startStream(dest) } }
+            override fun stopStream() { main.post { stopStream() } }
+            override fun startRecording() { main.post { this@RigService.startRecording() } }
+            override fun stopRecording() { main.post { recorder?.stop() } }
+            override fun setZoom(z: Float) { main.post { RigHub.camera?.setZoom(z); RigHub.zoom = z } }
+            override fun snapshot() = snapshots.jpeg()
+        }
+        uplink = Uplink(this, host) { getSharedPreferences("vs", MODE_PRIVATE).getString("server", DEFAULT_SERVER) ?: DEFAULT_SERVER }.also { it.start() }
+        RigHub.uplink = uplink
+    }
 
     override fun onStartCommand(intent: Intent?, flags: Int, startId: Int): Int {
         super.onStartCommand(intent, flags, startId)
@@ -63,7 +89,7 @@ class RigService : LifecycleService() {
         val n = Notification.Builder(this, CHANNEL).setContentTitle("video_streamer camera on")
             .setSmallIcon(android.R.drawable.ic_menu_camera).build()
         startForeground(1, n, ServiceInfo.FOREGROUND_SERVICE_TYPE_CAMERA)
-        val enc = StreamEncoder { f -> lastFrameMs = System.currentTimeMillis(); dump?.write(f.data); RigHub.monitor?.feed(f); streamQueue?.offer(f) }
+        val enc = StreamEncoder { f -> lastFrameMs = System.currentTimeMillis(); snapshots.offer(f); dump?.write(f.data); RigHub.monitor?.feed(f); streamQueue?.offer(f) }
         encoder = enc; RigHub.encoder = enc
         if (dumpStream) dump = FileOutputStream(java.io.File(getExternalFilesDir(null), "stream_debug.h264"))
         val cam = RigCamera(this, this)
@@ -84,6 +110,7 @@ class RigService : LifecycleService() {
             else RigHub.notice.value = RigPolicy.CAMERA_ERROR
         }) { onBound() }
         startSafetyLoop()
+        startUplink()
     }
 
     private fun onBound() {
@@ -162,6 +189,7 @@ class RigService : LifecycleService() {
     private fun releaseWake() { wakeLock?.let { if (it.isHeld) it.release() }; wakeLock = null }
 
     override fun onDestroy() {
+        uplink?.stop(); uplink = null; RigHub.uplink = null
         releaseWake()
         // Stop the file first so it finalizes, then release the camera.
         recorder?.stop()
@@ -180,6 +208,7 @@ class RigService : LifecycleService() {
 
     companion object {
         const val TAG = "VS"
+        const val DEFAULT_SERVER = "http://host.local"
         const val CHANNEL = "rig"
         const val ACTION_START = "org.videostreamer.app.START"
         const val ACTION_STOP = "org.videostreamer.app.STOP"

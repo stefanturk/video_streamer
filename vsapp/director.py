@@ -9,7 +9,10 @@ Rules (agreed 2026-11-16):
 - manual: a tap stays on air until the next tap.
 - smart:  follow the SmartPicker (needs multitrack mixer levels); a tap holds for one interval; no choice -> behave like auto.
 - hold:   finger down = that angle now, finger up = back to what was on before (that one stays warm meanwhile).
-- silence (logo on air): rotation freezes, one phone stays warm; music back starts a fresh interval.
+- logo:   with auto logo on (like stage_lighting's Auto Dim), silence shows the band logo. A tap always wins: that angle goes
+          on air for one interval, then the logo comes back if it is still quiet. Auto logo off: silence changes nothing.
+          Tapping "logo" puts it on until a camera is tapped; a hold shows its angle and let-go returns to the logo.
+          While the logo is on the rotation freezes and one phone stays warm; when it goes, a fresh interval starts.
 - make-before-break: the outgoing phone keeps streaming until the new one's picture lands, plus `overlap` s.
 - an angle that has not landed `start_timeout` s after being asked is rolled back and skipped for `retry_after` s.
 """
@@ -18,6 +21,7 @@ from dataclasses import dataclass, field
 from typing import Callable, Dict, List, Optional, Set
 
 MODES = ("auto", "manual", "smart")
+LOGO = "logo"          # tap("logo") = put the band logo on air
 
 
 @dataclass
@@ -56,6 +60,10 @@ class Director:
         self._following = False                     # smart is following the picker (no timed cut coming)
         self._lost_since: Optional[float] = None    # when the landed on-air angle stopped being what the switcher shows
         self._last: Decision = Decision(None)
+        self.auto_logo = True
+        self.logo_pinned = False                    # the operator tapped the logo
+        self.logo_off_until = 0.0                   # a camera tap keeps the auto logo away until then
+        self._silent = False
 
     # --- inputs from the iPad ---------------------------------------------------------------
     def set_mode(self, mode: str):
@@ -71,6 +79,9 @@ class Director:
         if not 1.0 <= seconds <= 600.0:
             raise ValueError("interval must be 1-600 s")
         self.interval = seconds
+
+    def set_auto_logo(self, on: bool):
+        self.auto_logo = bool(on)
 
     def tap(self, angle: str):
         self._tap = angle
@@ -138,6 +149,21 @@ class Director:
         avail = [a for a in available if a not in self.failed]
         self._check_landed(current)
 
+        # logo inputs first: they decide whether anything else may show
+        self._silent = bool(silent)
+        if self._tap == LOGO:
+            self._tap, self.logo_pinned = None, True
+        elif self._tap is not None and self._tap in avail:     # a tap on a phone that is not there changes nothing
+            self.logo_pinned = False
+            self.logo_off_until = t + self.interval
+        if self._release and self._keep and self.held is not None:
+            self.logo_pinned = False
+            self.logo_off_until = t + self.interval
+        if self._hold == LOGO:
+            self._hold = None
+        logo = self._logo_on(t, self.held is not None or self._hold is not None)
+        silent = logo                               # below, "silent" means: the logo is what the TVs show
+
         # under the logo a requested angle cannot show up, so its start clock waits for the music to come back
         if silent and self.target is not None and not self.landed:
             self.requested_at = t
@@ -190,6 +216,7 @@ class Director:
             self.held = None
             if self.before_hold in avail:
                 self._go(self.before_hold, current)
+        silent = self._logo_on(t, self.held is not None)
 
         # the rules
         nxt = None
@@ -230,8 +257,13 @@ class Director:
         elif self.landed and self.leaving_until is not None and t >= self.leaving_until:
             self.leaving, self.leaving_until = None, None
         streaming &= set(available) - set(self.failed)
-        self._last = Decision(self.target, nxt, streaming, self.held, bool(silent) and self.held is None, self.landed, set(self.failed))
+        self._last = Decision(self.target, nxt, streaming, self.held, silent, self.landed, set(self.failed))
         return self._last
+
+    def _logo_on(self, t: float, holding: bool) -> bool:
+        if holding:
+            return False
+        return self.logo_pinned or (self.auto_logo and self._silent and t >= self.logo_off_until)
 
     def status(self) -> dict:
         t = self.now()
@@ -239,5 +271,9 @@ class Director:
         if self.mode != "manual" and self.landed and self.held is None and not self._was_silent and not self._following:
             due = max(0.0, self.target_since + self.interval - t)
         d = self._last
+        back = None
+        if self.auto_logo and self._silent and not self.logo_pinned and t < self.logo_off_until:
+            back = self.logo_off_until - t
         return {"mode": self.mode, "interval": self.interval, "target": d.target, "next": d.next, "held": d.held,
-                "streaming": sorted(d.streaming), "landed": d.landed, "failed": sorted(d.failed), "next_cut_in": due}
+                "streaming": sorted(d.streaming), "landed": d.landed, "failed": sorted(d.failed), "next_cut_in": due,
+                "logo": d.logo, "auto_logo": self.auto_logo, "logo_pinned": self.logo_pinned, "logo_back_in": back}

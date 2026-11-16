@@ -1,0 +1,75 @@
+#!/bin/bash
+# Install or update host.local on the stage-lighting Pi (stagepi, 192.168.8.161).
+# CHANGES THE PI: copies the code to ~/video_streamer and (re)installs the video_streamer systemd service.
+# It never touches stage_lighting's files or service. Run it only with the owner's OK.
+#
+#   tools/pi_install.sh            copy code + install/restart the service
+#   tools/pi_install.sh --sim      also copy the Mac's sim clips (out/sim) so the soak can run on the Pi
+#   tools/pi_install.sh --no-start copy + install the unit but leave the service stopped
+#
+# Same safe pattern as stage_lighting/scripts/pideploy.sh: scp through the router hop (never pipe files
+# through ssh stdin), check the sha256 on the Pi, compile-check, then swap in.
+set -eu
+cd "$(dirname "$0")/.."
+SL="$HOME/Desktop/Python/stage_lighting"
+PISSH="$SL/scripts/pissh.sh"
+SIM=0; START=1
+for a in "$@"; do
+    case "$a" in --sim) SIM=1;; --no-start) START=0;; *) echo "unknown option $a"; exit 2;; esac
+done
+
+TAR="$(mktemp -t vsapp_pi).tgz"
+trap 'rm -f "$TAR"' EXIT
+items="vsapp vsswitch tools/soak.py tools/pi_preflight.sh"
+[ -d assets ] && items="$items assets"
+[ "$SIM" = 1 ] && items="$items out/sim"
+COPYFILE_DISABLE=1 tar czf "$TAR" --no-xattrs --exclude __pycache__ --exclude tests --exclude 'showlog.jsonl' $items
+want="$(shasum -a 256 "$TAR" | cut -d' ' -f1)"
+echo "package: $(du -h "$TAR" | cut -f1) ($items)"
+
+"$PISSH" true                                    # refreshes stage_lighting/.pi_hop if the router moved
+HOP="$(cat "$SL/.pi_hop")"
+PW="$(cd "$SL" && jq -r .router_password secrets.local.json)"
+sshpass -p "$PW" scp -q -o LogLevel=ERROR -o StrictHostKeyChecking=no \
+    -o ProxyCommand="sshpass -p '$PW' ssh -o LogLevel=ERROR -o HostKeyAlgorithms=+ssh-rsa -o PubkeyAcceptedAlgorithms=+ssh-rsa -o KexAlgorithms=+diffie-hellman-group14-sha1 -o StrictHostKeyChecking=yes -o UserKnownHostsFile=$SL/scripts/router_known_hosts -o HostKeyAlias=party-machine-router -W %h:%p root@$HOP" \
+    "$TAR" "stefan@192.168.8.161:/tmp/vsapp_pi.tgz"
+
+"$PISSH" "set -e
+[ \"\$(sha256sum /tmp/vsapp_pi.tgz | cut -d' ' -f1)\" = $want ] || { echo 'checksum mismatch'; exit 1; }
+rm -rf /tmp/vsapp_new && mkdir -p /tmp/vsapp_new && tar xzf /tmp/vsapp_pi.tgz -C /tmp/vsapp_new
+python3 -m compileall -q /tmp/vsapp_new/vsapp /tmp/vsapp_new/vsswitch >/dev/null
+mkdir -p ~/video_streamer
+for d in vsapp vsswitch tools assets out/sim; do
+  [ -e /tmp/vsapp_new/\$d ] || continue
+  mkdir -p ~/video_streamer/\$(dirname \$d)
+  rm -rf ~/video_streamer/\$d.old; [ -e ~/video_streamer/\$d ] && mv ~/video_streamer/\$d ~/video_streamer/\$d.old
+  mv /tmp/vsapp_new/\$d ~/video_streamer/\$d; rm -rf ~/video_streamer/\$d.old
+done
+rm -rf /tmp/vsapp_new /tmp/vsapp_pi.tgz
+cat > /tmp/video_streamer.service <<'UNIT'
+[Unit]
+Description=host.local (phones -> TVs switcher)
+After=network-online.target stage_lighting.service
+Wants=network-online.target
+
+[Service]
+User=stefan
+WorkingDirectory=/home/stefan/video_streamer
+ExecStart=/usr/bin/python3 -u -m vsapp --port 9200 --srt-base 9100 --hdmi pi --lights http://127.0.0.1:9000/state
+Restart=always
+RestartSec=3
+# The lights always win: lower CPU and IO priority than stage_lighting.
+Nice=5
+IOSchedulingClass=best-effort
+IOSchedulingPriority=6
+SupplementaryGroups=video render audio
+
+[Install]
+WantedBy=multi-user.target
+UNIT
+sudo install -m 644 /tmp/video_streamer.service /etc/systemd/system/video_streamer.service && rm /tmp/video_streamer.service
+sudo systemctl daemon-reload
+sudo systemctl enable video_streamer >/dev/null 2>&1
+if [ $START = 1 ]; then sudo systemctl restart video_streamer; sleep 3; fi
+echo \"video_streamer: \$(systemctl is-active video_streamer)  stage_lighting: \$(systemctl is-active stage_lighting)\"
+"

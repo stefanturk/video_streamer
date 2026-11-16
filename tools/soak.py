@@ -35,7 +35,9 @@ def rss_kb(pid):
 
 
 def threads(pid):
-    try:
+    if os.path.isdir("/proc/%d/task" % pid):                 # Linux (the Pi)
+        return len(os.listdir("/proc/%d/task" % pid))
+    try:                                                     # macOS
         return max(0, len(subprocess.check_output(["ps", "-M", "-p", str(pid)]).splitlines()) - 1)
     except Exception:
         return None

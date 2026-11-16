@@ -109,6 +109,7 @@ button{font:inherit;color:inherit;border:0;background:none;cursor:pointer}
   <button class="btn go" id="showbtn" style="min-width:128px">Start show</button>
   <div class="seg" id="ctl"><button data-v="auto">Auto</button><button data-v="manual">Manual</button><button data-v="smart" id="smartbtn">Smart</button></div>
   <div class="every" id="every"><button data-d="-1" aria-label="faster">−</button><b id="everytxt">every 6 s</b><button data-d="1" aria-label="slower">+</button></div>
+  <div class="seg" id="autologo" title="on: the logo shows by itself when the band goes quiet (a tap still wins). off: only when you tap the logo tile"><button>Auto logo</button></div>
   <div class="spacer"></div>
   <div class="seg" id="out"><button data-v="hdmi">TVs on</button><button data-v="neither">Off</button></div>
   <button class="btn" id="watchbtn">Watch</button>
@@ -174,6 +175,7 @@ $("#every").onclick = e => {
   api("/api/interval", {seconds:v});
 };
 $("#watchbtn").onclick = openWatch;
+$("#autologo").onclick = () => S && api("/api/autologo", {on: !S.auto_logo}).then(() => toast(S.auto_logo ? "Auto logo on: quiet shows the logo" : "Auto logo off: the logo only when you tap it"));
 
 // ── program view: the same HLS the TVs' browsers play
 const pv = $("#pv"); let hls = null, pvRetry = null, pvWanted = false;
@@ -264,11 +266,13 @@ function renderLogoTile(){
   if (!S.bands.length) { if (el) el.remove(); return; }
   if (!el) {
     el = document.createElement("div"); el.id = "logotile"; el.className = "tile logo";
-    el.innerHTML = `<div class="shot"></div><div class="foot"><div class="name">Logo (silence)</div><div class="bat"></div></div>`;
-    el.onclick = openBands;
+    el.innerHTML = `<div class="shot"><span class="lname"></span><button class="gear" aria-label="choose the band">⚙︎</button></div>
+      <div class="foot"><div class="name">Logo</div><div class="bat"></div></div>`;
+    el.onclick = e => { if (e.target.closest(".gear")) return openBands(); if (S.band) api("/api/pick", {angle:"logo"}); else openBands(); };
     $("#strip").appendChild(el);
   } else if (el.nextSibling) $("#strip").appendChild(el);
-  $(".shot", el).textContent = S.band || "choose a band";
+  $(".lname", el).textContent = S.band || "choose a band";
+  $(".bat", el).textContent = S.auto_logo ? "auto when quiet" : "tap only";
   el.classList.toggle("air", S.on_air === "logo");
 }
 
@@ -282,6 +286,8 @@ function render(){
   smart.title = S.smart_ok ? "follow whoever is playing (mixer channels)" : "needs the mixer multitrack levels and mixer channels set on the angles";
   $("#everytxt").textContent = "every " + S.interval + " s";
   $("#every").classList.toggle("off", S.control === "manual");
+  $("#autologo").firstElementChild.classList.toggle("on", !!S.auto_logo);
+  $("#autologo").style.display = S.has_logo ? "" : "none";
   const tvOn = S.output !== "neither";
   for (const b of $("#out").children) b.classList.toggle("on", (b.dataset.v === "neither") !== tvOn);
   const n = S.alert_count, pill = $("#alertpill");
@@ -300,7 +306,9 @@ function render(){
   $("#airname").textContent = live ? (S.on_air_name || "") : "";
   const nt = $("#nexttag");
   if (!live) nt.innerHTML = "";
-  else if (S.audio.silent) nt.innerHTML = `<span class="tag logo">silence → logo</span>`;
+  else if (d.logo_pinned && !d.held) nt.innerHTML = `<span class="tag logo">logo: tap a camera to go back</span>`;
+  else if (d.logo_back_in != null && !d.held) nt.innerHTML = `<span class="tag logo">quiet: logo back in ${Math.ceil(d.logo_back_in)} s</span>`;
+  else if (S.audio.silent && S.auto_logo && !d.held) nt.innerHTML = `<span class="tag logo">quiet → logo (tap a camera to show it)</span>`;
   else if (d.held) nt.innerHTML = `<span class="tag">let go to return</span>`;
   else if (S.control === "manual") nt.innerHTML = `<span class="tag">manual</span>`;
   else if (d.next_cut_in != null) {

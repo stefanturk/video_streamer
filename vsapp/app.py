@@ -21,7 +21,7 @@ STREAM_GRACE_S = 8.0   # a phone just asked to stream is not "down" until this l
 LIVE_PHOTO_S = 1       # tile photo rate while an iPad has the control room open ...
 VIEWER_S = 6.0         # ... i.e. fetched /state within this many seconds
 
-DEFAULTS = {"show": False, "output": "neither", "control": "auto", "band": None, "interval": 6.0, "silence_s": 4.0, "snapshot_every": 30,
+DEFAULTS = {"show": False, "output": "neither", "control": "auto", "band": None, "interval": 6.0, "silence_s": 4.0, "auto_logo": True, "snapshot_every": 30,
             "size": "1080p", "angles": {}}
 
 
@@ -36,6 +36,7 @@ class App:
         self.s = self._load()
         self.director = Director(interval=self.s["interval"], now=now)
         self.director.set_mode(self.s["control"])
+        self.director.set_auto_logo(self.s["auto_logo"])
         self._decision = None
         self._picked: Optional[str] = None
         self._silent = False
@@ -188,6 +189,8 @@ class App:
         smart = self._smart_pick if self.s["control"] == "smart" else None
         d = self.director.update(self._available(), st.get("current"), silent=self._silent, smart_choice=smart)
         self._decision = d
+        if assets_mod.logo_for(self.assets, self.s["band"]) is not None:
+            self.engine.set_override(LOGO if d.logo else None)
         if d.target != self._picked:
             self._picked = d.target
             self.engine.pick(d.target)
@@ -277,9 +280,21 @@ class App:
             self.s["interval"] = float(seconds); self._save()
 
     def pick(self, aid: str):
-        """Tap: on air now. In auto/smart it holds for one interval, then cycling resumes; in manual it stays."""
+        """Tap: on air now. In auto/smart it holds for one interval, then cycling resumes; in manual it stays.
+        Under the logo it also wins for one interval. pick("logo") puts the band logo on until a camera is tapped."""
         with self.lock:
+            if aid == LOGO and assets_mod.logo_for(self.assets, self.s["band"]) is None:
+                raise ValueError("no logo for this band")
             self.director.tap(aid)
+            self.log("logo" if aid == LOGO else "tap", angle=aid)
+            self._decide()
+
+    def set_auto_logo(self, on: bool):
+        """Like stage_lighting's Auto Dim: on = silence shows the logo by itself."""
+        with self.lock:
+            self.s["auto_logo"] = bool(on); self._save()
+            self.director.set_auto_logo(on)
+            self.log("auto_logo", on=bool(on))
             self._decide()
 
     def hold(self, aid: str):
@@ -327,8 +342,6 @@ class App:
             silent = self.silence.update(no_signal, self.now())
             has_logo = assets_mod.logo_for(self.assets, self.s["band"]) is not None
             self._silent = bool(silent and has_logo)
-            if has_logo:
-                self.engine.set_override(LOGO if silent else None)
             self._smart_pick = None
             if self.s["control"] == "smart" and self.picker and levels and not silent:
                 self._smart_pick = self.picker.update(levels, self.now())
@@ -365,7 +378,7 @@ class App:
                     "engine": st, "on_air": st.get("current"), "on_air_name": self._name_of(st.get("current")),
                     "audio": {"online": bool(getattr(self.audio, "online", True)), "levels": levels, "no_signal": no_signal,
                               "silent": self.silence.silent},
-                    "alert_count": n_alerts, "server_time": self.now(), "interval": self.s["interval"], "size": self.s["size"],
+                    "alert_count": n_alerts, "server_time": self.now(), "interval": self.s["interval"], "size": self.s["size"], "auto_logo": self.s["auto_logo"],
                     "director": self.director.status(), "photo_every": self._photo_every({}), "smart_ok": self.picker is not None and bool(levels)}
 
     def _name_of(self, aid: Optional[str]) -> Optional[str]:

@@ -280,6 +280,42 @@ class AppTests(unittest.TestCase):
             self.t[0] += 1; self.app.tick()
         self.assertIsNone(self.eng.last("override"))
 
+    def _quiet_with_a_phone(self):
+        self._logo(); self.app.reload_assets(); self.app.set_band("Band A")
+        self.app.set_output("hdmi"); self.app.start_show()
+        for pid in ("a", "b"):
+            self.app.report(rep(pid), "1.2.3.4")
+        self.app.tick()
+        self.audio.v = ([0.0] * 4, True)
+        for _ in range(7):
+            self.t[0] += 1; self.app.report(rep("a"), "1.2.3.4"); self.app.report(rep("b"), "1.2.3.4"); self.app.tick()
+        self.assertEqual(self.eng.last("override"), "logo")
+
+    def test_a_tap_under_the_logo_shows_that_phone_right_away(self):
+        self._quiet_with_a_phone()
+        self.app.pick("b")
+        self.assertIsNone(self.eng.last("override"))
+        self.assertEqual(self.eng.last("pick"), "b")
+
+    def test_auto_logo_off_keeps_the_cameras_on_through_the_quiet_and_persists(self):
+        self._quiet_with_a_phone()
+        self.app.set_auto_logo(False)
+        self.assertIsNone(self.eng.last("override"))
+        self.assertFalse(self.app.state()["auto_logo"])
+        app2 = App(self.path, FakeEngine(), Registry(), FakeAudio(), assets_dir=self.dir, now=lambda: 0)
+        self.assertFalse(app2.state()["auto_logo"])
+
+    def test_tapping_the_logo_puts_it_on_even_with_music(self):
+        self._logo(); self.app.reload_assets(); self.app.set_band("Band A")
+        self.app.pick("logo")
+        self.assertEqual(self.eng.last("override"), "logo")
+        self.t[0] += 1; self.app.tick()
+        self.assertEqual(self.eng.last("override"), "logo")
+
+    def test_tapping_the_logo_without_a_logo_is_refused(self):
+        with self.assertRaises(ValueError):
+            self.app.pick("logo")
+
     def test_silence_without_a_logo_changes_nothing(self):
         self.audio.v = ([0.0] * 4, True)
         for _ in range(8):

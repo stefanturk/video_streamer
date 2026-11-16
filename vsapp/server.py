@@ -125,6 +125,8 @@ def make_handler(app):
                     app.hold(str(body["angle"]))
                 elif path == "/api/release":
                     app.release(bool(body.get("keep")))
+                elif path == "/api/autologo":
+                    app.set_auto_logo(bool(body["on"]))
                 elif path == "/api/interval":
                     app.set_interval(float(body["seconds"]))
                 elif path == "/api/show":

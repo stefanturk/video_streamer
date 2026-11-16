@@ -96,6 +96,45 @@ class Switcher:
         self.last_out_pts: Optional[int] = None
         self.dur = 3000
         self.out_cc: Dict[int, int] = {}
+        self.mode = "auto"                      # auto | manual | hold
+        self.manual: Optional[str] = None       # angle chosen on the iPad
+        self.override: Optional[str] = None     # wins over everything while it is live (silence logo)
+        self.fallback: Optional[str] = None     # shown when no phone is live
+        self.kinds: Dict[str, str] = {}         # name -> phone | clip (default phone); clips never join auto rotation
+
+    # --- control ----------------------------------------------------------------------------
+    def set_mode(self, mode: str):
+        assert mode in ("auto", "manual", "hold")
+        self.mode = mode
+        if mode == "auto":
+            self._hold_from_now()
+
+    def pick(self, name: Optional[str]):
+        self.manual = name
+
+    def set_override(self, name: Optional[str]):
+        self.override = name
+
+    def set_fallback(self, name: Optional[str]):
+        self.fallback = name
+
+    def set_kind(self, name: str, kind: str):
+        self.kinds[name] = kind
+
+    def _phones(self, live: List[str]) -> List[str]:
+        return [s for s in live if self.kinds.get(s, "phone") == "phone"]
+
+    def _forced(self, live: List[str]) -> Optional[str]:
+        """The source the control state insists on right now, or None to let auto rotation decide."""
+        if self.override in live:
+            return self.override
+        if self.mode == "manual" and self.manual in live:
+            return self.manual
+        if self.mode == "hold" and self.current in live:
+            return self.current
+        if self.fallback in live and not self._phones(live):
+            return self.fallback
+        return None
 
     # --- state ------------------------------------------------------------------------------
     def live(self) -> List[str]:
@@ -103,10 +142,11 @@ class Switcher:
         return [s for s, seen in self.last_seen.items() if t - seen <= self.dead_after]
 
     def status(self) -> dict:
-        return {"current": self.current, "pending": self.pending, "live": self.live()}
+        return {"current": self.current, "pending": self.pending, "live": self.live(), "mode": self.mode,
+                "manual": self.manual, "override": self.override, "kinds": dict(self.kinds)}
 
     def _choose_pending(self):
-        others = [s for s in self.live() if s != self.current]
+        others = [s for s in self._phones(self.live()) if s != self.current]
         self.pending = self.rng.choice(sorted(others)) if others else None
 
     def _hold_from_now(self):
@@ -118,10 +158,15 @@ class Switcher:
         t = self.now()
         self.last_seen[src] = t
         live = self.live()
-        if self.current is None and frame.key:
+        forced = self._forced(live)
+        if self.current is None and frame.key and (forced == src or (forced is None and self.kinds.get(src, "phone") == "phone")):
             self.current = src; self.need_rebase = True; self._hold_from_now()
         if self.current is not None:
-            if self.current not in live:
+            if forced is not None:
+                self.pending = forced if forced != self.current else None
+            elif self.mode != "auto" and self.current in live:
+                self.pending = None                  # manual/hold: stay unless the source dies
+            elif self.current not in live:
                 self._choose_pending()               # current is gone: go to another live one at its next keyframe
             elif self.pending is not None and self.pending not in live:
                 self._choose_pending()

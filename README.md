@@ -11,6 +11,8 @@ Design: `docs/superpowers/specs/`. Plan: `docs/superpowers/plans/`.
 | Screenshot the phone | `tools/phone.sh shot /tmp/p.png` |
 | Tap a button by its text | `tools/phone.sh tap "Record"` |
 | App log lines | `tools/phone.sh logs` |
+| Pull all recordings from a phone, auto-repair broken ones | `ANDROID_SERIAL=ip:port tools/pull_recordings.sh [dir]` |
+| Repair one unfinished recording by hand | `tools/repair_recording.py crashed.mp4 --ref good.mp4` |
 | Switcher tests (Python, needs ffmpeg) | `python3 -W ignore -m unittest vsswitch.tests.test_core vsswitch.tests.test_ts` |
 | Switch between phones (Mac, via Docker SRT) | `python3 -m vsswitch.run --docker --src horns=9000 --src wide=9001 --hold 6 \| ffplay -fflags nobuffer -i -` |
 | Switcher dev run on files | `python3 -m vsswitch.run --file a=red.ts --file b=blue.ts --hold 3 > out.ts` |

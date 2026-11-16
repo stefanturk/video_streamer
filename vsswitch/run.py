@@ -7,6 +7,7 @@ On the Mac the ffmpeg here has no libsrt, so add --docker (uses the videostreame
 Each phone is received by one `ffmpeg -c copy` listener that is restarted whenever the phone drops, so late starts and
 reconnects just work. Needs only the Python standard library."""
 import argparse
+import os
 import queue
 import shlex
 import subprocess
@@ -24,11 +25,11 @@ def log(*a):
 def srt_reader(name, port, ffmpeg_cmd, q, stop):
     while not stop.is_set():
         cmd = shlex.split(ffmpeg_cmd.format(port=port)) + [
-            "-hide_banner", "-loglevel", "error", "-fflags", "nobuffer", "-flags", "low_delay", "-probesize", "65536",
-            "-analyzeduration", "0", "-i", f"srt://0.0.0.0:{port}?mode=listener&latency=300", "-map", "0:v:0", "-c", "copy",
-            "-f", "mpegts", "-"]
+            "-hide_banner", "-nostdin", "-loglevel", "error", "-probesize", "65536", "-analyzeduration", "0", "-i", f"srt://0.0.0.0:{port}?mode=listener&latency=300", "-map", "0:v:0", "-c", "copy",
+            "-flush_packets", "1", "-f", "mpegts", "-"]
         log(f"[{name}] waiting for phone on port {port}")
-        p = subprocess.Popen(cmd, stdout=subprocess.PIPE, stderr=subprocess.DEVNULL)
+        err = open(f"/tmp/vsswitch_{name}.log", "w") if os.environ.get("VS_DEBUG") else subprocess.DEVNULL
+        p = subprocess.Popen(cmd, stdin=subprocess.DEVNULL, stdout=subprocess.PIPE, stderr=err)
         sp = Splitter()
         while not stop.is_set():
             data = p.stdout.read(188 * 64)
@@ -68,7 +69,7 @@ def main(argv=None):
     ap.add_argument("--ffmpeg-cmd", default=None)
     ap.add_argument("--seconds", type=float, default=0, help="stop after this long (0 = run until killed)")
     a = ap.parse_args(argv)
-    cmd = a.ffmpeg_cmd or ("docker run --rm -i -p {port}:{port}/udp videostreamer-receiver ffmpeg" if a.docker else "ffmpeg")
+    cmd = a.ffmpeg_cmd or ("docker run --rm -p {port}:{port}/udp videostreamer-receiver ffmpeg" if a.docker else "ffmpeg")
     q: "queue.Queue" = queue.Queue(maxsize=2000)
     stop = threading.Event()
     for s in a.src:

@@ -15,6 +15,7 @@ Design: `docs/superpowers/specs/`. Plan: `docs/superpowers/plans/`.
 | Repair one unfinished recording by hand | `tools/repair_recording.py crashed.mp4 --ref good.mp4` |
 | Switcher tests (Python, needs ffmpeg) | `python3 -W ignore -m unittest vsswitch.tests.test_core vsswitch.tests.test_ts` |
 | Switch between phones (Mac, via Docker SRT) | `python3 -m vsswitch.run --docker --src horns=9000 --src wide=9001 --hold 6 \| ffplay -fflags nobuffer -i -` |
+| End-to-end switcher check, no phones (fake SRT phones in Docker, one starts late) | `tools/switcher_demo.sh` |
 | Switcher dev run on files | `python3 -m vsswitch.run --file a=red.ts --file b=blue.ts --hold 3 > out.ts` |
 
 Needs: Docker Desktop (8 GB+ memory), adb with the phone paired (Settings -> Developer options -> Wireless debugging -> Pair device with pairing code, then `adb pair ip:port code`).

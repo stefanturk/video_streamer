@@ -3,6 +3,7 @@ import json
 import os
 import re
 import threading
+import urllib.parse
 from http.server import BaseHTTPRequestHandler, ThreadingHTTPServer
 
 from . import net
@@ -83,6 +84,13 @@ def make_handler(app):
             if path == "/api/addresses":
                 port = self.server.server_address[1]
                 return self._send(200, {"watch": net.watch_urls(getattr(app, "public_port", None) or port, net.local_ips())})
+            m = re.fullmatch(r"/source/(logos|loops)/([\w \-][\w .\-]*)\.jpg", urllib.parse.unquote(path))
+            if m or path.startswith("/source/"):
+                fp = os.path.join(app.assets_dir, app.s["band"] or "", m.group(1), m.group(2) + ".jpg") if m and app.s["band"] else None
+                if not fp or ".." in fp or not os.path.isfile(fp):
+                    return self._send(404, {"error": "no photo"})
+                with open(fp, "rb") as fh:
+                    return self._send(200, fh.read(), "image/jpeg", {"Cache-Control": "max-age=300"})
             m = re.fullmatch(r"/snapshot/([\w.\-]+)\.jpg", path)
             if m:
                 data, t = app.registry.get_snapshot(m.group(1))
@@ -127,6 +135,12 @@ def make_handler(app):
                     app.hold(str(body["angle"]))
                 elif path == "/api/release":
                     app.release(bool(body.get("keep")))
+                elif path == "/api/purge":
+                    app.purge_recordings()
+                elif path == "/api/keep":
+                    app.set_keep_recordings(bool(body["on"]))
+                elif path == "/api/source":
+                    app.pick_source(str(body["id"]))
                 elif path == "/api/autologo":
                     app.set_auto_logo(bool(body["on"]))
                 elif path == "/api/interval":

@@ -21,8 +21,10 @@ STREAM_GRACE_S = 8.0   # a phone just asked to stream is not "down" until this l
 LIVE_PHOTO_S = 1       # tile photo rate while an iPad has the control room open ...
 VIEWER_S = 6.0         # ... i.e. fetched /state within this many seconds
 
-DEFAULTS = {"show": False, "output": "neither", "control": "auto", "band": None, "interval": 6.0, "silence_s": 4.0, "auto_logo": True, "snapshot_every": 30,
-            "size": "1080p", "angles": {}}
+DEFAULTS = {"show": False, "output": "hdmi", "control": "auto", "band": None, "interval": 6.0, "silence_s": 4.0, "auto_logo": True, "snapshot_every": 30,
+            "size": "1080p", "angles": {}, "quiet_source": {},
+            "keep_recordings": True}    # False = delete each phone's finished files after Stop show. Deleting is never on the iPad:
+                                        # the owner or Claude runs tools/purge_recordings.sh after checking the files saved
 
 
 class App:
@@ -51,11 +53,14 @@ class App:
         self._smart_pick: Optional[str] = None
         self._last_audio = ([], None)
         self._last_start: Dict[str, float] = {}
+        self._purge: set = set()                  # phones to clean up once they report they stopped recording
         self.reload_assets()
         for aid, a in self.s["angles"].items():
             if a.get("enabled", True):
                 self.engine.define(aid, "phone", port=a["port"])
         self.engine.set_control("manual")              # the Director decides; the switcher only executes
+        if self.s["output"] == "neither":              # the TVs and the iPad view are always on now (logo between shows)
+            self.s["output"] = "hdmi"
         self.engine.set_output(self.s["output"])
         self._rebuild_picker()
 
@@ -110,6 +115,10 @@ class App:
             aid = str(r["id"])
             a = self._ensure_angle(aid, r.get("model"))
             cmds = self.registry.report(r)
+            if aid in self._purge and r.get("recording") is False:
+                self._purge.discard(aid)              # the phone has finished and closed its file: delete the test recordings
+                cmds = cmds + [{"cmd": "purge"}]
+                self.log("purge", angle=aid)
             if self.s["show"] and a.get("enabled", True) and a["phone_mode"] != "idle" and r.get("recording") is False \
                     and self.now() - self._last_start.get(aid, -1e9) >= 5:
                 self._last_start[aid] = self.now()          # show is on and this phone is not recording: start it (also late joiners)
@@ -189,7 +198,7 @@ class App:
         smart = self._smart_pick if self.s["control"] == "smart" else None
         d = self.director.update(self._available(), st.get("current"), silent=self._silent, smart_choice=smart)
         self._decision = d
-        if assets_mod.logo_for(self.assets, self.s["band"]) is not None:
+        if self._quiet() is not None:
             self.engine.set_override(LOGO if d.logo else None)
         if d.target != self._picked:
             self._picked = d.target
@@ -253,7 +262,23 @@ class App:
             self.log("show", on=False)
             for aid in self.s["angles"]:
                 self.registry.queue(aid, {"cmd": "rec_stop"})
+            if not self.s["keep_recordings"]:
+                self._purge = set(self.s["angles"])
             self._decide()
+            self.changed.notify_all()
+
+    def set_keep_recordings(self, on: bool):
+        with self.lock:
+            self.s["keep_recordings"] = bool(on); self._save()
+            if on:
+                self._purge.clear()
+
+    def purge_recordings(self):
+        """The iPad's "Delete test recordings": every phone deletes its finished files (never the one being written)."""
+        with self.lock:
+            for aid in self.s["angles"]:
+                self.registry.queue(aid, {"cmd": "purge"})   # at once: the phone never deletes the file it is writing
+            self.log("purge", angle="all")
             self.changed.notify_all()
 
     # --- modes ------------------------------------------------------------------------------
@@ -283,7 +308,7 @@ class App:
         """Tap: on air now. In auto/smart it holds for one interval, then cycling resumes; in manual it stays.
         Under the logo it also wins for one interval. pick("logo") puts the band logo on until a camera is tapped."""
         with self.lock:
-            if aid == LOGO and assets_mod.logo_for(self.assets, self.s["band"]) is None:
+            if aid == LOGO and self._quiet() is None:
                 raise ValueError("no logo for this band")
             self.director.tap(aid)
             self.log("logo" if aid == LOGO else "tap", angle=aid)
@@ -318,8 +343,27 @@ class App:
         self.assets = assets_mod.scan(self.assets_dir)
         self._sync_logo()
 
+    def _quiet(self) -> Optional[dict]:
+        """The source shown when the band is quiet (and between shows): the one picked for this band, else its first logo."""
+        src = assets_mod.sources(self.assets, self.s["band"])
+        want = (self.s.get("quiet_source") or {}).get(self.s["band"] or "")
+        return next((x for x in src if x["id"] == want), None) or next((x for x in src if x["kind"] == "logo"), None) \
+            or (src[0] if src else None)
+
+    def pick_source(self, sid: str):
+        """Tap on a logo or video tile: it goes on air now (until a camera is tapped) and becomes the quiet source."""
+        with self.lock:
+            if sid not in [x["id"] for x in assets_mod.sources(self.assets, self.s["band"])]:
+                raise ValueError("no such source for this band")
+            self.s.setdefault("quiet_source", {})[self.s["band"]] = sid; self._save()
+            self._sync_logo()
+            self.director.tap(LOGO)
+            self.log("source", source=sid)
+            self._decide()
+
     def _sync_logo(self):
-        path = assets_mod.logo_for(self.assets, self.s["band"])
+        q = self._quiet()
+        path = q["path"] if q else None
         if path:
             self.engine.define(LOGO, "clip", path=path)
             self.engine.set_fallback(LOGO)
@@ -373,16 +417,20 @@ class App:
                                "phone": v, "live": aid in live, "on_air": st.get("current") == aid,
                                "streaming": self._want_stream(aid), "failed": bool(self._decision and aid in self._decision.failed)})
             levels, no_signal = self._last_audio
+            q = self._quiet()
             return {"show": self.s["show"], "output": self.s["output"], "control": self.s["control"], "band": self.s["band"], "bands": sorted(self.assets),
-                    "has_logo": assets_mod.logo_for(self.assets, self.s["band"]) is not None, "angles": angles,
+                    "has_logo": self._quiet() is not None, "angles": angles,
+                    "sources": [{"id": x["id"], "kind": x["kind"], "name": x["name"], "quiet": x["id"] == (q or {}).get("id")}
+                                for x in assets_mod.sources(self.assets, self.s["band"])],
                     "engine": st, "on_air": st.get("current"), "on_air_name": self._name_of(st.get("current")),
                     "audio": {"online": bool(getattr(self.audio, "online", True)), "levels": levels, "no_signal": no_signal,
                               "silent": self.silence.silent},
-                    "alert_count": n_alerts, "server_time": self.now(), "interval": self.s["interval"], "size": self.s["size"], "auto_logo": self.s["auto_logo"],
+                    "alert_count": n_alerts, "server_time": self.now(), "interval": self.s["interval"], "size": self.s["size"], "auto_logo": self.s["auto_logo"], "keep_recordings": self.s["keep_recordings"],
                     "director": self.director.status(), "photo_every": self._photo_every({}), "smart_ok": self.picker is not None and bool(levels)}
 
     def _name_of(self, aid: Optional[str]) -> Optional[str]:
         if aid == LOGO:
-            return f"{self.s['band']} logo"
+            q = self._quiet()
+            return f"{self.s['band']}: {q['name']}" if q else f"{self.s['band']} logo"
         a = self.s["angles"].get(aid or "")
         return a["name"] if a else aid

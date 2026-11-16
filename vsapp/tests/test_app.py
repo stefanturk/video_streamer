@@ -71,14 +71,40 @@ class AppTests(unittest.TestCase):
         self.assertEqual((a["name"], a["audio_channels"], app2.state()["output"]), ("Horns", [2, 3], "hdmi"))
         self.assertEqual(app2.engine.defined["a"][1], 9000)
 
-    def test_stream_wanted_only_in_record_stream_mode_and_when_output_is_not_neither(self):
-        self.assertFalse(self.app.report(rep("a"), "1.2.3.4")["stream"])            # output starts as neither
-        self.app.set_output("hdmi")
+    def test_output_is_always_on(self):
+        self.assertEqual("hdmi", self.eng.output)                                   # TVs + iPad view on from the start
+        self.app.set_output("neither"); self.app.s["output"] = "neither"; self.app._save()
+        App(self.path, self.eng, Registry(), self.audio, assets_dir=os.path.join(self.dir, "assets"), now=lambda: self.t[0])
+        self.assertEqual("hdmi", self.eng.output)                                   # an old "neither" setting is ignored
+
+    def test_stream_wanted_only_during_a_show_in_record_stream_mode(self):
         self.assertFalse(self.app.report(rep("a"), "1.2.3.4")["stream"])            # show not started yet
         self.app.start_show()
         self.assertTrue(self.app.report(rep("a"), "1.2.3.4")["stream"])
         self.app.set_angle("a", {"phone_mode": "record"})
         self.assertFalse(self.app.report(rep("a"), "1.2.3.4")["stream"])
+
+    def _cmds(self, pid, **kw):
+        return [c["cmd"] for c in self.app.report(rep(pid, **kw), "1.2.3.4")["commands"]]
+
+    def test_stop_show_deletes_test_recordings_once_the_phone_has_stopped(self):
+        self.app.set_keep_recordings(False)
+        self.app.start_show(); self._cmds("a")
+        self.app.stop_show()
+        self.assertEqual(["rec_stop"], self._cmds("a", recording=True))             # still finishing its file: no purge yet
+        self.assertEqual(["purge"], self._cmds("a", recording=False))
+        self.assertEqual([], self._cmds("a", recording=False))                       # once
+
+    def test_recordings_are_kept_by_default(self):
+        self.app.start_show(); self._cmds("a")
+        self.app.stop_show(); self._cmds("a", recording=True)
+        self.assertEqual([], self._cmds("a", recording=False))
+
+    def test_delete_button_purges_every_phone(self):
+        self._cmds("a"); self._cmds("b")
+        self.app.purge_recordings()
+        self.assertEqual(["purge"], self._cmds("a", recording=True))      # at once: the phone never deletes the file it is writing
+        self.assertEqual(["purge"], self._cmds("b", recording=False))
 
     def test_server_never_sends_stop_recording_by_itself(self):
         self.app.set_output("neither")
@@ -123,7 +149,7 @@ class AppTests(unittest.TestCase):
         self.assertFalse(self.app.state()["show"])
         self.assertEqual(self.cmds(), ["rec_stop"])
         self.assertEqual(self.cmds(), [])
-        self.assertEqual(self.cmds(recording=False), [])                      # and it does not restart
+        self.assertNotIn("rec_start", self.cmds(recording=False))             # and it does not restart
 
     def test_show_state_survives_a_restart(self):
         self.app.start_show()
@@ -290,6 +316,32 @@ class AppTests(unittest.TestCase):
         for _ in range(7):
             self.t[0] += 1; self.app.report(rep("a"), "1.2.3.4"); self.app.report(rep("b"), "1.2.3.4"); self.app.tick()
         self.assertEqual(self.eng.last("override"), "logo")
+
+    def _video(self, band="Band A", name="backdrop.ts"):
+        d = os.path.join(self.dir, "assets", band, "loops"); os.makedirs(d, exist_ok=True)
+        p = os.path.join(d, name); open(p, "wb").write(b"v"); return p
+
+    def test_logos_and_videos_are_source_tiles_and_the_first_logo_is_the_quiet_source(self):
+        logo = self._logo(); self._video(); self.app.reload_assets(); self.app.set_band("Band A")
+        src = self.app.state()["sources"]
+        self.assertEqual([("logos/logo.ts", "logo", True), ("loops/backdrop.ts", "video", False)],
+                         [(x["id"], x["kind"], x["quiet"]) for x in src])
+        self.assertEqual(logo, self.eng.defined["logo"][2])
+
+    def test_tapping_a_source_puts_it_on_and_makes_it_the_quiet_source(self):
+        self._logo(); vid = self._video(); self.app.reload_assets(); self.app.set_band("Band A")
+        self.app.start_show()
+        self.app.pick_source("loops/backdrop.ts")
+        self.assertEqual(vid, self.eng.defined["logo"][2])
+        self.assertEqual("logo", self.eng.last("override"))                         # on air now, pinned like the logo tile
+        self.assertTrue([x for x in self.app.state()["sources"] if x["id"] == "loops/backdrop.ts"][0]["quiet"])
+        App(self.path, self.eng, Registry(), self.audio, assets_dir=os.path.join(self.dir, "assets"), now=lambda: self.t[0])
+        self.assertEqual(vid, self.eng.defined["logo"][2])                          # remembered per band
+
+    def test_unknown_source_is_refused(self):
+        self._logo(); self.app.reload_assets(); self.app.set_band("Band A")
+        with self.assertRaises(ValueError):
+            self.app.pick_source("loops/nope.ts")
 
     def test_a_tap_under_the_logo_shows_that_phone_right_away(self):
         self._quiet_with_a_phone()

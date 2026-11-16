@@ -42,6 +42,16 @@ def scan(root: str) -> Dict[str, Dict[str, List[str]]]:
     return out
 
 
+def sources(assets: Dict[str, Dict[str, List[str]]], band: Optional[str]) -> List[Dict[str, str]]:
+    """The band's non-camera tiles: logos first, then videos. id = "<folder>/<file>" (stable across Macs and the Pi)."""
+    out = []
+    for folder, kind in (("logos", "logo"), ("loops", "video")):
+        for p in (assets.get(band or "", {}) or {}).get(folder, []):
+            name = os.path.splitext(os.path.basename(p))[0]
+            out.append({"id": f"{folder}/{os.path.basename(p)}", "kind": kind, "name": name, "path": p})
+    return out
+
+
 def logo_for(assets: Dict[str, Dict[str, List[str]]], band: Optional[str]) -> Optional[str]:
     if band and band in assets and assets[band]["logos"]:
         return assets[band]["logos"][0]

@@ -44,6 +44,18 @@ class ServerTests(unittest.TestCase):
             with urllib.request.urlopen(req, timeout=5) as r:
                 self.assertIn(title, r.read(), host)
 
+    def test_source_tile_photo_and_tap(self):
+        d = os.path.join(self.dir, "Band A", "loops"); os.makedirs(d)
+        open(os.path.join(d, "backdrop.ts"), "wb").write(b"v"); open(os.path.join(d, "backdrop.jpg"), "wb").write(b"\xff\xd8jpg")
+        self.app.reload_assets(); self.app.set_band("Band A")
+        code, body, h = self.call("/source/loops/backdrop.jpg")
+        self.assertEqual((200, b"\xff\xd8jpg", "image/jpeg"), (code, body, h["Content-Type"]))
+        self.assertEqual(404, self.call("/source/../../etc/passwd.jpg")[0])
+        code, r = self.js("/api/source", {"id": "loops/backdrop.ts"})
+        self.assertEqual(200, code)
+        self.assertTrue(r["state"]["sources"][0]["quiet"])
+        self.assertEqual(400, self.js("/api/source", {"id": "loops/nope.ts"})[0])
+
     def test_phone_report_roundtrip_gives_stream_target_and_commands(self):
         self.js("/api/phone/report", {"id": "a", "model": "Pixel 7a", "battery_pct": 50})
         self.js("/api/cmd", {"id": "a", "cmd": "zoom", "value": 2.0})

@@ -79,6 +79,8 @@ button{font:inherit;color:inherit;border:0;background:none;cursor:pointer}
 .ring{position:absolute;right:8px;bottom:8px;width:22px;height:22px;border-radius:50%;border:3px solid rgba(255,255,255,.25);border-top-color:#fff;display:none;animation:spin .8s linear infinite}
 .tile.press .ring{display:block}
 @keyframes spin{to{transform:rotate(360deg)}}
+.tile.logo .shot img{position:absolute;inset:0;width:100%;height:100%;object-fit:contain;background:#000}
+.tile.logo .lname{position:relative;text-shadow:0 1px 3px #000}
 .tile.logo .shot{display:flex;align-items:center;justify-content:center;font-weight:800;font-size:15px;color:#ffd77a;text-align:center;padding:8px}
 .empty{grid-column:1/-1;color:var(--dim);padding:18px;text-align:center;border:1px dashed #2a2a2a;border-radius:10px}
 
@@ -111,7 +113,6 @@ button{font:inherit;color:inherit;border:0;background:none;cursor:pointer}
   <div class="every" id="every"><button data-d="-1" aria-label="faster">−</button><b id="everytxt">every 6 s</b><button data-d="1" aria-label="slower">+</button></div>
   <div class="seg" id="autologo" title="on: the logo shows by itself when the band goes quiet (a tap still wins). off: only when you tap the logo tile"><button>Auto logo</button></div>
   <div class="spacer"></div>
-  <div class="seg" id="out"><button data-v="hdmi">TVs on</button><button data-v="neither">Off</button></div>
   <button class="btn" id="watchbtn">Watch</button>
   <span class="pill" id="alertpill"></span>
 </div>
@@ -167,7 +168,6 @@ $("#showbtn").onclick = () => {
   if (confirm("Stop the show? Every phone stops recording.")) api("/api/show", {on:false}).then(() => toast("Show stopped"));
 };
 $("#ctl").onclick = e => { const b = e.target.closest("button"); if (b && !b.disabled) api("/api/control", {mode:b.dataset.v}); };
-$("#out").onclick = e => { const b = e.target.closest("button"); if (b) api("/api/output", {mode:b.dataset.v}); };
 $("#every").onclick = e => {
   const b = e.target.closest("button"); if (!b || !S) return;
   let i = STEPS.findIndex(s => s >= S.interval); if (i < 0) i = STEPS.length - 1;
@@ -261,19 +261,31 @@ function renderTile(a, d){
   b.className = "bat " + (p.charging ? "ok" : p.battery_pct < 10 ? "bad" : p.battery_pct < 20 ? "warn" : "");
   $(".warns", el).innerHTML = p.alerts.map(x => `<span class="chip ${x.level}">${esc(x.text)}</span>`).join("");
 }
-function renderLogoTile(){
-  let el = $("#logotile");
-  if (!S.bands.length) { if (el) el.remove(); return; }
-  if (!el) {
-    el = document.createElement("div"); el.id = "logotile"; el.className = "tile logo";
-    el.innerHTML = `<div class="shot"><span class="lname"></span><button class="gear" aria-label="choose the band">⚙︎</button></div>
-      <div class="foot"><div class="name">Logo</div><div class="bat"></div></div>`;
-    el.onclick = e => { if (e.target.closest(".gear")) return openBands(); if (S.band) api("/api/pick", {angle:"logo"}); else openBands(); };
-    $("#strip").appendChild(el);
-  } else if (el.nextSibling) $("#strip").appendChild(el);
-  $(".lname", el).textContent = S.band || "choose a band";
-  $(".bat", el).textContent = S.auto_logo ? "auto when quiet" : "tap only";
-  el.classList.toggle("air", S.on_air === "logo");
+// ── source tiles: the band's logos and videos. Tap = on the TVs now and it becomes the "quiet" source.
+function renderSources(){
+  const want = S.band ? S.sources : [];
+  const box = $("#sources") || (() => { const e = document.createElement("div"); e.id = "sources"; e.style.display = "contents"; $("#strip").appendChild(e); return e; })();
+  if (box.nextSibling) $("#strip").appendChild(box);
+  const key = S.band + "|" + want.map(x => x.id).join(",");
+  if (box.dataset.key !== key) {
+    box.dataset.key = key;
+    const list = want.length ? want : [{id:"", kind:"logo", name: S.band ? "no logo: black" : "choose a band"}];
+    box.innerHTML = list.map((x, i) => `<div class="tile logo src" data-id="${esc(x.id)}"><div class="shot">
+        ${x.id ? `<img alt="" src="/source/${esc(x.id.replace(/\.ts$/, ""))}.jpg" onerror="this.remove()">` : ""}
+        <span class="lname">${esc(x.name)}</span>${i === 0 ? `<button class="gear" aria-label="choose the band">⚙︎</button>` : ""}
+        <div class="badges"></div></div>
+      <div class="foot"><div class="name">${x.kind === "video" ? "Video" : "Logo"}</div><div class="bat"></div></div></div>`).join("");
+    box.querySelectorAll(".src").forEach(el => el.onclick = e => {
+      if (e.target.closest(".gear") || !el.dataset.id) return openBands();
+      api("/api/source", {id: el.dataset.id}).then(() => toast("On the TVs now. Also plays when the band is quiet."));
+    });
+  }
+  box.querySelectorAll(".src").forEach(el => {
+    const x = want.find(y => y.id === el.dataset.id), quiet = !!(x && x.quiet);
+    el.classList.toggle("air", quiet && S.on_air === "logo");
+    $(".bat", el).textContent = quiet ? (S.auto_logo ? "plays when quiet" : "quiet source (auto off)") : "tap to play";
+    $(".badges", el).innerHTML = quiet && S.on_air === "logo" ? `<span class="b air">ON AIR</span>` : "";
+  });
 }
 
 function render(){
@@ -288,18 +300,15 @@ function render(){
   $("#every").classList.toggle("off", S.control === "manual");
   $("#autologo").firstElementChild.classList.toggle("on", !!S.auto_logo);
   $("#autologo").style.display = S.has_logo ? "" : "none";
-  const tvOn = S.output !== "neither";
-  for (const b of $("#out").children) b.classList.toggle("on", (b.dataset.v === "neither") !== tvOn);
   const n = S.alert_count, pill = $("#alertpill");
   pill.className = "pill " + (n ? "warn" : "ok");
   pill.innerHTML = `<span class="dot"></span>${n ? n + " alert" + (n > 1 ? "s" : "") : "all good"}`;
   // program
   const onLogo = S.on_air === "logo";
-  const live = tvOn && S.show;
+  const live = S.show;
   $("#screen").classList.toggle("air", live && !!S.on_air);
   const tag = $("#airtag");
-  if (!tvOn) { tag.className = "tag"; tag.textContent = "TVs off"; }
-  else if (!S.show) { tag.className = "tag"; tag.textContent = "waiting"; }
+  if (!S.show) { tag.className = "tag logo"; tag.textContent = "between shows"; }
   else if (onLogo) { tag.className = "tag logo"; tag.textContent = "logo"; }
   else if (d.held) { tag.className = "tag hold"; tag.textContent = "hold"; }
   else { tag.className = "tag air"; tag.textContent = "on air"; }
@@ -317,7 +326,7 @@ function render(){
   } else if (S.control === "smart") nt.innerHTML = `<span class="tag">smart: following the music</span>`;
   else nt.innerHTML = "";
   $("#delaytag").style.display = live && pvWanted && $("#pmsg").style.display === "none" ? "" : "none";
-  setProgram(live, !tvOn ? "TVs are off — tap “TVs on”" : !S.show ? "press Start show to go live" : "connecting…");
+  setProgram(true, "connecting…");           // the TVs are always on: the logo between shows, the cameras during one
   const m = $("#meters"); m.className = "meters" + (S.audio.silent ? " silent" : "");
   const lv = S.audio.levels || [];
   m.style.display = lv.length ? "" : "none";
@@ -333,7 +342,7 @@ function render(){
   if (!S.angles.length && !empty) { empty = document.createElement("div"); empty.id = "emptymsg"; empty.className = "empty";
     empty.textContent = "No phones yet. Open the video_streamer app on a phone on this Wi-Fi: it appears here by itself."; $("#strip").prepend(empty); }
   if (S.angles.length && empty) empty.remove();
-  renderLogoTile();
+  renderSources();
   if (!render.deep) { render.deep = true; const mm = location.hash.match(/settings=([\w.-]+)/); if (mm && S.angles.some(a => a.id === mm[1])) openSheet(mm[1]); }
   if (sheetId) updateSheetLive();
 }
@@ -350,7 +359,7 @@ async function openWatch(){
   catch (e) { $("#addrs").innerHTML = `<div class="hint">could not list addresses</div>`; }
 }
 function openBands(){
-  showSheet(`<h2>Silence logo</h2><div class="hint">Shown on the TVs whenever the band stops playing.</div>
+  showSheet(`<h2>Band</h2><div class="hint">Its logos and videos become tiles. The one you tap last also plays whenever the band is quiet and between shows.</div>
     <div class="row" id="bands" style="margin-top:12px">${S.bands.map(b => `<button class="btn ${b === S.band ? "go" : ""}" data-b="${esc(b)}">${esc(b)}</button>`).join("")}</div>
     <div class="row" style="margin-top:14px"><button class="btn" style="margin-left:auto" onclick="closeSheet()">Done</button></div>`);
   $("#bands").onclick = e => { const b = e.target.closest("button"); if (b) api("/api/band", {band:b.dataset.b}).then(closeSheet); };

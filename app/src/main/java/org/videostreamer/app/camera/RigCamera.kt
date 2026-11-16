@@ -2,7 +2,12 @@ package org.videostreamer.app.camera
 
 import android.content.Context
 import android.util.Range
+import android.util.Size
+import androidx.camera.core.Camera
 import androidx.camera.core.CameraSelector
+import androidx.camera.core.resolutionselector.AspectRatioStrategy
+import androidx.camera.core.resolutionselector.ResolutionSelector
+import androidx.camera.core.resolutionselector.ResolutionStrategy
 import androidx.camera.core.Preview
 import androidx.camera.lifecycle.ProcessCameraProvider
 import androidx.camera.video.Quality
@@ -27,6 +32,8 @@ class RigCamera(private val context: Context, private val lifecycleOwner: Lifecy
         .build()
 
     private var provider: ProcessCameraProvider? = null
+    @Volatile var camera: Camera? = null
+        private set
 
     fun bind(previewSurfaceProvider: Preview.SurfaceProvider?, onError: (String) -> Unit) {
         val future = ProcessCameraProvider.getInstance(context)
@@ -36,10 +43,16 @@ class RigCamera(private val context: Context, private val lifecycleOwner: Lifecy
                 provider = p
                 val cases = mutableListOf<androidx.camera.core.UseCase>(videoCapture)
                 if (previewSurfaceProvider != null) {
-                    cases += Preview.Builder().build().also { it.setSurfaceProvider(previewSurfaceProvider) }
+                    cases += Preview.Builder()
+                        .setResolutionSelector(ResolutionSelector.Builder()
+                            .setAspectRatioStrategy(AspectRatioStrategy.RATIO_16_9_FALLBACK_AUTO_STRATEGY)
+                            .setResolutionStrategy(
+                            ResolutionStrategy(Size(1280, 720), ResolutionStrategy.FALLBACK_RULE_CLOSEST_HIGHER_THEN_LOWER)).build())
+                        .setTargetFrameRate(Range(30, 30))
+                        .build().also { it.setSurfaceProvider(previewSurfaceProvider) }
                 }
                 p.unbindAll()
-                p.bindToLifecycle(lifecycleOwner, CameraSelector.DEFAULT_BACK_CAMERA, *cases.toTypedArray())
+                camera = p.bindToLifecycle(lifecycleOwner, CameraSelector.DEFAULT_BACK_CAMERA, *cases.toTypedArray())
             } catch (e: Exception) {
                 onError("camera bind failed: ${e.message}")
             }

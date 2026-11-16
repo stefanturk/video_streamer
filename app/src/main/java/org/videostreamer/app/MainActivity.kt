@@ -32,7 +32,8 @@ class MainActivity : Activity() {
 
     private fun toggle() {
         running = !running
-        startForegroundService(RigService.intent(this, if (running) RigService.ACTION_START else RigService.ACTION_STOP))
+        startForegroundService(RigService.intent(this, if (running) RigService.ACTION_START else RigService.ACTION_STOP)
+            .putExtra("dump", intent.getBooleanExtra("dump", false)))
         button.text = if (running) "Stop" else "Record"
         status.text = if (running) "REC (4K)" else "stopped"
     }

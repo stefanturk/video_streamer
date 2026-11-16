@@ -1,0 +1,87 @@
+package org.videostreamer.app.stream
+
+import android.media.MediaCodec
+import android.media.MediaCodecInfo
+import android.media.MediaFormat
+import android.os.Bundle
+import android.os.Handler
+import android.os.HandlerThread
+import android.util.Log
+import androidx.camera.core.Preview
+import androidx.camera.core.SurfaceRequest
+import java.util.concurrent.atomic.AtomicLong
+
+/**
+ * Independent 720p H.264 encoder fed by the camera's Preview surface (the second encode; the 4K file is separate).
+ * The codec is configured inside the surface request using the size CameraX actually gives us.
+ */
+class StreamEncoder(private val onFrame: (EncodedFrame) -> Unit) {
+    private val thread = HandlerThread("stream-enc").also { it.start() }
+    private val handler = Handler(thread.looper)
+    @Volatile private var codec: MediaCodec? = null
+    @Volatile private var csd: ByteArray? = null
+    val framesOut = AtomicLong()
+    val bytesOut = AtomicLong()
+    @Volatile var configuredSize: String = "none"
+    @Volatile var bitrateMode: String = "none"
+
+    val surfaceProvider = Preview.SurfaceProvider { request: SurfaceRequest ->
+        val w = request.resolution.width
+        val h = request.resolution.height
+        val c = MediaCodec.createEncoderByType(MediaFormat.MIMETYPE_VIDEO_AVC)
+        val cbr = c.codecInfo.getCapabilitiesForType(MediaFormat.MIMETYPE_VIDEO_AVC).encoderCapabilities
+            .isBitrateModeSupported(MediaCodecInfo.EncoderCapabilities.BITRATE_MODE_CBR)
+        bitrateMode = if (cbr) "CBR" else "VBR"
+        val fmt = MediaFormat.createVideoFormat(MediaFormat.MIMETYPE_VIDEO_AVC, w, h).apply {
+            setInteger(MediaFormat.KEY_COLOR_FORMAT, MediaCodecInfo.CodecCapabilities.COLOR_FormatSurface)
+            setInteger(MediaFormat.KEY_BIT_RATE, BITRATE)
+            setInteger(MediaFormat.KEY_FRAME_RATE, 30)
+            setInteger(MediaFormat.KEY_I_FRAME_INTERVAL, 1)
+            setInteger(MediaFormat.KEY_MAX_B_FRAMES, 0)
+            setInteger(MediaFormat.KEY_BITRATE_MODE,
+                if (cbr) MediaCodecInfo.EncoderCapabilities.BITRATE_MODE_CBR else MediaCodecInfo.EncoderCapabilities.BITRATE_MODE_VBR)
+        }
+        c.setCallback(object : MediaCodec.Callback() {
+            override fun onInputBufferAvailable(codec: MediaCodec, index: Int) {}
+            override fun onOutputBufferAvailable(codec: MediaCodec, index: Int, info: MediaCodec.BufferInfo) {
+                val buf = codec.getOutputBuffer(index)
+                if (buf != null && info.size > 0) {
+                    val bytes = ByteArray(info.size)
+                    buf.position(info.offset); buf.limit(info.offset + info.size); buf.get(bytes)
+                    if (info.flags and MediaCodec.BUFFER_FLAG_CODEC_CONFIG != 0) {
+                        csd = bytes   // never queued as a frame; prepended to every keyframe below
+                    } else {
+                        val key = info.flags and MediaCodec.BUFFER_FLAG_KEY_FRAME != 0
+                        val head = csd
+                        val data = if (key && head != null) head + bytes else bytes
+                        framesOut.incrementAndGet(); bytesOut.addAndGet(data.size.toLong())
+                        onFrame(EncodedFrame(data, info.presentationTimeUs, key))
+                    }
+                }
+                codec.releaseOutputBuffer(index, false)
+            }
+            override fun onError(codec: MediaCodec, e: MediaCodec.CodecException) { Log.e(TAG, "encoder error: ${e.message}") }
+            override fun onOutputFormatChanged(codec: MediaCodec, format: MediaFormat) {}
+        }, handler)
+        c.configure(fmt, null, null, MediaCodec.CONFIGURE_FLAG_ENCODE)
+        val surface = c.createInputSurface()
+        c.start()
+        codec = c
+        configuredSize = "${w}x$h $bitrateMode"
+        Log.i(TAG, "stream encoder started $configuredSize @ $BITRATE bps")
+        // Release the codec only after CameraX is finished with the surface.
+        request.provideSurface(surface, { handler.post(it) }) {
+            try { c.stop() } catch (_: Exception) {}
+            c.release(); surface.release()
+            if (codec === c) codec = null
+        }
+    }
+
+    fun requestKeyframe() {
+        codec?.setParameters(Bundle().apply { putInt(MediaCodec.PARAMETER_KEY_REQUEST_SYNC_FRAME, 0) })
+    }
+
+    fun shutdown() { thread.quitSafely() }
+
+    companion object { const val TAG = "VS"; const val BITRATE = 3_000_000 }
+}

@@ -37,6 +37,13 @@ class ServerTests(unittest.TestCase):
         code, body, h = self.call("/")
         self.assertEqual(code, 200); self.assertIn("text/html", h["Content-Type"]); self.assertIn(b"host.local", body)
 
+    def test_watch_lan_opens_the_watch_page_and_video_lan_the_control_room(self):
+        for host, title in (("watch.lan", b"<title>host.local watch</title>"), ("host.local", b"<title>host.local</title>"),
+                            ("WATCH.LAN:80", b"<title>host.local watch</title>")):
+            req = urllib.request.Request(self.base + "/", headers={"Host": host})
+            with urllib.request.urlopen(req, timeout=5) as r:
+                self.assertIn(title, r.read(), host)
+
     def test_phone_report_roundtrip_gives_stream_target_and_commands(self):
         self.js("/api/phone/report", {"id": "a", "model": "Pixel 7a", "battery_pct": 50})
         self.js("/api/cmd", {"id": "a", "cmd": "zoom", "value": 2.0})

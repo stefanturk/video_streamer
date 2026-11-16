@@ -57,6 +57,8 @@ def make_handler(app):
         # --- GET
         def do_GET(self):
             path = self.path.split("?")[0]
+            if path == "/" and (self.headers.get("Host") or "").split(":")[0].lower() == "watch.lan":
+                path = "/watch"                     # http://watch.lan is the guests' page; host.local is the control room
             if path in ("/", "/index.html"):
                 with open(os.path.join(UI_DIR, "index.html"), "rb") as fh:
                     return self._send(200, fh.read(), "text/html; charset=utf-8")

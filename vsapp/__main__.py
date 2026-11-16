@@ -43,6 +43,7 @@ def main(argv=None):
     ap.add_argument("--hdmi-cmd", default=None, help="player that reads MPEG-TS on stdin, e.g. 'mpv --vo=drm -'")
     ap.add_argument("--hdmi", choices=sorted(HDMI_PRESETS), help="use a low-latency mpv preset for the HDMI output")
     ap.add_argument("--hls-dir", default=None, help="where the web/iPad program segments go (default: RAM on the Pi)")
+    ap.add_argument("--also-port", type=int, action="append", default=[], help="listen here too (80 on the Pi, for bare http://host.local)")
     ap.add_argument("--public-port", type=int, default=None, help="port people reach us on (80 behind nginx on the Pi)")
     ap.add_argument("--stream-cmd", default=None, help="command that reads MPEG-TS on stdin for stream-out")
     ap.add_argument("--ffmpeg-cmd", default="ffmpeg")
@@ -74,8 +75,9 @@ def main(argv=None):
                     hls_dir=a.hls_dir or default_hls_dir())
     engine.start()
     app = App(settings, engine, Registry(), audio, assets_dir=assets_dir, srt_base=a.srt_base if not a.sim else 9300)
-    app.public_port = a.public_port
+    app.public_port = a.public_port or (80 if 80 in a.also_port else None)
     srv = serve(app, a.port)
+    extra = [serve(app, p) for p in a.also_port]
     if a.sim:
         if not app.s["band"]:
             app.set_band(m["band"])
@@ -93,6 +95,8 @@ def main(argv=None):
     except KeyboardInterrupt:
         pass
     stop.set(); engine.stop(); srv.shutdown()
+    for x in extra:
+        x.shutdown()
 
 
 if __name__ == "__main__":

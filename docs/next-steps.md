@@ -43,7 +43,10 @@
   - The band is set to Band AeBungus.
   - Idle use: 22 MB, about 2% CPU.
 - Update it any time with `tools/pi_install.sh` (it never touches stage_lighting).
-- Still to do: the `host.local` name on the router (needs a separate OK).
+- **Names live (OK'd 2026-11-16):** the router's `/etc/dnsmasq.conf` has `address=/host.local/192.168.8.161` and
+  `address=/watch.lan/192.168.8.161` (backup: `/etc/dnsmasq.conf.bak-videolan`). The Pi answers on port 80 directly
+  (`--also-port 80`, `CAP_NET_BIND_SERVICE`), so video never goes through the router. `http://watch.lan` opens the
+  watch page. A router firmware update wipes these two lines: add them back after any wipe.
 I'd do these in order and stop at the first surprise:
 1. `sudo apt install ffmpeg mpv`.
    - This needs internet on the Pi. If the Pi has none, I'll bring the .debs from the Mac.

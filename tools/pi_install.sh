@@ -55,7 +55,7 @@ Wants=network-online.target
 [Service]
 User=stefan
 WorkingDirectory=/home/stefan/video_streamer
-ExecStart=/usr/bin/python3 -u -m vsapp --port 9200 --srt-base 9100 --hdmi pi --lights http://127.0.0.1:9000/state
+ExecStart=/usr/bin/python3 -u -m vsapp --port 9200 --also-port 80 --srt-base 9100 --hdmi pi --lights http://127.0.0.1:9000/state
 Restart=always
 RestartSec=3
 # glibc gives each thread its own malloc arena; with ~32 threads that crept from 120 to 220+ MB in 12 min on the Pi.
@@ -68,6 +68,8 @@ Nice=5
 IOSchedulingClass=best-effort
 IOSchedulingPriority=6
 SupplementaryGroups=video render audio
+# Port 80 so bare http://host.local and http://watch.lan work (router DNS points both names at this Pi).
+AmbientCapabilities=CAP_NET_BIND_SERVICE
 
 [Install]
 WantedBy=multi-user.target

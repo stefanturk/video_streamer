@@ -21,6 +21,7 @@ import org.videostreamer.app.camera.Recorder4k
 import org.videostreamer.app.camera.RigCamera
 import org.videostreamer.app.stream.EncodedFrameQueue
 import org.videostreamer.app.stream.SendState
+import org.videostreamer.app.stream.RealSrtTransport
 import org.videostreamer.app.stream.SnapshotMaker
 import org.videostreamer.app.stream.SrtSender
 import org.videostreamer.app.stream.StreamEncoder
@@ -58,7 +59,10 @@ class RigService : LifecycleService() {
             override fun streamOk() = RigHub.sendState.value is SendState.Connected && RigHub.videoFlowing.value
             override fun zoom() = RigHub.zoom
             override fun notice() = RigHub.notice.value
-            override fun startStream(dest: String) { main.post { startStream(dest) } }
+            override fun startStream(dest: String, latencyMs: Int) { main.post { startStream(dest, latencyMs) } }
+            override fun requestKeyframe() { encoder?.requestKeyframe() }
+            override fun streamSize() = encoder?.configuredSize?.substringBefore(' ')?.takeIf { it.contains('x') }
+            override fun wantSize(size: String) { getSharedPreferences("vs", MODE_PRIVATE).edit().putString("stream_size", size).apply() }
             override fun stopStream() { main.post { stopStream() } }
             override fun startRecording() { main.post { this@RigService.startRecording() } }
             override fun stopRecording() { main.post { recorder?.stop() } }
@@ -92,7 +96,8 @@ class RigService : LifecycleService() {
         val enc = StreamEncoder { f -> lastFrameMs = System.currentTimeMillis(); snapshots.offer(f); dump?.write(f.data); RigHub.monitor?.feed(f); streamQueue?.offer(f) }
         encoder = enc; RigHub.encoder = enc
         if (dumpStream) dump = FileOutputStream(java.io.File(getExternalFilesDir(null), "stream_debug.h264"))
-        val cam = RigCamera(this, this)
+        // stream size is chosen when the camera starts (changing it means a rebind, which would cut the 4K file)
+        val cam = RigCamera(this, this, previewTarget(getSharedPreferences("vs", MODE_PRIVATE).getString("stream_size", null)))
         camera = cam; RigHub.camera = cam
         val rec = Recorder4k(this, cam.videoCapture)
         recorder = rec
@@ -157,14 +162,15 @@ class RigService : LifecycleService() {
         }, 10_000)
     }
 
-    private fun startStream(dest: String) {
+    private fun startStream(dest: String, latencyMs: Int = DEFAULT_SRT_LATENCY_MS) {
         stopStream()
         val host = dest.substringBefore(":").trim()
         val port = dest.substringAfter(":", "9000").trim().toIntOrNull() ?: 9000
         if (host.isEmpty()) { Log.e(TAG, "no stream destination"); return }
         val q = EncodedFrameQueue(30)
         streamQueue = q
-        sender = SrtSender(host, port, q, { RigHub.sendState.value = it }, { encoder?.requestKeyframe() }).also { it.start() }
+        sender = SrtSender(host, port, q, { RigHub.sendState.value = it }, { encoder?.requestKeyframe() },
+            transportFactory = { RealSrtTransport(latencyMs) }).also { it.start() }
         Log.i(TAG, "stream to $host:$port")
     }
 

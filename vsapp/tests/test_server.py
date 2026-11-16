@@ -95,6 +95,31 @@ class ServerTests(unittest.TestCase):
         self.assertIn("size", r)
         self.assertEqual(self.call("/api/phone/poll?wait=0.1", {"model": "x"})[0], 400)
 
+    def test_program_hls_files_are_served_with_the_right_types(self):
+        hls = tempfile.mkdtemp(); self.eng.hls_dir = hls
+        open(os.path.join(hls, "index.m3u8"), "w").write("#EXTM3U\n")
+        open(os.path.join(hls, "seg000001.ts"), "wb").write(b"\x47" * 188)
+        code, body, h = self.call("/program/index.m3u8")
+        self.assertEqual((code, h["Content-Type"]), (200, "application/vnd.apple.mpegurl"))
+        code, body, h = self.call("/program/seg000001.ts")
+        self.assertEqual((code, h["Content-Type"], len(body)), (200, "video/mp2t", 188))
+        self.assertEqual(self.call("/program/../s.json")[0], 404)
+        self.assertEqual(self.call("/program/nope.ts")[0], 404)
+
+    def test_program_is_404_without_an_hls_output(self):
+        self.assertEqual(self.call("/program/index.m3u8")[0], 404)
+
+    def test_watch_page_and_vendored_player_are_served(self):
+        code, body, h = self.call("/watch")
+        self.assertEqual(code, 200); self.assertIn(b"/program/index.m3u8", body)
+        code, body, h = self.call("/vendor/hls.min.js")
+        self.assertEqual(code, 200); self.assertIn("javascript", h["Content-Type"]); self.assertGreater(len(body), 100000)
+
+    def test_addresses_list_watch_urls(self):
+        code, r = self.js("/api/addresses")
+        self.assertEqual(code, 200)
+        self.assertTrue(any(u.endswith("/watch") for u in r["watch"]))
+
     def test_path_traversal_is_not_possible_for_snapshots(self):
         self.assertEqual(self.call("/snapshot/../../etc/passwd.jpg")[0], 404)
 

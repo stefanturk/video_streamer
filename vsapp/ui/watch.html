@@ -1,0 +1,75 @@
+<!doctype html>
+<html lang="en">
+<head>
+<meta charset="utf-8">
+<meta name="viewport" content="width=device-width, initial-scale=1, viewport-fit=cover">
+<meta name="apple-mobile-web-app-capable" content="yes">
+<title>host.local watch</title>
+<style>
+  html, body { margin: 0; height: 100%; background: #000; overflow: hidden; }
+  video { position: fixed; inset: 0; width: 100%; height: 100%; object-fit: contain; background: #000; }
+  #msg { position: fixed; left: 50%; top: 50%; transform: translate(-50%, -50%); color: #666; font: 600 18px -apple-system, system-ui, sans-serif;
+         letter-spacing: .04em; text-align: center; pointer-events: none; transition: opacity .4s; }
+  #msg small { display: block; margin-top: 8px; font-weight: 400; font-size: 13px; color: #444; }
+  #fs { position: fixed; right: 14px; bottom: 14px; padding: 8px 12px; border-radius: 8px; border: 1px solid #222; background: #0d0d0d; color: #777;
+        font: 13px -apple-system, system-ui, sans-serif; opacity: 0; transition: opacity .3s; }
+  body:hover #fs, body.touched #fs { opacity: 1; }
+</style>
+</head>
+<body>
+<video id="v" autoplay muted playsinline></video>
+<div id="msg">host.local<small>waiting for the show…</small></div>
+<button id="fs" onclick="full()">Full screen</button>
+<script src="/vendor/hls.min.js"></script>
+<script>
+// Plays the program (the same picture as the HDMI out) from /program/index.m3u8, and keeps trying forever: a TV left on this
+// page before the show starts picks the program up by itself. hls.js where it works (incl. iPadOS 17+), else native HLS.
+const SRC = "/program/index.m3u8";
+const v = document.getElementById("v"), msg = document.getElementById("msg");
+const embedded = new URLSearchParams(location.search).has("embed");   // the iPad control room's program view
+if (embedded) document.getElementById("fs").style.display = "none";
+let hls = null, retry = null;
+
+function show(text) { msg.innerHTML = "host.local<small>" + text + "</small>"; msg.style.opacity = 1; }
+function playing() { msg.style.opacity = 0; }
+
+function again(ms) { clearTimeout(retry); retry = setTimeout(start, ms || 2000); }
+
+async function available() {
+  try { const r = await fetch(SRC, { cache: "no-store" }); return r.ok && (await r.text()).includes(".ts"); } catch (e) { return false; }
+}
+
+async function start() {
+  if (hls) { hls.destroy(); hls = null; }
+  if (!(await available())) { show("waiting for the show…"); return again(2000); }
+  show("connecting…");
+  if (window.Hls && Hls.isSupported()) {
+    hls = new Hls({ liveSyncDurationCount: 2, liveMaxLatencyDurationCount: 5, maxLiveSyncPlaybackRate: 1.15,
+                    backBufferLength: 10, lowLatencyMode: false, manifestLoadingMaxRetry: 2 });
+    hls.on(Hls.Events.ERROR, (e, d) => { if (d.fatal) { show("reconnecting…"); again(1500); } });
+    hls.loadSource(SRC); hls.attachMedia(v);
+  } else {
+    v.src = SRC;
+  }
+  v.play().catch(() => {});
+}
+
+v.addEventListener("playing", playing);
+v.addEventListener("waiting", () => show("buffering…"));
+v.addEventListener("error", () => { show("reconnecting…"); again(1500); });
+// a stalled live stream (the Pi restarted, Wi-Fi blip): if time stops moving for 6 s, start over
+let lastT = 0, still = 0;
+setInterval(() => {
+  if (v.paused && !v.ended) v.play().catch(() => {});
+  if (v.currentTime === lastT) { if (++still >= 6) { still = 0; start(); } } else { still = 0; lastT = v.currentTime; }
+}, 1000);
+
+function full() {
+  const el = document.documentElement;
+  (el.requestFullscreen || el.webkitRequestFullscreen || (() => v.webkitEnterFullscreen && v.webkitEnterFullscreen())).call(el);
+}
+document.addEventListener("touchstart", () => { document.body.classList.add("touched"); setTimeout(() => document.body.classList.remove("touched"), 3000); });
+start();
+</script>
+</body>
+</html>

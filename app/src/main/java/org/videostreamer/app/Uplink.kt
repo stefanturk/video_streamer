@@ -27,8 +27,13 @@ interface UplinkHost {
     fun streamOk(): Boolean
     fun zoom(): Float
     fun notice(): String?
-    fun startStream(dest: String)
+    fun startStream(dest: String, latencyMs: Int)
     fun stopStream()
+    fun requestKeyframe()
+    /** "1920x1080" once the stream encoder runs, else null. */
+    fun streamSize(): String?
+    /** Remember the size host.local wants; used the next time the camera starts. */
+    fun wantSize(size: String)
     fun startRecording()
     fun stopRecording()
     fun setZoom(z: Float)
@@ -36,7 +41,9 @@ interface UplinkHost {
 }
 
 /**
- * Talks to host.local every 5 s: sends the phone's status, gets back the stream target, whether to stream, and one-shot commands.
+ * Talks to host.local with a long-poll: the phone posts its status and the server holds the answer until something changes for
+ * this phone (go on air / off air, a command) or 4 s pass, so a tap on the iPad reaches the phone in well under 100 ms and the
+ * status stays fresh. Photos go on their own thread. Falls back to the old 5 s /api/phone/report against an older server.
  * No inbound port. If the server is unreachable nothing changes on the phone: recording and an existing stream just carry on.
  */
 class Uplink(private val ctx: Context, private val host: UplinkHost, private val baseUrl: () -> String) : SensorEventListener {
@@ -46,8 +53,11 @@ class Uplink(private val ctx: Context, private val host: UplinkHost, private val
     private val id = phoneId(Build.MODEL, Settings.Secure.getString(ctx.contentResolver, Settings.Secure.ANDROID_ID) ?: "")
     @Volatile private var gravity: FloatArray? = null
     @Volatile private var refGravity: FloatArray? = null
-    private var snapEverySec = 60
+    @Volatile private var snapEverySec = 60
+    @Volatile private var snapNow = false
     private var lastSnapMs = 0L
+    private var snapThread: Thread? = null
+    private var pollSupported = true
     private var lastDest: String? = null
     /** Set when a person pressed Stop on the phone: the server may not restart the stream until the next Start. */
     @Volatile var streamSuppressed = false
@@ -58,12 +68,14 @@ class Uplink(private val ctx: Context, private val host: UplinkHost, private val
         val sm = ctx.getSystemService(SensorManager::class.java)
         (sm.getDefaultSensor(Sensor.TYPE_GRAVITY) ?: sm.getDefaultSensor(Sensor.TYPE_ACCELEROMETER))?.let { sm.registerListener(this, it, SensorManager.SENSOR_DELAY_NORMAL) }
         thread = Thread({ loop() }, "uplink").also { it.isDaemon = true; it.start() }
+        snapThread = Thread({ snapLoop() }, "uplink-snap").also { it.isDaemon = true; it.start() }
     }
 
     fun stop() {
         running = false
         ctx.getSystemService(SensorManager::class.java).unregisterListener(this)
         thread?.interrupt(); thread = null
+        snapThread?.interrupt(); snapThread = null
     }
 
     override fun onSensorChanged(e: SensorEvent) {
@@ -76,15 +88,21 @@ class Uplink(private val ctx: Context, private val host: UplinkHost, private val
 
     private fun loop() {
         while (running) {
-            try { tick() } catch (e: InterruptedException) { break } catch (e: Exception) { Log.w(TAG, "uplink: ${e.message}") }
-            try { Thread.sleep(5000) } catch (e: InterruptedException) { break }
+            val ok = try { tick() } catch (e: InterruptedException) { break } catch (e: Exception) { Log.w(TAG, "uplink: ${e.message}"); false }
+            // a long-poll that answered is immediately followed by the next one; errors and the old protocol wait a bit
+            val pause = if (!ok) 2000L else if (pollSupported) 0L else 5000L
+            if (pause > 0) try { Thread.sleep(pause) } catch (e: InterruptedException) { break }
         }
     }
 
-    private fun tick() {
-        val reply = post("/api/phone/report", status().toJson().toByteArray(), "application/json")?.let { parseReply(String(it)) } ?: return
+    private fun tick(): Boolean {
+        val body = status().toJson().toByteArray()
+        var raw = if (pollSupported) post(pollPath(POLL_WAIT_S), body, "application/json", readTimeoutMs = (POLL_WAIT_S + 6) * 1000) else null
+        if (raw == null && pollSupported && lastCode == 404) { pollSupported = false; Log.i(TAG, "server has no long-poll: using reports") }
+        if (raw == null && !pollSupported) raw = post("/api/phone/report", body, "application/json")
+        val reply = raw?.let { parseReply(String(it)) } ?: return false
         snapEverySec = reply.snapshotEvery
-        var snapNow = false
+        reply.size?.let { host.wantSize(it) }
         for (c in reply.commands) when (c.cmd) {
             "rec_start" -> host.startRecording()
             "rec_stop" -> host.stopRecording()
@@ -92,16 +110,28 @@ class Uplink(private val ctx: Context, private val host: UplinkHost, private val
             "snapshot" -> snapNow = true
             "set_snapshot_every" -> c.seconds?.let { snapEverySec = it }
             "level" -> refGravity = gravity
+            "keyframe" -> host.requestKeyframe()
         }
         when (val a = streamAction(reply.stream, reply.streamTo, host.sending(), lastDest, host.cameraOn(), streamSuppressed)) {
-            is StreamAction.Start -> { lastDest = a.dest; host.startStream(a.dest) }
+            is StreamAction.Start -> { lastDest = a.dest; host.startStream(a.dest, reply.srtLatencyMs) }
             StreamAction.Stop -> { lastDest = null; host.stopStream() }
             StreamAction.None -> {}
         }
-        val now = System.currentTimeMillis()
-        if (snapNow || (snapEverySec > 0 && now - lastSnapMs >= snapEverySec * 1000L)) {
-            lastSnapMs = now
-            host.snapshot()?.let { post("/api/phone/snapshot?id=$id", it, "image/jpeg") }
+        return true
+    }
+
+    private fun snapLoop() {
+        while (running) {
+            try {
+                val now = System.currentTimeMillis()
+                val every = snapEverySec
+                if (snapNow || (every > 0 && now - lastSnapMs >= every * 1000L)) {
+                    snapNow = false
+                    lastSnapMs = now
+                    host.snapshot()?.let { post("/api/phone/snapshot?id=$id", it, "image/jpeg") }
+                }
+                Thread.sleep(250)
+            } catch (e: InterruptedException) { break } catch (e: Exception) { Log.d(TAG, "snapshot: ${e.message}") }
         }
     }
 
@@ -121,20 +151,25 @@ class Uplink(private val ctx: Context, private val host: UplinkHost, private val
             ctx.getSystemService(PowerManager::class.java).currentThermalStatus, free / 1e9, storageMinutesLeft(free),
             wi?.rssi?.takeIf { it > -127 }, wi?.linkSpeed?.takeIf { it > 0 },
             host.recording(), host.recSeconds(), host.sending(), host.streamOk(), host.zoom(), tilt, "landscape", host.notice(),
+            host.streamSize(),
         )
     }
 
-    private fun post(path: String, body: ByteArray, type: String): ByteArray? {
+    @Volatile private var lastCode = 0
+
+    private fun post(path: String, body: ByteArray, type: String, readTimeoutMs: Int = 5000): ByteArray? {
         val c = URL(baseUrl().trimEnd('/') + path).openConnection() as HttpURLConnection
         return try {
-            c.requestMethod = "POST"; c.doOutput = true; c.connectTimeout = 3000; c.readTimeout = 5000
+            c.requestMethod = "POST"; c.doOutput = true; c.connectTimeout = 3000; c.readTimeout = readTimeoutMs
             c.setRequestProperty("Content-Type", type); c.setFixedLengthStreamingMode(body.size)
             c.outputStream.use { it.write(body) }
-            if (c.responseCode in 200..299) c.inputStream.use { it.readBytes() } else null
-        } catch (e: Exception) { Log.d(TAG, "post $path: ${e.message}"); null } finally { c.disconnect() }
+            val code = c.responseCode
+            if (!path.contains("snapshot")) lastCode = code
+            if (code in 200..299) c.inputStream.use { it.readBytes() } else null
+        } catch (e: Exception) { Log.d(TAG, "post $path: ${e.message}"); if (!path.contains("snapshot")) lastCode = -1; null } finally { c.disconnect() }
     }
 
     companion object { const val TAG = "VSUplink" }
 }
 
-object BuildConfigVersion { const val NAME = "0.12" }
+object BuildConfigVersion { const val NAME = "0.14" }

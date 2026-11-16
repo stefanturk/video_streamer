@@ -21,7 +21,7 @@ import androidx.lifecycle.LifecycleOwner
  * Owns the camera use cases. Both are created once and bound once at Start; never rebound while recording
  * (rebinding rebuilds the capture session and would kill the 4K file).
  */
-class RigCamera(private val context: Context, private val lifecycleOwner: LifecycleOwner) {
+class RigCamera(private val context: Context, private val lifecycleOwner: LifecycleOwner, private val previewSize: Pair<Int, Int> = 1920 to 1080) {
     val recorder: Recorder = Recorder.Builder()
         .setQualitySelector(QualitySelector.from(Quality.UHD))
         .setTargetVideoEncodingBitRate(TARGET_BITRATE)
@@ -47,7 +47,7 @@ class RigCamera(private val context: Context, private val lifecycleOwner: Lifecy
                         .setResolutionSelector(ResolutionSelector.Builder()
                             .setAspectRatioStrategy(AspectRatioStrategy.RATIO_16_9_FALLBACK_AUTO_STRATEGY)
                             .setResolutionStrategy(
-                            ResolutionStrategy(Size(1280, 720), ResolutionStrategy.FALLBACK_RULE_CLOSEST_HIGHER_THEN_LOWER)).build())
+                            ResolutionStrategy(Size(previewSize.first, previewSize.second), ResolutionStrategy.FALLBACK_RULE_CLOSEST_LOWER_THEN_HIGHER)).build())
                         .setTargetFrameRate(Range(30, 30))
                         .build().also { it.setSurfaceProvider(previewSurfaceProvider) }
                 }

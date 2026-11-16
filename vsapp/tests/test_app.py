@@ -52,6 +52,11 @@ class AppTests(unittest.TestCase):
         self.assertEqual(self.app.report(rep("a"), "192.168.8.161")["stream_to"], "192.168.8.161:9000")   # stable
         self.assertEqual(self.eng.defined["a"], ("phone", 9000, None))
 
+    def test_reply_tells_the_phone_the_stream_size_and_a_lan_srt_latency(self):
+        reply = self.app.report(rep("a"), "1.2.3.4")
+        self.assertEqual(reply["size"], "1080p")
+        self.assertEqual(reply["srt_latency_ms"], 120)
+
     def test_angle_defaults_to_the_phone_model_name_and_can_be_renamed(self):
         self.app.report(rep("a"), "1.2.3.4")
         self.assertEqual(self.app.state()["angles"][0]["name"], "Pixel 8a")

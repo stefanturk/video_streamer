@@ -7,7 +7,7 @@ import org.junit.Test
 class UplinkProtocolTest {
     private fun report(
         id: String = "pixel-8a-3f9c", battery: Int = 82, minutesLeft: Int? = 214, tilt: Int? = 2, error: String? = null,
-    ) = StatusReport(id, "Pixel 8a", "0.12", battery, false, minutesLeft, 36.5, 0, 41.2, 105, -58, 433, true, 642, true, true, 1.0f, tilt, "landscape", error)
+    ) = StatusReport(id, "Pixel 8a", "0.14", battery, false, minutesLeft, 36.5, 0, 41.2, 105, -58, 433, true, 642, true, true, 1.0f, tilt, "landscape", error)
 
     @Test fun reportJsonHasEveryFieldTheServerExpects() {
         val j = JSONObject(report().toJson())
@@ -122,4 +122,46 @@ class UplinkProtocolTest {
         assertEquals("pixel-8a-3f9c", phoneId("Pixel 8a", "3F9C1234"))
         assertEquals("a-b-0000", phoneId("A/B ", ""))
     }
+
+    // --- v2: long-poll, latency, stream size ------------------------------------------------
+    @Test fun replyCarriesStreamSizeAndSrtLatency() {
+        val r = parseReply("""{"ok":true,"stream":true,"size":"720p","srt_latency_ms":150}""")!!
+        assertEquals("720p", r.size); assertEquals(150, r.srtLatencyMs)
+    }
+
+    @Test fun replyWithoutSizeOrLatencyKeepsThePhonesOwnAndALanLatency() {
+        val r = parseReply("""{"ok":true}""")!!
+        assertNull(r.size); assertEquals(200, r.srtLatencyMs)
+    }
+
+    @Test fun sillyLatencyIsClampedToSomethingSafe() {
+        assertEquals(60, parseReply("""{"srt_latency_ms":1}""")!!.srtLatencyMs)
+        assertEquals(2000, parseReply("""{"srt_latency_ms":99999}""")!!.srtLatencyMs)
+    }
+
+    @Test fun statusReportsTheActualStreamSize() {
+        val j = JSONObject(report().copy(streamSize = "1920x1080").toJson())
+        assertEquals("1920x1080", j.getString("stream_size"))
+        assertTrue(JSONObject(report().toJson()).isNull("stream_size"))
+    }
+
+    @Test fun bitrateScalesWithTheStreamSize() {
+        assertEquals(6_000_000, streamBitrate(1920, 1080))
+        assertEquals(3_000_000, streamBitrate(1280, 720))
+    }
+
+    @Test fun previewTargetFollowsTheWantedSizeAndDefaultsTo1080p() {
+        assertEquals(1280 to 720, previewTarget("720p"))
+        assertEquals(1920 to 1080, previewTarget("1080p"))
+        assertEquals(1920 to 1080, previewTarget(null))
+        assertEquals(1920 to 1080, previewTarget("8k"))
+    }
+
+    @Test fun reconnectsFastFirstThenBacksOff() {
+        assertEquals(300L, retryDelayMs(0, 5000)); assertEquals(600L, retryDelayMs(1, 5000))
+        assertEquals(5000L, retryDelayMs(5, 5000)); assertEquals(5000L, retryDelayMs(40, 5000))
+        assertEquals(30L, retryDelayMs(0, 30))
+    }
+
+    @Test fun pollPathAsksTheServerToHoldTheAnswer() = assertEquals("/api/phone/poll?wait=4", pollPath(4))
 }

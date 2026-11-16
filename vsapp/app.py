@@ -115,6 +115,7 @@ class App:
     def _reply(self, aid: str, server_ip: str, cmds: List[dict]) -> dict:
         a = self.s["angles"][aid]
         return {"ok": True, "stream_to": f"{server_ip}:{a['port']}", "stream": self._want_stream(aid), "size": self.s["size"],
+                "srt_latency_ms": int(getattr(self.engine, "srt_latency_ms", 120)),
                 "snapshot_every": a.get("snapshot_every", self.s["snapshot_every"]), "commands": cmds}
 
     def poll(self, r: dict, server_ip: str, wait: float = POLL_WAIT) -> dict:

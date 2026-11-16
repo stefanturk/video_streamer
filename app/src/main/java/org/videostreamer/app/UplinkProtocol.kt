@@ -13,6 +13,7 @@ data class StatusReport(
     val wifiRssi: Int?, val wifiMbps: Int?,
     val recording: Boolean, val recSeconds: Int, val streaming: Boolean, val streamOk: Boolean, val zoom: Float,
     val tiltDeg: Int?, val orientation: String, val error: String?,
+    val streamSize: String? = null,
 ) {
     fun toJson(): String = JSONObject().apply {
         put("id", id); put("model", model); put("app", app)
@@ -22,13 +23,22 @@ data class StatusReport(
         put("wifi_rssi", wifiRssi ?: JSONObject.NULL); put("wifi_mbps", wifiMbps ?: JSONObject.NULL)
         put("recording", recording); put("rec_seconds", recSeconds); put("streaming", streaming); put("stream_ok", streamOk)
         put("zoom", zoom.toDouble()); put("tilt_deg", tiltDeg ?: JSONObject.NULL); put("orientation", orientation)
-        put("error", error ?: JSONObject.NULL)
+        put("error", error ?: JSONObject.NULL); put("stream_size", streamSize ?: JSONObject.NULL)
     }.toString()
 }
 
 data class UplinkCommand(val cmd: String, val value: Double? = null, val seconds: Int? = null)
 
-data class UplinkReply(val streamTo: String?, val stream: Boolean, val snapshotEvery: Int, val commands: List<UplinkCommand>)
+data class UplinkReply(
+    val streamTo: String?, val stream: Boolean, val snapshotEvery: Int, val commands: List<UplinkCommand>,
+    /** "1080p" or "720p": what host.local wants; applied the next time the camera starts (never mid-recording). null = keep ours. */
+    val size: String? = null,
+    /** SRT latency; the larger of both ends wins, so the phone must not ask for more than the LAN needs. */
+    val srtLatencyMs: Int = DEFAULT_SRT_LATENCY_MS,
+)
+
+const val DEFAULT_SRT_LATENCY_MS = 200
+const val POLL_WAIT_S = 4
 
 fun parseReply(body: String): UplinkReply? = try {
     val j = JSONObject(body)
@@ -42,8 +52,21 @@ fun parseReply(body: String): UplinkReply? = try {
                 UplinkCommand(c.optString("cmd"), if (c.has("value")) c.optDouble("value") else null, if (c.has("seconds")) c.optInt("seconds") else null)
             }
         },
+        size = if (j.isNull("size")) null else j.optString("size").ifEmpty { null },
+        srtLatencyMs = j.optInt("srt_latency_ms", DEFAULT_SRT_LATENCY_MS).coerceIn(60, 2000),
     )
 } catch (e: Exception) { null }
+
+fun pollPath(waitS: Int) = "/api/phone/poll?wait=$waitS"
+
+/** Encoder bitrate for the live stream: 3 Mbps at 720p, 6 Mbps at 1080p (only one phone streams at a time). */
+fun streamBitrate(w: Int, h: Int): Int = if (w.toLong() * h >= 1920L * 1080) 6_000_000 else 3_000_000
+
+/** Preview (= stream source) size to ask CameraX for. 1080p unless host.local asked for 720p. */
+fun previewTarget(size: String?): Pair<Int, Int> = if (size == "720p") 1280 to 720 else 1920 to 1080
+
+/** Reconnect quickly first (an on-demand start must not wait 5 s for a listener that was restarting), then back off. */
+fun retryDelayMs(attempt: Int, maxMs: Long): Long = minOf(maxMs, 300L shl attempt.coerceIn(0, 20))
 
 sealed class StreamAction {
     object None : StreamAction()

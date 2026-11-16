@@ -16,6 +16,21 @@ from .server import serve
 
 HERE = os.path.dirname(os.path.dirname(os.path.abspath(__file__)))
 
+# Low-latency HDMI player presets (program TS on stdin). --untimed + nobuffer = show frames as they arrive.
+MPV_BASE = "mpv --no-terminal --really-quiet --profile=low-latency --untimed --no-cache --demuxer-lavf-o=fflags=+nobuffer --fs --keep-open=no"
+HDMI_PRESETS = {
+    "mac": MPV_BASE + " -",
+    "pi": MPV_BASE + " --vo=gpu --gpu-context=drm --hwdec=auto -",
+    "pi2": MPV_BASE + " --vo=gpu --gpu-context=drm --drm-connector=1 --hwdec=auto -",
+}
+
+
+def default_hls_dir() -> str:
+    """RAM on the Pi (no SD-card wear), out/hls elsewhere."""
+    if os.path.isdir("/dev/shm"):
+        return "/dev/shm/video_lan_hls"
+    return os.path.join(HERE, "out", "hls")
+
 
 def main(argv=None):
     ap = argparse.ArgumentParser(prog="vsapp")
@@ -25,6 +40,9 @@ def main(argv=None):
     ap.add_argument("--srt-base", type=int, default=9000, help="first SRT port; one per angle")
     ap.add_argument("--lights", default="http://127.0.0.1:9000/state", help="stage_lighting /state (mixer levels)")
     ap.add_argument("--hdmi-cmd", default=None, help="player that reads MPEG-TS on stdin, e.g. 'mpv --vo=drm -'")
+    ap.add_argument("--hdmi", choices=sorted(HDMI_PRESETS), help="use a low-latency mpv preset for the HDMI output")
+    ap.add_argument("--hls-dir", default=None, help="where the web/iPad program segments go (default: RAM on the Pi)")
+    ap.add_argument("--public-port", type=int, default=None, help="port people reach us on (80 behind nginx on the Pi)")
     ap.add_argument("--stream-cmd", default=None, help="command that reads MPEG-TS on stdin for stream-out")
     ap.add_argument("--ffmpeg-cmd", default="ffmpeg")
     ap.add_argument("--docker", action="store_true", help="Mac: run the SRT listeners in the videostreamer-receiver image")
@@ -50,9 +68,12 @@ def main(argv=None):
     else:
         audio = LightsAudio(a.lights); audio.start()
 
-    engine = Engine(ffmpeg_cmd=ffmpeg_cmd, hdmi_cmd=a.hdmi_cmd, stream_cmd=a.stream_cmd, sim_files=sim_files, srt_latency_ms=a.srt_latency)
+    hdmi_cmd = a.hdmi_cmd or (HDMI_PRESETS[a.hdmi] if a.hdmi else None)
+    engine = Engine(ffmpeg_cmd=ffmpeg_cmd, hdmi_cmd=hdmi_cmd, stream_cmd=a.stream_cmd, sim_files=sim_files, srt_latency_ms=a.srt_latency,
+                    hls_dir=a.hls_dir or default_hls_dir())
     engine.start()
     app = App(settings, engine, Registry(), audio, assets_dir=assets_dir, srt_base=a.srt_base if not a.sim else 9300)
+    app.public_port = a.public_port
     srv = serve(app, a.port)
     if a.sim:
         if not app.s["band"]:

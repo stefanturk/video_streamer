@@ -5,6 +5,8 @@ import re
 import threading
 from http.server import BaseHTTPRequestHandler, ThreadingHTTPServer
 
+from . import net
+
 UI_DIR = os.path.join(os.path.dirname(__file__), "ui")
 MAX_JSON = 64 * 1024
 MAX_JPEG = 400 * 1024
@@ -60,6 +62,24 @@ def make_handler(app):
                     return self._send(200, fh.read(), "text/html; charset=utf-8")
             if path == "/state":
                 return self._send(200, app.state())
+            if path in ("/watch", "/watch.html"):
+                with open(os.path.join(UI_DIR, "watch.html"), "rb") as fh:
+                    return self._send(200, fh.read(), "text/html; charset=utf-8")
+            if path == "/vendor/hls.min.js":
+                with open(os.path.join(UI_DIR, "vendor", "hls.min.js"), "rb") as fh:
+                    return self._send(200, fh.read(), "application/javascript", {"Cache-Control": "max-age=86400"})
+            m = re.fullmatch(r"/program/([\w\-]+\.(m3u8|ts))", path)
+            if m or path.startswith("/program/"):
+                d = getattr(app.engine, "hls_dir", None)
+                fp = os.path.join(d, m.group(1)) if (d and m) else None
+                if not fp or not os.path.isfile(fp):
+                    return self._send(404, {"error": "no program"})
+                with open(fp, "rb") as fh:
+                    data = fh.read()
+                return self._send(200, data, "application/vnd.apple.mpegurl" if m.group(2) == "m3u8" else "video/mp2t")
+            if path == "/api/addresses":
+                port = self.server.server_address[1]
+                return self._send(200, {"watch": net.watch_urls(getattr(app, "public_port", None) or port, net.local_ips())})
             m = re.fullmatch(r"/snapshot/([\w.\-]+)\.jpg", path)
             if m:
                 data, _ = app.registry.get_snapshot(m.group(1))

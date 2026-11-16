@@ -9,8 +9,8 @@ android {
         applicationId = "org.videostreamer.app"
         minSdk = 31
         targetSdk = 35
-        versionCode = 12
-        versionName = "0.12"
+        versionCode = 14
+        versionName = "0.14"
     }
     compileOptions { sourceCompatibility = JavaVersion.VERSION_17; targetCompatibility = JavaVersion.VERSION_17 }
     kotlinOptions { jvmTarget = "17" }

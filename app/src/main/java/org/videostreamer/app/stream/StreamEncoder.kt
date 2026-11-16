@@ -12,7 +12,7 @@ import androidx.camera.core.SurfaceRequest
 import java.util.concurrent.atomic.AtomicLong
 
 /**
- * Independent 720p H.264 encoder fed by the camera's Preview surface (the second encode; the 4K file is separate).
+ * Independent 1080p (or 720p) H.264 encoder fed by the camera's Preview surface (the second encode; the 4K file is separate).
  * The codec is configured inside the surface request using the size CameraX actually gives us.
  */
 class StreamEncoder(private val onFrame: (EncodedFrame) -> Unit) {
@@ -29,12 +29,13 @@ class StreamEncoder(private val onFrame: (EncodedFrame) -> Unit) {
         val w = request.resolution.width
         val h = request.resolution.height
         val c = MediaCodec.createEncoderByType(MediaFormat.MIMETYPE_VIDEO_AVC)
+        val bitrate = org.videostreamer.app.streamBitrate(w, h)
         val cbr = c.codecInfo.getCapabilitiesForType(MediaFormat.MIMETYPE_VIDEO_AVC).encoderCapabilities
             .isBitrateModeSupported(MediaCodecInfo.EncoderCapabilities.BITRATE_MODE_CBR)
         bitrateMode = if (cbr) "CBR" else "VBR"
         val fmt = MediaFormat.createVideoFormat(MediaFormat.MIMETYPE_VIDEO_AVC, w, h).apply {
             setInteger(MediaFormat.KEY_COLOR_FORMAT, MediaCodecInfo.CodecCapabilities.COLOR_FormatSurface)
-            setInteger(MediaFormat.KEY_BIT_RATE, BITRATE)
+            setInteger(MediaFormat.KEY_BIT_RATE, bitrate)
             setInteger(MediaFormat.KEY_FRAME_RATE, 30)
             setInteger(MediaFormat.KEY_I_FRAME_INTERVAL, 1)
             setInteger(MediaFormat.KEY_MAX_B_FRAMES, 0)
@@ -68,7 +69,7 @@ class StreamEncoder(private val onFrame: (EncodedFrame) -> Unit) {
         c.start()
         codec = c
         configuredSize = "${w}x$h $bitrateMode"
-        Log.i(TAG, "stream encoder started $configuredSize @ $BITRATE bps")
+        Log.i(TAG, "stream encoder started $configuredSize @ $bitrate bps")
         // Release the codec only after CameraX is finished with the surface.
         request.provideSurface(surface, { handler.post(it) }) {
             try { c.stop() } catch (_: Exception) {}

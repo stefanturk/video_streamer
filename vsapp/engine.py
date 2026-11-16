@@ -1,5 +1,7 @@
 """Engine: receives the angles (phones over SRT, looping clips), runs the vsswitch Switcher, fans the single MPEG-TS out to sinks
 (HDMI player, optional stream-out command). Output mode `neither` stops all receiving: pure diagnostics, almost no CPU."""
+import glob
+import os
 import queue
 import shlex
 import subprocess
@@ -62,10 +64,19 @@ class Sink:
                 time.sleep(1.0)          # player died (or was closed): restart it a second later
 
 
+def hls_cmd(hls_dir: str, ffmpeg: str = "ffmpeg") -> str:
+    """Program TS on stdin -> live HLS (1 s segments, no re-encode) for /watch and the iPad program view."""
+    d = shlex.quote(hls_dir.rstrip("/"))
+    return (f"{ffmpeg} -hide_banner -nostdin -loglevel error -fflags +genpts -f mpegts -i - -c copy -f hls -hls_time 1 "
+            f"-hls_list_size 6 -hls_flags delete_segments+omit_endlist+independent_segments+temp_file "
+            f"-hls_segment_filename {d}/seg%06d.ts {d}/index.m3u8")
+
+
 class Engine:
     def __init__(self, ffmpeg_cmd: str = "ffmpeg", hold: float = 6.0, hdmi_cmd: Optional[str] = None,
                  stream_cmd: Optional[str] = None, dead_after: float = 2.0, log: Callable = lambda *a: None,
-                 sim_files: Optional[Dict[str, str]] = None, sim_start_delay: float = 0.4, srt_latency_ms: int = 120):
+                 sim_files: Optional[Dict[str, str]] = None, sim_start_delay: float = 0.4, srt_latency_ms: int = 120,
+                 hls_dir: Optional[str] = None, hls_ffmpeg: str = "ffmpeg"):
         self.ffmpeg_cmd, self.log = ffmpeg_cmd, log
         self.sim_files = sim_files or {}            # dev: a phone angle that replays a .ts file instead of listening on SRT
         self.sim_start_delay = sim_start_delay      # dev: how long a sim phone takes to start sending once told
@@ -76,7 +87,11 @@ class Engine:
         self.q: "queue.Queue" = queue.Queue(maxsize=3000)
         self.sources: Dict[str, dict] = {}          # name -> {kind, port|path}
         self.output = "neither"
+        self.hls_dir = hls_dir
         self.sinks: Dict[str, Sink] = {"hdmi": Sink("hdmi", hdmi_cmd), "stream": Sink("stream", stream_cmd)}
+        if hls_dir:
+            os.makedirs(hls_dir, exist_ok=True)
+            self.sinks["hls"] = Sink("hls", hls_cmd(hls_dir, hls_ffmpeg))
         self.hdmi_cmd, self.stream_cmd = hdmi_cmd, stream_cmd
         self._stops: Dict[str, threading.Event] = {}
         self._running = threading.Event()
@@ -126,8 +141,17 @@ class Engine:
         else:
             for name in list(self._stops):
                 self._stop_source(name)
-        for key, want in (("hdmi", mode in ("hdmi", "both")), ("stream", mode in ("stream", "both"))):
+        wants = [("hdmi", mode in ("hdmi", "both")), ("stream", mode in ("stream", "both"))]
+        if "hls" in self.sinks:
+            wants.append(("hls", mode != "neither"))     # web viewers + the iPad program view: on whenever we receive
+        for key, want in wants:
             s = self.sinks[key]
+            if key == "hls" and want and s.thread is None:
+                for old in glob.glob(os.path.join(self.hls_dir, "*.ts")) + glob.glob(os.path.join(self.hls_dir, "*.m3u8")):
+                    try:
+                        os.remove(old)
+                    except OSError:
+                        pass
             if want and s.thread is None:
                 s.start()
             elif not want and s.thread is not None:

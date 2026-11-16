@@ -73,6 +73,17 @@ class EngineTests(unittest.TestCase):
         self.assertEqual(e.frames_in, n)
 
 
+    def test_hls_output_writes_a_live_playlist_while_receiving(self):
+        hls = tempfile.mkdtemp(); self.addCleanup(shutil.rmtree, hls, True)
+        e = Engine(hold=1.0, hls_dir=hls)
+        e.define("red", "clip", path=self.p["red"]); e.sw.set_kind("red", "phone")
+        e.start(); self.addCleanup(e.stop); e.set_output("hdmi")
+        idx = os.path.join(hls, "index.m3u8")
+        self.assertTrue(wait_for(lambda: os.path.exists(idx) and ".ts" in open(idx).read(), 15))
+        self.assertTrue(e.status()["sinks"]["hls"]["on"])
+        e.set_output("neither")
+        self.assertFalse(e.status()["sinks"]["hls"]["on"])
+
     def sim_engine(self):
         e = Engine(sim_files={"red": self.p["red"], "blue": self.p["blue"]}, sim_start_delay=0.3)
         e.define("red", "phone", port=1); e.define("blue", "phone", port=2)

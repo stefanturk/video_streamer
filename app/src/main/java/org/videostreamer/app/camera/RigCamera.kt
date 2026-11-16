@@ -35,7 +35,7 @@ class RigCamera(private val context: Context, private val lifecycleOwner: Lifecy
     @Volatile var camera: Camera? = null
         private set
 
-    fun bind(previewSurfaceProvider: Preview.SurfaceProvider?, onError: (String) -> Unit) {
+    fun bind(previewSurfaceProvider: Preview.SurfaceProvider?, onError: (String) -> Unit, onBound: () -> Unit = {}) {
         val future = ProcessCameraProvider.getInstance(context)
         future.addListener({
             try {
@@ -53,6 +53,7 @@ class RigCamera(private val context: Context, private val lifecycleOwner: Lifecy
                 }
                 p.unbindAll()
                 camera = p.bindToLifecycle(lifecycleOwner, CameraSelector.DEFAULT_BACK_CAMERA, *cases.toTypedArray())
+                onBound()
             } catch (e: Exception) {
                 onError("camera bind failed: ${e.message}")
             }

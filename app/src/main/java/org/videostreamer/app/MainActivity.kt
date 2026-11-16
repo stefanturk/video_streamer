@@ -15,6 +15,8 @@ import android.view.WindowManager
 import android.widget.Button
 import android.widget.LinearLayout
 import android.widget.TextView
+import kotlinx.coroutines.cancel
+import kotlinx.coroutines.launch
 import org.videostreamer.app.stream.MonitorDecoder
 
 /** 16:9 SurfaceView for the monitor. */
@@ -31,6 +33,7 @@ class MainActivity : Activity() {
     private lateinit var status: TextView
     private val zoomButtons = mutableMapOf<Float, Button>()
     private var currentZoom = 1f
+    private var scope: kotlinx.coroutines.CoroutineScope? = null
 
     override fun onCreate(savedInstanceState: Bundle?) {
         super.onCreate(savedInstanceState)
@@ -64,19 +67,35 @@ class MainActivity : Activity() {
         })
         if (checkSelfPermission(Manifest.permission.CAMERA) != PackageManager.PERMISSION_GRANTED)
             requestPermissions(arrayOf(Manifest.permission.CAMERA, Manifest.permission.POST_NOTIFICATIONS), 1)
-        // Only auto-start on a fresh launch (not on Activity recreation) and only if the rig is not already running.
-        if (savedInstanceState == null && intent.getBooleanExtra("autostart", false) && !RigHub.running.value) recButton.post { toggle() }
         refresh()
     }
 
-    override fun onResume() { super.onResume(); refresh() }
+    override fun onStart() {
+        super.onStart()
+        // Camera + live view come on as soon as the app is open; Record only starts the 4K file.
+        if (!RigHub.running.value) {
+            startForegroundService(RigService.intent(this, RigService.ACTION_START).putExtra("dump", intent.getBooleanExtra("dump", false)))
+            if (intent.getBooleanExtra("autostart", false) && !RigHub.recording.value) {
+                startService(RigService.intent(this, RigService.ACTION_REC_START))   // queued until the camera is bound
+                intent.removeExtra("autostart")
+            }
+        }
+        scope = kotlinx.coroutines.MainScope().also { sc ->
+            sc.launch { RigHub.running.collect { refresh() } }
+            sc.launch { RigHub.recording.collect { refresh() } }
+        }
+    }
+
+    override fun onStop() {
+        super.onStop()
+        scope?.cancel(); scope = null
+        // Leaving the app with nothing being recorded turns the camera off. A recording keeps the service alive.
+        if (!RigHub.recording.value) stopService(RigService.intent(this, RigService.ACTION_STOP))
+    }
 
     private fun toggle() {
-        val start = !RigHub.running.value
-        startForegroundService(RigService.intent(this, if (start) RigService.ACTION_START else RigService.ACTION_STOP)
-            .putExtra("dump", intent.getBooleanExtra("dump", false)))
-        if (start) RigHub.running.value = true else RigHub.running.value = false
-        refresh()
+        val action = if (RigHub.recording.value) RigService.ACTION_REC_STOP else RigService.ACTION_REC_START
+        startService(RigService.intent(this, action))
     }
 
     private fun setZoom(z: Float) {
@@ -87,9 +106,11 @@ class MainActivity : Activity() {
     }
 
     private fun refresh() {
+        val rec = RigHub.recording.value
         val on = RigHub.running.value
-        recButton.text = if (on) "Stop" else "Record"
-        status.text = if (on) "REC 4K + stream 720p" else "ready"
+        recButton.text = if (rec) "Stop" else "Record"
+        recButton.isEnabled = on
+        status.text = if (rec) "REC 4K + stream 720p" else if (on) "live view" else "starting camera..."
         for ((z, b) in zoomButtons) b.alpha = if (z == currentZoom) 1f else 0.5f
     }
 }

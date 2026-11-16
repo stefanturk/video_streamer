@@ -1,0 +1,105 @@
+"""Run the switcher: listen for the phones (SRT), cut between live ones every N seconds, write one MPEG-TS to stdout.
+
+  python3 -m vsswitch.run --src horns=9000 --src wide=9001 --hold 6 | ffplay -fflags nobuffer -i -
+  python3 -m vsswitch.run --file a=red.ts --file b=blue.ts --hold 2 > out.ts         (dev: replay files in real time)
+
+On the Mac the ffmpeg here has no libsrt, so add --docker (uses the videostreamer-receiver image). On the Pi use plain ffmpeg.
+Each phone is received by one `ffmpeg -c copy` listener that is restarted whenever the phone drops, so late starts and
+reconnects just work. Needs only the Python standard library."""
+import argparse
+import queue
+import shlex
+import subprocess
+import sys
+import threading
+import time
+
+from .core import Splitter, Switcher
+
+
+def log(*a):
+    print(*a, file=sys.stderr, flush=True)
+
+
+def srt_reader(name, port, ffmpeg_cmd, q, stop):
+    while not stop.is_set():
+        cmd = shlex.split(ffmpeg_cmd.format(port=port)) + [
+            "-hide_banner", "-loglevel", "error", "-fflags", "nobuffer", "-flags", "low_delay", "-probesize", "65536",
+            "-analyzeduration", "0", "-i", f"srt://0.0.0.0:{port}?mode=listener&latency=300", "-map", "0:v:0", "-c", "copy",
+            "-f", "mpegts", "-"]
+        log(f"[{name}] waiting for phone on port {port}")
+        p = subprocess.Popen(cmd, stdout=subprocess.PIPE, stderr=subprocess.DEVNULL)
+        sp = Splitter()
+        while not stop.is_set():
+            data = p.stdout.read(188 * 64)
+            if not data:
+                break
+            for f in sp.feed(data):
+                q.put((name, f))
+        p.kill(); p.wait()
+        log(f"[{name}] phone disconnected")
+        time.sleep(0.5)
+
+
+def file_reader(name, path, q, stop, loop=True):
+    """Dev source: replay a .ts file in real time (loops; timestamps restart each loop, like a reconnect)."""
+    while not stop.is_set():
+        with open(path, "rb") as fh:
+            data = fh.read()
+        sp = Splitter(); frames = sp.feed(data) + sp.flush()
+        t0 = time.monotonic(); p0 = frames[0].pts if frames else 0
+        for f in frames:
+            if stop.is_set():
+                return
+            due = t0 + ((f.pts - p0) & ((1 << 33) - 1)) / 90000
+            time.sleep(max(0, due - time.monotonic()))
+            q.put((name, f))
+        if not loop:
+            return
+
+
+def main(argv=None):
+    ap = argparse.ArgumentParser()
+    ap.add_argument("--src", action="append", default=[], metavar="NAME=PORT", help="SRT listener port for an angle")
+    ap.add_argument("--file", action="append", default=[], metavar="NAME=PATH", help="replay a .ts file as an angle (dev)")
+    ap.add_argument("--hold", type=float, default=6.0)
+    ap.add_argument("--dead-after", type=float, default=2.0)
+    ap.add_argument("--docker", action="store_true", help="run each ffmpeg listener in the videostreamer-receiver container")
+    ap.add_argument("--ffmpeg-cmd", default=None)
+    ap.add_argument("--seconds", type=float, default=0, help="stop after this long (0 = run until killed)")
+    a = ap.parse_args(argv)
+    cmd = a.ffmpeg_cmd or ("docker run --rm -i -p {port}:{port}/udp videostreamer-receiver ffmpeg" if a.docker else "ffmpeg")
+    q: "queue.Queue" = queue.Queue(maxsize=2000)
+    stop = threading.Event()
+    for s in a.src:
+        n, port = s.split("=", 1)
+        threading.Thread(target=srt_reader, args=(n, int(port), cmd, q, stop), daemon=True).start()
+    for s in a.file:
+        n, path = s.split("=", 1)
+        threading.Thread(target=file_reader, args=(n, path, q, stop), daemon=True).start()
+    sw = Switcher(hold=a.hold, dead_after=a.dead_after)
+    out = sys.stdout.buffer
+    start = time.monotonic(); last_status = 0.0; last_cur = None
+    try:
+        while not stop.is_set():
+            if a.seconds and time.monotonic() - start > a.seconds:
+                break
+            try:
+                name, f = q.get(timeout=0.5)
+            except queue.Empty:
+                f = None
+            if f is not None:
+                for pkt in sw.on_frame(name, f):
+                    out.write(pkt)
+                out.flush()
+            st = sw.status()
+            if st["current"] != last_cur or time.monotonic() - last_status > 5:
+                log(f"live={st['live']} showing={st['current']}")
+                last_cur = st["current"]; last_status = time.monotonic()
+    except (BrokenPipeError, KeyboardInterrupt):
+        pass
+    stop.set()
+
+
+if __name__ == "__main__":
+    main()

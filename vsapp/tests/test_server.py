@@ -127,3 +127,22 @@ class ServerTests(unittest.TestCase):
 
 if __name__ == "__main__":
     unittest.main()
+
+
+class SnapshotCacheTests(unittest.TestCase):
+    setUp = ServerTests.setUp; call = ServerTests.call; js = ServerTests.js
+    def test_state_get_counts_as_an_ipad_watching(self):
+        self.js("/api/phone/report", {"id": "a", "model": "Pixel 7a"})
+        self.js("/state")
+        _, r = self.js("/api/phone/report", {"id": "a", "model": "Pixel 7a"})
+        self.assertEqual(r["snapshot_every"], 1)
+
+    def test_snapshot_has_an_etag_and_answers_304_when_unchanged(self):
+        self.call("/api/phone/snapshot?id=a", raw=b"\xff\xd8jpegdata")
+        code, _, h = self.call("/snapshot/a.jpg")
+        self.assertEqual(code, 200)
+        tag = h["ETag"]; self.assertTrue(tag)
+        req = urllib.request.Request(self.base + "/snapshot/a.jpg", headers={"If-None-Match": tag})
+        with self.assertRaises(urllib.error.HTTPError) as cm:
+            urllib.request.urlopen(req, timeout=5)
+        self.assertEqual(cm.exception.code, 304)

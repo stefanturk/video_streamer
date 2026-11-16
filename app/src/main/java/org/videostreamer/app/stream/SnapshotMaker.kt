@@ -55,16 +55,26 @@ class SnapshotMaker(private val width: () -> Int = { 1280 }, private val height:
         }
     }
 
+    /** Tile-sized JPEG: every `step`-th pixel (a 1080p frame becomes 960x540, so 8 phones at 1 photo/s stay light on Wi-Fi). */
     private fun toJpeg(img: Image, quality: Int): ByteArray {
-        val w = img.width; val h = img.height
+        val s = step(img.width)
+        val (w, h) = outSize(img.width, img.height)
         val nv21 = ByteArray(w * h * 3 / 2)
         val y = img.planes[0]; val u = img.planes[1]; val v = img.planes[2]
         var pos = 0
-        for (row in 0 until h) { val base = row * y.rowStride; for (col in 0 until w) nv21[pos++] = y.buffer.get(base + col * y.pixelStride) }
+        for (row in 0 until h) { val base = row * s * y.rowStride; for (col in 0 until w) nv21[pos++] = y.buffer.get(base + col * s * y.pixelStride) }
         for (row in 0 until h / 2) for (col in 0 until w / 2) {
-            nv21[pos++] = v.buffer.get(row * v.rowStride + col * v.pixelStride)
-            nv21[pos++] = u.buffer.get(row * u.rowStride + col * u.pixelStride)
+            nv21[pos++] = v.buffer.get(row * s * v.rowStride + col * s * v.pixelStride)
+            nv21[pos++] = u.buffer.get(row * s * u.rowStride + col * s * u.pixelStride)
         }
         return ByteArrayOutputStream().also { YuvImage(nv21, ImageFormat.NV21, w, h, null).compressToJpeg(Rect(0, 0, w, h), quality, it) }.toByteArray()
+    }
+
+    companion object {
+        const val TILE_MAX_W = 960
+        /** Integer downscale so the photo is at most TILE_MAX_W wide. */
+        fun step(width: Int): Int = maxOf(1, (width + TILE_MAX_W - 1) / TILE_MAX_W)
+        /** Output size for a decoded frame, both sides even (NV21 needs that). */
+        fun outSize(width: Int, height: Int): Pair<Int, Int> { val s = step(width); return Pair(width / s / 2 * 2, height / s / 2 * 2) }
     }
 }

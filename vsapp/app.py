@@ -16,10 +16,12 @@ PHONE_MODES = ("record_stream", "record", "idle")
 COMMANDS = ("rec_start", "rec_stop", "zoom", "snapshot", "set_snapshot_every", "level", "keyframe")
 LOGO = "logo"          # engine source name of the current band's logo clip
 CONTACT_S = 15.0       # a phone silent for longer than this is not put on air
-POLL_WAIT = 4.0
-STREAM_GRACE_S = 8.0   # a phone just asked to stream is not "down" until this long has passed        # long-poll: answer at once on a change, else after this long (that is also the status cadence)
+POLL_WAIT = 4.0        # long-poll: answer at once on a change, else after this long (that is also the status cadence)
+STREAM_GRACE_S = 8.0   # a phone just asked to stream is not "down" until this long has passed
+LIVE_PHOTO_S = 1       # tile photo rate while an iPad has the control room open ...
+VIEWER_S = 6.0         # ... i.e. fetched /state within this many seconds
 
-DEFAULTS = {"show": False, "output": "neither", "control": "auto", "band": None, "interval": 6.0, "silence_s": 4.0, "snapshot_every": 60,
+DEFAULTS = {"show": False, "output": "neither", "control": "auto", "band": None, "interval": 6.0, "silence_s": 4.0, "snapshot_every": 30,
             "size": "1080p", "angles": {}}
 
 
@@ -38,6 +40,8 @@ class App:
         self._picked: Optional[str] = None
         self._silent = False
         self._told: Dict[str, bool] = {}          # last stream flag each phone was given
+        self._told_every: Dict[str, int] = {}     # last photo rate each phone was given
+        self._viewer_t = -1e9                     # when an iPad last fetched /state
         self._early: Dict[str, float] = {}        # when a poll last answered early because the phone disagreed
         self._want_since: Dict[str, float] = {}   # when each phone was first asked to stream (alert grace)
         self.assets: Dict = {}
@@ -112,13 +116,31 @@ class App:
             self._decide()
             reply = self._reply(aid, server_ip, cmds)
             self._told[aid] = reply["stream"]
+            self._told_every[aid] = reply["snapshot_every"]
             return reply
 
     def _reply(self, aid: str, server_ip: str, cmds: List[dict]) -> dict:
         a = self.s["angles"][aid]
         return {"ok": True, "stream_to": f"{server_ip}:{a['port']}", "stream": self._want_stream(aid), "size": self.s["size"],
                 "srt_latency_ms": int(getattr(self.engine, "srt_latency_ms", 120)),
-                "snapshot_every": a.get("snapshot_every", self.s["snapshot_every"]), "commands": cmds}
+                "snapshot_every": self._photo_every(a), "commands": cmds}
+
+    def saw_viewer(self):
+        """An iPad fetched /state: tiles want a photo every second for the next few seconds. Wakes polls when it starts."""
+        with self.lock:
+            was = self._watched()
+            self._viewer_t = self.now()
+            if not was:
+                self.changed.notify_all()
+
+    def _watched(self) -> bool:
+        return self.now() - self._viewer_t <= VIEWER_S
+
+    def _photo_every(self, a: dict) -> int:
+        n = int(a.get("snapshot_every", self.s["snapshot_every"]))
+        if n <= 0:
+            return 0                                # photos off stays off
+        return min(n, LIVE_PHOTO_S) if self._watched() else n
 
     def poll(self, r: dict, server_ip: str, wait: float = POLL_WAIT) -> dict:
         """Long-poll: like report, but if nothing is new for this phone, hold the answer until something is (a command, or it
@@ -128,18 +150,20 @@ class App:
         with self.lock:
             aid = str(r.get("id"))
             last = self._told.get(aid)
+            last_every = self._told_every.get(aid)
             reply = self.report(r, server_ip)
             disagrees = reply["stream"] != bool(r.get("streaming"))
             if disagrees and time.monotonic() - self._early.get(aid, -1e9) >= 2.0:
                 self._early[aid] = time.monotonic()
             else:
-                while not reply["commands"] and reply["stream"] == last:
+                while not reply["commands"] and reply["stream"] == last and reply["snapshot_every"] == last_every:
                     left = deadline - time.monotonic()
                     if left <= 0:
                         break
                     self.changed.wait(left)
                     reply = self._reply(aid, server_ip, self.registry.take(aid))
             self._told[aid] = reply["stream"]
+            self._told_every[aid] = reply["snapshot_every"]
             return reply
 
     def _want_stream(self, aid: str) -> bool:
@@ -342,7 +366,7 @@ class App:
                     "audio": {"online": bool(getattr(self.audio, "online", True)), "levels": levels, "no_signal": no_signal,
                               "silent": self.silence.silent},
                     "alert_count": n_alerts, "server_time": self.now(), "interval": self.s["interval"], "size": self.s["size"],
-                    "director": self.director.status(), "smart_ok": self.picker is not None and bool(levels)}
+                    "director": self.director.status(), "photo_every": self._photo_every({}), "smart_ok": self.picker is not None and bool(levels)}
 
     def _name_of(self, aid: Optional[str]) -> Optional[str]:
         if aid == LOGO:

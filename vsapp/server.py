@@ -61,6 +61,7 @@ def make_handler(app):
                 with open(os.path.join(UI_DIR, "index.html"), "rb") as fh:
                     return self._send(200, fh.read(), "text/html; charset=utf-8")
             if path == "/state":
+                app.saw_viewer()                    # an open control room: tiles get a photo every second
                 return self._send(200, app.state())
             if path in ("/watch", "/watch.html"):
                 with open(os.path.join(UI_DIR, "watch.html"), "rb") as fh:
@@ -82,10 +83,13 @@ def make_handler(app):
                 return self._send(200, {"watch": net.watch_urls(getattr(app, "public_port", None) or port, net.local_ips())})
             m = re.fullmatch(r"/snapshot/([\w.\-]+)\.jpg", path)
             if m:
-                data, _ = app.registry.get_snapshot(m.group(1))
+                data, t = app.registry.get_snapshot(m.group(1))
                 if data is None:
                     return self._send(404, {"error": "no snapshot yet"})
-                return self._send(200, data, "image/jpeg")
+                tag = '"%d"' % int(t * 1000)
+                if self.headers.get("If-None-Match") == tag:
+                    return self._send(304, b"", "image/jpeg", {"ETag": tag})
+                return self._send(200, data, "image/jpeg", {"ETag": tag})
             if path == "/health":
                 return self._send(200, {"ok": True})
             self._send(404, {"error": "not found"})

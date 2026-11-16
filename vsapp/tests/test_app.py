@@ -325,3 +325,48 @@ class AppTests(unittest.TestCase):
 
 if __name__ == "__main__":
     unittest.main()
+
+
+class PhotoLadderTests(unittest.TestCase):
+    """Tile photos: every second while an iPad has the control room open, the slow per-angle rate when nobody is looking."""
+    def setUp(self):
+        self.dir = tempfile.mkdtemp()
+        self.t = [1000.0]
+        self.app = App(os.path.join(self.dir, "s.json"), FakeEngine(), Registry(now=lambda: self.t[0]), FakeAudio(),
+                       assets_dir=self.dir, now=lambda: self.t[0], srt_base=9000)
+
+    def every(self, pid="a"):
+        return self.app.report(rep(pid, streaming=False), "1.2.3.4")["snapshot_every"]
+
+    def test_idle_default_is_30_seconds(self):
+        self.assertEqual(self.every(), 30)
+
+    def test_one_second_while_an_ipad_watches(self):
+        self.app.saw_viewer()
+        self.assertEqual(self.every(), 1)
+
+    def test_back_to_slow_a_few_seconds_after_the_ipad_goes_away(self):
+        self.app.saw_viewer()
+        self.t[0] += 7
+        self.assertEqual(self.every(), 30)
+
+    def test_photos_off_stays_off_even_while_watched(self):
+        self.every()
+        self.app.set_angle("a", {"snapshot_every": 0})
+        self.app.saw_viewer()
+        self.assertEqual(self.every(), 0)
+
+    def test_state_reports_the_rate_in_use(self):
+        self.every()
+        self.app.saw_viewer()
+        self.assertEqual(self.app.state()["photo_every"], 1)
+
+    def test_an_ipad_opening_wakes_a_waiting_poll(self):
+        self.every()
+        out = {}
+        th = threading.Thread(target=lambda: out.setdefault("r", self.app.poll(rep("a", streaming=False), "1.2.3.4", wait=3.0)))
+        t0 = time.monotonic(); th.start(); time.sleep(0.1)
+        self.app.saw_viewer()
+        th.join(3)
+        self.assertLess(time.monotonic() - t0, 1.0)
+        self.assertEqual(out["r"]["snapshot_every"], 1)

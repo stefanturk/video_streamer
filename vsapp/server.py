@@ -120,7 +120,7 @@ def make_handler(app):
                 elif path == "/api/hold":
                     app.hold(str(body["angle"]))
                 elif path == "/api/release":
-                    app.release()
+                    app.release(bool(body.get("keep")))
                 elif path == "/api/interval":
                     app.set_interval(float(body["seconds"]))
                 elif path == "/api/show":

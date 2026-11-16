@@ -162,6 +162,25 @@ class Hold(Base):
         self.assertEqual("a", self.step(5.5).target)
         self.assertEqual("b", self.step(0.6).target)
 
+    def test_release_keep_turns_a_short_press_into_a_normal_tap(self):
+        self.step()
+        self.step(1.0)
+        self.d.hold("c")                             # finger down: c starts at once
+        self.step(0.1)
+        self.d.release(keep=True)                    # finger up quickly: it was a tap, stay on c
+        dec = self.step(0.1)
+        self.assertEqual("c", dec.target)
+        self.assertIsNone(dec.held)
+        self.assertEqual("c", self.step(5.5).target)
+        self.assertEqual("a", self.step(0.6).target)  # auto resumes after one interval, from c
+
+    def test_release_keep_in_manual_stays(self):
+        self.d.set_mode("manual")
+        self.step()
+        self.d.hold("b"); self.step()
+        self.d.release(keep=True)
+        self.assertEqual("b", self.step(100).target)
+
     def test_release_without_hold_is_harmless(self):
         self.step()
         self.d.release()

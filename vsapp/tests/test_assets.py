@@ -24,10 +24,14 @@ class AssetTests(unittest.TestCase):
                             "-of", "json", path], capture_output=True, text=True, check=True)
         return json.loads(r.stdout)["streams"][0]
 
-    def test_square_logo_becomes_720p30_on_black(self):
+    def test_square_logo_becomes_1080p30_on_black_by_default(self):
         out = assets.make_clip(self.png(400, 400), os.path.join(self.dir, "assets", "Band", "logos", "logo.ts"), seconds=3)
         s = self.probe(out)
-        self.assertEqual((s["width"], s["height"], s["r_frame_rate"], s["codec_name"]), (1280, 720, "30/1", "h264"))
+        self.assertEqual((s["width"], s["height"], s["r_frame_rate"], s["codec_name"]), (1920, 1080, "30/1", "h264"))
+
+    def test_clip_can_be_made_at_720p_to_match_720p_phones(self):
+        s = self.probe(assets.make_clip(self.png(400, 400), os.path.join(self.dir, "l720.ts"), seconds=1, size="720p"))
+        self.assertEqual((s["width"], s["height"]), (1280, 720))
 
     def test_clip_has_a_keyframe_every_second(self):
         out = assets.make_clip(self.png(1920, 1080), os.path.join(self.dir, "c.ts"), seconds=4)

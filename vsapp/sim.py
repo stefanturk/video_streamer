@@ -28,9 +28,9 @@ def _ffmpeg(*args):
 
 
 def make_video(path: str, hue: float, seconds: int = 12):
-    vf = f"testsrc2=s=1280x720:r=30,hue=h={hue}"
+    vf = f"testsrc2=s=1920x1080:r=30,hue=h={hue}"
     _ffmpeg("-f", "lavfi", "-i", vf, "-t", str(seconds), "-c:v", "libx264", "-preset", "ultrafast", "-g", "30", "-bf", "0",
-            "-sc_threshold", "0", "-b:v", "2M", "-pix_fmt", "yuv420p", "-f", "mpegts", path)
+            "-sc_threshold", "0", "-b:v", "5M", "-pix_fmt", "yuv420p", "-f", "mpegts", path)
 
 
 def make_snapshot(path: str, hue: float, tilted: bool = False):
@@ -43,7 +43,7 @@ def build(workdir: str, band: str = "Band AeBungus", logo_png: str = "", n: int 
     os.makedirs(workdir, exist_ok=True)
     files, snaps = {}, {}
     for pid, _model, hue in PHONES[:n]:
-        p = os.path.join(workdir, pid + ".ts")
+        p = os.path.join(workdir, pid + "-1080.ts")
         if not os.path.exists(p):
             make_video(p, hue)
         files[pid] = p
@@ -52,7 +52,10 @@ def build(workdir: str, band: str = "Band AeBungus", logo_png: str = "", n: int 
             if not os.path.exists(sp):
                 make_snapshot(sp, hue, tilted)
             snaps[(pid, tilted)] = sp
-    logo = os.path.join(workdir, "assets", band, "logos", "logo.ts")
+    logo = os.path.join(workdir, "assets", band, "logos", "logo-1080.ts")
+    for stale in (os.path.join(workdir, "assets", band, "logos", "logo.ts"),):     # 720p logo from before 0.14
+        if os.path.exists(stale):
+            os.remove(stale)
     if not os.path.exists(logo):
         src = logo_png if logo_png and os.path.exists(logo_png) else os.path.join(workdir, "logo.png")
         if not os.path.exists(src):
@@ -100,7 +103,7 @@ class FakePhone(threading.Thread):
                 reply = json.loads(self._post("/api/phone/poll?wait=4", json.dumps(self.status()).encode(), timeout=8))
                 want = bool(reply.get("stream"))
                 if want and not self.sending:
-                    threading.Timer(0.3, self._started).start()   # like a real phone: a moment to start the SRT sender
+                    threading.Timer(0.3, self._stream_up).start()   # like a real phone: a moment to start the SRT sender
                 elif not want:
                     self.sending = False
                 self.want_stream = want
@@ -113,7 +116,7 @@ class FakePhone(threading.Thread):
             except Exception:
                 self.stop.wait(1.0)
 
-    def _started(self):
+    def _stream_up(self):
         if self.want_stream:
             self.sending = True
 

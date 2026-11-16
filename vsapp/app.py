@@ -16,7 +16,8 @@ PHONE_MODES = ("record_stream", "record", "idle")
 COMMANDS = ("rec_start", "rec_stop", "zoom", "snapshot", "set_snapshot_every", "level", "keyframe")
 LOGO = "logo"          # engine source name of the current band's logo clip
 CONTACT_S = 15.0       # a phone silent for longer than this is not put on air
-POLL_WAIT = 4.0        # long-poll: answer at once on a change, else after this long (that is also the status cadence)
+POLL_WAIT = 4.0
+STREAM_GRACE_S = 8.0   # a phone just asked to stream is not "down" until this long has passed        # long-poll: answer at once on a change, else after this long (that is also the status cadence)
 
 DEFAULTS = {"show": False, "output": "neither", "control": "auto", "band": None, "interval": 6.0, "silence_s": 4.0, "snapshot_every": 60,
             "size": "1080p", "angles": {}}
@@ -38,6 +39,7 @@ class App:
         self._silent = False
         self._told: Dict[str, bool] = {}          # last stream flag each phone was given
         self._early: Dict[str, float] = {}        # when a poll last answered early because the phone disagreed
+        self._want_since: Dict[str, float] = {}   # when each phone was first asked to stream (alert grace)
         self.assets: Dict = {}
         self.silence = SilenceDetector(self.s["silence_s"])
         self.picker: Optional[SmartPicker] = None
@@ -172,6 +174,11 @@ class App:
                     self.changed.notify_all()
         if hasattr(self.engine, "set_streaming"):
             self.engine.set_streaming(d.streaming)
+        for aid in d.streaming:
+            self._want_since.setdefault(aid, self.now())
+        for aid in list(self._want_since):
+            if aid not in d.streaming:
+                del self._want_since[aid]
         if before is None or before.streaming != d.streaming:
             self.changed.notify_all()
 
@@ -258,9 +265,9 @@ class App:
             self.log("hold", angle=aid)
             self._decide()
 
-    def release(self):
+    def release(self, keep: bool = False):
         with self.lock:
-            self.director.release()
+            self.director.release(keep)
             self._decide()
 
     def set_band(self, band: Optional[str]):
@@ -319,7 +326,8 @@ class App:
             angles: List[dict] = []
             n_alerts = 0
             for aid, a in sorted(self.s["angles"].items(), key=lambda kv: kv[1].get("order", 0)):
-                v = self.registry.view(aid, self._want_stream(aid), a.get("phone_mode", "record_stream") if self.s["show"] else "idle")
+                overdue = self._want_stream(aid) and self.now() - self._want_since.get(aid, self.now()) > STREAM_GRACE_S
+                v = self.registry.view(aid, overdue, a.get("phone_mode", "record_stream") if self.s["show"] else "idle")
                 if v:
                     n_alerts += len(v["alerts"])
                 angles.append({"id": aid, "name": a["name"], "kind": "phone", "port": a["port"], "phone_mode": a["phone_mode"],

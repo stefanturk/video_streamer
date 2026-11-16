@@ -51,6 +51,7 @@ class Director:
         self._tap: Optional[str] = None
         self._hold: Optional[str] = None
         self._release = False
+        self._keep = False
         self._was_silent = False
         self._following = False                     # smart is following the picker (no timed cut coming)
         self._last: Decision = Decision(None)
@@ -76,8 +77,10 @@ class Director:
     def hold(self, angle: str):
         self._hold = angle
 
-    def release(self):
+    def release(self, keep: bool = False):
+        """Finger up. keep=True: it was a quick tap, so stay on the held angle as if it had been tapped."""
         self._release = True
+        self._keep = keep
 
     # --- the decision -----------------------------------------------------------------------
     def _go(self, angle: Optional[str], current: Optional[str]):
@@ -135,12 +138,21 @@ class Director:
         # iPad inputs
         if self._release:
             self._release, self._hold = False, None
-            if self.held is not None:
+            if self.held is not None and self._keep:
+                kept, self.held = self.held, None
+                if self.mode == "manual":
+                    self.wish = kept
+                else:
+                    self.tapped_until = t + self.interval
+                    if self.landed:
+                        self.target_since = t
+            elif self.held is not None:
                 back, self.held = self.before_hold, None
                 if back in avail:
                     self._go(back, current)
                     if self.landed:
                         self.target_since = t
+            self._keep = False
         if self._hold is not None:
             h, self._hold = self._hold, None
             if h in avail:

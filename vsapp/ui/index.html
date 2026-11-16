@@ -4,125 +4,142 @@
 <meta charset="utf-8">
 <meta name="viewport" content="width=device-width, initial-scale=1, viewport-fit=cover">
 <meta name="apple-mobile-web-app-capable" content="yes">
-<meta name="theme-color" content="#0b0d12">
+<meta name="theme-color" content="#080808">
 <title>host.local</title>
 <style>
+/* Same look and touch rules as stage_lighting (host.local): near-black, dark tiles, white glow = pressed/held. */
 :root{
-  --bg:#0b0d12; --panel:#151922; --panel2:#1c2230; --line:#262e3f; --text:#e9edf5; --dim:#8c97ad;
-  --ok:#3ddc84; --warn:#ffb020; --bad:#ff4d5e; --air:#ff3b4f; --accent:#5b9dff; --r:16px;
+  --bg:#080808; --panel:#111; --panel2:#1a1a1a; --line:#222; --text:#e0e0e0; --dim:#777;
+  --ok:#44e07a; --warn:#e0c044; --bad:#e0444a; --air:#e02020; --next:#e0c044; --accent:#4a8cff;
 }
-*{box-sizing:border-box;-webkit-tap-highlight-color:transparent}
-html,body{margin:0;background:var(--bg);color:var(--text);font:15px/1.35 -apple-system,BlinkMacSystemFont,"Segoe UI",Roboto,sans-serif}
-body{padding:max(12px,env(safe-area-inset-top)) max(14px,env(safe-area-inset-right)) 28px max(14px,env(safe-area-inset-left));min-height:100vh}
-button{font:inherit;color:inherit;border:0;background:none;cursor:pointer;min-height:44px}
-.top{display:flex;flex-wrap:wrap;gap:12px 22px;align-items:center;margin-bottom:12px}
-.brand{font-weight:800;font-size:20px;letter-spacing:.3px}
-.brand small{color:var(--dim);font-weight:500;font-size:12px;margin-left:8px}
-.seg{display:inline-flex;background:var(--panel);border:1px solid var(--line);border-radius:12px;padding:3px;gap:2px}
-.seg button{padding:0 14px;border-radius:9px;color:var(--dim);font-weight:600;min-height:40px}
-.seg button.on{background:var(--accent);color:#06101f}
-.lbl{font-size:11px;text-transform:uppercase;letter-spacing:.8px;color:var(--dim);margin:0 0 4px 2px}
-.grp{display:flex;flex-direction:column}
+*{box-sizing:border-box;margin:0;padding:0;-webkit-user-select:none;user-select:none;-webkit-touch-callout:none;-webkit-tap-highlight-color:transparent}
+html,body{height:100%;overflow:hidden;background:var(--bg);color:var(--text);font:14px/1.3 -apple-system,BlinkMacSystemFont,"Segoe UI",sans-serif}
+body{display:flex;flex-direction:column;gap:10px;padding:max(10px,env(safe-area-inset-top)) max(12px,env(safe-area-inset-right)) max(10px,env(safe-area-inset-bottom)) max(12px,env(safe-area-inset-left))}
+button{font:inherit;color:inherit;border:0;background:none;cursor:pointer}
+
+/* ── top bar ── */
+.top{display:flex;align-items:center;gap:10px;flex-wrap:wrap;flex:0 0 auto}
+.brand{font-weight:800;font-size:17px;letter-spacing:.3px;margin-right:4px}
+.brand small{display:block;color:var(--dim);font-weight:500;font-size:10.5px;letter-spacing:.5px}
+.seg{display:inline-flex;background:var(--panel);border:1px solid var(--line);border-radius:10px;padding:3px;gap:2px}
+.seg button{padding:0 13px;min-height:38px;border-radius:7px;color:var(--dim);font-weight:700;font-size:12px;letter-spacing:1px;text-transform:uppercase}
+.seg button.on{background:#e0e0e0;color:#080808}
+.seg button:disabled{opacity:.3}
+.btn{background:var(--panel2);border:1px solid var(--line);border-radius:10px;min-height:40px;padding:0 14px;font-weight:700;font-size:12px;letter-spacing:1px;text-transform:uppercase}
+.btn.go{background:#1d3a24;border-color:#2c5c37;color:#bff5cf}
+.btn.stop{background:#3a1416;border-color:#6a2226;color:#ffc9cc}
+.every{display:inline-flex;align-items:center;gap:2px;background:var(--panel);border:1px solid var(--line);border-radius:10px;padding:3px}
+.every button{width:36px;min-height:38px;border-radius:7px;font-size:18px;color:#aaa}
+.every b{min-width:74px;text-align:center;font-size:12px;letter-spacing:.5px;color:#ccc;font-variant-numeric:tabular-nums}
+.every.off{opacity:.35}
 .spacer{flex:1}
-.pill{display:inline-flex;align-items:center;gap:6px;border-radius:999px;padding:4px 10px;font-size:12px;font-weight:700;background:var(--panel2);color:var(--dim)}
+.pill{display:inline-flex;align-items:center;gap:6px;border-radius:999px;padding:6px 11px;font-size:12px;font-weight:700;background:var(--panel2);color:var(--dim);border:1px solid var(--line)}
 .pill.ok{color:var(--ok)}.pill.warn{color:var(--warn)}.pill.bad{color:var(--bad)}
 .dot{width:8px;height:8px;border-radius:50%;background:currentColor;display:inline-block}
+.offline{background:var(--bad);color:#fff;text-align:center;padding:6px;border-radius:8px;font-weight:700;display:none}
 
-.airbar{background:linear-gradient(135deg,#1d1520,#151922);border:1px solid var(--line);border-radius:var(--r);padding:14px 16px;display:flex;flex-wrap:wrap;gap:10px 22px;align-items:center;margin-bottom:14px}
-.airbar .now{font-size:26px;font-weight:800}
-.airbar .tag{background:var(--air);color:#fff;font-weight:800;font-size:12px;letter-spacing:1px;padding:3px 9px;border-radius:6px}
-.airbar .tag.off{background:var(--panel2);color:var(--dim)}
-.airbar .sub{color:var(--dim);font-size:13px}
-.meters{display:flex;gap:3px;align-items:flex-end;height:34px;margin-left:auto}
-.meters i{display:block;width:8px;background:var(--accent);border-radius:2px;min-height:2px;transition:height .25s}
-.meters.silent i{background:var(--dim)}
+/* ── program ── */
+.prog{flex:1 1 auto;min-height:180px;display:flex;justify-content:center}
+.screen{position:relative;height:100%;max-width:100%;aspect-ratio:16/9;background:#000;border:3px solid #1a1a1a;border-radius:12px;overflow:hidden}
+.screen.air{border-color:var(--air);box-shadow:0 0 0 1px #000,0 0 22px 2px rgba(224,32,32,.35)}
+.screen video{position:absolute;inset:0;width:100%;height:100%;object-fit:contain;background:#000}
+.screen .msg{position:absolute;inset:0;display:flex;flex-direction:column;align-items:center;justify-content:center;gap:6px;color:#555;font-weight:700;letter-spacing:1px;text-align:center;padding:20px}
+.screen .msg small{font-weight:500;color:#444;letter-spacing:.3px}
+.ov{position:absolute;display:flex;gap:6px;align-items:center}
+.ov.tl{left:10px;top:10px}.ov.tr{right:10px;top:10px}.ov.bl{left:10px;bottom:10px}.ov.br{right:10px;bottom:10px}
+.tag{font-size:11px;font-weight:800;letter-spacing:1.5px;padding:4px 9px;border-radius:6px;background:rgba(0,0,0,.7);color:#ddd;text-transform:uppercase}
+.tag.air{background:var(--air);color:#fff}.tag.hold{background:#fff;color:#000}.tag.logo{background:#3a2a08;color:#ffd77a}
+.big{font-size:20px;font-weight:800;text-shadow:0 1px 6px #000}
+.meters{display:flex;gap:2px;align-items:flex-end;height:28px;background:rgba(0,0,0,.55);padding:4px 6px;border-radius:6px}
+.meters i{display:block;width:5px;background:#4a8cff;border-radius:1px;min-height:2px;transition:height .25s}
+.meters.silent i{background:#444}
 
-.grid{display:grid;grid-template-columns:repeat(auto-fill,minmax(330px,1fr));gap:14px}
-.card{background:var(--panel);border:2px solid var(--line);border-radius:var(--r);overflow:hidden;position:relative}
-.card.air{background:var(--panel);border-color:var(--air);box-shadow:0 0 0 3px rgba(255,59,79,.25)}
-.card.off{opacity:.55}
-.shot{position:relative;aspect-ratio:16/9;background:#05070b;cursor:pointer;display:block;width:100%;border:0;padding:0;min-height:0}
-.shot img{width:100%;height:100%;object-fit:cover;display:block}
-.shot .none{position:absolute;inset:0;display:flex;align-items:center;justify-content:center;color:var(--dim);font-size:13px}
-.shot .badges{position:absolute;left:8px;top:8px;display:flex;gap:6px}
-.shot .badge{font-size:11px;font-weight:800;letter-spacing:.8px;padding:3px 8px;border-radius:6px;background:rgba(0,0,0,.65);color:#fff}
-.badge.air{background:var(--air)}.badge.live{color:var(--ok)}.badge.rec{color:#ff8a8a}
-.shot .age{position:absolute;right:8px;bottom:8px;font-size:11px;background:rgba(0,0,0,.65);padding:2px 7px;border-radius:6px;color:#cfd6e6}
-.body{padding:10px 12px 12px}
-.head{display:flex;align-items:center;gap:8px;margin-bottom:8px}
-.head .name{font-weight:800;font-size:17px;flex:1;overflow:hidden;text-overflow:ellipsis;white-space:nowrap}
-.gear{width:44px;height:44px;border-radius:12px;background:var(--panel2);font-size:20px;line-height:1}
-.stats{display:grid;grid-template-columns:repeat(4,1fr);gap:8px}
-.stat{background:var(--panel2);border-radius:10px;padding:6px 8px}
-.stat b{display:block;font-size:16px;font-variant-numeric:tabular-nums}
-.stat span{font-size:10.5px;text-transform:uppercase;letter-spacing:.6px;color:var(--dim)}
-.stat.warn b{color:var(--warn)}.stat.bad b{color:var(--bad)}.stat.ok b{color:var(--ok)}
-.bar{height:5px;border-radius:3px;background:#0b0d12;margin-top:4px;overflow:hidden}
-.bar i{display:block;height:100%;background:var(--ok)}
-.bar.warn i{background:var(--warn)}.bar.bad i{background:var(--bad)}
-.alerts{display:flex;flex-wrap:wrap;gap:6px;margin-top:8px;min-height:0}
-.chip{font-size:12px;font-weight:700;padding:4px 9px;border-radius:8px;background:rgba(255,176,32,.14);color:var(--warn)}
-.chip.bad{background:rgba(255,77,94,.16);color:var(--bad)}
-.logo-card .shot{cursor:default}
+/* ── angle tiles ── */
+.strip{flex:0 0 auto;max-height:42vh;overflow-y:auto;display:grid;grid-template-columns:repeat(auto-fill,minmax(190px,1fr));gap:10px;padding:3px;touch-action:pan-y}
+.tile{position:relative;background:var(--panel);border:3px solid transparent;border-radius:10px;overflow:hidden;transition:border-color .12s,box-shadow .12s,opacity .12s;touch-action:none}
+.tile .shot{position:relative;aspect-ratio:16/9;background:#050505}
+.tile img{width:100%;height:100%;object-fit:cover;display:block;pointer-events:none}
+.tile .none{position:absolute;inset:0;display:flex;align-items:center;justify-content:center;color:#444;font-size:11px;letter-spacing:1px;text-transform:uppercase}
+.tile .badges{position:absolute;left:6px;top:6px;display:flex;gap:4px}
+.tile .gear{position:absolute;right:4px;top:4px;width:40px;height:40px;border-radius:9px;background:rgba(0,0,0,.6);font-size:17px;color:#bbb;touch-action:manipulation}
+.tile .foot{display:flex;align-items:center;gap:6px;padding:6px 8px 7px}
+.tile .name{flex:1;font-weight:800;font-size:13px;letter-spacing:.3px;overflow:hidden;text-overflow:ellipsis;white-space:nowrap}
+.tile .bat{font-size:11.5px;font-weight:700;font-variant-numeric:tabular-nums;color:#aaa}
+.tile .bat.warn{color:var(--warn)}.tile .bat.bad{color:var(--bad)}.tile .bat.ok{color:var(--ok)}
+.tile .warns{position:absolute;left:6px;bottom:6px;right:6px;display:flex;flex-wrap:wrap;gap:4px}
+.chip{font-size:10.5px;font-weight:800;padding:3px 7px;border-radius:5px;background:rgba(40,32,5,.85);color:var(--warn)}
+.chip.bad{background:rgba(50,8,10,.88);color:#ff8086}
+.b{font-size:10px;font-weight:800;letter-spacing:1.2px;padding:3px 6px;border-radius:5px;background:rgba(0,0,0,.7);color:#ccc}
+.b.air{background:var(--air);color:#fff}.b.next{background:var(--next);color:#000}.b.warm{color:var(--ok)}.b.rec{color:#ff8a8a}
+.tile.air{border-color:var(--air);box-shadow:0 0 0 1px var(--air),0 0 14px 2px rgba(224,32,32,.45)}
+.tile.next{border-color:var(--next)}
+.tile.press{border-color:#fff;box-shadow:0 0 0 3px #fff,0 0 18px 5px rgba(255,255,255,.75)}
+.tile.off{opacity:.45}
+.tile.failed .shot::after{content:"didn't start";position:absolute;inset:auto 0 0 0;background:rgba(90,10,14,.85);color:#fff;font-size:11px;font-weight:800;text-align:center;padding:3px;letter-spacing:1px;text-transform:uppercase}
+.ring{position:absolute;right:8px;bottom:8px;width:22px;height:22px;border-radius:50%;border:3px solid rgba(255,255,255,.25);border-top-color:#fff;display:none;animation:spin .8s linear infinite}
+.tile.press .ring{display:block}
+@keyframes spin{to{transform:rotate(360deg)}}
+.tile.logo .shot{display:flex;align-items:center;justify-content:center;font-weight:800;font-size:15px;color:#ffd77a;text-align:center;padding:8px}
+.empty{grid-column:1/-1;color:var(--dim);padding:18px;text-align:center;border:1px dashed #2a2a2a;border-radius:10px}
 
-/* settings sheet */
-.scrim{position:fixed;inset:0;background:rgba(0,0,0,.55);display:none;z-index:9}
+/* ── sheets ── */
+.scrim{position:fixed;inset:0;background:rgba(0,0,0,.6);display:none;z-index:9}
 .scrim.on{display:block}
-.sheet{position:fixed;left:50%;top:50%;transform:translate(-50%,-50%);width:min(560px,94vw);max-height:92vh;overflow:auto;background:var(--panel);border:1px solid var(--line);border-radius:20px;padding:18px;z-index:10;display:none}
+.sheet{position:fixed;left:50%;top:50%;transform:translate(-50%,-50%);width:min(560px,94vw);max-height:92vh;overflow:auto;background:#101010;border:1px solid #2a2a2a;border-radius:16px;padding:18px;z-index:10;display:none;-webkit-user-select:text;user-select:text}
 .sheet.on{display:block}
-.sheet h2{margin:0 0 12px;font-size:20px}
-.sheet label{display:block;font-size:11px;text-transform:uppercase;letter-spacing:.8px;color:var(--dim);margin:14px 0 6px}
-.sheet input[type=text]{width:100%;background:var(--panel2);border:1px solid var(--line);border-radius:12px;color:var(--text);padding:12px;font-size:17px}
-.chs{display:grid;grid-template-columns:repeat(auto-fill,minmax(58px,1fr));gap:8px}
-.ch{position:relative;overflow:hidden;background:var(--panel2);border:2px solid var(--line);border-radius:10px;min-height:50px;font-weight:700;color:var(--dim)}
-.ch.on{border-color:var(--accent);color:var(--text)}
-.ch i{position:absolute;left:0;bottom:0;width:100%;background:rgba(91,157,255,.35);transition:height .2s}
+.sheet h2{font-size:18px;margin-bottom:10px}
+.sheet label{display:block;font-size:10.5px;text-transform:uppercase;letter-spacing:1px;color:var(--dim);margin:14px 0 6px}
+.sheet input[type=text]{width:100%;background:var(--panel2);border:1px solid var(--line);border-radius:10px;color:var(--text);padding:11px;font-size:17px;-webkit-user-select:text;user-select:text}
+.chs{display:grid;grid-template-columns:repeat(auto-fill,minmax(54px,1fr));gap:6px}
+.ch{position:relative;overflow:hidden;background:var(--panel2);border:2px solid var(--line);border-radius:8px;min-height:46px;font-weight:700;color:var(--dim)}
+.ch.on{border-color:#fff;color:#fff}
+.ch i{position:absolute;left:0;bottom:0;width:100%;background:rgba(74,140,255,.35);transition:height .2s}
 .ch span{position:relative}
 .row{display:flex;flex-wrap:wrap;gap:8px}
-.btn{background:var(--panel2);border:1px solid var(--line);border-radius:12px;padding:0 16px;font-weight:700}
-.btn.danger{color:var(--bad)}
-.btn.primary{background:var(--accent);color:#06101f;border-color:transparent}
-.hint{color:var(--dim);font-size:12.5px;margin-top:6px}
-.toast{position:fixed;left:50%;bottom:22px;transform:translateX(-50%);background:#243049;padding:10px 16px;border-radius:12px;font-weight:600;display:none;z-index:20}
-.offline{background:var(--bad);color:#fff;text-align:center;padding:8px;border-radius:10px;margin-bottom:12px;display:none;font-weight:700}
+.hint{color:var(--dim);font-size:12px;margin-top:6px;line-height:1.4}
+.addr{font:700 20px ui-monospace,Menlo,monospace;padding:10px 12px;background:var(--panel2);border-radius:10px;margin-top:8px;-webkit-user-select:all;user-select:all}
+.toast{position:fixed;left:50%;bottom:22px;transform:translateX(-50%);background:#222;border:1px solid #333;padding:10px 16px;border-radius:10px;font-weight:700;display:none;z-index:20}
 </style>
 </head>
 <body>
 <div class="offline" id="offline">Lost contact with host.local — retrying…</div>
 
 <div class="top">
-  <div class="brand">host.local<small id="srv"></small></div>
-  <div class="grp"><div class="lbl">Output</div>
-    <div class="seg" id="out">
-      <button data-v="hdmi">HDMI</button><button data-v="stream">Stream</button><button data-v="both">Both</button><button data-v="neither">Off</button>
-    </div></div>
-  <div class="grp"><div class="lbl">Switching</div>
-    <div class="seg" id="ctl">
-      <button data-v="auto">Auto</button><button data-v="smart">Smart</button><button data-v="manual">Manual</button><button data-v="hold">Hold</button>
-    </div></div>
+  <div class="brand">host.local<small id="srv">control room</small></div>
+  <button class="btn go" id="showbtn" style="min-width:128px">Start show</button>
+  <div class="seg" id="ctl"><button data-v="auto">Auto</button><button data-v="manual">Manual</button><button data-v="smart" id="smartbtn">Smart</button></div>
+  <div class="every" id="every"><button data-d="-1" aria-label="faster">−</button><b id="everytxt">every 6 s</b><button data-d="1" aria-label="slower">+</button></div>
   <div class="spacer"></div>
-  <button class="btn primary" id="showbtn" style="min-width:150px;font-size:17px">Start show</button>
+  <div class="seg" id="out"><button data-v="hdmi">TVs on</button><button data-v="neither">Off</button></div>
+  <button class="btn" id="watchbtn">Watch</button>
   <span class="pill" id="alertpill"></span>
 </div>
 
-<div class="airbar" id="airbar">
-  <span class="tag" id="airtag">ON AIR</span>
-  <div><div class="now" id="airname">—</div><div class="sub" id="airsub"></div></div>
-  <div class="meters" id="meters" title="mixer levels (from stage_lighting)"></div>
+<div class="prog">
+  <div class="screen" id="screen">
+    <video id="pv" autoplay muted playsinline></video>
+    <div class="msg" id="pmsg">PROGRAM<small id="pmsgsub"></small></div>
+    <div class="ov tl"><span class="tag" id="airtag">OFF</span><span class="big" id="airname"></span></div>
+    <div class="ov tr" id="nexttag"></div>
+    <div class="ov bl"><span class="tag" id="delaytag" style="display:none">TVs ≈ 2 s behind your taps</span></div>
+    <div class="ov br"><div class="meters" id="meters" title="mixer levels (from stage_lighting)"></div></div>
+  </div>
 </div>
 
-<div class="grid" id="grid"></div>
-<p class="hint" id="empty" style="display:none">No phones yet. Open the video_streamer app on a phone connected to this Wi-Fi — it will appear here by itself.</p>
+<div class="strip" id="strip"></div>
 
 <div class="scrim" id="scrim"></div>
 <div class="sheet" id="sheet"></div>
 <div class="toast" id="toast"></div>
 
+<script src="/vendor/hls.min.js"></script>
 <script>
 "use strict";
 const $ = (s, r=document) => r.querySelector(s);
 let S = null, sheetId = null, lastOK = Date.now();
-const cards = {};
+const tiles = {};
+const STEPS = [3, 4, 5, 6, 8, 10, 12, 15, 20, 30, 45, 60];
+const HOLD_MS = 350;      // shorter = a tap (cut and stay), longer = a hold (springs back on release)
 
 async function api(path, body) {
   const r = await fetch(path, body === undefined ? {} : {method:"POST", headers:{"Content-Type":"application/json"}, body:JSON.stringify(body)});
@@ -131,171 +148,229 @@ async function api(path, body) {
   if (j.state) { S = j.state; render(); }
   return j;
 }
-function toast(t){ const e=$("#toast"); e.textContent=t; e.style.display="block"; clearTimeout(toast.t); toast.t=setTimeout(()=>e.style.display="none",2200); }
+function toast(t){ const e=$("#toast"); e.textContent=t; e.style.display="block"; clearTimeout(toast.t); toast.t=setTimeout(()=>e.style.display="none",2000); }
 
 async function poll() {
-  try {
-    const r = await fetch("/state", {cache:"no-store"}); S = await r.json(); lastOK = Date.now(); render();
-  } catch (e) {}
-  $("#offline").style.display = Date.now() - lastOK > 5000 ? "block" : "none";
+  try { const r = await fetch("/state", {cache:"no-store"}); S = await r.json(); lastOK = Date.now(); render(); } catch (e) {}
+  $("#offline").style.display = Date.now() - lastOK > 4000 ? "block" : "none";
 }
-setInterval(poll, 1000); poll();
+setInterval(poll, 500); poll();
 
-// ---- helpers
-const fmtAge = a => a == null ? "—" : a < 90 ? Math.round(a) + " s ago" : Math.round(a/60) + " min ago";
-function fmtMin(m){ if (m == null) return "—"; if (m >= 120) return (m/60).toFixed(1) + " h"; return Math.round(m) + " min"; }
-function lvl(level, warnAt, badAt, invert){
-  if (level == null) return "";
-  const bad = invert ? level > badAt : level < badAt, warn = invert ? level > warnAt : level < warnAt;
-  return bad ? "bad" : warn ? "warn" : "ok";
-}
-function wifiBars(rssi){ return rssi == null ? "—" : rssi >= -60 ? "▂▄▆█" : rssi >= -70 ? "▂▄▆" : rssi >= -80 ? "▂▄" : "▂"; }
+const fmtAge = a => a == null ? "—" : a < 90 ? Math.round(a) + " s" : Math.round(a/60) + " min";
+function fmtMin(m){ if (m == null) return ""; if (m >= 120) return (m/60).toFixed(1) + " h"; return Math.round(m) + " min"; }
+const esc = t => String(t).replace(/[&<>"]/g, c => ({"&":"&amp;","<":"&lt;",">":"&gt;",'"':"&quot;"}[c]));
 
-// ---- segmented controls
-function seg(id, key, fn){
-  $(id).onclick = e => { const b = e.target.closest("button"); if (b) fn(b.dataset.v); };
-}
+// ── top bar
 $("#showbtn").onclick = () => {
-  if (!S.show) return api("/api/show", {on:true}).then(() => toast("Show started: all phones recording"));
-  if (confirm("Stop the show? All phones stop recording.")) api("/api/show", {on:false}).then(() => toast("Show stopped"));
+  if (!S.show) return api("/api/show", {on:true}).then(() => toast("Show started: every phone records"));
+  if (confirm("Stop the show? Every phone stops recording.")) api("/api/show", {on:false}).then(() => toast("Show stopped"));
 };
-seg("#out", "output", v => api("/api/output", {mode:v}));
-seg("#ctl", "control", v => api("/api/control", {mode:v}));
+$("#ctl").onclick = e => { const b = e.target.closest("button"); if (b && !b.disabled) api("/api/control", {mode:b.dataset.v}); };
+$("#out").onclick = e => { const b = e.target.closest("button"); if (b) api("/api/output", {mode:b.dataset.v}); };
+$("#every").onclick = e => {
+  const b = e.target.closest("button"); if (!b || !S) return;
+  let i = STEPS.findIndex(s => s >= S.interval); if (i < 0) i = STEPS.length - 1;
+  const v = STEPS[Math.max(0, Math.min(STEPS.length - 1, i + +b.dataset.d))];
+  api("/api/interval", {seconds:v});
+};
+$("#watchbtn").onclick = openWatch;
 
-// ---- cards
-function ensureCard(a){
-  let c = cards[a.id];
-  if (c) return c;
+// ── program view: the same HLS the TVs' browsers play
+const pv = $("#pv"); let hls = null, pvRetry = null, pvWanted = false;
+async function pvStart(){
+  clearTimeout(pvRetry);
+  if (hls) { hls.destroy(); hls = null; }
+  if (!pvWanted) return;
+  try { const r = await fetch("/program/index.m3u8", {cache:"no-store"}); if (!r.ok || !(await r.text()).includes(".ts")) throw 0; }
+  catch (e) { pvRetry = setTimeout(pvStart, 2000); return; }
+  if (window.Hls && Hls.isSupported()) {
+    hls = new Hls({liveSyncDurationCount:2, liveMaxLatencyDurationCount:5, maxLiveSyncPlaybackRate:1.15, backBufferLength:10});
+    hls.on(Hls.Events.ERROR, (e, d) => { if (d.fatal) pvRetry = setTimeout(pvStart, 1500); });
+    hls.loadSource("/program/index.m3u8"); hls.attachMedia(pv);
+  } else { pv.src = "/program/index.m3u8"; }
+  pv.play().catch(() => {});
+}
+let pvLast = 0, pvStill = 0;
+setInterval(() => {
+  if (!pvWanted) return;
+  if (pv.currentTime === pvLast) { if (++pvStill >= 6) { pvStill = 0; pvStart(); } } else { pvStill = 0; pvLast = pv.currentTime; }
+}, 1000);
+pv.addEventListener("playing", () => $("#pmsg").style.display = "none");
+pv.addEventListener("waiting", () => { if (pvWanted) $("#pmsg").style.display = "flex"; });
+function setProgram(want, why){
+  $("#pmsgsub").textContent = why;
+  if (want !== pvWanted) { pvWanted = want; if (!want) { $("#pmsg").style.display = "flex"; pv.removeAttribute("src"); pv.load(); } pvStart(); }
+  if (!want) $("#pmsg").style.display = "flex";
+}
+
+// ── tiles: tap = cut and stay, hold = temporary (springs back), like stage_lighting's hold scenes
+function bindPress(el, id){
+  let t0 = 0, down = false;
+  el.addEventListener("pointerdown", e => {
+    if (e.target.closest(".gear")) return;
+    down = true; t0 = performance.now(); el.classList.add("press");
+    try { el.setPointerCapture(e.pointerId); } catch (_) {}
+    api("/api/hold", {angle:id}).catch(() => {});        // the phone starts streaming the moment the finger lands
+  });
+  const up = keepIfShort => e => {
+    if (!down) return; down = false; el.classList.remove("press");
+    const short = performance.now() - t0 < HOLD_MS;
+    api("/api/release", {keep: keepIfShort && short}).catch(() => {});
+  };
+  el.addEventListener("pointerup", up(true));
+  el.addEventListener("pointercancel", up(false));
+  el.addEventListener("contextmenu", e => e.preventDefault());
+}
+function ensureTile(a){
+  let t = tiles[a.id]; if (t) return t;
   const el = document.createElement("div");
-  el.className = "card";
-  el.innerHTML = `
-    <button class="shot"><div class="none">waiting for a snapshot…</div><img alt="" hidden>
-      <div class="badges"></div><div class="age"></div></button>
-    <div class="body">
-      <div class="head"><div class="name"></div><button class="gear" aria-label="settings">⚙︎</button></div>
-      <div class="stats">
-        <div class="stat" data-k="bat"><b></b><span>battery</span><div class="bar"><i></i></div></div>
-        <div class="stat" data-k="left"><b></b><span>time left</span></div>
-        <div class="stat" data-k="temp"><b></b><span>temp</span></div>
-        <div class="stat" data-k="free"><b></b><span>storage</span></div>
-      </div>
-      <div class="alerts"></div>
-    </div>`;
-  $(".shot", el).onclick = () => api("/api/pick", {angle:a.id}).then(() => toast("On air: " + a.name));
-  $(".gear", el).onclick = () => openSheet(a.id);
-  $("#grid").appendChild(el);
-  return cards[a.id] = {el, img:$("img", el), snapTs:null};
+  el.className = "tile";
+  el.innerHTML = `<div class="shot"><div class="none">no photo yet</div><img alt="" hidden><div class="badges"></div>
+      <div class="warns"></div><div class="ring"></div><button class="gear" aria-label="settings">⚙︎</button></div>
+    <div class="foot"><div class="name"></div><div class="bat"></div></div>`;
+  $(".gear", el).addEventListener("click", e => { e.stopPropagation(); openSheet(a.id); });
+  bindPress(el, a.id);
+  $("#strip").appendChild(el);
+  return tiles[a.id] = {el, img:$("img", el), snapTs:null};
 }
-function setStat(el, k, text, cls, pct){
-  const s = $(`[data-k="${k}"]`, el); $("b", s).textContent = text; s.className = "stat " + (cls || "");
-  if (pct != null){ const bar = $(".bar", s); bar.className = "bar " + (cls || ""); $("i", bar).style.width = Math.max(0, Math.min(100, pct)) + "%"; }
-}
-function renderCard(a){
-  const c = ensureCard(a), p = a.phone, el = c.el;
-  el.classList.toggle("air", a.on_air); el.classList.toggle("off", !a.enabled);
+function renderTile(a, d){
+  const t = ensureTile(a), p = a.phone, el = t.el;
+  el.classList.toggle("air", !!a.on_air);
+  el.classList.toggle("next", d.next === a.id && !a.on_air);
+  el.classList.toggle("off", !a.enabled || a.phone_mode !== "record_stream");
+  el.classList.toggle("failed", !!a.failed);
   $(".name", el).textContent = a.name;
-  const badges = [];
-  if (a.on_air) badges.push(`<span class="badge air">ON AIR</span>`);
-  if (p && p.recording) badges.push(`<span class="badge rec">● REC</span>`);
-  if (a.live) badges.push(`<span class="badge live">LIVE</span>`);
-  else if (a.phone_mode === "record") badges.push(`<span class="badge">RECORD ONLY</span>`);
-  else if (a.phone_mode === "idle") badges.push(`<span class="badge">IDLE</span>`);
-  $(".badges", el).innerHTML = badges.join("");
+  const bad = [];
+  if (a.on_air) bad.push(`<span class="b air">${d.held === a.id ? "HOLD" : "ON AIR"}</span>`);
+  else if (d.next === a.id) bad.push(`<span class="b next">NEXT</span>`);
+  if (a.streaming && !a.on_air) bad.push(`<span class="b warm">● LIVE</span>`);
+  if (p && p.recording) bad.push(`<span class="b rec">● REC</span>`);
+  if (a.phone_mode === "record") bad.push(`<span class="b">REC ONLY</span>`);
+  else if (a.phone_mode === "idle") bad.push(`<span class="b">IDLE</span>`);
+  $(".badges", el).innerHTML = bad.join("");
   if (p && p.snapshot_age != null) {
     const ts = Math.round(S.server_time - p.snapshot_age);
-    if (c.snapTs !== ts) { c.snapTs = ts; c.img.src = "/snapshot/" + encodeURIComponent(a.id) + ".jpg?t=" + ts; c.img.hidden = false; $(".none", el).style.display = "none"; }
-    $(".age", el).textContent = "photo " + fmtAge(p.snapshot_age);
-  } else { $(".age", el).textContent = p ? "" : "never seen"; }
-  if (!p) { for (const k of ["bat","left","temp","free"]) setStat(el, k, "—", "", 0); $(".alerts", el).innerHTML = `<span class="chip">waiting for this phone</span>`; return; }
-  setStat(el, "bat", p.battery_pct + "%" + (p.charging ? " ⚡" : ""), p.charging ? "ok" : lvl(p.battery_pct, 20, 10), p.battery_pct);
-  setStat(el, "left", fmtMin(p.minutes_left), p.charging ? "ok" : lvl(p.minutes_left, 60, 30));
-  setStat(el, "temp", p.temp_c == null ? "—" : Math.round(p.temp_c) + "°", (p.thermal >= 3) ? "bad" : (p.thermal >= 2 || p.temp_c >= 40) ? "warn" : "ok");
-  setStat(el, "free", p.free_gb == null ? "—" : Math.round(p.free_gb) + " GB", lvl(p.free_gb, 10, 2));
-  const chips = p.alerts.map(x => `<span class="chip ${x.level}">${x.text}</span>`);
-  chips.push(`<span class="chip" style="background:var(--panel2);color:var(--dim)">${wifiBars(p.wifi_rssi)} ${p.wifi_rssi ?? "—"} dBm · seen ${fmtAge(p.age)}</span>`);
-  $(".alerts", el).innerHTML = chips.join("");
+    if (t.snapTs !== ts) { t.snapTs = ts; t.img.src = "/snapshot/" + encodeURIComponent(a.id) + ".jpg?t=" + ts; t.img.hidden = false; $(".none", el).style.display = "none"; }
+  }
+  const b = $(".bat", el);
+  if (!p) { b.textContent = ""; $(".warns", el).innerHTML = `<span class="chip">waiting for this phone</span>`; return; }
+  const left = fmtMin(p.minutes_left);
+  b.textContent = (p.charging ? "⚡" : "") + p.battery_pct + "%" + (left && !p.charging ? " · " + left : "");
+  b.className = "bat " + (p.charging ? "ok" : p.battery_pct < 10 ? "bad" : p.battery_pct < 20 ? "warn" : "");
+  $(".warns", el).innerHTML = p.alerts.map(x => `<span class="chip ${x.level}">${esc(x.text)}</span>`).join("");
+}
+function renderLogoTile(){
+  let el = $("#logotile");
+  if (!S.bands.length) { if (el) el.remove(); return; }
+  if (!el) {
+    el = document.createElement("div"); el.id = "logotile"; el.className = "tile logo";
+    el.innerHTML = `<div class="shot"></div><div class="foot"><div class="name">Logo (silence)</div><div class="bat"></div></div>`;
+    el.onclick = openBands;
+    $("#strip").appendChild(el);
+  } else if (el.nextSibling) $("#strip").appendChild(el);
+  $(".shot", el).textContent = S.band || "choose a band";
+  el.classList.toggle("air", S.on_air === "logo");
 }
 
 function render(){
   if (!S) return;
-  for (const b of $("#out").children) b.classList.toggle("on", b.dataset.v === S.output);
+  const d = S.director || {};
+  // top bar
+  const sb = $("#showbtn"); sb.textContent = S.show ? "Stop show" : "Start show"; sb.className = "btn " + (S.show ? "stop" : "go");
   for (const b of $("#ctl").children) b.classList.toggle("on", b.dataset.v === S.control);
-  const sb = $("#showbtn"); sb.textContent = S.show ? "Stop show" : "Start show"; sb.className = "btn " + (S.show ? "danger" : "primary");
+  const smart = $("#smartbtn"); smart.disabled = !S.smart_ok && S.control !== "smart";
+  smart.title = S.smart_ok ? "follow whoever is playing (mixer channels)" : "needs the mixer multitrack levels and mixer channels set on the angles";
+  $("#everytxt").textContent = "every " + S.interval + " s";
+  $("#every").classList.toggle("off", S.control === "manual");
+  const tvOn = S.output !== "neither";
+  for (const b of $("#out").children) b.classList.toggle("on", (b.dataset.v === "neither") !== tvOn);
   const n = S.alert_count, pill = $("#alertpill");
   pill.className = "pill " + (n ? "warn" : "ok");
   pill.innerHTML = `<span class="dot"></span>${n ? n + " alert" + (n > 1 ? "s" : "") : "all good"}`;
-  // on air
-  const live = S.output === "hdmi" || S.output === "both" || S.output === "stream";
-  $("#airtag").className = "tag" + (live && S.on_air ? "" : " off");
-  $("#airtag").textContent = live ? "ON AIR" : "OFF";
-  $("#airname").textContent = live ? (S.on_air_name || "waiting for video…") : "Diagnostics only";
-  const sub = [];
-  if (live) { sub.push(S.audio.silent ? "silence → showing the band logo" : "switching: " + S.control); }
-  else sub.push("nothing is being decoded");
-  sub.push(S.show ? "show is ON: phones record" : "show not started: phones only report");
-  if (!S.audio.online) sub.push("mixer levels offline");
-  $("#airsub").textContent = sub.join(" · ");
+  // program
+  const onLogo = S.on_air === "logo";
+  const live = tvOn && S.show;
+  $("#screen").classList.toggle("air", live && !!S.on_air);
+  const tag = $("#airtag");
+  if (!tvOn) { tag.className = "tag"; tag.textContent = "TVs off"; }
+  else if (!S.show) { tag.className = "tag"; tag.textContent = "waiting"; }
+  else if (onLogo) { tag.className = "tag logo"; tag.textContent = "logo"; }
+  else if (d.held) { tag.className = "tag hold"; tag.textContent = "hold"; }
+  else { tag.className = "tag air"; tag.textContent = "on air"; }
+  $("#airname").textContent = live ? (S.on_air_name || "") : "";
+  const nt = $("#nexttag");
+  if (!live) nt.innerHTML = "";
+  else if (S.audio.silent) nt.innerHTML = `<span class="tag logo">silence → logo</span>`;
+  else if (d.held) nt.innerHTML = `<span class="tag">let go to return</span>`;
+  else if (S.control === "manual") nt.innerHTML = `<span class="tag">manual</span>`;
+  else if (d.next_cut_in != null) {
+    const nx = S.angles.find(a => a.id === d.next);
+    nt.innerHTML = `<span class="tag">next${nx ? ": " + esc(nx.name) : ""} in ${Math.ceil(d.next_cut_in)} s</span>`;
+  } else if (S.control === "smart") nt.innerHTML = `<span class="tag">smart: following the music</span>`;
+  else nt.innerHTML = "";
+  $("#delaytag").style.display = live && pvWanted && $("#pmsg").style.display === "none" ? "" : "none";
+  setProgram(live, !tvOn ? "TVs are off — tap “TVs on”" : !S.show ? "press Start show to go live" : "connecting…");
   const m = $("#meters"); m.className = "meters" + (S.audio.silent ? " silent" : "");
   const lv = S.audio.levels || [];
+  m.style.display = lv.length ? "" : "none";
   while (m.children.length < lv.length) m.appendChild(document.createElement("i"));
   while (m.children.length > lv.length) m.lastChild.remove();
-  const mx = Math.max(1, ...lv);
-  lv.forEach((v, i) => m.children[i].style.height = Math.max(2, 34 * v / mx) + "px");
-  // cards
+  const mx = Math.max(0.05, ...lv);
+  lv.forEach((v, i) => m.children[i].style.height = Math.max(2, 20 * v / mx) + "px");
+  // tiles
   const ids = new Set(S.angles.map(a => a.id));
-  for (const id of Object.keys(cards)) if (!ids.has(id)) { cards[id].el.remove(); delete cards[id]; }
-  S.angles.forEach(renderCard);
-  if (!render.deep) { render.deep = true; const m = location.hash.match(/settings=([\w.-]+)/); if (m && S.angles.some(a => a.id === m[1])) openSheet(m[1]); }
-  $("#empty").style.display = S.angles.length ? "none" : "block";
-  renderLogoCard();
+  for (const id of Object.keys(tiles)) if (!ids.has(id)) { tiles[id].el.remove(); delete tiles[id]; }
+  S.angles.forEach(a => renderTile(a, d));
+  let empty = $("#emptymsg");
+  if (!S.angles.length && !empty) { empty = document.createElement("div"); empty.id = "emptymsg"; empty.className = "empty";
+    empty.textContent = "No phones yet. Open the video_streamer app on a phone on this Wi-Fi: it appears here by itself."; $("#strip").prepend(empty); }
+  if (S.angles.length && empty) empty.remove();
+  renderLogoTile();
+  if (!render.deep) { render.deep = true; const mm = location.hash.match(/settings=([\w.-]+)/); if (mm && S.angles.some(a => a.id === mm[1])) openSheet(mm[1]); }
   if (sheetId) updateSheetLive();
 }
 
-function renderLogoCard(){
-  let c = $("#logocard");
-  if (!S.bands.length) { if (c) c.remove(); return; }
-  if (!c) {
-    c = document.createElement("div"); c.id = "logocard"; c.className = "card logo-card";
-    c.innerHTML = `<div class="shot"><div class="none" style="font-size:22px;font-weight:800;color:#fff"></div></div>
-      <div class="body"><div class="head"><div class="name">Band logo (silence screen)</div></div>
-      <div class="row" id="bands"></div></div>`;
-    $("#grid").appendChild(c);
-  }
-  $(".none", c).textContent = S.band || "no band selected";
-  c.classList.toggle("air", S.on_air === "logo");
-  const rb = $("#bands", c), key = S.bands.join("|") + "|" + S.band;
-  if (rb.dataset.key !== key) {
-    rb.dataset.key = key;
-    rb.innerHTML = S.bands.map(b => `<button class="btn ${b === S.band ? "primary" : ""}" data-b="${b}">${b}</button>`).join("");
-    rb.onclick = e => { const b = e.target.closest("button"); if (b) api("/api/band", {band:b.dataset.b}); };
-  }
-}
+// ── sheets
+function showSheet(html){ $("#sheet").innerHTML = html; $("#scrim").classList.add("on"); $("#sheet").classList.add("on"); $("#scrim").onclick = closeSheet; }
+function closeSheet(){ sheetId = null; $("#scrim").classList.remove("on"); $("#sheet").classList.remove("on"); }
 
-// ---- settings sheet
+async function openWatch(){
+  showSheet(`<h2>Watch on a TV</h2><div class="hint">Open one of these in any browser (smart-TV browser, Fire TV Silk, a laptop or phone
+    plugged into a TV) on this Wi-Fi. It plays full screen and reconnects by itself. TVs on the Pi's HDMI need nothing.</div>
+    <div id="addrs"><div class="hint">…</div></div><div class="row" style="margin-top:14px"><button class="btn" style="margin-left:auto" onclick="closeSheet()">Done</button></div>`);
+  try { const r = await (await fetch("/api/addresses")).json(); $("#addrs").innerHTML = r.watch.map(u => `<div class="addr">${esc(u)}</div>`).join(""); }
+  catch (e) { $("#addrs").innerHTML = `<div class="hint">could not list addresses</div>`; }
+}
+function openBands(){
+  showSheet(`<h2>Silence logo</h2><div class="hint">Shown on the TVs whenever the band stops playing.</div>
+    <div class="row" id="bands" style="margin-top:12px">${S.bands.map(b => `<button class="btn ${b === S.band ? "go" : ""}" data-b="${esc(b)}">${esc(b)}</button>`).join("")}</div>
+    <div class="row" style="margin-top:14px"><button class="btn" style="margin-left:auto" onclick="closeSheet()">Done</button></div>`);
+  $("#bands").onclick = e => { const b = e.target.closest("button"); if (b) api("/api/band", {band:b.dataset.b}).then(closeSheet); };
+}
 function openSheet(id){
   sheetId = id; const a = S.angles.find(x => x.id === id);
-  $("#sheet").innerHTML = `
+  showSheet(`
     <h2>Angle settings</h2>
-    <label>Name</label><input type="text" id="s_name" value="${a.name.replace(/"/g, "&quot;")}" autocomplete="off">
+    <label>Name</label><input type="text" id="s_name" value="${esc(a.name)}" autocomplete="off">
     <label>What this phone does</label>
     <div class="seg" id="s_mode" style="display:flex">
-      <button data-v="record_stream">Record + stream</button><button data-v="record">Record only</button><button data-v="idle">Idle</button></div>
-    <div class="hint">Record only saves Wi-Fi and power; you still get a photo and diagnostics.</div>
+      <button data-v="record_stream">Record + live</button><button data-v="record">Record only</button><button data-v="idle">Idle</button></div>
+    <div class="hint">Record only keeps it out of the rotation; you still get photos and diagnostics.</div>
     <label>Mixer channels for this angle</label>
     <div class="chs" id="s_chs"></div>
-    <div class="hint">Tap a channel to link it to this angle. The bars move with the live mixer, so you can tap a mic and watch which one jumps. Smart mode follows these.</div>
+    <div class="hint">Tap the channels of the people this phone films. The bars move with the live mixer. Smart mode follows these (needs the mixer multitrack).</div>
     <label>Camera</label>
     <div class="row">
       <button class="btn" data-z="0.5">0.5×</button><button class="btn" data-z="1.0">1×</button><button class="btn" data-z="2.0">2×</button>
       <button class="btn" id="s_snap">Photo now</button><button class="btn" id="s_level">Set level</button></div>
-    <div class="hint">“Set level” tells the phone its current angle is normal; it will warn if it later tips over.</div>
+    <div class="hint">“Set level” tells the phone its current angle is normal; it warns if it later tips over.</div>
     <label>Photo every</label>
     <div class="seg" id="s_every" style="display:flex">
-      <button data-v="0">Off</button><button data-v="15">15 s</button><button data-v="60">1 min</button><button data-v="300">5 min</button></div>
+      <button data-v="0">Off</button><button data-v="5">5 s</button><button data-v="15">15 s</button><button data-v="60">1 min</button></div>
     <label>Recording</label>
-    <div class="row"><button class="btn" id="s_rec">Start recording</button><button class="btn danger" id="s_stop">Stop recording</button></div>
+    <div class="row"><button class="btn" id="s_rec">Start recording</button><button class="btn stop" id="s_stop">Stop recording</button></div>
     <label>Angle</label>
-    <div class="row"><button class="btn" id="s_enable"></button><button class="btn primary" id="s_done" style="margin-left:auto">Done</button></div>`;
+    <div class="row"><button class="btn" id="s_enable"></button><button class="btn go" id="s_done" style="margin-left:auto">Done</button></div>`);
   const sh = $("#sheet");
   $("#s_name").onchange = e => api("/api/angle", {id, name:e.target.value});
   $("#s_mode").onclick = e => { const b = e.target.closest("button"); if (b) api("/api/angle", {id, phone_mode:b.dataset.v}); };
@@ -307,20 +382,18 @@ function openSheet(id){
   $("#s_stop").onclick = () => { if (confirm("Stop recording on this phone? The 4K file is the safe copy.")) api("/api/cmd", {id, cmd:"rec_stop"}).then(() => toast("Stop sent")); };
   $("#s_enable").onclick = () => api("/api/angle", {id, enabled:!S.angles.find(x => x.id === id).enabled});
   $("#s_done").onclick = closeSheet;
-  $("#scrim").onclick = closeSheet;
-  $("#scrim").classList.add("on"); sh.classList.add("on");
   updateSheetLive(true);
 }
-function closeSheet(){ sheetId = null; $("#scrim").classList.remove("on"); $("#sheet").classList.remove("on"); }
 function updateSheetLive(force){
   const a = S.angles.find(x => x.id === sheetId); if (!a) return closeSheet();
-  for (const b of $("#s_mode").children) b.classList.toggle("on", b.dataset.v === a.phone_mode);
+  const sm = $("#s_mode"); if (!sm) return;
+  for (const b of sm.children) b.classList.toggle("on", b.dataset.v === a.phone_mode);
   for (const b of $("#s_every").children) b.classList.toggle("on", +b.dataset.v === a.snapshot_every);
   $("#s_enable").textContent = a.enabled ? "Disable this angle" : "Enable this angle";
   const lv = S.audio.levels || [], box = $("#s_chs");
   if (force || box.children.length !== lv.length) {
     box.innerHTML = lv.map((_, i) => `<button class="ch" data-i="${i}"><i style="height:0"></i><span>${i + 1}</span></button>`).join("") ||
-      `<div class="hint">Mixer levels are offline — channels will appear when stage_lighting is reachable.</div>`;
+      `<div class="hint">Mixer levels are offline (or only the 2-track is connected): channels appear when stage_lighting sends multitrack levels.</div>`;
     box.onclick = e => {
       const b = e.target.closest(".ch"); if (!b) return;
       const cur = new Set(S.angles.find(x => x.id === sheetId).audio_channels), i = +b.dataset.i;

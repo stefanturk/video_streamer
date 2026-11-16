@@ -243,6 +243,15 @@ class AppTests(unittest.TestCase):
         self.assertEqual(self.eng.last("pick"), "b")
         self.assertIn("keyframe", [c["cmd"] for c in self.app.report(rep("b"), "1.2.3.4")["commands"]])
 
+    def test_stream_down_alert_waits_for_the_phone_to_get_going(self):
+        self.live("a")
+        self.app.report(rep("a", streaming=False, stream_ok=False), "1.2.3.4")
+        kinds = lambda: {x["kind"] for x in self.app.state()["angles"][0]["phone"]["alerts"]}
+        self.assertNotIn("stream", kinds())                  # just asked: give it a moment
+        self.t[0] += 9
+        self.app.report(rep("a", streaming=False, stream_ok=False), "1.2.3.4")
+        self.assertIn("stream", kinds())
+
     def test_show_log_records_show_and_cuts(self):
         self.live("a", "b")
         self.app.pick("b")

@@ -74,6 +74,7 @@ class ServerTests(unittest.TestCase):
         self.assertEqual(self.call("/api/interval", {"seconds": 0})[0], 400)
         self.assertEqual(self.js("/api/hold", {"angle": "a"})[0], 200)
         self.assertEqual(self.js("/api/release", {})[0], 200)
+        self.assertEqual(self.js("/api/release", {"keep": True})[0], 200)
         self.assertEqual(self.js("/api/output", {"mode": "both"})[1]["state"]["output"], "both")
         st = self.js("/api/angle", {"id": "a", "name": "Horns", "audio_channels": [1, 2], "phone_mode": "record"})[1]["state"]
         self.assertEqual((st["angles"][0]["name"], st["angles"][0]["phone_mode"]), ("Horns", "record"))

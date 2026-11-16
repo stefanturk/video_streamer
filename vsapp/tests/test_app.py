@@ -65,6 +65,8 @@ class AppTests(unittest.TestCase):
     def test_stream_wanted_only_in_record_stream_mode_and_when_output_is_not_neither(self):
         self.assertFalse(self.app.report(rep("a"), "1.2.3.4")["stream"])            # output starts as neither
         self.app.set_output("hdmi")
+        self.assertFalse(self.app.report(rep("a"), "1.2.3.4")["stream"])            # show not started yet
+        self.app.start_show()
         self.assertTrue(self.app.report(rep("a"), "1.2.3.4")["stream"])
         self.app.set_angle("a", {"phone_mode": "record"})
         self.assertFalse(self.app.report(rep("a"), "1.2.3.4")["stream"])
@@ -83,6 +85,41 @@ class AppTests(unittest.TestCase):
         self.app.command("a", {"cmd": "snapshot"})
         self.assertEqual([c["cmd"] for c in self.app.report(rep("a"), "1.2.3.4")["commands"]], ["snapshot"])
         self.assertEqual(self.app.report(rep("a"), "1.2.3.4")["commands"], [])
+
+    def cmds(self, **kw):
+        return [c["cmd"] for c in self.app.report(rep("a", **kw), "1.2.3.4")["commands"]]
+
+    def test_before_the_show_nothing_is_started_and_no_recording_nag(self):
+        self.assertEqual(self.cmds(recording=False, streaming=False), [])
+        self.assertEqual(self.app.state()["angles"][0]["phone"]["alerts"], [])
+
+    def test_starting_the_show_starts_every_phone_and_a_late_phone_right_away(self):
+        self.app.report(rep("a", recording=False), "1.2.3.4")
+        self.app.start_show()
+        self.assertEqual(self.cmds(recording=False), ["rec_start"])
+        self.t[0] += 11
+        self.assertEqual([c["cmd"] for c in self.app.report(rep("late", recording=False), "1.2.3.4")["commands"]], ["rec_start"])
+
+    def test_show_does_not_spam_start_and_skips_recording_phones_and_idle_ones(self):
+        self.app.start_show()
+        self.assertEqual(self.cmds(recording=True), [])
+        self.assertEqual(self.cmds(recording=False), ["rec_start"])
+        self.assertEqual(self.cmds(recording=False), [])                      # throttled
+        self.app.set_angle("a", {"phone_mode": "idle"}); self.t[0] += 30
+        self.assertEqual(self.cmds(recording=False), [])
+
+    def test_stopping_the_show_stops_all_phones_once(self):
+        self.app.report(rep("a"), "1.2.3.4"); self.app.report(rep("b"), "1.2.3.4")
+        self.app.start_show(); self.app.stop_show()
+        self.assertFalse(self.app.state()["show"])
+        self.assertEqual(self.cmds(), ["rec_stop"])
+        self.assertEqual(self.cmds(), [])
+        self.assertEqual(self.cmds(recording=False), [])                      # and it does not restart
+
+    def test_show_state_survives_a_restart(self):
+        self.app.start_show()
+        app2 = App(self.path, FakeEngine(), Registry(), FakeAudio(), assets_dir=self.dir, now=lambda: 0)
+        self.assertTrue(app2.state()["show"])
 
     def test_unknown_command_is_rejected(self):
         with self.assertRaises(ValueError):
@@ -142,7 +179,7 @@ class AppTests(unittest.TestCase):
         self.assertEqual(self.eng.last("pick"), "a")
 
     def test_disabled_angle_is_removed_from_the_engine_and_stops_streaming(self):
-        self.app.set_output("hdmi"); self.app.report(rep("a"), "1.2.3.4")
+        self.app.set_output("hdmi"); self.app.start_show(); self.app.report(rep("a"), "1.2.3.4")
         self.app.set_angle("a", {"enabled": False})
         self.assertNotIn("a", self.eng.defined)
         self.assertFalse(self.app.report(rep("a"), "1.2.3.4")["stream"])

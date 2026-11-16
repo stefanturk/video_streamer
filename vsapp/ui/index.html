@@ -101,6 +101,7 @@ button{font:inherit;color:inherit;border:0;background:none;cursor:pointer;min-he
       <button data-v="auto">Auto</button><button data-v="smart">Smart</button><button data-v="manual">Manual</button><button data-v="hold">Hold</button>
     </div></div>
   <div class="spacer"></div>
+  <button class="btn primary" id="showbtn" style="min-width:150px;font-size:17px">Start show</button>
   <span class="pill" id="alertpill"></span>
 </div>
 
@@ -154,6 +155,10 @@ function wifiBars(rssi){ return rssi == null ? "—" : rssi >= -60 ? "▂▄▆�
 function seg(id, key, fn){
   $(id).onclick = e => { const b = e.target.closest("button"); if (b) fn(b.dataset.v); };
 }
+$("#showbtn").onclick = () => {
+  if (!S.show) return api("/api/show", {on:true}).then(() => toast("Show started: all phones recording"));
+  if (confirm("Stop the show? All phones stop recording.")) api("/api/show", {on:false}).then(() => toast("Show stopped"));
+};
 seg("#out", "output", v => api("/api/output", {mode:v}));
 seg("#ctl", "control", v => api("/api/control", {mode:v}));
 
@@ -215,6 +220,7 @@ function render(){
   if (!S) return;
   for (const b of $("#out").children) b.classList.toggle("on", b.dataset.v === S.output);
   for (const b of $("#ctl").children) b.classList.toggle("on", b.dataset.v === S.control);
+  const sb = $("#showbtn"); sb.textContent = S.show ? "Stop show" : "Start show"; sb.className = "btn " + (S.show ? "danger" : "primary");
   const n = S.alert_count, pill = $("#alertpill");
   pill.className = "pill " + (n ? "warn" : "ok");
   pill.innerHTML = `<span class="dot"></span>${n ? n + " alert" + (n > 1 ? "s" : "") : "all good"}`;
@@ -225,7 +231,8 @@ function render(){
   $("#airname").textContent = live ? (S.on_air_name || "waiting for video…") : "Diagnostics only";
   const sub = [];
   if (live) { sub.push(S.audio.silent ? "silence → showing the band logo" : "switching: " + S.control); }
-  else sub.push("nothing is being decoded, phones keep recording");
+  else sub.push("nothing is being decoded");
+  sub.push(S.show ? "show is ON: phones record" : "show not started: phones only report");
   if (!S.audio.online) sub.push("mixer levels offline");
   $("#airsub").textContent = sub.join(" · ");
   const m = $("#meters"); m.className = "meters" + (S.audio.silent ? " silent" : "");

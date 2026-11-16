@@ -91,6 +91,8 @@ def make_handler(app):
                 body = self._json()
                 if path == "/api/pick":
                     app.pick(str(body["angle"]))
+                elif path == "/api/show":
+                    app.start_show() if body.get("on") else app.stop_show()
                 elif path == "/api/control":
                     app.set_control(str(body["mode"]))
                 elif path == "/api/output":

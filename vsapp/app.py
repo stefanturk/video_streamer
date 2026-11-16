@@ -16,7 +16,7 @@ PHONE_MODES = ("record_stream", "record", "idle")
 COMMANDS = ("rec_start", "rec_stop", "zoom", "snapshot", "set_snapshot_every", "level")
 LOGO = "logo"          # engine source name of the current band's logo clip
 
-DEFAULTS = {"output": "neither", "control": "auto", "band": None, "hold_s": 6.0, "silence_s": 4.0, "snapshot_every": 60,
+DEFAULTS = {"show": False, "output": "neither", "control": "auto", "band": None, "hold_s": 6.0, "silence_s": 4.0, "snapshot_every": 60,
             "angles": {}}
 
 
@@ -32,6 +32,7 @@ class App:
         self.picker: Optional[SmartPicker] = None
         self._smart_pick: Optional[str] = None
         self._last_audio = ([], None)
+        self._last_start: Dict[str, float] = {}
         self.reload_assets()
         for aid, a in self.s["angles"].items():
             if a.get("enabled", True):
@@ -79,12 +80,16 @@ class App:
             aid = str(r["id"])
             a = self._ensure_angle(aid, r.get("model"))
             cmds = self.registry.report(r)
+            if self.s["show"] and a.get("enabled", True) and a["phone_mode"] != "idle" and r.get("recording") is False \
+                    and self.now() - self._last_start.get(aid, -1e9) >= 10:
+                self._last_start[aid] = self.now()          # show is on and this phone is not recording: start it (also late joiners)
+                cmds = cmds + [{"cmd": "rec_start"}]
             want = self._want_stream(a)
             return {"ok": True, "stream_to": f"{server_ip}:{a['port']}", "stream": want,
                     "snapshot_every": a.get("snapshot_every", self.s["snapshot_every"]), "commands": cmds}
 
     def _want_stream(self, a: dict) -> bool:
-        return a.get("enabled", True) and a.get("phone_mode") == "record_stream" and self.s["output"] != "neither"
+        return self.s["show"] and a.get("enabled", True) and a.get("phone_mode") == "record_stream" and self.s["output"] != "neither"
 
     def set_angle(self, aid: str, fields: dict):
         with self.lock:
@@ -112,6 +117,18 @@ class App:
         if cmd.get("cmd") not in COMMANDS:
             raise ValueError("unknown command")
         self.registry.queue(aid, {k: v for k, v in cmd.items() if k in ("cmd", "value", "seconds")})
+
+    # --- the show ---------------------------------------------------------------------------
+    def start_show(self):
+        with self.lock:
+            self.s["show"] = True; self._save()
+
+    def stop_show(self):
+        """Explicit stop by the operator: tell every phone to stop recording, once."""
+        with self.lock:
+            self.s["show"] = False; self._save()
+            for aid in self.s["angles"]:
+                self.registry.queue(aid, {"cmd": "rec_stop"})
 
     # --- modes ------------------------------------------------------------------------------
     def set_output(self, mode: str):
@@ -193,7 +210,7 @@ class App:
             angles: List[dict] = []
             n_alerts = 0
             for aid, a in sorted(self.s["angles"].items(), key=lambda kv: kv[1].get("order", 0)):
-                v = self.registry.view(aid, self._want_stream(a), a.get("phone_mode", "record_stream"))
+                v = self.registry.view(aid, self._want_stream(a), a.get("phone_mode", "record_stream") if self.s["show"] else "idle")
                 if v:
                     n_alerts += len(v["alerts"])
                 angles.append({"id": aid, "name": a["name"], "kind": "phone", "port": a["port"], "phone_mode": a["phone_mode"],
@@ -201,7 +218,7 @@ class App:
                                "snapshot_every": a.get("snapshot_every", self.s["snapshot_every"]),
                                "phone": v, "live": aid in live, "on_air": st.get("current") == aid})
             levels, no_signal = self._last_audio
-            return {"output": self.s["output"], "control": self.s["control"], "band": self.s["band"], "bands": sorted(self.assets),
+            return {"show": self.s["show"], "output": self.s["output"], "control": self.s["control"], "band": self.s["band"], "bands": sorted(self.assets),
                     "has_logo": assets_mod.logo_for(self.assets, self.s["band"]) is not None, "angles": angles,
                     "engine": st, "on_air": st.get("current"), "on_air_name": self._name_of(st.get("current")),
                     "audio": {"online": bool(getattr(self.audio, "online", True)), "levels": levels, "no_signal": no_signal,

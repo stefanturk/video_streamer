@@ -59,3 +59,46 @@ HDMI player (mpv/ffplay), later RTMP.
 
 ## Not tonight
 Presets ("times" of the show), Drive pull, stream-out to the web, border/logo overlay (needs re-encode), USB camera.
+
+## v2 (Release 0.14, decided 2026-11-16): control room first, on-demand streaming
+
+Plan: `/Users/the owner/.claude/plans/i-want-to-start-toasty-bentley.md`. **The iPad control room is the product.** Get the dumb pipe
+working end to end, then add features.
+
+- **The Director** (`vsapp/director.py`, pure) is the one brain. It takes the mode, interval, tap, hold/release, silence, Smart's
+  choice, the available phones and what the switcher shows. It returns the target, the next angle (prewarm), the set of phones
+  that should stream, the held angle and the failed angles. The vsswitch Switcher always runs "manual" and just executes.
+- **Rules:**
+  - **Auto** cycles every N s and starts the next phone 2 s early.
+  - **A tap** cuts. In Auto/Smart it holds for one interval, then cycling resumes. In Manual it stays.
+  - **A hold** lasts while the finger is down and springs back on release. The phone starts when the finger lands; a release
+    within 350 ms counts as a tap (`/api/release {keep:true}`).
+  - **Silence** freezes the rotation under the logo.
+  - **Smart** follows SmartPicker and needs multitrack levels. It is greyed out otherwise.
+  - **Make-before-break:** the old phone streams until the new picture lands, plus 1 s.
+  - **Failures:** an angle that does not land within 3 s, or an on-air angle that stops showing for 3 s, is skipped for 30 s.
+- **Long-poll:** `POST /api/phone/poll?wait=4` carries the same body and reply as `report`.
+  - It answers at once on a command, when the phone is wanted on or off air, or (at most every 2 s) when the phone's own
+    streaming state disagrees.
+  - The reply adds `size` (1080p|720p) and `srt_latency_ms` (120).
+  - The command `keyframe` is sent when cutting to a phone that is already streaming.
+- **Phone (0.14):**
+  - It long-polls, falling back to report on a 404.
+  - Snapshots run on their own thread.
+  - The stream is 1080p (6 Mbps) by default, set when the camera starts, never mid-recording.
+  - SRT latency comes from the server; reconnects back off from 300 ms to 5 s.
+  - There is an adb `--es server` extra.
+- **Outputs:**
+  - HDMI through the mpv low-latency presets (`--hdmi mac|pi|pi2`).
+  - HLS (`ffmpeg -c copy`, 1 s segments, in RAM on the Pi) at `/program/index.m3u8`, used by `/watch` (hls.js vendored) and the
+    iPad program view.
+  - `/api/addresses` for the Watch sheet.
+- **Show log:** `showlog.jsonl` next to `settings.json` (show, cut, hold).
+- **Later, with sockets already there:**
+  - mixer audio to the TVs (a stage_lighting tap, which needs the owner's OK), muxed in the outputs with `audio_delay_ms`;
+  - LL-HLS/WebRTC;
+  - Smart zoom regions;
+  - phone crop/hold-to-zoom;
+  - the priority button;
+  - internet stream-out;
+  - QR codes.

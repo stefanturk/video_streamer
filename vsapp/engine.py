@@ -19,8 +19,10 @@ OUTPUTS = ("hdmi", "stream", "both", "neither")
 class Sink:
     """Pipes TS bytes to a subprocess (or discards them). Never blocks the switcher: if the consumer is slow, packets are dropped."""
 
-    def __init__(self, name: str, cmd: Optional[str]):
+    def __init__(self, name: str, cmd: Optional[str], ready: Optional[Callable[[], bool]] = None, ready_every: float = 2.0):
         self.name, self.cmd = name, cmd
+        self.ready, self.ready_every = ready, ready_every      # e.g. "is a TV plugged in?"; not ready = discard, no player
+        self._ready_at, self._ready_ok = 0.0, True
         self.q: "queue.Queue" = queue.Queue(maxsize=400)
         self.dropped = 0
         self.bytes = 0
@@ -53,7 +55,7 @@ class Sink:
             except queue.Empty:
                 continue
             self.bytes += len(data)
-            if not self.cmd:
+            if not self.cmd or not self._is_ready():
                 continue
             try:
                 if self.proc is None or self.proc.poll() is not None:
@@ -62,6 +64,38 @@ class Sink:
             except (BrokenPipeError, OSError, ValueError):
                 self.proc = None
                 time.sleep(1.0)          # player died (or was closed): restart it a second later
+
+
+    def _is_ready(self) -> bool:
+        if self.ready is None:
+            return True
+        now = time.monotonic()
+        if now >= self._ready_at:
+            self._ready_at = now + self.ready_every
+            try:
+                self._ready_ok = bool(self.ready())
+            except Exception:
+                self._ready_ok = True
+        return self._ready_ok
+
+
+def hdmi_connected(drm_dir: str = "/sys/class/drm") -> bool:
+    """True if any HDMI connector reports a TV. With no DRM (the Mac) always True, so mpv opens its window.
+    Without this, mpv on a Pi with nothing plugged in dies at once and was restarted every second (~90% CPU bursts)."""
+    try:
+        names = [n for n in os.listdir(drm_dir) if "HDMI" in n]
+    except OSError:
+        return True
+    if not names:
+        return True
+    for n in names:
+        try:
+            with open(os.path.join(drm_dir, n, "status")) as fh:
+                if fh.read().strip() == "connected":
+                    return True
+        except OSError:
+            pass
+    return False
 
 
 def hls_cmd(hls_dir: str, ffmpeg: str = "ffmpeg") -> str:
@@ -88,7 +122,7 @@ class Engine:
         self.sources: Dict[str, dict] = {}          # name -> {kind, port|path}
         self.output = "neither"
         self.hls_dir = hls_dir
-        self.sinks: Dict[str, Sink] = {"hdmi": Sink("hdmi", hdmi_cmd), "stream": Sink("stream", stream_cmd)}
+        self.sinks: Dict[str, Sink] = {"hdmi": Sink("hdmi", hdmi_cmd, ready=hdmi_connected), "stream": Sink("stream", stream_cmd)}
         if hls_dir:
             os.makedirs(hls_dir, exist_ok=True)
             self.sinks["hls"] = Sink("hls", hls_cmd(hls_dir, hls_ffmpeg))

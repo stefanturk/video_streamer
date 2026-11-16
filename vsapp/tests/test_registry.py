@@ -1,0 +1,114 @@
+import unittest
+
+from vsapp.registry import Registry, alerts_for
+
+
+def report(**kw):
+    r = {"id": "p1", "model": "Pixel 8a", "battery_pct": 80, "charging": False, "minutes_left": 300, "temp_c": 34.0,
+         "thermal": 0, "free_gb": 40.0, "storage_minutes_left": 100, "wifi_rssi": -55, "wifi_mbps": 400,
+         "recording": True, "streaming": True, "stream_ok": True, "tilt_deg": 2}
+    r.update(kw)
+    return r
+
+
+def kinds(al):
+    return {a["kind"]: a["level"] for a in al}
+
+
+class AlertTests(unittest.TestCase):
+    def test_healthy_phone_has_no_alerts(self):
+        self.assertEqual(alerts_for(report(), age=1, want_stream=True), [])
+
+    def test_battery_levels(self):
+        self.assertEqual(kinds(alerts_for(report(battery_pct=18), 1, True)), {"battery": "warn"})
+        self.assertEqual(kinds(alerts_for(report(battery_pct=8), 1, True)), {"battery": "bad"})
+        self.assertEqual(alerts_for(report(battery_pct=8, charging=True), 1, True), [])
+
+    def test_time_left_warns_under_30_minutes(self):
+        self.assertEqual(kinds(alerts_for(report(minutes_left=25), 1, True)), {"time_left": "warn"})
+        self.assertEqual(kinds(alerts_for(report(minutes_left=None), 1, True)), {})
+
+    def test_heat(self):
+        self.assertEqual(kinds(alerts_for(report(thermal=2), 1, True)), {"heat": "warn"})
+        self.assertEqual(kinds(alerts_for(report(thermal=3), 1, True)), {"heat": "bad"})
+        self.assertEqual(kinds(alerts_for(report(temp_c=41), 1, True)), {"heat": "warn"})
+
+    def test_storage(self):
+        self.assertEqual(kinds(alerts_for(report(free_gb=8), 1, True)), {"storage": "warn"})
+        self.assertEqual(kinds(alerts_for(report(free_gb=1), 1, True)), {"storage": "bad"})
+        self.assertEqual(kinds(alerts_for(report(storage_minutes_left=15), 1, True)), {"storage": "warn"})
+
+    def test_wifi(self):
+        self.assertEqual(kinds(alerts_for(report(wifi_rssi=-80), 1, True)), {"wifi": "warn"})
+
+    def test_tipped_over(self):
+        self.assertEqual(kinds(alerts_for(report(tilt_deg=30), 1, True)), {"tipped": "bad"})
+        self.assertEqual(kinds(alerts_for(report(tilt_deg=-30), 1, True)), {"tipped": "bad"})
+
+    def test_not_recording_and_stream_down(self):
+        self.assertEqual(kinds(alerts_for(report(recording=False), 1, True)), {"recording": "warn"})
+        self.assertEqual(kinds(alerts_for(report(streaming=False), 1, True)), {"stream": "warn"})
+        self.assertEqual(kinds(alerts_for(report(stream_ok=False), 1, True)), {"stream": "warn"})
+        self.assertEqual(alerts_for(report(streaming=False, stream_ok=False), 1, False), [])  # not wanted: fine
+
+    def test_no_contact(self):
+        self.assertEqual(kinds(alerts_for(report(), 20, True)), {"contact": "warn"})
+        self.assertEqual(kinds(alerts_for(report(), 60, True)), {"contact": "bad"})
+
+    def test_idle_mode_does_not_nag_about_recording(self):
+        self.assertEqual(alerts_for(report(recording=False), 1, True, phone_mode="idle"), [])
+
+    def test_error_text_is_an_alert(self):
+        self.assertEqual(kinds(alerts_for(report(error="camera busy"), 1, True)), {"error": "warn"})
+
+
+class RegistryTests(unittest.TestCase):
+    def setUp(self):
+        self.t = [1000.0]
+        self.reg = Registry(now=lambda: self.t[0])
+
+    def test_new_phone_registers_itself_with_model_name(self):
+        self.reg.report(report(id="a1", model="Pixel 7a"))
+        self.assertEqual(self.reg.ids(), ["a1"])
+        self.assertEqual(self.reg.view("a1", True)["model"], "Pixel 7a")
+
+    def test_age_grows_without_reports(self):
+        self.reg.report(report())
+        self.t[0] += 12
+        self.assertAlmostEqual(self.reg.view("p1", True)["age"], 12, places=1)
+
+    def test_commands_are_delivered_once_in_order(self):
+        self.reg.report(report())
+        self.reg.queue("p1", {"cmd": "snapshot"}); self.reg.queue("p1", {"cmd": "zoom", "value": 2.0})
+        self.assertEqual([c["cmd"] for c in self.reg.report(report())], ["snapshot", "zoom"])
+        self.assertEqual(self.reg.report(report()), [])
+
+    def test_commands_for_unknown_phone_are_kept_until_it_appears(self):
+        self.reg.queue("late", {"cmd": "snapshot"})
+        self.assertEqual(len(self.reg.report(report(id="late"))), 1)
+
+    def test_command_queue_is_bounded(self):
+        for i in range(100):
+            self.reg.queue("p1", {"cmd": "snapshot"})
+        self.assertLessEqual(len(self.reg.report(report())), 20)
+
+    def test_snapshot_is_stored_with_time(self):
+        self.reg.report(report())
+        self.reg.set_snapshot("p1", b"\xff\xd8jpeg")
+        data, ts = self.reg.get_snapshot("p1")
+        self.assertEqual((data, ts), (b"\xff\xd8jpeg", 1000.0))
+        self.assertEqual(self.reg.get_snapshot("zzz"), (None, None))
+
+    def test_snapshot_age_in_view(self):
+        self.reg.report(report()); self.reg.set_snapshot("p1", b"x")
+        self.t[0] += 30
+        self.assertAlmostEqual(self.reg.view("p1", True)["snapshot_age"], 30, places=1)
+        self.assertIsNone(Registry(now=lambda: 0).view("nope", True))
+
+    def test_view_includes_alerts(self):
+        self.reg.report(report(battery_pct=5))
+        self.assertEqual([a["kind"] for a in self.reg.view("p1", True)["alerts"]], ["battery"])
+
+
+if __name__ == "__main__":
+    unittest.main()

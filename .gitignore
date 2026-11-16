@@ -6,3 +6,7 @@ local.properties
 *.apk
 soak_*.csv
 __pycache__/
+out/
+assets/
+settings.json
+secrets.local.json

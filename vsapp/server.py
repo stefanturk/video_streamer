@@ -1,0 +1,117 @@
+"""HTTP for host.local: phone uplink, iPad API, snapshots, static UI. Stdlib http.server, like stage_lighting."""
+import json
+import os
+import re
+import threading
+from http.server import BaseHTTPRequestHandler, ThreadingHTTPServer
+
+UI_DIR = os.path.join(os.path.dirname(__file__), "ui")
+MAX_JSON = 64 * 1024
+MAX_JPEG = 400 * 1024
+
+
+def make_handler(app):
+    class Handler(BaseHTTPRequestHandler):
+        protocol_version = "HTTP/1.1"
+
+        def log_message(self, *a):
+            pass
+
+        # --- helpers
+        def _send(self, code, body, ctype="application/json", extra=None):
+            if not isinstance(body, (bytes, bytearray)):
+                body = json.dumps(body).encode()
+            self.send_response(code)
+            self.send_header("Content-Type", ctype)
+            self.send_header("Content-Length", str(len(body)))
+            self.send_header("Cache-Control", "no-store")
+            for k, v in (extra or {}).items():
+                self.send_header(k, v)
+            self.end_headers()
+            self.wfile.write(body)
+
+        def _body(self, limit):
+            n = int(self.headers.get("Content-Length") or 0)
+            if n > limit:
+                left = min(n, 4 * limit)            # drain so the client sees our answer instead of a broken pipe
+                while left > 0:
+                    chunk = self.rfile.read(min(65536, left))
+                    if not chunk:
+                        break
+                    left -= len(chunk)
+                self.close_connection = True
+                raise ValueError("body too large")
+            return self.rfile.read(n)
+
+        def _json(self):
+            try:
+                obj = json.loads(self._body(MAX_JSON) or b"{}")
+            except ValueError:
+                raise ValueError("bad json")
+            if not isinstance(obj, dict):
+                raise ValueError("bad json")
+            return obj
+
+        # --- GET
+        def do_GET(self):
+            path = self.path.split("?")[0]
+            if path in ("/", "/index.html"):
+                with open(os.path.join(UI_DIR, "index.html"), "rb") as fh:
+                    return self._send(200, fh.read(), "text/html; charset=utf-8")
+            if path == "/state":
+                return self._send(200, app.state())
+            m = re.fullmatch(r"/snapshot/([\w.\-]+)\.jpg", path)
+            if m:
+                data, _ = app.registry.get_snapshot(m.group(1))
+                if data is None:
+                    return self._send(404, {"error": "no snapshot yet"})
+                return self._send(200, data, "image/jpeg")
+            if path == "/health":
+                return self._send(200, {"ok": True})
+            self._send(404, {"error": "not found"})
+
+        # --- POST
+        def do_POST(self):
+            path, _, query = self.path.partition("?")
+            try:
+                if path == "/api/phone/report":
+                    r = self._json()
+                    if not r.get("id"):
+                        raise ValueError("id required")
+                    return self._send(200, app.report(r, self.connection.getsockname()[0]))
+                if path == "/api/phone/snapshot":
+                    m = re.search(r"(?:^|&)id=([\w.\-]+)", query)
+                    if not m:
+                        raise ValueError("id required")
+                    data = self._body(MAX_JPEG)
+                    if not data.startswith(b"\xff\xd8"):
+                        raise ValueError("not a jpeg")
+                    app.registry.set_snapshot(m.group(1), data)
+                    return self._send(200, {"ok": True})
+                body = self._json()
+                if path == "/api/pick":
+                    app.pick(str(body["angle"]))
+                elif path == "/api/control":
+                    app.set_control(str(body["mode"]))
+                elif path == "/api/output":
+                    app.set_output(str(body["mode"]))
+                elif path == "/api/band":
+                    app.set_band(body.get("band") or None)
+                elif path == "/api/angle":
+                    app.set_angle(str(body["id"]), {k: v for k, v in body.items() if k != "id"})
+                elif path == "/api/cmd":
+                    app.command(str(body["id"]), {k: v for k, v in body.items() if k != "id"})
+                else:
+                    return self._send(404, {"error": "not found"})
+                return self._send(200, {"ok": True, "state": app.state()})
+            except (ValueError, KeyError, TypeError) as e:
+                return self._send(400, {"error": str(e) or "bad request"})
+
+    return Handler
+
+
+def serve(app, port: int = 9200, host: str = "0.0.0.0") -> ThreadingHTTPServer:
+    srv = ThreadingHTTPServer((host, port), make_handler(app))
+    srv.daemon_threads = True
+    threading.Thread(target=srv.serve_forever, daemon=True).start()
+    return srv

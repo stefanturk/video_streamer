@@ -1,0 +1,184 @@
+"""Engine: receives the angles (phones over SRT, looping clips), runs the vsswitch Switcher, fans the single MPEG-TS out to sinks
+(HDMI player, optional stream-out command). Output mode `neither` stops all receiving: pure diagnostics, almost no CPU."""
+import queue
+import shlex
+import subprocess
+import sys
+import threading
+import time
+from typing import Callable, Dict, List, Optional
+
+from vsswitch.core import Switcher
+from vsswitch.run import file_reader, srt_reader
+
+OUTPUTS = ("hdmi", "stream", "both", "neither")
+
+
+class Sink:
+    """Pipes TS bytes to a subprocess (or discards them). Never blocks the switcher: if the consumer is slow, packets are dropped."""
+
+    def __init__(self, name: str, cmd: Optional[str]):
+        self.name, self.cmd = name, cmd
+        self.q: "queue.Queue" = queue.Queue(maxsize=400)
+        self.dropped = 0
+        self.bytes = 0
+        self.proc: Optional[subprocess.Popen] = None
+        self.stop = threading.Event()
+        self.thread: Optional[threading.Thread] = None
+
+    def start(self):
+        self.stop.clear()
+        self.thread = threading.Thread(target=self._run, daemon=True); self.thread.start()
+
+    def close(self):
+        self.stop.set()
+        if self.proc and self.proc.poll() is None:
+            self.proc.kill()
+
+    def write(self, data: bytes):
+        try:
+            self.q.put_nowait(data)
+        except queue.Full:
+            self.dropped += 1
+
+    def _spawn(self):
+        self.proc = subprocess.Popen(shlex.split(self.cmd), stdin=subprocess.PIPE, stdout=subprocess.DEVNULL, stderr=subprocess.DEVNULL)
+
+    def _run(self):
+        while not self.stop.is_set():
+            try:
+                data = self.q.get(timeout=0.5)
+            except queue.Empty:
+                continue
+            self.bytes += len(data)
+            if not self.cmd:
+                continue
+            try:
+                if self.proc is None or self.proc.poll() is not None:
+                    self._spawn()
+                self.proc.stdin.write(data); self.proc.stdin.flush()
+            except (BrokenPipeError, OSError, ValueError):
+                self.proc = None
+                time.sleep(1.0)          # player died (or was closed): restart it a second later
+
+
+class Engine:
+    def __init__(self, ffmpeg_cmd: str = "ffmpeg", hold: float = 6.0, hdmi_cmd: Optional[str] = None,
+                 stream_cmd: Optional[str] = None, dead_after: float = 2.0, log: Callable = lambda *a: None,
+                 sim_files: Optional[Dict[str, str]] = None):
+        self.ffmpeg_cmd, self.log = ffmpeg_cmd, log
+        self.sim_files = sim_files or {}            # dev: a phone angle that replays a .ts file instead of listening on SRT
+        self.sw = Switcher(hold=hold, dead_after=dead_after)
+        self.lock = threading.Lock()
+        self.q: "queue.Queue" = queue.Queue(maxsize=3000)
+        self.sources: Dict[str, dict] = {}          # name -> {kind, port|path}
+        self.output = "neither"
+        self.sinks: Dict[str, Sink] = {"hdmi": Sink("hdmi", hdmi_cmd), "stream": Sink("stream", stream_cmd)}
+        self.hdmi_cmd, self.stream_cmd = hdmi_cmd, stream_cmd
+        self._stops: Dict[str, threading.Event] = {}
+        self._running = threading.Event()
+        self._main: Optional[threading.Thread] = None
+        self.frames_in = 0
+
+    # --- configuration ----------------------------------------------------------------------
+    def define(self, name: str, kind: str, port: Optional[int] = None, path: Optional[str] = None):
+        """Declare an angle. kind: phone (SRT on `port`) or clip (looping TS `path`)."""
+        with self.lock:
+            self.sources[name] = {"kind": kind, "port": port, "path": path}
+            self.sw.set_kind(name, "clip" if kind == "clip" else "phone")
+        if self._receiving() and name not in self._stops:
+            self._start_source(name)
+
+    def undefine(self, name: str):
+        self._stop_source(name)
+        with self.lock:
+            self.sources.pop(name, None)
+
+    def set_output(self, mode: str):
+        assert mode in OUTPUTS
+        self.output = mode
+        if self._receiving():
+            for name in list(self.sources):
+                if name not in self._stops:
+                    self._start_source(name)
+        else:
+            for name in list(self._stops):
+                self._stop_source(name)
+        for key, want in (("hdmi", mode in ("hdmi", "both")), ("stream", mode in ("stream", "both"))):
+            s = self.sinks[key]
+            if want and s.thread is None:
+                s.start()
+            elif not want and s.thread is not None:
+                s.close(); s.thread = None; s.proc = None
+
+    def _receiving(self) -> bool:
+        return self._running.is_set() and self.output != "neither"
+
+    # --- control (thin wrappers, thread safe) -----------------------------------------------
+    def set_control(self, mode: str):
+        with self.lock:
+            self.sw.set_mode(mode)
+
+    def pick(self, name: Optional[str]):
+        with self.lock:
+            self.sw.pick(name)
+
+    def set_override(self, name: Optional[str]):
+        with self.lock:
+            self.sw.set_override(name)
+
+    def set_fallback(self, name: Optional[str]):
+        with self.lock:
+            self.sw.set_fallback(name)
+
+    def status(self) -> dict:
+        with self.lock:
+            st = self.sw.status()
+        st.update(output=self.output, frames_in=self.frames_in,
+                  sinks={k: {"on": s.thread is not None, "bytes": s.bytes, "dropped": s.dropped, "configured": bool(s.cmd)}
+                         for k, s in self.sinks.items()})
+        return st
+
+    # --- running ----------------------------------------------------------------------------
+    def start(self):
+        self._running.set()
+        self._main = threading.Thread(target=self._loop, daemon=True); self._main.start()
+        self.set_output(self.output)
+
+    def stop(self):
+        self._running.clear()
+        for n in list(self._stops):
+            self._stop_source(n)
+        for s in self.sinks.values():
+            s.close()
+
+    def _start_source(self, name: str):
+        src = self.sources[name]
+        ev = threading.Event(); self._stops[name] = ev
+        if src["kind"] == "clip" or name in self.sim_files:
+            target, args = file_reader, (name, src["path"] or self.sim_files[name], self.q, ev)
+        else:
+            target, args = srt_reader, (name, src["port"], self.ffmpeg_cmd, self.q, ev)
+        threading.Thread(target=target, args=args, daemon=True).start()
+
+    def _stop_source(self, name: str):
+        ev = self._stops.pop(name, None)
+        if ev:
+            ev.set()
+
+    def _loop(self):
+        while self._running.is_set():
+            try:
+                name, f = self.q.get(timeout=0.5)
+            except queue.Empty:
+                continue
+            if name not in self._stops:        # a source we have since stopped
+                continue
+            self.frames_in += 1
+            with self.lock:
+                pkts = self.sw.on_frame(name, f)
+            if pkts:
+                data = b"".join(pkts)
+                for key, s in self.sinks.items():
+                    if s.thread is not None:
+                        s.write(data)

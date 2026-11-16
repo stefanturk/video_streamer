@@ -1,0 +1,51 @@
+import json
+import os
+import shutil
+import subprocess
+import tempfile
+import unittest
+
+from vsapp import assets
+from vsswitch.tests.test_core import FFMPEG, FFPROBE, frames_of
+
+
+@unittest.skipUnless(FFMPEG and FFPROBE, "ffmpeg needed")
+class AssetTests(unittest.TestCase):
+    def setUp(self):
+        self.dir = tempfile.mkdtemp(); self.addCleanup(shutil.rmtree, self.dir, True)
+
+    def png(self, w, h):
+        p = os.path.join(self.dir, f"logo{w}x{h}.png")
+        subprocess.run([FFMPEG, "-v", "error", "-y", "-f", "lavfi", "-i", f"color=c=orange:s={w}x{h}", "-frames:v", "1", p], check=True)
+        return p
+
+    def probe(self, path):
+        r = subprocess.run([FFPROBE, "-v", "error", "-select_streams", "v:0", "-show_entries", "stream=width,height,r_frame_rate,codec_name",
+                            "-of", "json", path], capture_output=True, text=True, check=True)
+        return json.loads(r.stdout)["streams"][0]
+
+    def test_square_logo_becomes_720p30_on_black(self):
+        out = assets.make_clip(self.png(400, 400), os.path.join(self.dir, "assets", "Band", "logos", "logo.ts"), seconds=3)
+        s = self.probe(out)
+        self.assertEqual((s["width"], s["height"], s["r_frame_rate"], s["codec_name"]), (1280, 720, "30/1", "h264"))
+
+    def test_clip_has_a_keyframe_every_second(self):
+        out = assets.make_clip(self.png(1920, 1080), os.path.join(self.dir, "c.ts"), seconds=4)
+        with open(out, "rb") as fh:
+            fr = frames_of(fh.read())
+        self.assertEqual(len(fr), 120)
+        self.assertEqual(sum(f.key for f in fr), 4)
+
+    def test_scan_and_logo_for(self):
+        out = assets.make_clip(self.png(200, 200), os.path.join(self.dir, "assets", "Band A", "logos", "a.ts"), seconds=1)
+        os.makedirs(os.path.join(self.dir, "assets", "Other"))
+        a = assets.scan(os.path.join(self.dir, "assets"))
+        self.assertEqual(sorted(a), ["Band A", "Other"])
+        self.assertEqual(assets.logo_for(a, "Band A"), out)
+        self.assertIsNone(assets.logo_for(a, "Other"))
+        self.assertIsNone(assets.logo_for(a, None))
+        self.assertEqual(assets.scan(os.path.join(self.dir, "missing")), {})
+
+
+if __name__ == "__main__":
+    unittest.main()

@@ -1,0 +1,73 @@
+"""python3 -m vsapp [--sim]   -> host.local on http://localhost:9200
+
+On the Pi:   python3 -m vsapp --settings /home/pi/video_streamer/settings.json --hdmi-cmd "mpv ..."
+On the Mac:  python3 -m vsapp --sim        (fake phones, fake band, no Pi needed)"""
+import argparse
+import os
+import sys
+import threading
+import time
+
+from .app import App
+from .audio import LightsAudio, SimAudio
+from .engine import Engine
+from .registry import Registry
+from .server import serve
+
+HERE = os.path.dirname(os.path.dirname(os.path.abspath(__file__)))
+
+
+def main(argv=None):
+    ap = argparse.ArgumentParser(prog="vsapp")
+    ap.add_argument("--port", type=int, default=9200)
+    ap.add_argument("--settings", default=os.path.join(HERE, "settings.json"))
+    ap.add_argument("--assets", default=os.path.join(HERE, "assets"))
+    ap.add_argument("--srt-base", type=int, default=9000, help="first SRT port; one per angle")
+    ap.add_argument("--lights", default="http://127.0.0.1:9000/state", help="stage_lighting /state (mixer levels)")
+    ap.add_argument("--hdmi-cmd", default=None, help="player that reads MPEG-TS on stdin, e.g. 'mpv --vo=drm -'")
+    ap.add_argument("--stream-cmd", default=None, help="command that reads MPEG-TS on stdin for stream-out")
+    ap.add_argument("--ffmpeg-cmd", default="ffmpeg")
+    ap.add_argument("--docker", action="store_true", help="Mac: run the SRT listeners in the videostreamer-receiver image")
+    ap.add_argument("--sim", action="store_true", help="fake phones + fake band for development")
+    ap.add_argument("--sim-dir", default=os.path.join(HERE, "out", "sim"))
+    a = ap.parse_args(argv)
+
+    ffmpeg_cmd = a.ffmpeg_cmd
+    if a.docker:
+        ffmpeg_cmd = "docker run --rm -p {port}:{port}/udp videostreamer-receiver ffmpeg"
+    sim_files = {}
+    assets_dir, settings = a.assets, a.settings
+    audio = None
+    if a.sim:
+        from . import sim
+        print("building sim media (first run takes a few seconds)...", flush=True)
+        m = sim.build(a.sim_dir)
+        sim_files, assets_dir = m["files"], m["assets"]
+        settings = os.path.join(a.sim_dir, "settings.json")
+        audio = SimAudio()
+    else:
+        audio = LightsAudio(a.lights); audio.start()
+
+    engine = Engine(ffmpeg_cmd=ffmpeg_cmd, hdmi_cmd=a.hdmi_cmd, stream_cmd=a.stream_cmd, sim_files=sim_files)
+    engine.start()
+    app = App(settings, engine, Registry(), audio, assets_dir=assets_dir, srt_base=a.srt_base if not a.sim else 9300)
+    srv = serve(app, a.port)
+    if a.sim:
+        if not app.s["band"]:
+            app.set_band(m["band"])
+        sim.start_phones(f"http://127.0.0.1:{a.port}", m["snaps"])
+        time.sleep(2.5)
+        for pid, name, chans in (("sim-horns", "Horns", [0, 1]), ("sim-stefan", "the owner + Noah", [2, 3]), ("sim-wide", "Wide", [4, 5, 6, 7])):
+            if pid in app.s["angles"] and app.s["angles"][pid]["name"] in ("Pixel 8a", "Pixel 7a"):
+                app.set_angle(pid, {"name": name, "audio_channels": chans})
+    print(f"host.local on http://localhost:{a.port}  (settings: {settings})", flush=True)
+    stop = threading.Event()
+    try:
+        app.run_forever(stop)
+    except KeyboardInterrupt:
+        pass
+    stop.set(); engine.stop(); srv.shutdown()
+
+
+if __name__ == "__main__":
+    main()

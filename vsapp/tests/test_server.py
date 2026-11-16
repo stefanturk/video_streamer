@@ -1,0 +1,92 @@
+import json
+import os
+import tempfile
+import unittest
+import urllib.error
+import urllib.request
+
+from vsapp.app import App
+from vsapp.registry import Registry
+from vsapp.server import serve
+from vsapp.tests.test_app import FakeAudio, FakeEngine
+
+
+class ServerTests(unittest.TestCase):
+    def setUp(self):
+        self.dir = tempfile.mkdtemp()
+        self.eng = FakeEngine()
+        self.app = App(os.path.join(self.dir, "s.json"), self.eng, Registry(), FakeAudio(), assets_dir=self.dir)
+        self.srv = serve(self.app, port=0, host="127.0.0.1")
+        self.base = f"http://127.0.0.1:{self.srv.server_address[1]}"
+        self.addCleanup(self.srv.shutdown)
+
+    def call(self, path, body=None, raw=None, method=None):
+        data = raw if raw is not None else (json.dumps(body).encode() if body is not None else None)
+        req = urllib.request.Request(self.base + path, data=data, method=method or ("POST" if data is not None else "GET"))
+        try:
+            with urllib.request.urlopen(req, timeout=5) as r:
+                return r.status, r.read(), r.headers
+        except urllib.error.HTTPError as e:
+            return e.code, e.read(), e.headers
+
+    def js(self, *a, **k):
+        code, body, _ = self.call(*a, **k)
+        return code, json.loads(body)
+
+    def test_index_page_is_served(self):
+        code, body, h = self.call("/")
+        self.assertEqual(code, 200); self.assertIn("text/html", h["Content-Type"]); self.assertIn(b"host.local", body)
+
+    def test_phone_report_roundtrip_gives_stream_target_and_commands(self):
+        self.js("/api/phone/report", {"id": "a", "model": "Pixel 7a", "battery_pct": 50})
+        self.js("/api/cmd", {"id": "a", "cmd": "zoom", "value": 2.0})
+        code, r = self.js("/api/phone/report", {"id": "a", "model": "Pixel 7a", "battery_pct": 50})
+        self.assertEqual(code, 200)
+        self.assertEqual(r["stream_to"], "127.0.0.1:9000")
+        self.assertEqual(r["commands"], [{"cmd": "zoom", "value": 2.0}])
+
+    def test_state_lists_the_phone(self):
+        self.js("/api/phone/report", {"id": "a", "model": "Pixel 7a", "battery_pct": 5})
+        _, st = self.js("/state")
+        self.assertEqual(st["angles"][0]["name"], "Pixel 7a")
+        self.assertEqual(st["alert_count"], 1)
+
+    def test_snapshot_upload_and_download(self):
+        self.js("/api/phone/report", {"id": "a"})
+        jpeg = b"\xff\xd8\xff\xe0fakejpeg"
+        self.assertEqual(self.call("/api/phone/snapshot?id=a", raw=jpeg)[0], 200)
+        code, body, h = self.call("/snapshot/a.jpg")
+        self.assertEqual((code, body, h["Content-Type"]), (200, jpeg, "image/jpeg"))
+        self.assertEqual(self.call("/snapshot/zzz.jpg")[0], 404)
+
+    def test_snapshot_must_be_a_jpeg_and_have_an_id(self):
+        self.assertEqual(self.call("/api/phone/snapshot?id=a", raw=b"<html>")[0], 400)
+        self.assertEqual(self.call("/api/phone/snapshot", raw=b"\xff\xd8x")[0], 400)
+
+    def test_oversized_snapshot_is_refused(self):
+        self.assertEqual(self.call("/api/phone/snapshot?id=a", raw=b"\xff\xd8" + b"0" * 500_000)[0], 400)
+
+    def test_pick_control_output_band_angle_endpoints(self):
+        self.js("/api/phone/report", {"id": "a"})
+        self.assertEqual(self.js("/api/pick", {"angle": "a"})[1]["state"]["control"], "manual")
+        self.assertEqual(self.js("/api/control", {"mode": "hold"})[1]["state"]["control"], "hold")
+        self.assertEqual(self.js("/api/output", {"mode": "both"})[1]["state"]["output"], "both")
+        st = self.js("/api/angle", {"id": "a", "name": "Horns", "audio_channels": [1, 2], "phone_mode": "record"})[1]["state"]
+        self.assertEqual((st["angles"][0]["name"], st["angles"][0]["phone_mode"]), ("Horns", "record"))
+
+    def test_bad_input_is_a_400_not_a_crash(self):
+        self.assertEqual(self.call("/api/output", {"mode": "projector"})[0], 400)
+        self.assertEqual(self.call("/api/control", {})[0], 400)
+        self.assertEqual(self.call("/api/cmd", {"id": "a", "cmd": "format"})[0], 400)
+        self.assertEqual(self.call("/api/phone/report", raw=b"{nope")[0], 400)
+        self.assertEqual(self.call("/api/phone/report", {"model": "x"})[0], 400)
+        self.assertEqual(self.call("/api/phone/report", raw=b"[1,2]")[0], 400)
+        self.assertEqual(self.call("/api/nope", {})[0], 404)
+        self.assertEqual(self.call("/state")[0], 200)
+
+    def test_path_traversal_is_not_possible_for_snapshots(self):
+        self.assertEqual(self.call("/snapshot/../../etc/passwd.jpg")[0], 404)
+
+
+if __name__ == "__main__":
+    unittest.main()

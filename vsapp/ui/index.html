@@ -1,0 +1,330 @@
+<!doctype html>
+<html lang="en">
+<head>
+<meta charset="utf-8">
+<meta name="viewport" content="width=device-width, initial-scale=1, viewport-fit=cover">
+<meta name="apple-mobile-web-app-capable" content="yes">
+<meta name="theme-color" content="#0b0d12">
+<title>host.local</title>
+<style>
+:root{
+  --bg:#0b0d12; --panel:#151922; --panel2:#1c2230; --line:#262e3f; --text:#e9edf5; --dim:#8c97ad;
+  --ok:#3ddc84; --warn:#ffb020; --bad:#ff4d5e; --air:#ff3b4f; --accent:#5b9dff; --r:16px;
+}
+*{box-sizing:border-box;-webkit-tap-highlight-color:transparent}
+html,body{margin:0;background:var(--bg);color:var(--text);font:15px/1.35 -apple-system,BlinkMacSystemFont,"Segoe UI",Roboto,sans-serif}
+body{padding:max(12px,env(safe-area-inset-top)) max(14px,env(safe-area-inset-right)) 28px max(14px,env(safe-area-inset-left));min-height:100vh}
+button{font:inherit;color:inherit;border:0;background:none;cursor:pointer;min-height:44px}
+.top{display:flex;flex-wrap:wrap;gap:12px 22px;align-items:center;margin-bottom:12px}
+.brand{font-weight:800;font-size:20px;letter-spacing:.3px}
+.brand small{color:var(--dim);font-weight:500;font-size:12px;margin-left:8px}
+.seg{display:inline-flex;background:var(--panel);border:1px solid var(--line);border-radius:12px;padding:3px;gap:2px}
+.seg button{padding:0 14px;border-radius:9px;color:var(--dim);font-weight:600;min-height:40px}
+.seg button.on{background:var(--accent);color:#06101f}
+.lbl{font-size:11px;text-transform:uppercase;letter-spacing:.8px;color:var(--dim);margin:0 0 4px 2px}
+.grp{display:flex;flex-direction:column}
+.spacer{flex:1}
+.pill{display:inline-flex;align-items:center;gap:6px;border-radius:999px;padding:4px 10px;font-size:12px;font-weight:700;background:var(--panel2);color:var(--dim)}
+.pill.ok{color:var(--ok)}.pill.warn{color:var(--warn)}.pill.bad{color:var(--bad)}
+.dot{width:8px;height:8px;border-radius:50%;background:currentColor;display:inline-block}
+
+.airbar{background:linear-gradient(135deg,#1d1520,#151922);border:1px solid var(--line);border-radius:var(--r);padding:14px 16px;display:flex;flex-wrap:wrap;gap:10px 22px;align-items:center;margin-bottom:14px}
+.airbar .now{font-size:26px;font-weight:800}
+.airbar .tag{background:var(--air);color:#fff;font-weight:800;font-size:12px;letter-spacing:1px;padding:3px 9px;border-radius:6px}
+.airbar .tag.off{background:var(--panel2);color:var(--dim)}
+.airbar .sub{color:var(--dim);font-size:13px}
+.meters{display:flex;gap:3px;align-items:flex-end;height:34px;margin-left:auto}
+.meters i{display:block;width:8px;background:var(--accent);border-radius:2px;min-height:2px;transition:height .25s}
+.meters.silent i{background:var(--dim)}
+
+.grid{display:grid;grid-template-columns:repeat(auto-fill,minmax(330px,1fr));gap:14px}
+.card{background:var(--panel);border:2px solid var(--line);border-radius:var(--r);overflow:hidden;position:relative}
+.card.air{background:var(--panel);border-color:var(--air);box-shadow:0 0 0 3px rgba(255,59,79,.25)}
+.card.off{opacity:.55}
+.shot{position:relative;aspect-ratio:16/9;background:#05070b;cursor:pointer;display:block;width:100%;border:0;padding:0;min-height:0}
+.shot img{width:100%;height:100%;object-fit:cover;display:block}
+.shot .none{position:absolute;inset:0;display:flex;align-items:center;justify-content:center;color:var(--dim);font-size:13px}
+.shot .badges{position:absolute;left:8px;top:8px;display:flex;gap:6px}
+.shot .badge{font-size:11px;font-weight:800;letter-spacing:.8px;padding:3px 8px;border-radius:6px;background:rgba(0,0,0,.65);color:#fff}
+.badge.air{background:var(--air)}.badge.live{color:var(--ok)}.badge.rec{color:#ff8a8a}
+.shot .age{position:absolute;right:8px;bottom:8px;font-size:11px;background:rgba(0,0,0,.65);padding:2px 7px;border-radius:6px;color:#cfd6e6}
+.body{padding:10px 12px 12px}
+.head{display:flex;align-items:center;gap:8px;margin-bottom:8px}
+.head .name{font-weight:800;font-size:17px;flex:1;overflow:hidden;text-overflow:ellipsis;white-space:nowrap}
+.gear{width:44px;height:44px;border-radius:12px;background:var(--panel2);font-size:20px;line-height:1}
+.stats{display:grid;grid-template-columns:repeat(4,1fr);gap:8px}
+.stat{background:var(--panel2);border-radius:10px;padding:6px 8px}
+.stat b{display:block;font-size:16px;font-variant-numeric:tabular-nums}
+.stat span{font-size:10.5px;text-transform:uppercase;letter-spacing:.6px;color:var(--dim)}
+.stat.warn b{color:var(--warn)}.stat.bad b{color:var(--bad)}.stat.ok b{color:var(--ok)}
+.bar{height:5px;border-radius:3px;background:#0b0d12;margin-top:4px;overflow:hidden}
+.bar i{display:block;height:100%;background:var(--ok)}
+.bar.warn i{background:var(--warn)}.bar.bad i{background:var(--bad)}
+.alerts{display:flex;flex-wrap:wrap;gap:6px;margin-top:8px;min-height:0}
+.chip{font-size:12px;font-weight:700;padding:4px 9px;border-radius:8px;background:rgba(255,176,32,.14);color:var(--warn)}
+.chip.bad{background:rgba(255,77,94,.16);color:var(--bad)}
+.logo-card .shot{cursor:default}
+
+/* settings sheet */
+.scrim{position:fixed;inset:0;background:rgba(0,0,0,.55);display:none;z-index:9}
+.scrim.on{display:block}
+.sheet{position:fixed;left:50%;top:50%;transform:translate(-50%,-50%);width:min(560px,94vw);max-height:92vh;overflow:auto;background:var(--panel);border:1px solid var(--line);border-radius:20px;padding:18px;z-index:10;display:none}
+.sheet.on{display:block}
+.sheet h2{margin:0 0 12px;font-size:20px}
+.sheet label{display:block;font-size:11px;text-transform:uppercase;letter-spacing:.8px;color:var(--dim);margin:14px 0 6px}
+.sheet input[type=text]{width:100%;background:var(--panel2);border:1px solid var(--line);border-radius:12px;color:var(--text);padding:12px;font-size:17px}
+.chs{display:grid;grid-template-columns:repeat(auto-fill,minmax(58px,1fr));gap:8px}
+.ch{position:relative;overflow:hidden;background:var(--panel2);border:2px solid var(--line);border-radius:10px;min-height:50px;font-weight:700;color:var(--dim)}
+.ch.on{border-color:var(--accent);color:var(--text)}
+.ch i{position:absolute;left:0;bottom:0;width:100%;background:rgba(91,157,255,.35);transition:height .2s}
+.ch span{position:relative}
+.row{display:flex;flex-wrap:wrap;gap:8px}
+.btn{background:var(--panel2);border:1px solid var(--line);border-radius:12px;padding:0 16px;font-weight:700}
+.btn.danger{color:var(--bad)}
+.btn.primary{background:var(--accent);color:#06101f;border-color:transparent}
+.hint{color:var(--dim);font-size:12.5px;margin-top:6px}
+.toast{position:fixed;left:50%;bottom:22px;transform:translateX(-50%);background:#243049;padding:10px 16px;border-radius:12px;font-weight:600;display:none;z-index:20}
+.offline{background:var(--bad);color:#fff;text-align:center;padding:8px;border-radius:10px;margin-bottom:12px;display:none;font-weight:700}
+</style>
+</head>
+<body>
+<div class="offline" id="offline">Lost contact with host.local — retrying…</div>
+
+<div class="top">
+  <div class="brand">host.local<small id="srv"></small></div>
+  <div class="grp"><div class="lbl">Output</div>
+    <div class="seg" id="out">
+      <button data-v="hdmi">HDMI</button><button data-v="stream">Stream</button><button data-v="both">Both</button><button data-v="neither">Off</button>
+    </div></div>
+  <div class="grp"><div class="lbl">Switching</div>
+    <div class="seg" id="ctl">
+      <button data-v="auto">Auto</button><button data-v="smart">Smart</button><button data-v="manual">Manual</button><button data-v="hold">Hold</button>
+    </div></div>
+  <div class="spacer"></div>
+  <span class="pill" id="alertpill"></span>
+</div>
+
+<div class="airbar" id="airbar">
+  <span class="tag" id="airtag">ON AIR</span>
+  <div><div class="now" id="airname">—</div><div class="sub" id="airsub"></div></div>
+  <div class="meters" id="meters" title="mixer levels (from stage_lighting)"></div>
+</div>
+
+<div class="grid" id="grid"></div>
+<p class="hint" id="empty" style="display:none">No phones yet. Open the video_streamer app on a phone connected to this Wi-Fi — it will appear here by itself.</p>
+
+<div class="scrim" id="scrim"></div>
+<div class="sheet" id="sheet"></div>
+<div class="toast" id="toast"></div>
+
+<script>
+"use strict";
+const $ = (s, r=document) => r.querySelector(s);
+let S = null, sheetId = null, lastOK = Date.now();
+const cards = {};
+
+async function api(path, body) {
+  const r = await fetch(path, body === undefined ? {} : {method:"POST", headers:{"Content-Type":"application/json"}, body:JSON.stringify(body)});
+  const j = await r.json().catch(() => ({}));
+  if (!r.ok) { toast(j.error || "error"); throw new Error(j.error); }
+  if (j.state) { S = j.state; render(); }
+  return j;
+}
+function toast(t){ const e=$("#toast"); e.textContent=t; e.style.display="block"; clearTimeout(toast.t); toast.t=setTimeout(()=>e.style.display="none",2200); }
+
+async function poll() {
+  try {
+    const r = await fetch("/state", {cache:"no-store"}); S = await r.json(); lastOK = Date.now(); render();
+  } catch (e) {}
+  $("#offline").style.display = Date.now() - lastOK > 5000 ? "block" : "none";
+}
+setInterval(poll, 1000); poll();
+
+// ---- helpers
+const fmtAge = a => a == null ? "—" : a < 90 ? Math.round(a) + " s ago" : Math.round(a/60) + " min ago";
+function fmtMin(m){ if (m == null) return "—"; if (m >= 120) return (m/60).toFixed(1) + " h"; return Math.round(m) + " min"; }
+function lvl(level, warnAt, badAt, invert){
+  if (level == null) return "";
+  const bad = invert ? level > badAt : level < badAt, warn = invert ? level > warnAt : level < warnAt;
+  return bad ? "bad" : warn ? "warn" : "ok";
+}
+function wifiBars(rssi){ return rssi == null ? "—" : rssi >= -60 ? "▂▄▆█" : rssi >= -70 ? "▂▄▆" : rssi >= -80 ? "▂▄" : "▂"; }
+
+// ---- segmented controls
+function seg(id, key, fn){
+  $(id).onclick = e => { const b = e.target.closest("button"); if (b) fn(b.dataset.v); };
+}
+seg("#out", "output", v => api("/api/output", {mode:v}));
+seg("#ctl", "control", v => api("/api/control", {mode:v}));
+
+// ---- cards
+function ensureCard(a){
+  let c = cards[a.id];
+  if (c) return c;
+  const el = document.createElement("div");
+  el.className = "card";
+  el.innerHTML = `
+    <button class="shot"><div class="none">waiting for a snapshot…</div><img alt="" hidden>
+      <div class="badges"></div><div class="age"></div></button>
+    <div class="body">
+      <div class="head"><div class="name"></div><button class="gear" aria-label="settings">⚙︎</button></div>
+      <div class="stats">
+        <div class="stat" data-k="bat"><b></b><span>battery</span><div class="bar"><i></i></div></div>
+        <div class="stat" data-k="left"><b></b><span>time left</span></div>
+        <div class="stat" data-k="temp"><b></b><span>temp</span></div>
+        <div class="stat" data-k="free"><b></b><span>storage</span></div>
+      </div>
+      <div class="alerts"></div>
+    </div>`;
+  $(".shot", el).onclick = () => api("/api/pick", {angle:a.id}).then(() => toast("On air: " + a.name));
+  $(".gear", el).onclick = () => openSheet(a.id);
+  $("#grid").appendChild(el);
+  return cards[a.id] = {el, img:$("img", el), snapTs:null};
+}
+function setStat(el, k, text, cls, pct){
+  const s = $(`[data-k="${k}"]`, el); $("b", s).textContent = text; s.className = "stat " + (cls || "");
+  if (pct != null){ const bar = $(".bar", s); bar.className = "bar " + (cls || ""); $("i", bar).style.width = Math.max(0, Math.min(100, pct)) + "%"; }
+}
+function renderCard(a){
+  const c = ensureCard(a), p = a.phone, el = c.el;
+  el.classList.toggle("air", a.on_air); el.classList.toggle("off", !a.enabled);
+  $(".name", el).textContent = a.name;
+  const badges = [];
+  if (a.on_air) badges.push(`<span class="badge air">ON AIR</span>`);
+  if (p && p.recording) badges.push(`<span class="badge rec">● REC</span>`);
+  if (a.live) badges.push(`<span class="badge live">LIVE</span>`);
+  else if (a.phone_mode === "record") badges.push(`<span class="badge">RECORD ONLY</span>`);
+  else if (a.phone_mode === "idle") badges.push(`<span class="badge">IDLE</span>`);
+  $(".badges", el).innerHTML = badges.join("");
+  if (p && p.snapshot_age != null) {
+    const ts = Math.round(S.server_time - p.snapshot_age);
+    if (c.snapTs !== ts) { c.snapTs = ts; c.img.src = "/snapshot/" + encodeURIComponent(a.id) + ".jpg?t=" + ts; c.img.hidden = false; $(".none", el).style.display = "none"; }
+    $(".age", el).textContent = "photo " + fmtAge(p.snapshot_age);
+  } else { $(".age", el).textContent = p ? "" : "never seen"; }
+  if (!p) { for (const k of ["bat","left","temp","free"]) setStat(el, k, "—", "", 0); $(".alerts", el).innerHTML = `<span class="chip">waiting for this phone</span>`; return; }
+  setStat(el, "bat", p.battery_pct + "%" + (p.charging ? " ⚡" : ""), p.charging ? "ok" : lvl(p.battery_pct, 20, 10), p.battery_pct);
+  setStat(el, "left", fmtMin(p.minutes_left), p.charging ? "ok" : lvl(p.minutes_left, 60, 30));
+  setStat(el, "temp", p.temp_c == null ? "—" : Math.round(p.temp_c) + "°", (p.thermal >= 3) ? "bad" : (p.thermal >= 2 || p.temp_c >= 40) ? "warn" : "ok");
+  setStat(el, "free", p.free_gb == null ? "—" : Math.round(p.free_gb) + " GB", lvl(p.free_gb, 10, 2));
+  const chips = p.alerts.map(x => `<span class="chip ${x.level}">${x.text}</span>`);
+  chips.push(`<span class="chip" style="background:var(--panel2);color:var(--dim)">${wifiBars(p.wifi_rssi)} ${p.wifi_rssi ?? "—"} dBm · seen ${fmtAge(p.age)}</span>`);
+  $(".alerts", el).innerHTML = chips.join("");
+}
+
+function render(){
+  if (!S) return;
+  for (const b of $("#out").children) b.classList.toggle("on", b.dataset.v === S.output);
+  for (const b of $("#ctl").children) b.classList.toggle("on", b.dataset.v === S.control);
+  const n = S.alert_count, pill = $("#alertpill");
+  pill.className = "pill " + (n ? "warn" : "ok");
+  pill.innerHTML = `<span class="dot"></span>${n ? n + " alert" + (n > 1 ? "s" : "") : "all good"}`;
+  // on air
+  const live = S.output === "hdmi" || S.output === "both" || S.output === "stream";
+  $("#airtag").className = "tag" + (live && S.on_air ? "" : " off");
+  $("#airtag").textContent = live ? "ON AIR" : "OFF";
+  $("#airname").textContent = live ? (S.on_air_name || "waiting for video…") : "Diagnostics only";
+  const sub = [];
+  if (live) { sub.push(S.audio.silent ? "silence → showing the band logo" : "switching: " + S.control); }
+  else sub.push("nothing is being decoded, phones keep recording");
+  if (!S.audio.online) sub.push("mixer levels offline");
+  $("#airsub").textContent = sub.join(" · ");
+  const m = $("#meters"); m.className = "meters" + (S.audio.silent ? " silent" : "");
+  const lv = S.audio.levels || [];
+  while (m.children.length < lv.length) m.appendChild(document.createElement("i"));
+  while (m.children.length > lv.length) m.lastChild.remove();
+  const mx = Math.max(1, ...lv);
+  lv.forEach((v, i) => m.children[i].style.height = Math.max(2, 34 * v / mx) + "px");
+  // cards
+  const ids = new Set(S.angles.map(a => a.id));
+  for (const id of Object.keys(cards)) if (!ids.has(id)) { cards[id].el.remove(); delete cards[id]; }
+  S.angles.forEach(renderCard);
+  if (!render.deep) { render.deep = true; const m = location.hash.match(/settings=([\w.-]+)/); if (m && S.angles.some(a => a.id === m[1])) openSheet(m[1]); }
+  $("#empty").style.display = S.angles.length ? "none" : "block";
+  renderLogoCard();
+  if (sheetId) updateSheetLive();
+}
+
+function renderLogoCard(){
+  let c = $("#logocard");
+  if (!S.bands.length) { if (c) c.remove(); return; }
+  if (!c) {
+    c = document.createElement("div"); c.id = "logocard"; c.className = "card logo-card";
+    c.innerHTML = `<div class="shot"><div class="none" style="font-size:22px;font-weight:800;color:#fff"></div></div>
+      <div class="body"><div class="head"><div class="name">Band logo (silence screen)</div></div>
+      <div class="row" id="bands"></div></div>`;
+    $("#grid").appendChild(c);
+  }
+  $(".none", c).textContent = S.band || "no band selected";
+  c.classList.toggle("air", S.on_air === "logo");
+  const rb = $("#bands", c), key = S.bands.join("|") + "|" + S.band;
+  if (rb.dataset.key !== key) {
+    rb.dataset.key = key;
+    rb.innerHTML = S.bands.map(b => `<button class="btn ${b === S.band ? "primary" : ""}" data-b="${b}">${b}</button>`).join("");
+    rb.onclick = e => { const b = e.target.closest("button"); if (b) api("/api/band", {band:b.dataset.b}); };
+  }
+}
+
+// ---- settings sheet
+function openSheet(id){
+  sheetId = id; const a = S.angles.find(x => x.id === id);
+  $("#sheet").innerHTML = `
+    <h2>Angle settings</h2>
+    <label>Name</label><input type="text" id="s_name" value="${a.name.replace(/"/g, "&quot;")}" autocomplete="off">
+    <label>What this phone does</label>
+    <div class="seg" id="s_mode" style="display:flex">
+      <button data-v="record_stream">Record + stream</button><button data-v="record">Record only</button><button data-v="idle">Idle</button></div>
+    <div class="hint">Record only saves Wi-Fi and power; you still get a photo and diagnostics.</div>
+    <label>Mixer channels for this angle</label>
+    <div class="chs" id="s_chs"></div>
+    <div class="hint">Tap a channel to link it to this angle. The bars move with the live mixer, so you can tap a mic and watch which one jumps. Smart mode follows these.</div>
+    <label>Camera</label>
+    <div class="row">
+      <button class="btn" data-z="0.5">0.5×</button><button class="btn" data-z="1.0">1×</button><button class="btn" data-z="2.0">2×</button>
+      <button class="btn" id="s_snap">Photo now</button></div>
+    <label>Photo every</label>
+    <div class="seg" id="s_every" style="display:flex">
+      <button data-v="0">Off</button><button data-v="15">15 s</button><button data-v="60">1 min</button><button data-v="300">5 min</button></div>
+    <label>Recording</label>
+    <div class="row"><button class="btn" id="s_rec">Start recording</button><button class="btn danger" id="s_stop">Stop recording</button></div>
+    <label>Angle</label>
+    <div class="row"><button class="btn" id="s_enable"></button><button class="btn primary" id="s_done" style="margin-left:auto">Done</button></div>`;
+  const sh = $("#sheet");
+  $("#s_name").onchange = e => api("/api/angle", {id, name:e.target.value});
+  $("#s_mode").onclick = e => { const b = e.target.closest("button"); if (b) api("/api/angle", {id, phone_mode:b.dataset.v}); };
+  $("#s_every").onclick = e => { const b = e.target.closest("button"); if (b) api("/api/angle", {id, snapshot_every:+b.dataset.v}).then(() => api("/api/cmd", {id, cmd:"set_snapshot_every", seconds:+b.dataset.v})); };
+  sh.querySelectorAll("[data-z]").forEach(b => b.onclick = () => api("/api/cmd", {id, cmd:"zoom", value:+b.dataset.z}).then(() => toast("Zoom " + b.dataset.z + "×")));
+  $("#s_snap").onclick = () => api("/api/cmd", {id, cmd:"snapshot"}).then(() => toast("Photo requested"));
+  $("#s_rec").onclick = () => api("/api/cmd", {id, cmd:"rec_start"}).then(() => toast("Start recording sent"));
+  $("#s_stop").onclick = () => { if (confirm("Stop recording on this phone? The 4K file is the safe copy.")) api("/api/cmd", {id, cmd:"rec_stop"}).then(() => toast("Stop sent")); };
+  $("#s_enable").onclick = () => api("/api/angle", {id, enabled:!S.angles.find(x => x.id === id).enabled});
+  $("#s_done").onclick = closeSheet;
+  $("#scrim").onclick = closeSheet;
+  $("#scrim").classList.add("on"); sh.classList.add("on");
+  updateSheetLive(true);
+}
+function closeSheet(){ sheetId = null; $("#scrim").classList.remove("on"); $("#sheet").classList.remove("on"); }
+function updateSheetLive(force){
+  const a = S.angles.find(x => x.id === sheetId); if (!a) return closeSheet();
+  for (const b of $("#s_mode").children) b.classList.toggle("on", b.dataset.v === a.phone_mode);
+  for (const b of $("#s_every").children) b.classList.toggle("on", +b.dataset.v === a.snapshot_every);
+  $("#s_enable").textContent = a.enabled ? "Disable this angle" : "Enable this angle";
+  const lv = S.audio.levels || [], box = $("#s_chs");
+  if (force || box.children.length !== lv.length) {
+    box.innerHTML = lv.map((_, i) => `<button class="ch" data-i="${i}"><i style="height:0"></i><span>${i + 1}</span></button>`).join("") ||
+      `<div class="hint">Mixer levels are offline — channels will appear when stage_lighting is reachable.</div>`;
+    box.onclick = e => {
+      const b = e.target.closest(".ch"); if (!b) return;
+      const cur = new Set(S.angles.find(x => x.id === sheetId).audio_channels), i = +b.dataset.i;
+      cur.has(i) ? cur.delete(i) : cur.add(i);
+      api("/api/angle", {id:sheetId, audio_channels:[...cur]});
+    };
+  }
+  const mx = Math.max(0.05, ...lv);
+  [...box.querySelectorAll(".ch")].forEach((b, i) => {
+    b.classList.toggle("on", a.audio_channels.includes(i));
+    $("i", b).style.height = Math.round(100 * (lv[i] || 0) / mx) + "%";
+  });
+}
+</script>
+</body>
+</html>

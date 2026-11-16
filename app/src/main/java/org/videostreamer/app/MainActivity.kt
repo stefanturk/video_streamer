@@ -45,7 +45,6 @@ class MainActivity : Activity() {
     private val tick = object : Runnable { override fun run() { refresh(); handler.postDelayed(this, 1000) } }
 
     private fun prefs() = getSharedPreferences("vs", MODE_PRIVATE)
-    private fun destination() = prefs().getString("dest", "") ?: ""
 
     override fun onCreate(savedInstanceState: Bundle?) {
         super.onCreate(savedInstanceState)
@@ -93,11 +92,10 @@ class MainActivity : Activity() {
         // Always ask for the camera: the service ignores it when already on. Trusting a stale `running` flag left the camera off after a lock/unlock.
         startForegroundService(RigService.intent(this, RigService.ACTION_START).putExtra("dump", intent.getBooleanExtra("dump", false)))
         run {
-            intent.getStringExtra("stream")?.let { d -> prefs().edit().putString("dest", d).apply() }
+            prefs().edit().remove("dest").apply()     // 0.15 and older kept a hand-typed stream address; host.local decides now
             // adb shell am start -n org.videostreamer.app/.MainActivity --es server http://192.168.68.52:9200  (no typing on the phone)
             intent.getStringExtra("server")?.let { u -> prefs().edit().putString("server", u.trim()).apply(); intent.removeExtra("server") }
             if (intent.getBooleanExtra("autostart", false) && !RigHub.recording.value) { startSession(); intent.removeExtra("autostart") }
-            intent.removeExtra("stream")
         }
         scope = kotlinx.coroutines.MainScope().also { sc ->
             sc.launch { RigHub.running.collect { refresh() } }
@@ -113,30 +111,24 @@ class MainActivity : Activity() {
         super.onStop()
         scope?.cancel(); scope = null
         handler.removeCallbacks(tick); handler.removeCallbacks(dimRunnable)
-        // Leaving the app with nothing being recorded turns the camera off. A recording keeps the service alive.
-        if (!RigHub.recording.value) stopService(RigService.intent(this, RigService.ACTION_STOP))
+        // The rig keeps running when the app is left or the screen locks, so host.local can always reach the phone and Start Show
+        // starts it (0.15 turned the camera off here, and a locked phone dropped off host.local). Swipe the app away to end it.
     }
 
     private fun startSession() {
-        startService(RigService.intent(this, RigService.ACTION_REC_START))   // queued until the camera is bound
-        val d = destination()
-        if (d.isNotEmpty()) startService(RigService.intent(this, RigService.ACTION_STREAM_START).putExtra("dest", d))
+        startService(RigService.intent(this, RigService.ACTION_REC_START))   // queued until the camera is bound; host.local starts the stream
     }
 
     private fun toggle() {
-        if (RigHub.recording.value || RigHub.sendState.value != null) {
-            startService(RigService.intent(this, RigService.ACTION_REC_STOP))
-            startService(RigService.intent(this, RigService.ACTION_STREAM_STOP))
-            RigHub.uplink?.streamSuppressed = true     // a hand-pressed Stop stays stopped until the next Start
-        } else { RigHub.uplink?.streamSuppressed = false; startSession() }
+        // The phone's button is the recording only. Whether this phone streams is host.local's call (it is on air or about to be).
+        if (RigHub.recording.value) startService(RigService.intent(this, RigService.ACTION_REC_STOP)) else startSession()
     }
 
     private fun editDestination() {
         val server = EditText(this).apply { hint = "http://host.local"; setSingleLine(); setText(prefs().getString("server", RigService.DEFAULT_SERVER)) }
-        val et = EditText(this).apply { hint = "optional fixed stream address, e.g. 192.168.8.161:9000"; setSingleLine(); setText(destination()) }
-        val box = LinearLayout(this).apply { orientation = LinearLayout.VERTICAL; setPadding(40, 10, 40, 0); addView(TextView(context).apply { text = "host.local address" }); addView(server); addView(TextView(context).apply { text = "Stream address (only used without host.local)" }); addView(et) }
+        val box = LinearLayout(this).apply { orientation = LinearLayout.VERTICAL; setPadding(40, 10, 40, 0); addView(TextView(context).apply { text = "host.local address" }); addView(server) }
         AlertDialog.Builder(this).setTitle("Settings").setView(box)
-            .setPositiveButton("Save") { _, _ -> prefs().edit().putString("server", server.text.toString().trim().ifEmpty { RigService.DEFAULT_SERVER }).putString("dest", et.text.toString().trim()).apply(); refresh() }
+            .setPositiveButton("Save") { _, _ -> prefs().edit().putString("server", server.text.toString().trim().ifEmpty { RigService.DEFAULT_SERVER }).apply(); refresh() }
             .setNegativeButton("Cancel", null).show()
     }
 
@@ -180,7 +172,7 @@ class MainActivity : Activity() {
         liveBar.visibility = if (isLive(send, flowing)) View.VISIBLE else View.INVISIBLE
         val secs = if (rec && RigHub.recSince > 0) (System.currentTimeMillis() - RigHub.recSince) / 1000 else 0L
         status.text = if (!on && notice == null) "starting camera..." else statusLine(rec, secs, send, notice, flowing) +
-            (if (!rec && destination().isEmpty()) "\nhold here for settings" else "")
+            (if (!rec) "\nhold here for settings" else "")
         for ((z, b) in zoomButtons) b.alpha = if (z == currentZoom) 1f else 0.5f
     }
 }

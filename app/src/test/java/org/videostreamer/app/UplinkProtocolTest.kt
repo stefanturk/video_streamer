@@ -49,24 +49,26 @@ class UplinkProtocolTest {
 
     // --- what to do about the stream ---------------------------------------------------------
     @Test fun startsStreamWhenWantedAndNotSending() =
-        assertEquals(StreamAction.Start("h:9000"), streamAction(true, "h:9000", sending = false, lastDest = null, cameraOn = true, suppressed = false))
+        assertEquals(StreamAction.Start("h:9000"), streamAction(true, "h:9000", sending = false, lastDest = null, cameraOn = true))
 
     @Test fun restartsWhenTheServerMovesTheDestination() =
-        assertEquals(StreamAction.Start("h:9005"), streamAction(true, "h:9005", sending = true, lastDest = "h:9000", cameraOn = true, suppressed = false))
+        assertEquals(StreamAction.Start("h:9005"), streamAction(true, "h:9005", sending = true, lastDest = "h:9000", cameraOn = true))
 
     @Test fun leavesAnAlreadyRunningStreamAlone() =
-        assertEquals(StreamAction.None, streamAction(true, "h:9000", sending = true, lastDest = "h:9000", cameraOn = true, suppressed = false))
+        assertEquals(StreamAction.None, streamAction(true, "h:9000", sending = true, lastDest = "h:9000", cameraOn = true))
 
     @Test fun stopsWhenNotWanted() =
-        assertEquals(StreamAction.Stop, streamAction(false, "h:9000", sending = true, lastDest = "h:9000", cameraOn = true, suppressed = false))
+        assertEquals(StreamAction.Stop, streamAction(false, "h:9000", sending = true, lastDest = "h:9000", cameraOn = true))
+
+    @Test fun aStreamStartedByHandIsReplacedByTheServersDestination() =
+        assertEquals(StreamAction.Start("pi:9100"), streamAction(true, "pi:9100", sending = true, lastDest = null, cameraOn = true))
 
     @Test fun doesNothingWhenNotWantedAndNotSending() =
-        assertEquals(StreamAction.None, streamAction(false, "h:9000", sending = false, lastDest = null, cameraOn = true, suppressed = false))
+        assertEquals(StreamAction.None, streamAction(false, "h:9000", sending = false, lastDest = null, cameraOn = true))
 
-    @Test fun noStreamWithoutCameraOrDestinationOrAfterTheUserPressedStop() {
-        assertEquals(StreamAction.None, streamAction(true, "h:9000", false, null, cameraOn = false, suppressed = false))
-        assertEquals(StreamAction.None, streamAction(true, null, false, null, cameraOn = true, suppressed = false))
-        assertEquals(StreamAction.None, streamAction(true, "h:9000", false, null, cameraOn = true, suppressed = true))
+    @Test fun noStreamWithoutCameraOrDestination() {
+        assertEquals(StreamAction.None, streamAction(true, "h:9000", false, null, cameraOn = false))
+        assertEquals(StreamAction.None, streamAction(true, null, false, null, cameraOn = true))
     }
 
     // --- battery time left -------------------------------------------------------------------

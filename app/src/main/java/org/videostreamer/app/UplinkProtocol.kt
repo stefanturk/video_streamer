@@ -78,9 +78,9 @@ sealed class StreamAction {
  * Follow the server's wish about the stream, with two safeties: a stream the person stopped by hand stays stopped
  * (`suppressed`), and nothing happens without a camera. The 4K recording is never touched here.
  */
-fun streamAction(want: Boolean, streamTo: String?, sending: Boolean, lastDest: String?, cameraOn: Boolean, suppressed: Boolean): StreamAction = when {
+fun streamAction(want: Boolean, streamTo: String?, sending: Boolean, lastDest: String?, cameraOn: Boolean): StreamAction = when {
     !cameraOn -> StreamAction.None
-    want && streamTo != null && !suppressed && (!sending || lastDest != streamTo) -> StreamAction.Start(streamTo)
+    want && streamTo != null && (!sending || lastDest != streamTo) -> StreamAction.Start(streamTo)
     !want && sending -> StreamAction.Stop
     else -> StreamAction.None
 }

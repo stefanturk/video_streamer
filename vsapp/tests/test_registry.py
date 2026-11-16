@@ -5,7 +5,7 @@ from vsapp.registry import Registry, alerts_for
 
 def report(**kw):
     r = {"id": "p1", "model": "Pixel 8a", "battery_pct": 80, "charging": False, "minutes_left": 300, "temp_c": 34.0,
-         "thermal": 0, "free_gb": 40.0, "storage_minutes_left": 100, "wifi_rssi": -55, "wifi_mbps": 400,
+         "thermal": 0, "free_gb": 40.0, "storage_minutes_left": 300, "wifi_rssi": -55, "wifi_mbps": 400,
          "recording": True, "streaming": True, "stream_ok": True, "tilt_deg": 2}
     r.update(kw)
     return r
@@ -19,24 +19,33 @@ class AlertTests(unittest.TestCase):
     def test_healthy_phone_has_no_alerts(self):
         self.assertEqual(alerts_for(report(), age=1, want_stream=True), [])
 
-    def test_battery_levels(self):
-        self.assertEqual(kinds(alerts_for(report(battery_pct=18), 1, True)), {"battery": "warn"})
-        self.assertEqual(kinds(alerts_for(report(battery_pct=8), 1, True)), {"battery": "bad"})
-        self.assertEqual(alerts_for(report(battery_pct=8, charging=True), 1, True), [])
+    def test_battery_warns_only_when_it_runs_out_within_90_minutes(self):
+        self.assertEqual(alerts_for(report(battery_pct=18, minutes_left=120), 1, True), [])
+        self.assertEqual(kinds(alerts_for(report(battery_pct=18, minutes_left=80), 1, True)), {"battery": "warn"})
+        self.assertEqual(kinds(alerts_for(report(battery_pct=8, minutes_left=25), 1, True)), {"battery": "bad"})
+        self.assertEqual(alerts_for(report(battery_pct=8, minutes_left=25, charging=True), 1, True), [])
 
-    def test_time_left_warns_under_30_minutes(self):
-        self.assertEqual(kinds(alerts_for(report(minutes_left=25), 1, True)), {"time_left": "warn"})
-        self.assertEqual(kinds(alerts_for(report(minutes_left=None), 1, True)), {})
+    def test_battery_without_an_estimate_falls_back_to_the_percentage(self):
+        self.assertEqual(kinds(alerts_for(report(battery_pct=18, minutes_left=None), 1, True)), {"battery": "warn"})
+        self.assertEqual(kinds(alerts_for(report(battery_pct=8, minutes_left=None), 1, True)), {"battery": "bad"})
+        self.assertEqual(alerts_for(report(battery_pct=40, minutes_left=None), 1, True), [])
+
+    def test_battery_is_one_line_with_percent_and_time(self):
+        al = alerts_for(report(battery_pct=16, minutes_left=23), 1, True)
+        self.assertEqual(1, len(al))
+        self.assertEqual("battery 16% · ~23 min left", al[0]["text"])
 
     def test_heat(self):
         self.assertEqual(kinds(alerts_for(report(thermal=2), 1, True)), {"heat": "warn"})
         self.assertEqual(kinds(alerts_for(report(thermal=3), 1, True)), {"heat": "bad"})
         self.assertEqual(kinds(alerts_for(report(temp_c=41), 1, True)), {"heat": "warn"})
 
-    def test_storage(self):
-        self.assertEqual(kinds(alerts_for(report(free_gb=8), 1, True)), {"storage": "warn"})
-        self.assertEqual(kinds(alerts_for(report(free_gb=1), 1, True)), {"storage": "bad"})
-        self.assertEqual(kinds(alerts_for(report(storage_minutes_left=15), 1, True)), {"storage": "warn"})
+    def test_storage_warns_only_when_it_runs_out_within_90_minutes(self):
+        self.assertEqual(alerts_for(report(free_gb=8, storage_minutes_left=200), 1, True), [])
+        self.assertEqual(kinds(alerts_for(report(free_gb=10, storage_minutes_left=26), 1, True)), {"storage": "bad"})
+        self.assertEqual(kinds(alerts_for(report(free_gb=30, storage_minutes_left=80), 1, True)), {"storage": "warn"})
+        self.assertEqual(kinds(alerts_for(report(free_gb=1, storage_minutes_left=None), 1, True)), {"storage": "bad"})
+        self.assertEqual("storage full in ~26 min (10 GB)", alerts_for(report(free_gb=10.4, storage_minutes_left=26), 1, True)[0]["text"])
 
     def test_wifi(self):
         self.assertEqual(kinds(alerts_for(report(wifi_rssi=-80), 1, True)), {"wifi": "warn"})
@@ -57,6 +66,14 @@ class AlertTests(unittest.TestCase):
 
     def test_idle_mode_does_not_nag_about_recording(self):
         self.assertEqual(alerts_for(report(recording=False), 1, True, phone_mode="idle"), [])
+
+    def test_not_recording_says_why_in_one_line(self):
+        al = alerts_for(report(recording=False, error="battery low", battery_pct=6, minutes_left=None), 1, True)
+        self.assertEqual({"battery": "bad", "recording": "bad"}, kinds(al))
+        self.assertEqual("not recording: battery low", [a for a in al if a["kind"] == "recording"][0]["text"])
+
+    def test_error_that_repeats_another_alert_is_dropped(self):
+        self.assertEqual({"battery": "bad"}, kinds(alerts_for(report(error="battery low", battery_pct=6, minutes_left=None), 1, True)))
 
     def test_error_text_is_an_alert(self):
         self.assertEqual(kinds(alerts_for(report(error="camera busy"), 1, True)), {"error": "warn"})
@@ -106,7 +123,7 @@ class RegistryTests(unittest.TestCase):
         self.assertIsNone(Registry(now=lambda: 0).view("nope", True))
 
     def test_view_includes_alerts(self):
-        self.reg.report(report(battery_pct=5))
+        self.reg.report(report(battery_pct=5, minutes_left=20))
         self.assertEqual([a["kind"] for a in self.reg.view("p1", True)["alerts"]], ["battery"])
 
 

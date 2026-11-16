@@ -34,7 +34,7 @@ class App:
         self.lock = threading.RLock()
         self.changed = threading.Condition(self.lock)        # long-polls wait on this
         self.s = self._load()
-        self.director = Director(interval=self.s["interval"], now=now)
+        self.director = Director(interval=self.s["interval"], start_timeout=6.0, retry_after=10.0, now=now)  # real phones: SRT handshake + keyframe can take 3-5 s
         self.director.set_mode(self.s["control"])
         self.director.set_auto_logo(self.s["auto_logo"])
         self._decision = None
@@ -111,7 +111,7 @@ class App:
             a = self._ensure_angle(aid, r.get("model"))
             cmds = self.registry.report(r)
             if self.s["show"] and a.get("enabled", True) and a["phone_mode"] != "idle" and r.get("recording") is False \
-                    and self.now() - self._last_start.get(aid, -1e9) >= 10:
+                    and self.now() - self._last_start.get(aid, -1e9) >= 5:
                 self._last_start[aid] = self.now()          # show is on and this phone is not recording: start it (also late joiners)
                 cmds = cmds + [{"cmd": "rec_start"}]
             self._decide()

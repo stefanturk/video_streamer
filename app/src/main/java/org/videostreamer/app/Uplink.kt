@@ -38,6 +38,8 @@ interface UplinkHost {
     fun stopRecording()
     fun setZoom(z: Float)
     fun snapshot(): ByteArray?
+    /** Delete our finished recordings (prototype clean-up). Runs off the uplink thread. */
+    fun purge()
 }
 
 /**
@@ -59,8 +61,7 @@ class Uplink(private val ctx: Context, private val host: UplinkHost, private val
     private var snapThread: Thread? = null
     private var pollSupported = true
     private var lastDest: String? = null
-    /** Set when a person pressed Stop on the phone: the server may not restart the stream until the next Start. */
-    @Volatile var streamSuppressed = false
+    private var lastWant: Boolean? = null
 
     fun start() {
         if (running) return
@@ -111,8 +112,14 @@ class Uplink(private val ctx: Context, private val host: UplinkHost, private val
             "set_snapshot_every" -> c.seconds?.let { snapEverySec = it }
             "level" -> refGravity = gravity
             "keyframe" -> host.requestKeyframe()
+            "purge" -> host.purge()
         }
-        when (val a = streamAction(reply.stream, reply.streamTo, host.sending(), lastDest, host.cameraOn(), streamSuppressed)) {
+        val a = streamAction(reply.stream, reply.streamTo, host.sending(), lastDest, host.cameraOn())
+        if (reply.stream != lastWant || a != StreamAction.None) {
+            Log.i(TAG, "host.local: stream=${reply.stream} to=${reply.streamTo} camera=${host.cameraOn()} sending=${host.sending()} -> $a")
+            lastWant = reply.stream
+        }
+        when (a) {
             is StreamAction.Start -> { lastDest = a.dest; host.startStream(a.dest, reply.srtLatencyMs) }
             StreamAction.Stop -> { lastDest = null; host.stopStream() }
             StreamAction.None -> {}
@@ -172,4 +179,4 @@ class Uplink(private val ctx: Context, private val host: UplinkHost, private val
     companion object { const val TAG = "VSUplink" }
 }
 
-object BuildConfigVersion { const val NAME = "0.15" }
+object BuildConfigVersion { const val NAME = "0.16" }

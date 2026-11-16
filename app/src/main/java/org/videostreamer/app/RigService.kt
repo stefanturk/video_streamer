@@ -59,15 +59,16 @@ class RigService : LifecycleService() {
             override fun streamOk() = RigHub.sendState.value is SendState.Connected && RigHub.videoFlowing.value
             override fun zoom() = RigHub.zoom
             override fun notice() = RigHub.notice.value
-            override fun startStream(dest: String, latencyMs: Int) { main.post { startStream(dest, latencyMs) } }
+            override fun startStream(dest: String, latencyMs: Int) { main.post { this@RigService.startStream(dest, latencyMs) } }
             override fun requestKeyframe() { encoder?.requestKeyframe() }
             override fun streamSize() = encoder?.configuredSize?.substringBefore(' ')?.takeIf { it.contains('x') }
             override fun wantSize(size: String) { getSharedPreferences("vs", MODE_PRIVATE).edit().putString("stream_size", size).apply() }
-            override fun stopStream() { main.post { stopStream() } }
+            override fun stopStream() { main.post { this@RigService.stopStream() } }
             override fun startRecording() { main.post { this@RigService.startRecording() } }
             override fun stopRecording() { main.post { recorder?.stop() } }
             override fun setZoom(z: Float) { main.post { RigHub.camera?.setZoom(z); RigHub.zoom = z } }
             override fun snapshot() = snapshots.jpeg()
+            override fun purge() { Thread({ RecordingStore.purge(this@RigService, recorder?.currentName) }, "purge").start() }
         }
         uplink = Uplink(this, host) { getSharedPreferences("vs", MODE_PRIVATE).getString("server", DEFAULT_SERVER) ?: DEFAULT_SERVER }.also { it.start() }
         RigHub.uplink = uplink
@@ -193,6 +194,12 @@ class RigService : LifecycleService() {
     }
 
     private fun releaseWake() { wakeLock?.let { if (it.isHeld) it.release() }; wakeLock = null }
+
+    /** Swiping the app away ends the rig, unless a recording is running (that only stops with a Stop). */
+    override fun onTaskRemoved(rootIntent: Intent?) {
+        super.onTaskRemoved(rootIntent)
+        if (!RigHub.recording.value) stopSelf()
+    }
 
     override fun onDestroy() {
         uplink?.stop(); uplink = null; RigHub.uplink = null

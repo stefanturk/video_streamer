@@ -14,24 +14,22 @@ sealed class Action {
 object RigPolicy {
     const val MIN_START_BYTES = 2_000_000_000L
     const val MIN_RUN_BYTES = 500_000_000L
-    const val MIN_STREAM_BATTERY = 10
-    const val STOP_RECORDING_BATTERY = 3
-    const val MIN_START_BATTERY = 20
+    /** Record and stream down to this, then close the file cleanly so it is not lost when the phone dies (the owner: "let it go all the way"). */
+    const val STOP_RECORDING_BATTERY = 2
     const val THERMAL_SEVERE = 3
     const val THERMAL_CRITICAL = 4
     const val CAMERA_ERROR = "camera busy or unavailable"
 
     fun refuseStart(freeBytes: Long, batteryPct: Int = 100, charging: Boolean = true): String? = when {
         freeBytes < MIN_START_BYTES -> "storage full"
-        !charging && batteryPct < MIN_START_BATTERY -> "battery low"
+        !charging && batteryPct <= STOP_RECORDING_BATTERY -> "battery empty"
         else -> null
     }
 
     fun actions(c: Conditions, recording: Boolean, streaming: Boolean): List<Action> {
         val out = mutableListOf<Action>()
-        val batteryLow = !c.charging && c.batteryPct < MIN_STREAM_BATTERY
         val batteryDying = !c.charging && c.batteryPct <= STOP_RECORDING_BATTERY
-        if (streaming && (c.thermal >= THERMAL_SEVERE || batteryLow)) out += Action.StopStream
+        if (streaming && c.thermal >= THERMAL_SEVERE) out += Action.StopStream
         if (recording && (c.thermal >= THERMAL_CRITICAL || c.freeBytes < MIN_RUN_BYTES || batteryDying)) {
             if (streaming && Action.StopStream !in out) out += Action.StopStream
             out += Action.StopRecording

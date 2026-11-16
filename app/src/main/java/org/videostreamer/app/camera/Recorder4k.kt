@@ -24,11 +24,15 @@ class Recorder4k(private val context: Context, private val videoCapture: VideoCa
     private val _state = MutableStateFlow<RecState>(RecState.Idle)
     val state: StateFlow<RecState> = _state
     private var recording: Recording? = null
+    /** Display name of the file being written, so a purge never touches it. */
+    @Volatile var currentName: String? = null; private set
 
     fun start(): Result<Unit> {
         if (recording != null) return Result.failure(IllegalStateException("already recording"))
+        val name = RecordingName.fileName(System.currentTimeMillis())
+        currentName = name
         val values = ContentValues().apply {
-            put(MediaStore.Video.Media.DISPLAY_NAME, RecordingName.fileName(System.currentTimeMillis()))
+            put(MediaStore.Video.Media.DISPLAY_NAME, name)
             put(MediaStore.Video.Media.MIME_TYPE, "video/mp4")
             put(MediaStore.Video.Media.RELATIVE_PATH, "DCIM/VideoStreamer")
         }
@@ -40,7 +44,7 @@ class Recorder4k(private val context: Context, private val videoCapture: VideoCa
                     when (ev) {
                         is VideoRecordEvent.Start -> _state.value = RecState.Recording(System.currentTimeMillis())
                         is VideoRecordEvent.Finalize -> {
-                            recording = null
+                            recording = null; currentName = null
                             _state.value = if (ev.hasError()) RecState.Failed("recording error ${ev.error}") else RecState.Idle
                         }
                         else -> {}

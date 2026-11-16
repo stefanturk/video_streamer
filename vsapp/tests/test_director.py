@@ -391,6 +391,18 @@ class StartFailure(Base):
         self.assertEqual("a", dec.target)
         self.assertIn("b", dec.failed)
 
+    def test_tapping_a_failed_angle_tries_it_again_at_once(self):
+        self.d.set_mode("manual")
+        self.step()
+        self.d.tap("b")
+        self.step(0.0, current="a")
+        self.step(3.1, current="a")                  # b failed
+        self.d.tap("b")                              # I'm the controller: try again now
+        dec = self.step(0.1, current="a")
+        self.assertEqual("b", dec.target)
+        self.assertNotIn("b", dec.failed)
+        self.assertIn("b", dec.streaming)
+
     def test_failed_angle_is_retried_later(self):
         self.step()
         self.step(6.1, current="a")

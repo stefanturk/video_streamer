@@ -146,6 +146,9 @@ class Director:
         """available: angles that can stream right now, in rotation order. current: what the switcher shows."""
         t = self.now()
         self.failed = {a: ft for a, ft in self.failed.items() if t - ft < self.retry_after}
+        for a in (self._tap, self._hold):            # a person asking for an angle always gets a fresh try
+            if a is not None:
+                self.failed.pop(a, None)
         avail = [a for a in available if a not in self.failed]
         self._check_landed(current)
 

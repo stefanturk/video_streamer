@@ -83,13 +83,13 @@ class RigStateTest {
         assertTrue(a.contains(Action.StopStream)); assertTrue(a.contains(Action.StopRecording))
     }
 
-    @Test fun lowBatteryStopsStreamOnly() {
-        val a = RigPolicy.actions(Conditions(5 * GB, batteryPct = 9, thermal = 0), recording = true, streaming = true)
-        assertEquals(listOf(Action.StopStream), a)
+    @Test fun lowBatteryKeepsRecordingAndStreaming() {
+        val a = RigPolicy.actions(Conditions(5 * GB, batteryPct = 5, thermal = 0), recording = true, streaming = true)
+        assertTrue(a.isEmpty())
     }
 
     @Test fun unpluggedAndNearlyDeadStopsRecordingCleanlyBeforeThePhoneDies() {
-        val a = RigPolicy.actions(Conditions(5 * GB, batteryPct = 3, thermal = 0, charging = false), recording = true, streaming = true)
+        val a = RigPolicy.actions(Conditions(5 * GB, batteryPct = 2, thermal = 0, charging = false), recording = true, streaming = true)
         assertTrue(a.contains(Action.StopRecording)); assertTrue(a.contains(Action.StopStream))
     }
 
@@ -98,10 +98,10 @@ class RigStateTest {
         assertTrue(a.isEmpty())
     }
 
-    @Test fun refusesToStartWhenUnpluggedAndLow() {
-        assertEquals("battery low", RigPolicy.refuseStart(freeBytes = 50 * GB, batteryPct = 15, charging = false))
+    @Test fun startsRecordingAtAnyBatteryAboveTheFinalizeLevel() {
+        assertNull(RigPolicy.refuseStart(freeBytes = 50 * GB, batteryPct = 5, charging = false))
         assertNull(RigPolicy.refuseStart(freeBytes = 50 * GB, batteryPct = 15, charging = true))
-        assertNull(RigPolicy.refuseStart(freeBytes = 50 * GB, batteryPct = 60, charging = false))
+        assertEquals("battery empty", RigPolicy.refuseStart(freeBytes = 50 * GB, batteryPct = 2, charging = false))
     }
 
     @Test fun nothingToStopWhenNotRunning() {

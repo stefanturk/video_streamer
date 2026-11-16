@@ -6,6 +6,10 @@ from typing import Callable, Dict, List, Optional, Tuple
 MAX_QUEUED = 20
 
 
+WARN_MIN = 90          # minutes of battery or storage left before a phone gets an amber alert
+BAD_MIN = 30           # ... and a red one
+
+
 def alerts_for(r: dict, age: float, want_stream: bool, phone_mode: str = "record_stream") -> List[dict]:
     """Everything worth the operator's attention about one phone. level: warn (amber) or bad (red)."""
     out: List[dict] = []
@@ -15,37 +19,39 @@ def alerts_for(r: dict, age: float, want_stream: bool, phone_mode: str = "record
 
     if age > 15:
         add("contact", "bad" if age > 45 else "warn", f"no contact for {int(age)} s")
-    pct, charging = r.get("battery_pct"), r.get("charging")
+    # Battery and storage warn only when they would run out within WARN_MIN (the owner: longer than that is nominal).
+    pct, charging, ml = r.get("battery_pct"), r.get("charging"), r.get("minutes_left")
     if pct is not None and not charging:
-        if pct < 10:
-            add("battery", "bad", f"battery {pct}%")
-        elif pct < 20:
-            add("battery", "warn", f"battery {pct}%")
-    ml = r.get("minutes_left")
-    if ml is not None and ml < 30 and not charging:
-        add("time_left", "warn", f"about {int(ml)} min of battery left")
+        if ml is not None:
+            if ml < WARN_MIN:
+                add("battery", "bad" if ml < BAD_MIN else "warn", f"battery {pct}% · ~{int(ml)} min left")
+        elif pct < 20:                              # no drain estimate yet: go by the percentage
+            add("battery", "bad" if pct < 10 else "warn", f"battery {pct}%")
     th, temp = r.get("thermal") or 0, r.get("temp_c")
     if th >= 3:
         add("heat", "bad", "overheating")
     elif th >= 2 or (temp is not None and temp >= 40):
         add("heat", "warn", f"hot ({temp:.0f} C)" if temp is not None else "hot")
     free, sm = r.get("free_gb"), r.get("storage_minutes_left")
-    if free is not None and free < 2:
-        add("storage", "bad", f"storage almost full ({free:.1f} GB)")
-    elif (free is not None and free < 10) or (sm is not None and sm < 20):
-        add("storage", "warn", f"storage low ({free:.0f} GB)" if free is not None else "storage low")
+    gb = f" ({free:.0f} GB)" if free is not None else ""
+    if sm is not None and sm < WARN_MIN:
+        add("storage", "bad" if sm < BAD_MIN else "warn", f"storage full in ~{int(sm)} min{gb}")
+    elif free is not None and free < 2:
+        add("storage", "bad", f"storage almost full{gb}")
     rssi = r.get("wifi_rssi")
     if rssi is not None and rssi < -75:
         add("wifi", "warn", f"weak Wi-Fi ({rssi} dBm)")
     tilt = r.get("tilt_deg")
     if tilt is not None and abs(tilt) > 25:
         add("tipped", "bad", f"tipped over? ({abs(tilt):.0f} deg off)")
+    err = r.get("error")
     if phone_mode != "idle" and r.get("recording") is False:
-        add("recording", "warn", "not recording")
+        add("recording", "bad" if err else "warn", f"not recording: {err}" if err else "not recording")
+        err = None                                  # the reason is already on the line above
     if want_stream and (r.get("streaming") is False or r.get("stream_ok") is False):
         add("stream", "warn", "stream is down")
-    if r.get("error"):
-        add("error", "warn", str(r["error"]))
+    if err and not any(a["kind"] in str(err).lower() for a in out):   # "battery low" next to a battery alert says nothing new
+        add("error", "warn", str(err))
     return out
 
 

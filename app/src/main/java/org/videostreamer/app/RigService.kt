@@ -39,11 +39,14 @@ class RigService : LifecycleService() {
         val n = Notification.Builder(this, CHANNEL).setContentTitle("video_streamer recording")
             .setSmallIcon(android.R.drawable.ic_menu_camera).build()
         startForeground(1, n, ServiceInfo.FOREGROUND_SERVICE_TYPE_CAMERA)
-        val enc = StreamEncoder { f -> dump?.write(f.data) }
+        val enc = StreamEncoder { f -> dump?.write(f.data); RigHub.monitor?.feed(f) }
         encoder = enc
+        RigHub.encoder = enc
         if (dumpStream) dump = FileOutputStream(java.io.File(getExternalFilesDir(null), "stream_debug.h264"))
         val cam = RigCamera(this, this)
         camera = cam
+        RigHub.camera = cam
+        RigHub.running.value = true
         recorder = Recorder4k(this, cam.videoCapture).also { rec ->
             cam.bind(enc.surfaceProvider) { Log.e(TAG, it) }
             // start recording once the camera is bound (bind completes on the main thread executor)
@@ -65,6 +68,7 @@ class RigService : LifecycleService() {
         recorder?.stop()
         // let Finalize run before tearing the camera down
         android.os.Handler(mainLooper).postDelayed({
+            RigHub.running.value = false; RigHub.camera = null; RigHub.encoder = null
             stats.removeCallbacksAndMessages(null)
             camera?.unbind(); camera = null; recorder = null
             dump?.close(); dump = null; encoder?.shutdown(); encoder = null

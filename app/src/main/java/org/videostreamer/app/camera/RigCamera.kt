@@ -59,6 +59,15 @@ class RigCamera(private val context: Context, private val lifecycleOwner: Lifecy
         }, ContextCompat.getMainExecutor(context))
     }
 
+    fun zoomRange(): ClosedFloatingPointRange<Float>? =
+        camera?.cameraInfo?.zoomState?.value?.let { it.minZoomRatio..it.maxZoomRatio }
+
+    /** Zoom is a capture parameter: no rebind, so the 4K recording is not disturbed. Applies to the file and the stream. */
+    fun setZoom(ratio: Float) {
+        val r = zoomRange() ?: return
+        camera?.cameraControl?.setZoomRatio(org.videostreamer.app.ZoomPolicy.clamp(ratio, r.start, r.endInclusive))
+    }
+
     fun unbind() { provider?.unbindAll() }
 
     companion object { const val TARGET_BITRATE = 50_000_000 }

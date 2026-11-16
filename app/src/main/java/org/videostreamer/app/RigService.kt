@@ -6,7 +6,11 @@ import android.app.NotificationManager
 import android.content.Context
 import android.content.Intent
 import android.content.pm.ServiceInfo
+import android.os.BatteryManager
+import android.os.Environment
 import android.os.Handler
+import android.os.PowerManager
+import android.os.StatFs
 import android.os.Looper
 import android.util.Log
 import androidx.lifecycle.LifecycleService
@@ -35,12 +39,15 @@ class RigService : LifecycleService() {
     private var lastBytes = 0L
     @Volatile private var bound = false
     private var pendingRecord = false
+    @Volatile private var lastFrameMs = 0L
+    private var wakeLock: PowerManager.WakeLock? = null
+    private val cameraRetry = CameraRetry(3)
 
     override fun onStartCommand(intent: Intent?, flags: Int, startId: Int): Int {
         super.onStartCommand(intent, flags, startId)
         when (intent?.action) {
             ACTION_START -> startRig(intent.getBooleanExtra("dump", false))
-            ACTION_REC_START -> startRecording()
+            ACTION_REC_START -> { if (camera == null) startRig(false); startRecording() }
             ACTION_REC_STOP -> recorder?.stop()
             ACTION_STREAM_START -> startStream(intent.getStringExtra("dest") ?: "")
             ACTION_STREAM_STOP -> stopStream()
@@ -56,7 +63,7 @@ class RigService : LifecycleService() {
         val n = Notification.Builder(this, CHANNEL).setContentTitle("video_streamer camera on")
             .setSmallIcon(android.R.drawable.ic_menu_camera).build()
         startForeground(1, n, ServiceInfo.FOREGROUND_SERVICE_TYPE_CAMERA)
-        val enc = StreamEncoder { f -> dump?.write(f.data); RigHub.monitor?.feed(f); streamQueue?.offer(f) }
+        val enc = StreamEncoder { f -> lastFrameMs = System.currentTimeMillis(); dump?.write(f.data); RigHub.monitor?.feed(f); streamQueue?.offer(f) }
         encoder = enc; RigHub.encoder = enc
         if (dumpStream) dump = FileOutputStream(java.io.File(getExternalFilesDir(null), "stream_debug.h264"))
         val cam = RigCamera(this, this)
@@ -66,17 +73,56 @@ class RigService : LifecycleService() {
         lifecycleScope.launchWhenStarted {
             rec.state.collect { st ->
                 RigHub.recording.value = st is RecState.Recording
-                if (st is RecState.Failed) Log.e(TAG, "recording failed: ${st.message}")
+                RigHub.recSince = (st as? RecState.Recording)?.since ?: 0L
+                if (st is RecState.Recording) acquireWake() else releaseWake()
+                if (st is RecState.Failed) { Log.e(TAG, "recording failed: ${st.message}"); RigHub.notice.value = "recording failed" }
             }
         }
-        cam.bind(enc.surfaceProvider, { Log.e(TAG, it) }) {
+        cam.bind(enc.surfaceProvider, { err ->
+            Log.e(TAG, err)
+            if (cameraRetry.shouldRetry()) main.postDelayed({ if (camera === cam) cam.bind(enc.surfaceProvider, { e -> Log.e(TAG, e) }) { onBound() } }, 5000)
+            else RigHub.notice.value = RigPolicy.CAMERA_ERROR
+        }) { onBound() }
+        startSafetyLoop()
+    }
+
+    private fun onBound() {
+        run {
             bound = true
             RigHub.running.value = true
             Log.i(TAG, "camera on")
             if (pendingRecord) { pendingRecord = false; startRecording() }
         }
+    }
+
+    private fun conditions(): Conditions {
+        val st = StatFs(Environment.getExternalStorageDirectory().path)
+        val bm = getSystemService(BatteryManager::class.java)
+        val pm = getSystemService(PowerManager::class.java)
+        return Conditions(st.availableBytes, bm.getIntProperty(BatteryManager.BATTERY_PROPERTY_CAPACITY), pm.currentThermalStatus)
+    }
+
+    /** Every 5 s: apply the heat / battery / storage rules. Heat stops the stream first, the recording last. */
+    private fun startSafetyLoop() {
         main.postDelayed(object : Runnable {
             override fun run() {
+                RigHub.videoFlowing.value = System.currentTimeMillis() - lastFrameMs < 2000
+                main.postDelayed(this, 1000)
+            }
+        }, 1000)
+        main.postDelayed(object : Runnable {
+            override fun run() {
+                val c = conditions()
+                for (a in RigPolicy.actions(c, RigHub.recording.value, RigHub.sendState.value != null)) when (a) {
+                    Action.StopStream -> { Log.w(TAG, "policy: stop stream $c"); RigHub.notice.value = "stream stopped (heat or battery)"; stopStream() }
+                    Action.StopRecording -> { Log.w(TAG, "policy: stop recording $c"); RigHub.notice.value = "recording stopped (storage or heat)"; recorder?.stop() }
+                }
+                main.postDelayed(this, 5000)
+            }
+        }, 5000)
+        main.postDelayed(object : Runnable {
+            override fun run() {
+                val enc = encoder ?: return
                 val b = enc.bytesOut.get(); val kbps = (b - lastBytes) * 8 / 10 / 1000; lastBytes = b
                 Log.i("VSStats", "enc=${enc.configuredSize} frames=${enc.framesOut.get()} stream_kbps=$kbps rec=${RigHub.recording.value} send=${RigHub.sendState.value?.javaClass?.simpleName} dropped=${streamQueue?.droppedCount}")
                 main.postDelayed(this, 10_000)
@@ -102,11 +148,21 @@ class RigService : LifecycleService() {
 
     private fun startRecording() {
         if (!bound) { pendingRecord = true; return }
-        recorder?.start()?.onFailure { Log.e(TAG, "start failed: ${it.message}") }
+        RigPolicy.refuseStart(conditions().freeBytes)?.let { RigHub.notice.value = it; Log.w(TAG, "refused to record: $it"); return }
+        RigHub.notice.value = null
+        recorder?.start()?.onFailure { Log.e(TAG, "start failed: ${it.message}"); RigHub.notice.value = "could not start recording" }
         Log.i(TAG, "recording started")
     }
 
+    private fun acquireWake() {
+        if (wakeLock?.isHeld == true) return
+        wakeLock = getSystemService(PowerManager::class.java).newWakeLock(PowerManager.PARTIAL_WAKE_LOCK, "videostreamer:rec").apply { acquire(6 * 3600_000L) }
+    }
+
+    private fun releaseWake() { wakeLock?.let { if (it.isHeld) it.release() }; wakeLock = null }
+
     override fun onDestroy() {
+        releaseWake()
         // Stop the file first so it finalizes, then release the camera.
         recorder?.stop()
         stopStream()

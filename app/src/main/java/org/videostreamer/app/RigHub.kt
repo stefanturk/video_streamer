@@ -14,6 +14,12 @@ object RigHub {
     val recording = MutableStateFlow(false)
     /** null = not streaming; otherwise the SRT connection state. */
     val sendState = MutableStateFlow<SendState?>(null)
+    /** Why recording is not happening (storage, heat, permission, camera busy), or null. */
+    val notice = MutableStateFlow<String?>(null)
+    /** Epoch ms when the current recording started, 0 if none. */
+    /** Encoder produced a frame in the last 2 s. LIVE is only shown when this is true. */
+    val videoFlowing = MutableStateFlow(false)
+    @Volatile var recSince = 0L
     @Volatile var camera: RigCamera? = null
     @Volatile var encoder: StreamEncoder? = null
     @Volatile var monitor: MonitorDecoder? = null

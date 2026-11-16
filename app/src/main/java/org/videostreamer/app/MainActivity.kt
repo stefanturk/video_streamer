@@ -18,6 +18,9 @@ import android.widget.TextView
 import kotlinx.coroutines.cancel
 import kotlinx.coroutines.launch
 import android.widget.EditText
+import android.app.AlertDialog
+import android.os.Handler
+import android.os.Looper
 import org.videostreamer.app.stream.MonitorDecoder
 import org.videostreamer.app.stream.SendState
 
@@ -31,14 +34,18 @@ class AspectSurfaceView(context: Context) : SurfaceView(context) {
 }
 
 class MainActivity : Activity() {
-    private lateinit var recButton: Button
+    private lateinit var mainButton: Button
     private lateinit var status: TextView
-    private lateinit var dest: EditText
-    private lateinit var streamButton: Button
     private lateinit var liveBar: TextView
     private val zoomButtons = mutableMapOf<Float, Button>()
     private var currentZoom = 1f
     private var scope: kotlinx.coroutines.CoroutineScope? = null
+    private val handler = Handler(Looper.getMainLooper())
+    private val dimRunnable = Runnable { dimScreen() }
+    private val tick = object : Runnable { override fun run() { refresh(); handler.postDelayed(this, 1000) } }
+
+    private fun prefs() = getSharedPreferences("vs", MODE_PRIVATE)
+    private fun destination() = prefs().getString("dest", "") ?: ""
 
     override fun onCreate(savedInstanceState: Bundle?) {
         super.onCreate(savedInstanceState)
@@ -52,14 +59,12 @@ class MainActivity : Activity() {
             override fun surfaceChanged(h: SurfaceHolder, f: Int, w: Int, hh: Int) {}
             override fun surfaceDestroyed(h: SurfaceHolder) { RigHub.monitor?.release(); RigHub.monitor = null }
         })
-        status = TextView(this).apply { textSize = 15f; setTextColor(Color.WHITE); gravity = Gravity.CENTER }
-        dest = EditText(this).apply {
-            hint = "mac-ip:9000"; setSingleLine(); setTextColor(Color.WHITE); setHintTextColor(Color.GRAY); textSize = 16f
-            setText(getSharedPreferences("vs", MODE_PRIVATE).getString("dest", ""))
+        status = TextView(this).apply {
+            textSize = 15f; setTextColor(Color.WHITE); gravity = Gravity.CENTER
+            setOnLongClickListener { editDestination(); true }   // the only setting: where to send the stream
         }
-        streamButton = Button(this).apply { textSize = 20f; setOnClickListener { toggleStream() } }
         liveBar = TextView(this).apply { text = "LIVE"; textSize = 22f; setTextColor(Color.WHITE); gravity = Gravity.CENTER; setBackgroundColor(Color.RED); visibility = View.INVISIBLE }
-        recButton = Button(this).apply { textSize = 28f; setOnClickListener { toggle() } }
+        mainButton = Button(this).apply { textSize = 28f; setOnClickListener { toggle() } }
         val zoomRow = LinearLayout(this).apply {
             orientation = LinearLayout.HORIZONTAL
             for (z in ZoomPolicy.PRESETS) {
@@ -69,8 +74,8 @@ class MainActivity : Activity() {
         }
         val side = LinearLayout(this).apply {
             orientation = LinearLayout.VERTICAL; gravity = Gravity.CENTER; setPadding(8, 110, 8, 24)
-            addView(liveBar, LinearLayout.LayoutParams(-1, -2)); addView(status); addView(zoomRow, LinearLayout.LayoutParams(-1, -2))
-            addView(dest, LinearLayout.LayoutParams(-1, -2)); addView(streamButton, LinearLayout.LayoutParams(-1, -2)); addView(recButton, LinearLayout.LayoutParams(-1, 0, 1f))
+            addView(liveBar, LinearLayout.LayoutParams(-1, -2)); addView(status, LinearLayout.LayoutParams(-1, -2))
+            addView(zoomRow, LinearLayout.LayoutParams(-1, -2)); addView(mainButton, LinearLayout.LayoutParams(-1, 0, 1f))
         }
         setContentView(LinearLayout(this).apply {
             orientation = LinearLayout.HORIZONTAL; setBackgroundColor(Color.BLACK)
@@ -84,43 +89,50 @@ class MainActivity : Activity() {
 
     override fun onStart() {
         super.onStart()
-        // Camera + live view come on as soon as the app is open; Record only starts the 4K file.
-        if (!RigHub.running.value) {
-            startForegroundService(RigService.intent(this, RigService.ACTION_START).putExtra("dump", intent.getBooleanExtra("dump", false)))
-            if (intent.getBooleanExtra("autostart", false) && !RigHub.recording.value) {
-                startService(RigService.intent(this, RigService.ACTION_REC_START))   // queued until the camera is bound
-                intent.removeExtra("autostart")
-            }
-            intent.getStringExtra("stream")?.let { d ->
-                dest.setText(d); startService(RigService.intent(this, RigService.ACTION_STREAM_START).putExtra("dest", d))
-                intent.removeExtra("stream")
-            }
+        // Camera + live view come on as soon as the app is open; Start begins the 4K file and the stream.
+        // Always ask for the camera: the service ignores it when already on. Trusting a stale `running` flag left the camera off after a lock/unlock.
+        startForegroundService(RigService.intent(this, RigService.ACTION_START).putExtra("dump", intent.getBooleanExtra("dump", false)))
+        run {
+            intent.getStringExtra("stream")?.let { d -> prefs().edit().putString("dest", d).apply() }
+            if (intent.getBooleanExtra("autostart", false) && !RigHub.recording.value) { startSession(); intent.removeExtra("autostart") }
+            intent.removeExtra("stream")
         }
         scope = kotlinx.coroutines.MainScope().also { sc ->
             sc.launch { RigHub.running.collect { refresh() } }
-            sc.launch { RigHub.recording.collect { refresh() } }
+            sc.launch { RigHub.recording.collect { refresh(); scheduleDim() } }
             sc.launch { RigHub.sendState.collect { refresh() } }
+            sc.launch { RigHub.notice.collect { refresh() } }
+            sc.launch { RigHub.videoFlowing.collect { refresh() } }
         }
+        handler.post(tick)
     }
 
     override fun onStop() {
         super.onStop()
         scope?.cancel(); scope = null
+        handler.removeCallbacks(tick); handler.removeCallbacks(dimRunnable)
         // Leaving the app with nothing being recorded turns the camera off. A recording keeps the service alive.
         if (!RigHub.recording.value) stopService(RigService.intent(this, RigService.ACTION_STOP))
     }
 
-    private fun toggle() {
-        val action = if (RigHub.recording.value) RigService.ACTION_REC_STOP else RigService.ACTION_REC_START
-        startService(RigService.intent(this, action))
+    private fun startSession() {
+        startService(RigService.intent(this, RigService.ACTION_REC_START))   // queued until the camera is bound
+        val d = destination()
+        if (d.isNotEmpty()) startService(RigService.intent(this, RigService.ACTION_STREAM_START).putExtra("dest", d))
     }
 
-    private fun toggleStream() {
-        if (RigHub.sendState.value != null) { startService(RigService.intent(this, RigService.ACTION_STREAM_STOP)); return }
-        val d = dest.text.toString().trim()
-        if (d.isEmpty()) { status.text = "type the Mac address first"; return }
-        getSharedPreferences("vs", MODE_PRIVATE).edit().putString("dest", d).apply()
-        startService(RigService.intent(this, RigService.ACTION_STREAM_START).putExtra("dest", d))
+    private fun toggle() {
+        if (RigHub.recording.value || RigHub.sendState.value != null) {
+            startService(RigService.intent(this, RigService.ACTION_REC_STOP))
+            startService(RigService.intent(this, RigService.ACTION_STREAM_STOP))
+        } else startSession()
+    }
+
+    private fun editDestination() {
+        val et = EditText(this).apply { hint = "mac-ip:9000"; setSingleLine(); setText(destination()) }
+        AlertDialog.Builder(this).setTitle("Stream destination").setView(et)
+            .setPositiveButton("Save") { _, _ -> prefs().edit().putString("dest", et.text.toString().trim()).apply(); refresh() }
+            .setNegativeButton("Cancel", null).show()
     }
 
     private fun setZoom(z: Float) {
@@ -130,24 +142,40 @@ class MainActivity : Activity() {
         refresh()
     }
 
+    // Power saving: 3 minutes into a recording the screen drops to minimum brightness and stops being held awake; a touch restores it.
+    private fun scheduleDim() {
+        handler.removeCallbacks(dimRunnable)
+        if (RigHub.recording.value) handler.postDelayed(dimRunnable, 180_000) else wakeScreen()
+    }
+
+    private fun dimScreen() {
+        window.clearFlags(WindowManager.LayoutParams.FLAG_KEEP_SCREEN_ON)
+        window.attributes = window.attributes.also { it.screenBrightness = 0.01f }
+    }
+
+    private fun wakeScreen() {
+        window.addFlags(WindowManager.LayoutParams.FLAG_KEEP_SCREEN_ON)
+        window.attributes = window.attributes.also { it.screenBrightness = WindowManager.LayoutParams.BRIGHTNESS_OVERRIDE_NONE }
+    }
+
+    override fun onUserInteraction() {
+        super.onUserInteraction()
+        wakeScreen(); scheduleDim()
+    }
+
     private fun refresh() {
         val rec = RigHub.recording.value
         val on = RigHub.running.value
         val send = RigHub.sendState.value
-        recButton.text = if (rec) "Stop" else "Record"
-        recButton.isEnabled = on
-        streamButton.text = if (send != null) "Stop stream" else "Stream"
-        streamButton.isEnabled = on
-        liveBar.visibility = if (send is SendState.Connected) View.VISIBLE else View.INVISIBLE
-        status.text = buildString {
-            append(if (rec) "REC 4K" else if (on) "live view" else "starting camera...")
-            when (send) {
-                null -> {}
-                is SendState.Connecting -> append(" | stream: connecting")
-                is SendState.Connected -> append(" | streaming 720p")
-                is SendState.Disconnected -> append(" | stream down, retrying")
-            }
-        }
+        val camOk = checkSelfPermission(Manifest.permission.CAMERA) == PackageManager.PERMISSION_GRANTED
+        val notice = RigPolicy.missingPermissionNotice(camOk, true) ?: RigHub.notice.value
+        mainButton.text = if (rec || send != null) "Stop" else "Start"
+        mainButton.isEnabled = on
+        val flowing = RigHub.videoFlowing.value
+        liveBar.visibility = if (isLive(send, flowing)) View.VISIBLE else View.INVISIBLE
+        val secs = if (rec && RigHub.recSince > 0) (System.currentTimeMillis() - RigHub.recSince) / 1000 else 0L
+        status.text = if (!on && notice == null) "starting camera..." else statusLine(rec, secs, send, notice, flowing) +
+            (if (!rec && destination().isEmpty()) "\nhold here to set stream address" else "")
         for ((z, b) in zoomButtons) b.alpha = if (z == currentZoom) 1f else 0.5f
     }
 }

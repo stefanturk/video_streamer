@@ -2,6 +2,7 @@
 # Drive the phone over wireless adb. Usage: tools/phone.sh connect|shot [file]|tap "<text>"|key <KEYCODE>|ui|logs
 set -u
 find_serial() {
+  [ -n "${ANDROID_SERIAL:-}" ] && { echo "$ANDROID_SERIAL"; return; }
   S=$(adb devices | awk '/device$/ && $1 ~ /:/ {print $1; exit}')
   [ -n "$S" ] && { echo "$S"; return; }
   C=$(adb mdns services 2>/dev/null | awk '/_adb-tls-connect/ {print $NF; exit}')

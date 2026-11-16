@@ -57,7 +57,7 @@ class FakePhone(threading.Thread):
         super().__init__(daemon=True)
         self.base, self.pid, self.model, self.snaps, self.script = base, pid, model, snaps, script
         self.battery = 92.0; self.drain = drain_per_min; self.t0 = time.time(); self.stop = threading.Event()
-        self.snapshot_every = 8; self.last_snap = 0.0; self.want_stream = False; self.recording = True; self.zoom = 1.0
+        self.snapshot_every = 8; self.last_snap = 0.0; self.want_stream = False; self.recording = False; self.zoom = 1.0
         self.free_gb = 38.0
 
     def _post(self, path: str, data: bytes, ctype="application/json"):

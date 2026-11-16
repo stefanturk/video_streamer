@@ -22,24 +22,50 @@ def log(*a):
     print(*a, file=sys.stderr, flush=True)
 
 
-def srt_reader(name, port, ffmpeg_cmd, q, stop, latency_ms=300):
-    while not stop.is_set():
-        cmd = shlex.split(ffmpeg_cmd.format(port=port)) + [
-            "-hide_banner", "-nostdin", "-loglevel", "error", "-probesize", "65536", "-analyzeduration", "0", "-i", f"srt://0.0.0.0:{port}?mode=listener&latency={int(latency_ms) * 1000}", "-map", "0:v:0", "-c", "copy",
+def listener_cmd(port, ffmpeg_cmd, latency_ms=300):
+    """The SRT listener for one angle -> (argv, cleanup argv or None, persistent).
+    Native ffmpeg: one process per phone connection (it exits when the phone hangs up; we restart it).
+    Docker (Mac): one long-lived named container with the restart loop inside, because `docker run` takes a second or more
+    and an on-demand phone must find the port open again almost at once."""
+    args = ["-hide_banner", "-nostdin", "-loglevel", "error", "-probesize", "65536", "-analyzeduration", "0",
+            "-i", f"srt://0.0.0.0:{port}?mode=listener&latency={int(latency_ms) * 1000}", "-map", "0:v:0", "-c", "copy",
             "-flush_packets", "1", "-f", "mpegts", "-"]
+    base = shlex.split(ffmpeg_cmd.format(port=port))
+    if base[:2] == ["docker", "run"] and base[-1] == "ffmpeg":
+        name = f"vs-srt-{port}"
+        loop = "while :; do " + " ".join(shlex.quote(x) for x in ["ffmpeg"] + args) + "; sleep 0.05; done"
+        return ["docker", "run", "--name", name] + base[2:-1] + ["sh", "-c", loop], ["docker", "rm", "-f", name], True
+    return base + args, None, False
+
+
+def srt_reader(name, port, ffmpeg_cmd, q, stop, latency_ms=300):
+    argv, cleanup, persistent = listener_cmd(port, ffmpeg_cmd, latency_ms)
+    if cleanup:
+        subprocess.run(cleanup, stdout=subprocess.DEVNULL, stderr=subprocess.DEVNULL)    # a leftover from a crash
+    while not stop.is_set():
         log(f"[{name}] waiting for phone on port {port}")
         err = open(f"/tmp/vsswitch_{name}.log", "w") if os.environ.get("VS_DEBUG") else subprocess.DEVNULL
-        p = subprocess.Popen(cmd, stdin=subprocess.DEVNULL, stdout=subprocess.PIPE, stderr=err)
+        p = subprocess.Popen(argv, stdin=subprocess.DEVNULL, stdout=subprocess.PIPE, stderr=err)
+
+        def _stopper(proc=p):              # a blocked read must not keep the listener (or its container) alive after stop
+            stop.wait()
+            proc.kill()
+            if cleanup:
+                subprocess.run(cleanup, stdout=subprocess.DEVNULL, stderr=subprocess.DEVNULL)
+        threading.Thread(target=_stopper, daemon=True).start()
         sp = Splitter()
         while not stop.is_set():
-            data = p.stdout.read(188 * 64)
+            data = p.stdout.read1(188 * 64) if hasattr(p.stdout, "read1") else p.stdout.read(188 * 64)
             if not data:
                 break
             for f in sp.feed(data):
                 q.put((name, f))
         p.kill(); p.wait()
-        log(f"[{name}] phone disconnected")
-        time.sleep(0.5)
+        if cleanup:
+            subprocess.run(cleanup, stdout=subprocess.DEVNULL, stderr=subprocess.DEVNULL)
+        if not stop.is_set():
+            log(f"[{name}] phone disconnected")
+            time.sleep(0.1 if not persistent else 1.0)
 
 
 def file_reader(name, path, q, stop, loop=True):

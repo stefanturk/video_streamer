@@ -54,6 +54,7 @@ class Director:
         self._keep = False
         self._was_silent = False
         self._following = False                     # smart is following the picker (no timed cut coming)
+        self._lost_since: Optional[float] = None    # when the landed on-air angle stopped being what the switcher shows
         self._last: Decision = Decision(None)
 
     # --- inputs from the iPad ---------------------------------------------------------------
@@ -99,6 +100,28 @@ class Director:
             if self.leaving:
                 self.leaving_until = self.now() + self.overlap
 
+    def _fail(self, bad: str, available: List[str], avail: List[str], current: Optional[str], back_to_current: bool) -> List[str]:
+        """Mark `bad` failed (skipped for retry_after s) and go somewhere sensible. Returns the new usable list."""
+        t = self.now()
+        self.failed[bad] = t
+        self._lost_since = None
+        avail = [a for a in avail if a != bad]
+        if self.wish == bad:
+            self.wish = None
+        if self.held == bad:
+            self.held = None
+            back = self.before_hold
+        elif back_to_current:
+            back = current
+        else:                                   # move on to the one after it in the rotation
+            order = [a for a in available if a not in self.failed or a == bad]
+            back = self._after(bad, order) if bad in order else None
+        if back not in avail:
+            back = current if current in avail else self._after(None, avail)
+        self.target = None                      # so _go treats it as a change even when going back to `current`
+        self._go(back, current)
+        return avail
+
     @staticmethod
     def _after(angle: Optional[str], avail: List[str]) -> Optional[str]:
         if not avail:
@@ -117,23 +140,15 @@ class Director:
 
         # a requested angle that never showed up: roll back
         if self.target is not None and not self.landed and t - self.requested_at > self.start_timeout:
-            bad = self.target
-            self.failed[bad] = t
-            avail = [a for a in avail if a != bad]
-            if self.wish == bad:
-                self.wish = None
-            if self.held == bad:
-                self.held = None
-                back = self.before_hold
-            elif self.mode == "manual":
-                back = current
-            else:                                   # auto/smart: move on to the one after it in the rotation
-                order = [a for a in available if a not in self.failed or a == bad]
-                back = self._after(bad, order) if bad in order else None
-            if back not in avail:
-                back = current if current in avail else self._after(None, avail)
-            self.target = None                      # so _go treats it as a change even when going back to `current`
-            self._go(back, current)
+            avail = self._fail(self.target, available, avail, current, back_to_current=(self.mode == "manual"))
+        # the on-air phone stopped sending (app closed, Wi-Fi gone) while it still counts as reachable: move on
+        if self.target is not None and self.landed and current != self.target and not silent:
+            if self._lost_since is None:
+                self._lost_since = t
+            elif t - self._lost_since > self.start_timeout:
+                avail = self._fail(self.target, available, avail, current, back_to_current=False)
+        else:
+            self._lost_since = None
 
         # iPad inputs
         if self._release:

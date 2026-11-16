@@ -11,7 +11,7 @@ import time
 from typing import Callable, Dict, Iterable, List, Optional, Set
 
 from vsswitch.core import Switcher
-from vsswitch.run import file_reader, srt_reader
+from vsswitch.run import file_reader, listener_cmd, srt_reader
 
 OUTPUTS = ("hdmi", "stream", "both", "neither")
 
@@ -197,6 +197,12 @@ class Engine:
             self._stop_source(n)
         for s in self.sinks.values():
             s.close()
+        # Docker listeners on the Mac are named containers: remove them now, not from a daemon thread the exit may cut short.
+        for src in list(self.sources.values()):
+            if src.get("port") and src["kind"] != "clip":
+                cleanup = listener_cmd(src["port"], self.ffmpeg_cmd, self.srt_latency_ms)[1]
+                if cleanup:
+                    subprocess.run(cleanup, stdout=subprocess.DEVNULL, stderr=subprocess.DEVNULL)
 
     def _start_source(self, name: str):
         src = self.sources[name]

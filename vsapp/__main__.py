@@ -4,6 +4,7 @@ On the Pi:   python3 -m vsapp --settings /home/pi/video_streamer/settings.json -
 On the Mac:  python3 -m vsapp --sim        (fake phones, fake band, no Pi needed)"""
 import argparse
 import os
+import signal
 import sys
 import threading
 import time
@@ -86,6 +87,7 @@ def main(argv=None):
                 app.set_angle(pid, {"name": name, "audio_channels": chans})
     print(f"host.local on http://localhost:{a.port}  (settings: {settings})", flush=True)
     stop = threading.Event()
+    signal.signal(signal.SIGTERM, lambda *_: stop.set())       # systemd / pkill: shut down cleanly (Docker listeners too)
     try:
         app.run_forever(stop)
     except KeyboardInterrupt:

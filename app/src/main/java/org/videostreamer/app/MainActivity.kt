@@ -94,6 +94,8 @@ class MainActivity : Activity() {
         startForegroundService(RigService.intent(this, RigService.ACTION_START).putExtra("dump", intent.getBooleanExtra("dump", false)))
         run {
             intent.getStringExtra("stream")?.let { d -> prefs().edit().putString("dest", d).apply() }
+            // adb shell am start -n org.videostreamer.app/.MainActivity --es server http://192.168.68.52:9200  (no typing on the phone)
+            intent.getStringExtra("server")?.let { u -> prefs().edit().putString("server", u.trim()).apply(); intent.removeExtra("server") }
             if (intent.getBooleanExtra("autostart", false) && !RigHub.recording.value) { startSession(); intent.removeExtra("autostart") }
             intent.removeExtra("stream")
         }

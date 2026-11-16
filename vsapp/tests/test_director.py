@@ -232,6 +232,37 @@ class StartFailure(Base):
         self.assertNotIn("b", dec.failed)
 
 
+class LostOnAir(Base):
+    def test_on_air_phone_that_stops_sending_is_replaced_within_the_timeout(self):
+        self.step()                                     # a on air
+        self.step(1.0)
+        self.step(1.0, current=None)                    # a's picture is gone (app closed), it still counts as reachable
+        self.assertEqual("a", self.step(2.0, current=None).target)    # inside the 3 s grace
+        dec = self.step(1.1, current=None)
+        self.assertEqual("b", dec.target)
+        self.assertIn("a", dec.failed)
+
+    def test_manual_also_moves_off_a_dead_phone(self):
+        self.d.set_mode("manual")
+        self.step()
+        self.step(1.0, current=None)
+        self.assertEqual("b", self.step(3.1, current=None).target)
+
+    def test_the_logo_during_silence_is_not_a_lost_phone(self):
+        self.step()
+        self.step(1.0, current="logo", silent=True)
+        dec = self.step(10.0, current="logo", silent=True)
+        self.assertEqual("a", dec.target)
+        self.assertEqual(set(), dec.failed)
+
+    def test_a_short_gap_is_forgiven(self):
+        self.step()
+        self.step(1.0, current=None)
+        self.step(1.0)                                  # back
+        dec = self.step(5.0)
+        self.assertEqual(set(), dec.failed)
+
+
 class Smart(Base):
     def test_smart_follows_the_picker(self):
         self.d.set_mode("smart")

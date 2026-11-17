@@ -20,9 +20,9 @@ class ServerTests(unittest.TestCase):
         self.base = f"http://127.0.0.1:{self.srv.server_address[1]}"
         self.addCleanup(self.srv.shutdown)
 
-    def call(self, path, body=None, raw=None, method=None):
+    def call(self, path, body=None, raw=None, method=None, headers=None):
         data = raw if raw is not None else (json.dumps(body).encode() if body is not None else None)
-        req = urllib.request.Request(self.base + path, data=data, method=method or ("POST" if data is not None else "GET"))
+        req = urllib.request.Request(self.base + path, data=data, method=method or ("POST" if data is not None else "GET"), headers=headers or {})
         try:
             with urllib.request.urlopen(req, timeout=5) as r:
                 return r.status, r.read(), r.headers
@@ -32,6 +32,41 @@ class ServerTests(unittest.TestCase):
     def js(self, *a, **k):
         code, body, _ = self.call(*a, **k)
         return code, json.loads(body)
+
+    # --- storage 1: deleting needs the operator PIN ------------------------------------------------------------------------------
+    def test_purge_and_keep_off_need_a_pin_and_say_so(self):
+        code, r = self.js("/api/purge", {})
+        self.assertEqual((403, "pin_needed"), (code, r["error"]))
+        self.assertEqual(403, self.js("/api/keep", {"on": False})[0])
+        self.assertEqual(200, self.js("/api/keep", {"on": True})[0])                   # keeping is never destructive
+
+    def test_set_pin_then_the_cookie_unlocks_deleting_and_a_wrong_pin_does_not(self):
+        self.assertEqual(400, self.js("/api/pin/set", {"pin": "12"})[0])               # 4 to 8 digits
+        code, body, h = self.call("/api/pin/set", {"pin": "4321"})
+        self.assertEqual(200, code); cookie = h["Set-Cookie"]
+        self.assertIn("HttpOnly", cookie); self.assertIn("SameSite=Strict", cookie)
+        self.assertTrue(self.js("/state")[1]["pin_set"])
+        self.assertNotIn(b"4321", self.call("/state")[1])
+        ck = {"Cookie": cookie.split(";")[0]}
+        self.assertEqual(200, self.call("/api/purge", {}, headers=ck)[0])
+        self.assertEqual(403, self.js("/api/purge", {})[0])                             # another browser has no cookie
+        self.assertEqual("pin_wrong", self.js("/api/purge", {"pin": "0000"})[1]["error"])
+        self.assertEqual(200, self.js("/api/purge", {"pin": "4321"})[0])
+
+    def test_changing_the_pin_needs_the_old_one_and_lock_forgets_the_ipad(self):
+        self.app.pin_set("4321")
+        self.assertEqual(403, self.js("/api/pin/set", {"pin": "9999"})[0])
+        self.assertEqual(200, self.js("/api/pin/set", {"pin": "9999", "old": "4321"})[0])
+        self.assertEqual(403, self.js("/api/purge", {"pin": "4321"})[0])
+        code, body, h = self.call("/api/pin/login", {"pin": "9999"}); self.assertEqual(200, code)
+        self.assertIn("vs_pin=", h["Set-Cookie"])
+        code, body, h = self.call("/api/pin/lock", {}); self.assertIn("Max-Age=0", h["Set-Cookie"])
+
+    def test_pin_guessing_is_slowed_down(self):
+        self.app.pin_set("4321")
+        codes = [self.js("/api/purge", {"pin": "%04d" % i})[0] for i in range(8)]
+        self.assertEqual(429, codes[-1])
+        self.assertEqual(429, self.js("/api/purge", {"pin": "4321"})[0])                # even the right one waits
 
     def test_index_page_is_served(self):
         code, body, h = self.call("/")
@@ -356,7 +391,7 @@ class JoinServerTests(unittest.TestCase):
         self.app.report({"id": "a", "model": "Pixel 7a", "battery_pct": 50}, "127.0.0.1")
         for path in ("/", "/state", "/source/logos/x.jpg", "/snapshot/a.jpg", "/api/band", "/api/shows", "/index.html", "/nope"):
             self.assertEqual((path, 404), (path, self.call(path)[0]))
-        for path in ("/api/purge", "/api/pick", "/api/cmd", "/api/band", "/api/show", "/api/zoom", "/api/release", "/api/keep"):
+        for path in ("/api/purge", "/api/pick", "/api/cmd", "/api/band", "/api/show", "/api/zoom", "/api/release", "/api/keep", "/api/pin/set", "/api/pin/login"):
             self.assertEqual((path, 404), (path, self.call(path, b"{}")[0]))
         self.assertEqual(200, self.call("/film")[0]); self.assertEqual(200, self.call("/watch")[0])
         self.assertEqual(200, self.call("/api/addresses")[0]); self.assertEqual(200, self.call("/health")[0])

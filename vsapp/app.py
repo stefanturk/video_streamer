@@ -1,5 +1,6 @@
 """The host.local hub: settings (angles, output, band), the phone registry, the engine, and the 1 Hz brain loop that turns audio
 into 'show the logo' / 'show the loud angle'. HTTP lives in server.py; this file has no I/O besides settings.json."""
+import hashlib
 import hmac
 import json
 import os
@@ -36,8 +37,10 @@ GUEST_READ = "rtsp://127.0.0.1:8554"   # where the engine reads a guest's camera
 
 DEFAULTS = {"show": False, "output": "hdmi", "control": "auto", "band": None, "interval": 6.0, "silence_s": 4.0, "snapshot_every": 30,
             "size": "1080p", "angles": {}, "quiet_source": {}, "quiet_rotate": False, "film_code": "", "set_minutes": 60, "guests_open": True,
-            "keep_recordings": True}    # False = delete each phone's finished files after Stop show. Deleting is never on the iPad:
-                                        # the owner or Claude runs tools/purge_recordings.sh after checking the files saved
+            "keep_recordings": True,    # kept for old settings files: Stop show never deletes anything any more
+            "pin_hash": "", "pin_salt": ""}   # the operator PIN (salted PBKDF2): deleting anything asks for it
+PIN_RE = re.compile(r"\d{4,8}")
+PIN_FAILS, PIN_LOCK_S = 5, 60.0     # this many wrong PINs in a row and every guess waits a minute
 
 
 def _read_rig() -> dict:
@@ -94,7 +97,7 @@ class App:
         self._smart_pick: Optional[str] = None
         self._last_audio = ([], None)
         self._last_start: Dict[str, float] = {}
-        self._purge: set = set()                  # phones to clean up once they report they stopped recording
+        self._pin_bad, self._pin_locked_until = 0, 0.0
         self._cut_at = None                       # (angle, when asked, already sending?) until its picture lands
         self._leveled: set = set()                # phones told "your angle now is level" this show
         self._zoom_at = (0.5, 0.5)                # where the program view was held
@@ -206,10 +209,6 @@ class App:
             if self.s["show"] and aid not in self._leveled:
                 self._leveled.add(aid)                # "this is level" at the start of each show, and for a late joiner
                 cmds = cmds + [{"cmd": "level"}]
-            if aid in self._purge and r.get("recording") is False:
-                self._purge.discard(aid)              # the phone has finished and closed its file: delete the test recordings
-                cmds = cmds + [{"cmd": "purge"}]
-                self.log("purge", angle=aid)
             if not follows and self._want_record(a) and r.get("recording") is False \
                     and self.now() - self._last_start.get(aid, -1e9) >= 5:
                 self._last_start[aid] = self.now()          # show is on and this phone is not recording: start it (also late joiners)
@@ -560,16 +559,54 @@ class App:
             self.log("show", on=False)
             for aid in self.s["angles"]:
                 self.registry.queue(aid, {"cmd": "rec_stop"})
-            if not self.s["keep_recordings"]:
-                self._purge = set(self.s["angles"]) - set(self._guests())
             self._decide()
             self.changed.notify_all()
 
     def set_keep_recordings(self, on: bool):
         with self.lock:
             self.s["keep_recordings"] = bool(on); self._save()
-            if on:
-                self._purge.clear()
+
+    # --- the operator PIN -------------------------------------------------------------------
+    def _pin_hash(self, pin: str, salt: str) -> str:
+        return hashlib.pbkdf2_hmac("sha256", pin.encode(), bytes.fromhex(salt), 60000).hex()
+
+    def pin_is_set(self) -> bool:
+        return bool(self.s.get("pin_hash"))
+
+    def pin_locked(self) -> bool:
+        return self.now() < self._pin_locked_until
+
+    def pin_ok(self, pin) -> bool:
+        """True for the right PIN. Five wrong ones in a row lock every guess for a minute (even the right one)."""
+        with self.lock:
+            if not self.pin_is_set() or not isinstance(pin, str) or self.pin_locked():
+                return False
+            good = hmac.compare_digest(self._pin_hash(pin, self.s["pin_salt"]), self.s["pin_hash"])
+            if good:
+                self._pin_bad = 0
+            else:
+                self._pin_bad += 1
+                if self._pin_bad >= PIN_FAILS:
+                    self._pin_bad = 0; self._pin_locked_until = self.now() + PIN_LOCK_S
+                    self.log("pin_locked")
+            return good
+
+    def pin_set(self, pin, old=None):
+        if not isinstance(pin, str) or not PIN_RE.fullmatch(pin):
+            raise ValueError("the PIN is 4 to 8 digits")
+        if self.pin_is_set() and not self.pin_ok(old):
+            raise PermissionError("pin_wrong")
+        with self.lock:
+            salt = secrets.token_hex(16)
+            self.s["pin_salt"], self.s["pin_hash"] = salt, self._pin_hash(pin, salt); self._save()
+            self.log("pin_set")
+
+    def pin_token(self) -> str:
+        """What the iPad's cookie holds: derived from the stored hash, so a new PIN forgets every old iPad."""
+        return hmac.new(bytes.fromhex(self.s["pin_salt"] or "00"), (self.s["pin_hash"] + "cookie").encode(), "sha256").hexdigest()
+
+    def token_ok(self, tok) -> bool:
+        return self.pin_is_set() and isinstance(tok, str) and hmac.compare_digest(tok, self.pin_token())
 
     def purge_recordings(self):
         """The iPad's "Delete test recordings": every phone deletes its finished files (never the one being written)."""
@@ -819,7 +856,7 @@ class App:
                     "audio": {"online": bool(getattr(self.audio, "online", True)), "levels": levels, "no_signal": no_signal,
                               "silent": self.silence.silent},
                     "alert_count": n_alerts, "server_time": self.now(), "interval": self.s["interval"], "size": self.s["size"], "auto_logo": self.director.auto_logo, "quiet_rotate": bool(self.s.get("quiet_rotate")), "film_code": self.s.get("film_code") or "", "guests_open": bool(self.s.get("guests_open", True)), "rig": self.rig_health(), "test_tvs": bool(self._test_until), "ready": self.readiness(), "set_minutes": self.s["set_minutes"], "report": self.show_report(), "left_s": self._left_s(),
-                    "airtime": {k: round(v, 1) for k, v in self._airtime.items()}, "keep_recordings": self.s["keep_recordings"], "webrtc": "webrtc" in (getattr(self.engine, "sinks", None) or {}),
+                    "airtime": {k: round(v, 1) for k, v in self._airtime.items()}, "keep_recordings": self.s["keep_recordings"], "pin_set": self.pin_is_set(), "webrtc": "webrtc" in (getattr(self.engine, "sinks", None) or {}),
                     "director": self.director.status(), "photo_every": self._photo_every({}), "smart_ok": self.picker is not None and bool(levels)}
 
     def _left_s(self) -> Optional[float]:

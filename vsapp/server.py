@@ -53,6 +53,23 @@ def make_handler(app):
             m = re.search(r"(?:^|&)code=(\w+)", query)
             return m.group(1) if m else None
 
+        @staticmethod
+        def _pin_cookie(tok: str, age: int = 31536000) -> str:
+            return f"vs_pin={tok}; Path=/; HttpOnly; SameSite=Strict; Max-Age={age}"
+
+        def _pin_denied(self, body):
+            """None when the iPad may delete (its cookie, or the PIN in the request); else the refusal to send."""
+            if app.pin_locked():
+                return self._send(429, {"error": "pin_locked"})
+            if not app.pin_is_set():
+                return self._send(403, {"error": "pin_needed", "pin_set": False})
+            m = re.search(r"(?:^|;\s*)vs_pin=(\w+)", self.headers.get("Cookie") or "")
+            if m and app.token_ok(m.group(1)):
+                return None
+            if app.pin_ok(body.get("pin")):
+                return None
+            return self._send(429 if app.pin_locked() else 403, {"error": "pin_locked" if app.pin_locked() else "pin_wrong" if body.get("pin") else "pin_needed", "pin_set": True})
+
         def _tls(self) -> bool:
             return isinstance(self.connection, ssl.SSLSocket)
 
@@ -288,9 +305,30 @@ def make_handler(app):
                     app.zoom_move(float(body["x"]), float(body["y"]))
                 elif path == "/api/zoom/off":
                     app.zoom_off()
+                elif path == "/api/pin/set":
+                    try:
+                        app.pin_set(body.get("pin"), body.get("old"))
+                    except PermissionError:
+                        return self._send(403, {"error": "pin_wrong"})
+                    return self._send(200, {"ok": True, "state": app.state()}, extra={"Set-Cookie": self._pin_cookie(app.pin_token())})
+                elif path == "/api/pin/login":
+                    if app.pin_locked():
+                        return self._send(429, {"error": "pin_locked"})
+                    if not app.pin_ok(body.get("pin")):
+                        return self._send(403, {"error": "pin_wrong"})
+                    return self._send(200, {"ok": True}, extra={"Set-Cookie": self._pin_cookie(app.pin_token())})
+                elif path == "/api/pin/lock":
+                    return self._send(200, {"ok": True}, extra={"Set-Cookie": self._pin_cookie("", 0)})
                 elif path == "/api/purge":
+                    denied = self._pin_denied(body)
+                    if denied:
+                        return denied
                     app.purge_recordings()
                 elif path == "/api/keep":
+                    if not body["on"]:
+                        denied = self._pin_denied(body)
+                        if denied:
+                            return denied
                     app.set_keep_recordings(bool(body["on"]))
                 elif path == "/api/source":
                     app.pick_source(str(body["id"]))

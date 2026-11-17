@@ -87,13 +87,32 @@ class AppTests(unittest.TestCase):
     def _cmds(self, pid, **kw):
         return [c["cmd"] for c in self.app.report(rep(pid, **kw), "1.2.3.4")["commands"] if c["cmd"] != "level"]
 
-    def test_stop_show_deletes_test_recordings_once_the_phone_has_stopped(self):
-        self.app.set_keep_recordings(False)
+    def test_stop_show_never_deletes_anything_by_itself(self):
+        self.app.set_keep_recordings(False)                  # the old auto-purge switch: it no longer deletes a thing
         self.app.start_show(); self._cmds("a")
         self.app.stop_show()
-        self.assertEqual(["rec_stop"], self._cmds("a", recording=True))             # still finishing its file: no purge yet
-        self.assertEqual(["purge"], self._cmds("a", recording=False))
-        self.assertEqual([], self._cmds("a", recording=False))                       # once
+        self.assertEqual(["rec_stop"], self._cmds("a", recording=True))
+        self.assertEqual([], self._cmds("a", recording=False))
+
+    def test_pin_rules(self):
+        self.assertFalse(self.app.state()["pin_set"])
+        self.assertFalse(self.app.pin_ok("1234"))
+        for bad in ("", "12", "abcd", "123456789", None):
+            with self.assertRaises(ValueError): self.app.pin_set(bad)
+        self.app.pin_set("1234")
+        self.assertTrue(self.app.pin_ok("1234")); self.assertFalse(self.app.pin_ok("1235"))
+        with self.assertRaises(PermissionError): self.app.pin_set("5678", old="0000")
+        self.app.pin_set("5678", old="1234"); self.assertTrue(self.app.pin_ok("5678"))
+        tok = self.app.pin_token()
+        self.assertTrue(self.app.token_ok(tok)); self.assertFalse(self.app.token_ok("x"))
+        self.app.pin_set("1111", old="5678"); self.assertFalse(self.app.token_ok(tok))   # a new PIN forgets old iPads
+
+    def test_pin_survives_a_restart_and_is_never_stored_in_plain(self):
+        self.app.pin_set("1234")
+        raw = open(self.app.path).read()
+        self.assertNotIn("1234", raw)
+        again = App(self.app.path, FakeEngine(), Registry(), FakeAudio(), assets_dir=self.app.assets_dir)
+        self.assertTrue(again.pin_ok("1234"))
 
     def test_recordings_are_kept_by_default(self):
         self.app.start_show(); self._cmds("a")

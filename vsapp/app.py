@@ -108,6 +108,7 @@ class App:
         self.tls_port = None                      # set by __main__ when the https film link runs
         self.whip_base = "http://127.0.0.1:8889"
         self.probe_relay = self._tcp_probe_relay
+        self.disk_free_mb = self._hls_disk_free_mb
         self._relay = (-1e9, True)                # (checked at, ok): the probe is cached for a few seconds
         self.wall = time.time                     # wall clock for "when did this show end" (injectable for tests)
         self._guest_names: Dict[str, str] = {}    # guests seen this show: id -> name (they leave; the report keeps them)
@@ -848,6 +849,17 @@ class App:
             self._relay = (self.now(), ok)
         return ok
 
+    def _hls_disk_free_mb(self) -> Optional[float]:
+        """Free space where the web view's segments go (RAM on the Pi); None when there is no such place."""
+        import shutil
+        d = getattr(self.engine, "hls_dir", None)
+        try:
+            while d and not os.path.isdir(d):
+                d = os.path.dirname(d)
+            return shutil.disk_usage(d).free / 1e6 if d else None
+        except OSError:
+            return None
+
     SHOWS_KEPT = 10
 
     def _shows_path(self) -> str:
@@ -940,6 +952,15 @@ class App:
                 problems.append(f"{n}: app {v['app']} is older than {APP_VERSION} (update it)")
         if not self.s["band"]:
             problems.append("no band chosen")
+        try:
+            hdmi = (self.engine.status().get("sinks") or {}).get("hdmi") or {}
+        except Exception:
+            hdmi = {}
+        if hdmi.get("configured") and not hdmi.get("on"):
+            problems.append("the TVs' HDMI player is not running (cable out, or no TV switched on?)")
+        free = self.disk_free_mb()
+        if free is not None and free < 100:
+            problems.append(f"almost no space left for the web view ({free:.0f} MB)")
         if self.tls_port and not self._relay_ok():
             problems.append("guests cannot film: the camera relay (MediaMTX) is not running")
         def fix_for(p: str) -> str:                     # what the control room can offer next to a problem ("" = nothing it can do)

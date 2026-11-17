@@ -462,6 +462,25 @@ class AppTests(unittest.TestCase):
         self.assertEqual("install", fixes["Horns: app 0.19 is older than 0.20 (update it)"])
         self.assertEqual("", dict(zip(self.ready()["problems"], self.ready()["fix"])).get("Horns: not connected", ""))
 
+    def _sinks(self, **sinks):
+        self.eng.status = lambda: {"current": None, "live": [], "output": "hdmi", "sinks": sinks}
+
+    def test_ready_check_says_when_the_tv_player_is_not_running_but_only_if_there_is_one(self):
+        self._sinks(hdmi={"on": False, "configured": False})                                 # a Mac or a sim: no HDMI player at all
+        self.assertNotIn("HDMI", " | ".join(self.ready()["problems"]))
+        self._sinks(hdmi={"on": False, "configured": True})
+        self.assertIn("the TVs' HDMI player is not running (cable out, or no TV switched on?)", self.ready()["problems"])
+        self._sinks(hdmi={"on": True, "configured": True})
+        self.assertNotIn("HDMI", " | ".join(self.ready()["problems"]))
+
+    def test_ready_check_warns_when_the_web_view_has_no_room(self):
+        self.app.disk_free_mb = lambda: 40.0
+        self.assertIn("almost no space left for the web view (40 MB)", self.ready()["problems"])
+        self.app.disk_free_mb = lambda: 900.0
+        self.assertNotIn("space", " | ".join(self.ready()["problems"]))
+        self.app.disk_free_mb = lambda: None                                                 # nowhere to check: say nothing
+        self.assertNotIn("space", " | ".join(self.ready()["problems"]))
+
     def test_ready_check_wants_a_phone_and_a_band(self):
         self.assertIn("no phones connected yet", self.ready()["problems"]); self.assertIn("no band chosen", self.ready()["problems"])
 

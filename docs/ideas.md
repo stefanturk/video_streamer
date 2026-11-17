@@ -81,5 +81,5 @@ Marked **built** (overnight), **next** (small, safe, worth doing), **needs you**
 
 ## Round 8 (phase 3, 07:00)
 - **Relay check in the ready bar** - "guests cannot film: the camera relay (MediaMTX) is not running" before doors, only when the film link is on. **built (Q20)**
-- **Check the Pi's own services from the ready bar** (mpv/HDMI player running, disk space for HLS in RAM). **next**
+- **Check the Pi's own services from the ready bar** (HDMI player running, space for the web view). **built (Q22)**
 - **One-tap "Fix it" hints** next to each ready problem: "Choose" for no band, "How" for an old app. **built (Q21)**

@@ -183,3 +183,43 @@ class RegistryTests(unittest.TestCase):
 
 if __name__ == "__main__":
     unittest.main()
+
+
+class FilesInReportsTests(unittest.TestCase):
+    """Storage step 2: a phone lists its 4K files and what it is uploading; hostile values never get through."""
+    def setUp(self):
+        self.reg = Registry(now=lambda: 1000.0)
+
+    def f(self, **kw):
+        d = {"id": 41, "name": "VS_20261117_101500.mp4", "size": 7_000_000_000, "t": 1763374500, "sha": "a" * 64}
+        d.update(kw); return d
+
+    def test_files_and_uploads_are_kept_and_typed(self):
+        self.reg.report(report(files=[self.f(), self.f(id=42, pending=True, sha=None)],
+                               uploads=[{"id": 41, "name": "VS_x.mp4", "sent": 10, "size": 100, "state": "sending"}]))
+        files = self.reg.files_of("p1")
+        self.assertEqual([41, 42], [x["id"] for x in files])
+        self.assertEqual("a" * 64, files[0]["sha"]); self.assertTrue(files[1]["pending"]); self.assertNotIn("sha", files[1])
+        v = self.reg.view("p1", True)
+        self.assertNotIn("files", v)                                    # /state stays small
+        self.assertEqual((2, 14.0), (v["files_n"], round(v["files_gb"], 1)))
+        self.assertEqual("sending", v["uploads"][0]["state"])
+
+    def test_junk_is_dropped_and_lists_are_capped(self):
+        bad = [self.f(id="x"), self.f(name=None), self.f(size=-1), self.f(sha="zz"), "str", None, self.f(id=True), self.f(size=float("nan"))]
+        self.reg.report(report(files=bad + [self.f(id=i) for i in range(1000, 1400)], uploads="no"))
+        files = self.reg.files_of("p1")
+        self.assertEqual(200, len(files))
+        self.assertTrue(all(isinstance(x["id"], int) and x["size"] >= 0 and isinstance(x["name"], str) for x in files))
+        self.assertNotIn("zz", [x.get("sha") for x in files])
+        self.assertEqual([], self.reg.view("p1", True)["uploads"])
+        self.reg.report(report(files="nope")); self.assertEqual([], self.reg.files_of("p1"))
+
+    def test_names_are_plain_file_names_only(self):
+        self.reg.report(report(files=[self.f(name="../../etc/passwd"), self.f(id=2, name="a" * 500 + ".mp4"), self.f(id=3, name="ok.mp4")]))
+        names = [x["name"] for x in self.reg.files_of("p1")]
+        self.assertEqual(["passwd", "a" * 96, "ok.mp4"], names)
+
+    def test_guests_never_get_a_file_list(self):
+        self.reg.report(report(id="guest-ab12", guest=True, files=[self.f()]))
+        self.assertEqual([], self.reg.files_of("guest-ab12"))

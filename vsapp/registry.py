@@ -1,4 +1,5 @@
 """Phone registry: latest status per phone, alerts derived from it, one-shot command queues and the latest snapshot."""
+import re
 import threading
 import time
 from typing import Callable, Dict, List, Optional, Tuple
@@ -39,6 +40,57 @@ def clean_report(r: dict) -> dict:
     for k in _STRS:
         if k in r:
             out[k] = None if r[k] is None else str(r[k])[:80]
+    out["files"] = _files(r.get("files")) if r.get("guest") is not True else []
+    out["uploads"] = _uploads(r.get("uploads")) if r.get("guest") is not True else []
+    return out
+
+
+MAX_FILES, MAX_UPLOADS = 200, 4
+_HEX64 = re.compile(r"[0-9a-f]{64}")
+
+
+def _int(v, lo=0):
+    return int(v) if isinstance(v, (int, float)) and not isinstance(v, bool) and v == v and abs(v) != float("inf") and v >= lo else None
+
+
+def _name(v):
+    if not isinstance(v, str):
+        return None
+    n = v.replace("\\", "/").rsplit("/", 1)[-1][:96]
+    return n if n and n not in (".", "..") else None
+
+
+def _files(v) -> List[dict]:
+    """The phone's own 4K files (MediaStore id, name, size, optional SHA-256, still-pending flag). Capped and typed."""
+    out: List[dict] = []
+    for f in (v if isinstance(v, list) else []):
+        if not isinstance(f, dict):
+            continue
+        fid, size, name = _int(f.get("id"), 0), _int(f.get("size"), 0), _name(f.get("name"))
+        if fid is None or size is None or name is None:
+            continue
+        item = {"id": fid, "name": name, "size": size, "t": _int(f.get("t"), 0) or 0}
+        if isinstance(f.get("sha"), str) and _HEX64.fullmatch(f["sha"]):
+            item["sha"] = f["sha"]
+        if f.get("pending") is True:
+            item["pending"] = True
+        out.append(item)
+        if len(out) >= MAX_FILES:
+            break
+    return out
+
+
+def _uploads(v) -> List[dict]:
+    out: List[dict] = []
+    for u in (v if isinstance(v, list) else []):
+        if not isinstance(u, dict):
+            continue
+        fid, sent, size, name = _int(u.get("id"), 0), _int(u.get("sent"), 0), _int(u.get("size"), 0), _name(u.get("name"))
+        if None in (fid, sent, size, name):
+            continue
+        out.append({"id": fid, "name": name, "sent": sent, "size": size, "state": str(u.get("state", ""))[:24]})
+        if len(out) >= MAX_UPLOADS:
+            break
     return out
 
 
@@ -130,6 +182,10 @@ class Registry:
             cmds = self._cmds.pop(pid, [])
         return cmds[:MAX_QUEUED]
 
+    def files_of(self, pid: str) -> List[dict]:
+        with self._lock:
+            return [dict(f) for f in (self._last.get(pid) or {}).get("files", [])]
+
     def take(self, pid: str) -> List[dict]:
         """The commands waiting for a phone (cleared), without a new status report: used while a long-poll waits."""
         with self._lock:
@@ -167,6 +223,8 @@ class Registry:
             age = self.now() - self._seen[pid]
             snap = self._snap.get(pid)
             v = dict(r)
+        files = v.pop("files", [])                       # the list is for the Storage sheet; /state carries only the totals
+        v["files_n"], v["files_gb"] = len(files), sum(f["size"] for f in files) / 1e9
         v["age"] = age
         v["offline"] = age > OFFLINE_S
         v["minutes_to_full"] = minutes_to_full(r.get("battery_pct"), r.get("charging"), r.get("charge_rate"))

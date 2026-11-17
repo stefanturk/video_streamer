@@ -18,3 +18,4 @@ Plan: /Users/the owner/.claude/plans/i-want-to-start-toasty-bentley.md (started 
 - [ ] 10. Robustness sweep, version 0.20, docs/big-plans.md (steezysound.com/film + /watch, security), morning summary
 
 ## Log
+- Run 0 (23:10): item 3 server half done and pushed: poll/report reply now has on_air (+ cut wakes long-poll). Phone half (Kotlin parse, RigHub.onAir, green box) still to do. Cron changed to every 15 min; model switched Opus->Sonnet mid-run.

@@ -334,6 +334,18 @@ class AppTests(unittest.TestCase):
         self.assertIn(("show", None, True), evs)
         self.assertIn(("cut", "b", None), evs)
 
+    def test_show_log_says_how_long_each_cut_took_to_land(self):
+        """So a slow comeback ("a phone that hadnt been selected in a while seems to take a while") is measured in real use."""
+        self.live("a", "b")
+        self.eng.pick = lambda n: self.eng.calls.append(("pick", n))       # the cut does not land by itself now
+        self.app.pick("b")
+        self.t[0] += 2.5; self.eng.current = "b"
+        self.app.report(rep("a"), "1.2.3.4"); self.app.report(rep("b"), "1.2.3.4"); self.app.tick()
+        landed = [x for x in (json.loads(l) for l in open(self.app.log_path)) if x["ev"] == "landed" and x["angle"] == "b"]
+        self.assertEqual(1, len(landed))
+        self.assertAlmostEqual(2.5, landed[0]["s"], places=2)
+        self.assertFalse(landed[0]["warm"])                                  # b was not already sending when asked
+
     def test_output_modes_are_validated(self):
         with self.assertRaises(ValueError):
             self.app.set_output("projector")
@@ -352,7 +364,7 @@ class AppTests(unittest.TestCase):
         self.audio.v = ([0.5] * 4, False)
         for _ in range(3):
             self.t[0] += 1; self.app.tick()
-        self.assertIsNone(self.eng.last("override"))
+        self.assertFalse(self.app.state()["audio"]["silent"])   # no phone yet: the logo stays (nothing else to show)
 
     def _quiet_with_a_phone(self):
         self._logo(); self.app.reload_assets(); self.app.set_band("Band A")

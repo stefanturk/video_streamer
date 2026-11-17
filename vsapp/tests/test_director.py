@@ -53,6 +53,19 @@ class KeptOut(Base):
         self.d.set_kept_out({"a"})
         self.assertEqual("b", self.step(0.0).target)
 
+    def test_keeping_out_the_camera_you_tapped_in_manual_moves_off_it(self):
+        self.d.set_mode("manual")
+        self.step()
+        self.d.tap("b"); self.assertEqual("b", self.step(0.0).target)
+        self.d.set_kept_out({"b"})
+        self.assertEqual("c", self.step(0.0).target)
+
+    def test_keeping_out_the_camera_you_tapped_in_auto_moves_off_it(self):
+        self.step()
+        self.d.tap("b"); self.assertEqual("b", self.step(0.0).target)
+        self.d.set_kept_out({"b"})
+        self.assertEqual("c", self.step(0.0).target)
+
     def test_a_tap_shows_it_for_one_interval_then_rotation_carries_on(self):
         self.d.set_kept_out({"b"})
         self.step()
@@ -76,6 +89,16 @@ class KeptOut(Base):
         self.assertEqual("b", self.step(0.0).target)
         self.d.release()
         self.assertEqual("a", self.step(0.1).target)
+
+    def test_keeping_the_only_camera_out_shows_the_logo_and_lets_it_stop(self):
+        self.step(available=["a"])
+        self.d.set_kept_out({"a"})
+        dec = self.step(0.0, available=["a"], current="a")
+        self.assertIsNone(dec.target)
+        self.assertTrue(dec.logo)
+        self.assertEqual(set(), self.step(2.0, available=["a"], current="a").streaming)
+        self.d.tap("a")                                        # a tap still shows it
+        self.assertEqual("a", self.step(0.0, available=["a"]).target)
 
     def test_smart_never_follows_it(self):
         self.d.set_mode("smart")

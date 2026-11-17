@@ -86,7 +86,12 @@ class Director:
         return self.mode != "manual"
 
     def set_kept_out(self, angles):
+        new = set(angles) - self.kept_out
         self.kept_out = set(angles)
+        if self.wish in new:                       # an earlier tap on it no longer holds it on air
+            self.wish = None
+        if self.target in new:
+            self.tapped_until = 0.0
 
     def tap(self, angle: str):
         self._tap = angle
@@ -262,6 +267,9 @@ class Director:
                         n = self._after(self.target, avail)
                         nxt = n if n != self.target else None
         self._check_landed(current)
+        if self.target is None and self.held is None:
+            silent = True                              # nothing to show (all kept out, or none live): the logo
+            self.leaving, self.leaving_until = None, None   # the logo is always ready, so the old phone may stop
 
         streaming: Set[str] = set()
         for a in (self.target, nxt, self.before_hold if self.held else None):

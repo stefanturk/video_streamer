@@ -54,6 +54,7 @@ class App:
         self._last_audio = ([], None)
         self._last_start: Dict[str, float] = {}
         self._purge: set = set()                  # phones to clean up once they report they stopped recording
+        self._cut_at = None                       # (angle, when asked, already sending?) until its picture lands
         self._leveled: set = set()                # phones told "your angle now is level" this show
         self.reload_assets()
         for aid, a in self.s["angles"].items():
@@ -225,9 +226,14 @@ class App:
             self.engine.pick(d.target)
             if d.target:
                 self.log("cut", angle=d.target, held=bool(d.held))
+                warm = before is not None and d.target in before.streaming
+                self._cut_at = (d.target, self.now(), warm)
                 if before is not None and d.target in before.streaming:
                     self.registry.queue(d.target, {"cmd": "keyframe"})     # already sending: cut on a fresh IDR, not the next GOP
                     self.changed.notify_all()
+        if self._cut_at and d.landed and d.target == self._cut_at[0]:
+            aid, at, warm = self._cut_at; self._cut_at = None
+            self.log("landed", angle=aid, s=round(self.now() - at, 2), warm=warm)   # how long the picture took to arrive
         if hasattr(self.engine, "set_streaming"):
             self.engine.set_streaming(d.streaming)
         for aid in d.streaming:

@@ -37,7 +37,7 @@ button{font:inherit;color:inherit;border:0;background:none;cursor:pointer}
 .pill.ok{color:var(--ok)}.pill.warn{color:var(--warn)}.pill.bad{color:var(--bad)}
 .dot{width:8px;height:8px;border-radius:50%;background:currentColor;display:inline-block}
 .ready{border-radius:8px;padding:6px 10px;font-weight:700;font-size:13px;display:none;background:#1b1b1b;border:1px solid #2a2a2a;color:#cfcfcf}
-.ready .setlen{background:#262626;border-radius:6px;padding:0 9px;margin:0 3px;font-weight:800}
+.ready .setlen,.ready .fixbtn{background:#262626;border-radius:6px;padding:0 9px;margin:0 3px;font-weight:800}
 .ready.ok{display:block;color:#8fd19e}.ready.no{display:block;border-color:#7a3a1a;color:#ffb27a}.ready span{display:inline-block;margin:2px 10px 2px 0}
 .offline{background:var(--bad);color:#fff;text-align:center;padding:6px;border-radius:8px;font-weight:700;display:none}
 
@@ -239,6 +239,9 @@ function rigChip(){
   const w = S.rig && S.rig.warn || [], e = $("#srv");
   e.textContent = w.length ? "⚠ " + w[0] : "control room"; e.style.color = w.length ? "#ffb27a" : "";
 }
+function fixBtn(kind){
+  return kind === "band" ? ` <button class="fixbtn fixband">Choose</button>` : kind === "install" ? ` <button class="fixbtn fixinstall">How</button>` : "";
+}
 function readyBanner(){
   rigChip(); paintHide(); clockChip(); beepWatch();
   if (prevShow === true && S.show === false && S.report && S.report.seconds > 5) openReport();     // the show just stopped
@@ -246,8 +249,13 @@ function readyBanner(){
   const e = $("#ready"), r = S.ready;
   if (!r || S.show) { e.style.display = "none"; e.className = "ready"; return; }
   e.className = "ready " + (r.ok ? "ok" : "no");
-  e.innerHTML = (r.ok ? "✓ Ready to start" : "Before you start: " + r.problems.map(p => `<span>• ${esc(p)}</span>`).join(""))
+  e.innerHTML = (r.ok ? "✓ Ready to start" : "Before you start: " + r.problems.map((p, i) => `<span>• ${esc(p)}${fixBtn((r.fix || [])[i])}</span>`).join(""))
     + `<span style="float:right;color:#9a9a9a;font-weight:600">Set <button class="setlen" data-d="-15">−</button> ${S.set_minutes} min <button class="setlen" data-d="15">+</button></span>`;
+  e.querySelectorAll(".fixband").forEach(b => b.onclick = openBands);
+  e.querySelectorAll(".fixinstall").forEach(b => b.onclick = () => showSheet(`<h2>Update the phone app</h2><div class="hint">Plug the phone into the Mac (or use wireless adb) and run:</div>
+    <div class="addr" style="margin-top:10px">adb install -r --user 0 dist/videostreamer-debug.apk</div>
+    <div class="hint" style="margin-top:8px">The <b>--user 0</b> matters: the phones have a Work profile. Open the app afterwards.</div>
+    <div class="row" style="margin-top:14px"><button class="btn" style="margin-left:auto" onclick="closeSheet()">Done</button></div>`));
   e.querySelectorAll(".setlen").forEach(b => b.onclick = () => api("/api/set_minutes", {minutes: S.set_minutes + +b.dataset.d}));
 }
 setInterval(poll, 500); poll();

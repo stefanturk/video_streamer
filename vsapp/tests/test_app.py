@@ -453,6 +453,15 @@ class AppTests(unittest.TestCase):
         self.t[0] += 10; self.ready()
         self.assertEqual(2, len(calls))
 
+    def test_problems_that_have_a_fix_say_which_one(self):
+        self.app.report(rep("a", app="0.19"), "1.2.3.4"); self.app.set_angle("a", {"name": "Horns"})
+        r = self.ready()
+        self.assertEqual(len(r["problems"]), len(r["fix"]))                               # one fix entry per problem, same order
+        fixes = dict(zip(r["problems"], r["fix"]))
+        self.assertEqual("band", fixes["no band chosen"])
+        self.assertEqual("install", fixes["Horns: app 0.19 is older than 0.20 (update it)"])
+        self.assertEqual("", dict(zip(self.ready()["problems"], self.ready()["fix"])).get("Horns: not connected", ""))
+
     def test_ready_check_wants_a_phone_and_a_band(self):
         self.assertIn("no phones connected yet", self.ready()["problems"]); self.assertIn("no band chosen", self.ready()["problems"])
 

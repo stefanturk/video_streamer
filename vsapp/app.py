@@ -942,7 +942,9 @@ class App:
             problems.append("no band chosen")
         if self.tls_port and not self._relay_ok():
             problems.append("guests cannot film: the camera relay (MediaMTX) is not running")
-        return {"ok": not problems, "problems": problems}
+        def fix_for(p: str) -> str:                     # what the control room can offer next to a problem ("" = nothing it can do)
+            return "band" if p == "no band chosen" else "install" if "is older than" in p else ""
+        return {"ok": not problems, "problems": problems, "fix": [fix_for(p) for p in problems]}
 
     def _name_of(self, aid: Optional[str]) -> Optional[str]:
         if aid == LOGO:

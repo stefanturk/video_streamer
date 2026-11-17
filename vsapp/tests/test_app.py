@@ -94,6 +94,52 @@ class AppTests(unittest.TestCase):
         self.assertEqual(["rec_stop"], self._cmds("a", recording=True))
         self.assertEqual([], self._cmds("a", recording=False))
 
+    # --- storage step 3: collect is reply state, delete is a one-shot -------------------------------------------------------
+    class _Mac:
+        base = "http://192.168.68.5:9300"
+        def ready(self): return True
+        def announce(self, pid, f, token): return True
+
+    def _files(self, *ids, **kw):
+        return [{"id": i, "name": f"VS_{i}.mp4", "size": 5_000_000_000, "t": 1} for i in ids]
+
+    def test_collect_rides_the_reply_as_state_until_the_mac_confirms(self):
+        self.app.mac = self._Mac()
+        self.app.report(rep("a", recording=False, files=self._files(1, 2)), "1.2.3.4")
+        self.assertEqual([], self.app.report(rep("a", recording=False), "1.2.3.4")["collect"])
+        self.app.collect("a")
+        r1 = self.app.report(rep("a", recording=False, files=self._files(1, 2)), "1.2.3.4")
+        r2 = self.app.report(rep("a", recording=False, files=self._files(1, 2)), "1.2.3.4")
+        self.assertEqual(1, len(r1["collect"])); self.assertEqual(r1["collect"], r2["collect"])      # a lost reply loses nothing
+        self.app.collector.verified("a", 1, "VS_1.mp4", 5_000_000_000, "f" * 64)
+        self.assertEqual(2, self.app.report(rep("a", recording=False, files=self._files(1, 2)), "1.2.3.4")["collect"][0]["id"])
+
+    def test_a_new_collect_request_wakes_the_long_poll(self):
+        import threading
+        self.app.mac = self._Mac()
+        self.app.report(rep("a", recording=False, files=self._files(1)), "1.2.3.4")
+        out = []
+        t = threading.Thread(target=lambda: out.append(self.app.poll(rep("a", recording=False, streaming=False, files=self._files(1)), "1.2.3.4", wait=5)))
+        t.start(); time.sleep(0.3); self.app.collect("a"); t.join(3)
+        self.assertEqual(1, len(out[0]["collect"]))
+
+    def test_delete_is_a_one_shot_command_with_string_fields_for_a_verified_file(self):
+        self.app.mac = self._Mac()
+        self.app.report(rep("a", recording=False, files=self._files(1, 2)), "1.2.3.4")
+        with self.assertRaises(ValueError): self.app.delete_files("a", [1])                 # not copied yet
+        self.app.collector.verified("a", 1, "VS_1.mp4", 5_000_000_000, "f" * 64)
+        self.assertEqual(1, self.app.delete_files("a", [1]))
+        cmds = self.app.report(rep("a", recording=False, files=self._files(1, 2)), "1.2.3.4")["commands"]
+        d = [c for c in cmds if c["cmd"] == "delete"]
+        self.assertEqual([{"cmd": "delete", "id": "1", "name": "VS_1.mp4", "size": "5000000000", "force": "0"}], d)
+        self.assertEqual([], [c for c in self.app.report(rep("a", recording=False), "1.2.3.4")["commands"] if c["cmd"] == "delete"])
+
+    def test_delete_is_all_or_nothing(self):
+        self.app.report(rep("a", recording=False, files=self._files(1, 2)), "1.2.3.4")
+        self.app.collector.verified("a", 1, "VS_1.mp4", 5_000_000_000, "f" * 64)
+        with self.assertRaises(ValueError): self.app.delete_files("a", [1, 2])
+        self.assertEqual([], [c for c in self.app.report(rep("a", recording=False), "1.2.3.4")["commands"] if c["cmd"] == "delete"])
+
     def test_pin_rules(self):
         self.assertFalse(self.app.state()["pin_set"])
         self.assertFalse(self.app.pin_ok("1234"))

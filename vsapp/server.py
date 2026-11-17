@@ -319,6 +319,22 @@ def make_handler(app):
                     return self._send(200, {"ok": True}, extra={"Set-Cookie": self._pin_cookie(app.pin_token())})
                 elif path == "/api/pin/lock":
                     return self._send(200, {"ok": True}, extra={"Set-Cookie": self._pin_cookie("", 0)})
+                elif path == "/api/collect":
+                    ids = body.get("ids")
+                    if ids is not None and (not isinstance(ids, list) or len(ids) > 200 or not all(isinstance(i, int) and not isinstance(i, bool) for i in ids)):
+                        raise ValueError("bad ids")
+                    return self._send(200, {"ok": True, "result": app.collect(str(body["id"]), ids), "state": app.state()})
+                elif path == "/api/collect/cancel":
+                    app.collector.cancel(str(body["id"]))
+                elif path == "/api/delete":
+                    ids = body.get("ids")
+                    if not isinstance(ids, list) or not all(isinstance(i, int) and not isinstance(i, bool) for i in ids):
+                        raise ValueError("bad ids")
+                    denied = self._pin_denied(body)
+                    if denied:
+                        return denied
+                    n = app.delete_files(str(body["id"]), ids, body.get("force") is True)
+                    return self._send(200, {"ok": True, "queued": n, "state": app.state()})
                 elif path == "/api/purge":
                     denied = self._pin_denied(body)
                     if denied:

@@ -223,3 +223,10 @@ class FilesInReportsTests(unittest.TestCase):
     def test_guests_never_get_a_file_list(self):
         self.reg.report(report(id="guest-ab12", guest=True, files=[self.f()]))
         self.assertEqual([], self.reg.files_of("guest-ab12"))
+
+    def test_a_report_without_the_list_keeps_the_last_one(self):
+        self.reg.report(report(files=[self.f()]))
+        self.reg.report(report())
+        self.assertEqual(1, len(self.reg.files_of("p1")))
+        self.reg.report(report(files=[]))
+        self.assertEqual(0, len(self.reg.files_of("p1")))

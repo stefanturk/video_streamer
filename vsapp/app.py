@@ -12,6 +12,7 @@ import time
 from typing import Callable, Dict, List, Optional
 
 from . import assets as assets_mod
+from .collect import Collector
 from .brain import AutoDim, SilenceDetector, SmartPicker
 from .director import MODES as CONTROLS, Director
 from .engine import OUTPUTS
@@ -98,6 +99,10 @@ class App:
         self._last_audio = ([], None)
         self._last_start: Dict[str, float] = {}
         self._pin_bad, self._pin_locked_until = 0, 0.0
+        self.mac = None                           # the link to the Mac helper (storage step 4); None = no Mac known
+        self.collector = Collector(self.registry, now, self.log, lambda: self.mac,
+                                   os.path.join(os.path.dirname(os.path.abspath(settings_path)), "copied.json"))
+        self._told_collect: Dict[str, list] = {}  # last `collect` state each phone was given
         self._cut_at = None                       # (angle, when asked, already sending?) until its picture lands
         self._leveled: set = set()                # phones told "your angle now is level" this show
         self._zoom_at = (0.5, 0.5)                # where the program view was held
@@ -219,6 +224,7 @@ class App:
             self._told_every[aid] = reply["snapshot_every"]
             self._told_rec[aid] = reply["record"]
             self._told_feat[aid] = reply["featured"]
+            self._told_collect[aid] = reply.get("collect", [])
             return reply
 
     # --- guests (0.19c): a browser on /join that films for one interval at a time, never picked by Auto or Smart ---------
@@ -346,7 +352,8 @@ class App:
         return {"ok": True, "stream_to": f"{server_ip}:{a['port']}", "stream": self._want_stream(aid), "record": self._want_record(a), "size": self.s["size"],
                 "srt_latency_ms": int(getattr(self.engine, "srt_latency_ms", 120)),
                 "snapshot_every": self._photo_every(a), "commands": cmds, "featured": self._featured(aid),
-                "on_air": self._picked == aid}           # on the TVs now, whoever put it there: the phone shows FEATURED
+                "on_air": self._picked == aid,
+                "collect": self.collector.state_for(aid, bool(self.s["show"]))}           # on the TVs now, whoever put it there: the phone shows FEATURED
 
     def _featured(self, aid: str) -> bool:
         return aid in self.director.featured()
@@ -379,16 +386,17 @@ class App:
             last_every = self._told_every.get(aid)
             last_rec = self._told_rec.get(aid)
             last_feat = self._told_feat.get(aid)
+            last_collect = self._told_collect.get(aid)
             reply = self.report(r, server_ip)
             if not reply.get("ok", True):
                 return reply                          # a guest the show has no room for
             sig = lambda x: (x.get("stream"), x.get("snapshot_every"), x.get("record"), x.get("featured"), x.get("on_air"),
-                             x.get("blocked"), x.get("show"))
+                             x.get("blocked"), x.get("show"), x.get("collect"))
             if r.get("guest"):
-                last_sig = (self._told.get(aid), last_every, None, last_feat, None, None, None)
+                last_sig = (self._told.get(aid), last_every, None, last_feat, None, None, None, None)
                 disagrees = False
             else:
-                last_sig = (last, last_every, last_rec, last_feat, reply.get("on_air"), reply.get("blocked"), reply.get("show"))
+                last_sig = (last, last_every, last_rec, last_feat, reply.get("on_air"), reply.get("blocked"), reply.get("show"), last_collect)
                 disagrees = reply["stream"] != bool(r.get("streaming"))
             if disagrees and time.monotonic() - self._early.get(aid, -1e9) >= 2.0:
                 self._early[aid] = time.monotonic()
@@ -607,6 +615,27 @@ class App:
 
     def token_ok(self, tok) -> bool:
         return self.pin_is_set() and isinstance(tok, str) and hmac.compare_digest(tok, self.pin_token())
+
+    # --- collecting and deleting a phone's 4K files (storage step 3) ----------------------------
+    def collect(self, pid: str, ids=None) -> dict:
+        with self.lock:
+            r = self.collector.request(pid, None if ids is None else [int(i) for i in ids])
+            self.log("collect", angle=pid, queued=len(r["queued"]))
+            self.changed.notify_all()
+            return r
+
+    def delete_files(self, pid: str, ids: list, force: bool = False) -> int:
+        """Ask a phone to delete files it holds. Verified copies only unless `force`; never while it films a show. PIN is the server's job."""
+        if not ids or len(ids) > 10:
+            raise ValueError("1 to 10 files at a time")
+        with self.lock:
+            files = [self.collector.delete_check(pid, int(i), bool(force), bool(self.s["show"])) for i in ids]   # all or nothing
+            for f in files:
+                self.registry.queue(pid, {"cmd": "delete", "id": str(f["id"]), "name": f["name"], "size": str(f["size"]),
+                                          "force": "1" if force else "0"})
+                self.log("delete", angle=pid, file=f["name"], force=bool(force))
+            self.changed.notify_all()
+            return len(files)
 
     def purge_recordings(self):
         """The iPad's "Delete test recordings": every phone deletes its finished files (never the one being written)."""

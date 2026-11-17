@@ -174,9 +174,12 @@ class Registry:
 
     def report(self, r: dict) -> List[dict]:
         """Store a phone's status; returns (and clears) the commands waiting for it."""
+        has_files = "files" in r
         r = clean_report(r)
         pid = str(r["id"])
         with self._lock:
+            if not has_files and pid in self._last and r.get("guest") is not True:
+                r["files"] = self._last[pid].get("files", [])        # a report without the list (an old app) keeps the last one
             self._last[pid] = dict(r)
             self._seen[pid] = self.now()
             cmds = self._cmds.pop(pid, [])
@@ -185,6 +188,11 @@ class Registry:
     def files_of(self, pid: str) -> List[dict]:
         with self._lock:
             return [dict(f) for f in (self._last.get(pid) or {}).get("files", [])]
+
+    def last_of(self, pid: str) -> Optional[dict]:
+        with self._lock:
+            r = self._last.get(pid)
+            return None if r is None else dict(r)
 
     def take(self, pid: str) -> List[dict]:
         """The commands waiting for a phone (cleared), without a new status report: used while a long-poll waits."""

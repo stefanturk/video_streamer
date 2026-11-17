@@ -1,0 +1,110 @@
+"""Storage step 3: the Pi decides which 4K file each phone uploads next, and which a phone may delete. The phone only obeys state."""
+import os
+import tempfile
+import unittest
+
+from vsapp.collect import Collector
+from vsapp.registry import Registry
+
+
+class FakeMac:
+    base = "http://192.168.68.5:9300"
+
+    def __init__(self):
+        self.up, self.told = True, []
+
+    def ready(self):
+        return self.up
+
+    def announce(self, pid, f, token):
+        self.told.append((pid, f["id"], token)); return self.up
+
+
+def f(i, size=7_000_000_000, **kw):
+    d = {"id": i, "name": f"VS_2026111{i}_101500.mp4", "size": size, "t": 1}
+    d.update(kw); return d
+
+
+class CollectorTests(unittest.TestCase):
+    def setUp(self):
+        self.t = [1000.0]
+        self.reg = Registry(now=lambda: self.t[0]); self.mac = FakeMac()
+        self.path = os.path.join(tempfile.mkdtemp(), "copied.json")
+        self.c = Collector(self.reg, lambda: self.t[0], lambda *a, **k: None, lambda: self.mac, self.path)
+        self.show = False
+
+    def phone(self, pid, files, **kw):
+        self.reg.report({"id": pid, "model": "Pixel", "files": files, "streaming": False, **kw})
+
+    def state(self, pid):
+        return self.c.state_for(pid, self.show)
+
+    def test_requesting_hands_the_phone_one_file_with_a_token_and_url(self):
+        self.phone("a", [f(1), f(2)])
+        r = self.c.request("a")
+        self.assertEqual([1, 2], r["queued"])
+        st = self.state("a")
+        self.assertEqual(1, len(st))                                        # one file at a time per phone
+        self.assertEqual({"id", "name", "size", "url", "token"}, set(st[0]))
+        self.assertTrue(st[0]["url"].startswith("http://192.168.68.5:9300/") and st[0]["token"] in st[0]["url"])
+        self.assertEqual(st, self.state("a"))                               # same state until it is verified: a lost reply costs nothing
+        self.assertEqual(1, len(self.mac.told))                             # announced once to the Mac
+
+    def test_verified_moves_to_the_next_file_and_is_remembered(self):
+        self.phone("a", [f(1), f(2)]); self.c.request("a")
+        first = self.state("a")[0]
+        self.c.verified("a", 1, first["name"], first["size"], "b" * 64)
+        self.assertEqual(2, self.state("a")[0]["id"])
+        self.assertTrue(self.c.is_verified("a", f(1)))
+        again = Collector(self.reg, lambda: 0, lambda *a, **k: None, lambda: self.mac, self.path)
+        self.assertTrue(again.is_verified("a", f(1)))                       # survives a restart
+        self.assertEqual("already copied", self.c.request("a", [1])["skipped"][1])
+
+    def test_at_most_two_phones_upload_at_once(self):
+        for p in "abc":
+            self.phone(p, [f(1)]); self.c.request(p)
+        got = [bool(self.state(p)) for p in "abc"]
+        self.assertEqual([True, True, False], got)
+        t = self.state("a")[0]; self.c.verified("a", 1, t["name"], t["size"], "c" * 64)
+        self.assertTrue(self.state("c"))                                    # a slot freed: the waiting phone starts
+
+    def test_no_mac_means_nothing_is_handed_out_and_the_files_wait(self):
+        self.mac.up = False
+        self.phone("a", [f(1)]); self.c.request("a")
+        self.assertEqual([], self.state("a"))
+        self.mac.up = True
+        self.assertEqual(1, len(self.state("a")))
+
+    def test_a_phone_streaming_in_a_show_is_not_asked_to_upload(self):
+        self.phone("a", [f(1)], streaming=True); self.c.request("a"); self.show = True
+        self.assertEqual([], self.state("a"))
+        self.show = False
+        self.assertEqual(1, len(self.state("a")))
+
+    def test_pending_and_unknown_and_junk_requests_are_skipped(self):
+        self.phone("a", [f(1, pending=True), f(2)])
+        r = self.c.request("a", [1, 2, 99])
+        self.assertEqual([2], r["queued"]); self.assertEqual({1, 99}, set(r["skipped"]))
+        with self.assertRaises(ValueError): self.c.request("nobody")
+
+    def test_delete_only_what_is_verified_unless_forced(self):
+        self.phone("a", [f(1), f(2)])
+        self.c.request("a"); t = self.state("a")[0]; self.c.verified("a", 1, t["name"], t["size"], "d" * 64)
+        self.assertEqual(1, self.c.delete_check("a", 1, False, self.show)["id"])
+        with self.assertRaisesRegex(ValueError, "not copied"): self.c.delete_check("a", 2, False, self.show)
+        self.assertEqual(2, self.c.delete_check("a", 2, True, self.show)["id"])
+        with self.assertRaisesRegex(ValueError, "not on the phone"): self.c.delete_check("a", 9, True, self.show)
+
+    def test_delete_refused_if_the_file_changed_since_it_was_copied(self):
+        self.phone("a", [f(1)]); self.c.request("a"); t = self.state("a")[0]
+        self.c.verified("a", 1, t["name"], t["size"], "e" * 64)
+        self.phone("a", [f(1, size=t["size"] + 5)])                          # same id, different size: not the file we copied
+        with self.assertRaisesRegex(ValueError, "not copied"): self.c.delete_check("a", 1, False, self.show)
+
+    def test_delete_refused_while_the_phone_streams_in_a_show(self):
+        self.phone("a", [f(1)], streaming=True); self.show = True
+        with self.assertRaisesRegex(ValueError, "show"): self.c.delete_check("a", 1, True, self.show)
+
+    def test_cancel_clears_the_queue(self):
+        self.phone("a", [f(1), f(2)]); self.c.request("a"); self.state("a")
+        self.c.cancel("a"); self.assertEqual([], self.state("a"))

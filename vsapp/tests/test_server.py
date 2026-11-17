@@ -68,6 +68,18 @@ class ServerTests(unittest.TestCase):
         self.assertEqual(429, codes[-1])
         self.assertEqual(429, self.js("/api/purge", {"pin": "4321"})[0])                # even the right one waits
 
+    def test_collect_and_delete_routes(self):
+        self.js("/api/phone/report", {"id": "a", "model": "Pixel", "files": [{"id": 1, "name": "VS_1.mp4", "size": 9, "t": 1}]})
+        code, r = self.js("/api/collect", {"id": "a"}); self.assertEqual((200, [1]), (code, r["result"]["queued"]))
+        self.assertEqual(400, self.js("/api/collect", {"id": "a", "ids": "all"})[0])
+        self.assertEqual(400, self.js("/api/collect", {"id": "nobody"})[0])
+        self.assertEqual("pin_needed", self.js("/api/delete", {"id": "a", "ids": [1]})[1]["error"])    # deleting needs the PIN
+        self.app.pin_set("4321")
+        code, r = self.js("/api/delete", {"id": "a", "ids": [1], "pin": "4321"})
+        self.assertEqual(400, code); self.assertIn("not copied", r["error"])
+        code, r = self.js("/api/delete", {"id": "a", "ids": [1], "pin": "4321", "force": True})
+        self.assertEqual((200, 1), (code, r["queued"]))
+
     def test_index_page_is_served(self):
         code, body, h = self.call("/")
         self.assertEqual(code, 200); self.assertIn("text/html", h["Content-Type"]); self.assertIn(b"host.local", body)
@@ -391,7 +403,7 @@ class JoinServerTests(unittest.TestCase):
         self.app.report({"id": "a", "model": "Pixel 7a", "battery_pct": 50}, "127.0.0.1")
         for path in ("/", "/state", "/source/logos/x.jpg", "/snapshot/a.jpg", "/api/band", "/api/shows", "/index.html", "/nope"):
             self.assertEqual((path, 404), (path, self.call(path)[0]))
-        for path in ("/api/purge", "/api/pick", "/api/cmd", "/api/band", "/api/show", "/api/zoom", "/api/release", "/api/keep", "/api/pin/set", "/api/pin/login"):
+        for path in ("/api/purge", "/api/pick", "/api/cmd", "/api/band", "/api/show", "/api/zoom", "/api/release", "/api/keep", "/api/pin/set", "/api/pin/login", "/api/collect", "/api/delete"):
             self.assertEqual((path, 404), (path, self.call(path, b"{}")[0]))
         self.assertEqual(200, self.call("/film")[0]); self.assertEqual(200, self.call("/watch")[0])
         self.assertEqual(200, self.call("/api/addresses")[0]); self.assertEqual(200, self.call("/health")[0])

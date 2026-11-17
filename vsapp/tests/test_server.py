@@ -86,6 +86,10 @@ class ServerTests(unittest.TestCase):
         _, r = self.js("/api/phone/report", {"id": "a"})
         self.assertIn({"cmd": "crop", "x": 0.7, "y": 0.2, "scale": 1.0, "ramp_s": 4.0}, r["commands"])
 
+    def test_quiet_rotation_switch(self):
+        self.assertEqual(200, self.js("/api/quiet_rotate", {"on": True})[0])
+        self.assertTrue(self.js("/state")[1]["quiet_rotate"])
+
     def test_release_of_one_finger(self):
         self.js("/api/show", {"on": True})
         for p in ("a", "b", "c"):

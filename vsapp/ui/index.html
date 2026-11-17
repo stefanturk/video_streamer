@@ -407,7 +407,11 @@ async function openWatch(){
 function openBands(){
   showSheet(`<h2>Band</h2><div class="hint">Its logos and videos become tiles. The one you tap last also plays whenever the band is quiet and between shows.</div>
     <div class="row" id="bands" style="margin-top:12px">${S.bands.map(b => `<button class="btn ${b === S.band ? "go" : ""}" data-b="${esc(b)}">${esc(b)}</button>`).join("")}</div>
+    <label style="margin-top:14px">When it is quiet</label>
+    <div class="seg" id="q_rot" style="display:flex"><button data-v="0" class="${S.quiet_rotate ? "" : "on"}">One screen</button><button data-v="1" class="${S.quiet_rotate ? "on" : ""}">Rotate all</button></div>
+    <div class="hint">Rotate all: the quiet screen steps through every logo and video, one per auto-change time.</div>
     <div class="row" style="margin-top:14px"><button class="btn" style="margin-left:auto" onclick="closeSheet()">Done</button></div>`);
+  $("#q_rot").onclick = e => { const b = e.target.closest("button"); if (!b) return; api("/api/quiet_rotate", {on: b.dataset.v === "1"}).then(() => { $("#q_rot").querySelectorAll("button").forEach(x => x.classList.toggle("on", x === b)); }); };
   $("#bands").onclick = e => { const b = e.target.closest("button"); if (b) api("/api/band", {band:b.dataset.b}).then(closeSheet); };
 }
 let lensWant = null;

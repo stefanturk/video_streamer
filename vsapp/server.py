@@ -257,6 +257,8 @@ def make_handler(app):
                     app.set_keep_recordings(bool(body["on"]))
                 elif path == "/api/source":
                     app.pick_source(str(body["id"]))
+                elif path == "/api/quiet_rotate":
+                    app.set_quiet_rotate(bool(body["on"]))
                 elif path == "/api/interval":
                     app.set_interval(float(body["seconds"]))
                 elif path == "/api/show":

@@ -502,6 +502,39 @@ class AppTests(unittest.TestCase):
         App(self.path, self.eng, Registry(), self.audio, assets_dir=os.path.join(self.dir, "assets"), now=lambda: self.t[0])
         self.assertEqual(vid, self.eng.defined["logo"][2])                          # remembered per band
 
+    def _quiet_ticks(self, seconds):
+        for _ in range(int(seconds)):
+            self.t[0] += 1; self.app.report(rep("a"), "1.2.3.4"); self.app.report(rep("b"), "1.2.3.4"); self.app.tick()
+
+    def test_with_rotation_on_the_quiet_screen_cycles_through_the_logos_and_videos(self):
+        logo = self._logo(); vid = self._video(); self.app.reload_assets(); self.app.set_band("Band A")
+        self._quiet_with_a_phone()
+        self.app.set_quiet_rotate(True)
+        self.assertTrue(self.app.state()["quiet_rotate"])
+        seen = []
+        for _ in range(4):
+            self._quiet_ticks(7); seen.append(self.eng.defined["logo"][2])
+        self.assertEqual({logo, vid}, set(seen))                                    # it visited both
+        self.assertNotEqual(seen[0], seen[1])                                       # and moved on each time
+        self.assertEqual("logo", self.eng.last("override"))                         # still the quiet screen on air
+
+    def test_without_rotation_the_quiet_screen_stays_on_the_chosen_source(self):
+        logo = self._logo(); self._video(); self.app.reload_assets(); self.app.set_band("Band A")
+        self._quiet_with_a_phone(); self._quiet_ticks(20)
+        self.assertEqual(logo, self.eng.defined["logo"][2]); self.assertFalse(self.app.state()["quiet_rotate"])
+
+    def test_rotation_ends_when_the_music_is_back_and_the_chosen_source_returns(self):
+        logo = self._logo(); self._video(); self.app.reload_assets(); self.app.set_band("Band A")
+        self._quiet_with_a_phone(); self.app.set_quiet_rotate(True); self._quiet_ticks(7)
+        self.assertNotEqual(logo, self.eng.defined["logo"][2])
+        self.audio.v = ([0.3] * 4, False); self.audio.silent_for = 0.0; self._quiet_ticks(3)
+        self.assertEqual(logo, self.eng.defined["logo"][2])
+
+    def test_rotation_setting_is_remembered(self):
+        self.app.set_quiet_rotate(True)
+        app2 = App(self.path, self.eng, Registry(), self.audio, assets_dir=self.dir, now=lambda: 0)
+        self.assertTrue(app2.state()["quiet_rotate"])
+
     def test_unknown_source_is_refused(self):
         self._logo(); self.app.reload_assets(); self.app.set_band("Band A")
         with self.assertRaises(ValueError):

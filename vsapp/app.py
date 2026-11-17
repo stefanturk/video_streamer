@@ -27,7 +27,7 @@ GUEST_FORGET_S = 10.0  # a guest page silent this long is gone: its tile goes (a
 GUEST_READ = "rtsp://127.0.0.1:8554"   # where the engine reads a guest's camera (MediaMTX; path = the guest's id)
 
 DEFAULTS = {"show": False, "output": "hdmi", "control": "auto", "band": None, "interval": 6.0, "silence_s": 4.0, "snapshot_every": 30,
-            "size": "1080p", "angles": {}, "quiet_source": {},
+            "size": "1080p", "angles": {}, "quiet_source": {}, "quiet_rotate": False,
             "keep_recordings": True}    # False = delete each phone's finished files after Stop show. Deleting is never on the iPad:
                                         # the owner or Claude runs tools/purge_recordings.sh after checking the files saved
 
@@ -67,6 +67,8 @@ class App:
         self._zoom_at = (0.5, 0.5)                # where the program view was held
         self.guest_read = GUEST_READ
         self._client_ip: Dict[str, str] = {}      # phone/guest id -> the address its reports came from
+        self._rot_id: Optional[str] = None        # quiet-screen rotation: the source on now (None = the chosen one)
+        self._rot_at = 0.0
         self._guest_feat: Dict[str, float] = {}   # guest -> when its Feature me started (it lasts one interval)
         self._guest_wait: Dict[str, float] = {}   # guest -> when it may press Feature me again
         self.reload_assets()
@@ -368,6 +370,7 @@ class App:
         z = self.director.take_unzoom()
         if z is not None:                             # a tap or a feature ended the zoom: that phone drops its crop now
             self._crop(z, 1.0, 0.0)
+        self._rotate_quiet(d.logo)
         if self._quiet() is not None:
             self.engine.set_override(LOGO if d.logo else None)
         if d.target != self._picked:
@@ -549,11 +552,42 @@ class App:
         self._sync_logo()
 
     def _quiet(self) -> Optional[dict]:
-        """The source shown when the band is quiet (and between shows): the one picked for this band, else its first logo."""
+        """The source shown when the band is quiet (and between shows): the one picked for this band, else its first logo.
+        With rotation on, while the quiet screen is on air it is whichever source the rotation is at."""
         src = assets_mod.sources(self.assets, self.s["band"])
-        want = (self.s.get("quiet_source") or {}).get(self.s["band"] or "")
+        want = self._rot_id or (self.s.get("quiet_source") or {}).get(self.s["band"] or "")
         return next((x for x in src if x["id"] == want), None) or next((x for x in src if x["kind"] == "logo"), None) \
             or (src[0] if src else None)
+
+    def set_quiet_rotate(self, on: bool):
+        """The quiet screen steps through all the band's logos and videos, one per auto-change time, instead of staying on one."""
+        with self.lock:
+            self.s["quiet_rotate"] = bool(on); self._save()
+            if not on and self._rot_id is not None:
+                self._rot_id = None; self._sync_logo()
+            self.changed.notify_all()
+
+    def _rotate_quiet(self, on_air: bool):
+        """Called from _decide with whether the quiet screen is on air now. Steps to the next source each interval; when the
+        quiet screen goes off air the chosen source is back for next time."""
+        if not self.s.get("quiet_rotate") or not on_air:
+            if self._rot_id is not None:
+                self._rot_id = None; self._sync_logo()
+            self._rot_at = 0.0
+            return
+        src = [x["id"] for x in assets_mod.sources(self.assets, self.s["band"])]
+        if len(src) < 2:
+            return
+        t = self.now()
+        if self._rot_at == 0.0:
+            self._rot_at = t                           # just went on air: show the chosen source for one interval first
+            return
+        if t - self._rot_at >= self.s["interval"]:
+            cur = self._quiet()["id"] if self._quiet() else src[0]
+            self._rot_id = src[(src.index(cur) + 1) % len(src)] if cur in src else src[0]
+            self._rot_at = t
+            self._sync_logo()
+            self.log("quiet", source=self._rot_id)
 
     def pick_source(self, sid: str):
         """Tap on a logo or video tile: it goes on air now (until a camera is tapped) and becomes the quiet source."""
@@ -637,7 +671,7 @@ class App:
                     "engine": st, "on_air": st.get("current"), "on_air_name": self._name_of(st.get("current")),
                     "audio": {"online": bool(getattr(self.audio, "online", True)), "levels": levels, "no_signal": no_signal,
                               "silent": self.silence.silent},
-                    "alert_count": n_alerts, "server_time": self.now(), "interval": self.s["interval"], "size": self.s["size"], "auto_logo": self.director.auto_logo, "keep_recordings": self.s["keep_recordings"], "webrtc": "webrtc" in (getattr(self.engine, "sinks", None) or {}),
+                    "alert_count": n_alerts, "server_time": self.now(), "interval": self.s["interval"], "size": self.s["size"], "auto_logo": self.director.auto_logo, "quiet_rotate": bool(self.s.get("quiet_rotate")), "keep_recordings": self.s["keep_recordings"], "webrtc": "webrtc" in (getattr(self.engine, "sinks", None) or {}),
                     "director": self.director.status(), "photo_every": self._photo_every({}), "smart_ok": self.picker is not None and bool(levels)}
 
     def _name_of(self, aid: Optional[str]) -> Optional[str]:

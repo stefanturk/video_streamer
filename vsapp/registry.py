@@ -15,6 +15,17 @@ def _ago(age: float) -> str:
     return f"last seen {int(age)} s ago" if age < 120 else f"last seen {int(age // 60)} min ago"
 
 
+def minutes_to_full(pct, charging, rate_pct_per_h) -> Optional[int]:
+    """How long until 100 %, from how fast it is filling now. None when not charging, no rate yet, or not filling."""
+    if not charging or pct is None or rate_pct_per_h is None:
+        return None
+    if pct >= 100:
+        return 0
+    if rate_pct_per_h <= 0.5:
+        return None
+    return int((100 - pct) / rate_pct_per_h * 60)
+
+
 def alerts_for(r: dict, age: float, want_stream: bool, phone_mode: str = "record_stream") -> List[dict]:
     """Everything worth the operator's attention about one phone. level: warn (amber) or bad (red)."""
     out: List[dict] = []
@@ -35,6 +46,9 @@ def alerts_for(r: dict, age: float, want_stream: bool, phone_mode: str = "record
                 add("battery", "bad" if ml < BAD_MIN else "warn", f"battery {pct}% · ~{int(ml)} min left")
         elif pct < 20:                              # no drain estimate yet: go by the percentage
             add("battery", "bad" if pct < 10 else "warn", f"battery {pct}%")
+    elif pct is not None and charging and (r.get("charge_rate") or 0) < -1.0 and pct < 100:
+        # plugged in but the camera draws more than the charger gives: it will still run flat, just slower
+        add("battery", "bad" if pct < 10 else "warn", f"charging but still draining ({pct}%): use a stronger charger")
     th, temp = r.get("thermal") or 0, r.get("temp_c")
     if th >= 3:
         add("heat", "bad", "overheating")
@@ -124,6 +138,7 @@ class Registry:
             v = dict(r)
         v["age"] = age
         v["offline"] = age > OFFLINE_S
+        v["minutes_to_full"] = minutes_to_full(r.get("battery_pct"), r.get("charging"), r.get("charge_rate"))
         v["snapshot_age"] = (self.now() - snap[1]) if snap else None
         v["alerts"] = alerts_for(r, age, want_stream, phone_mode)
         return v

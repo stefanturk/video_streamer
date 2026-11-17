@@ -67,6 +67,26 @@ class AlertTests(unittest.TestCase):
         self.assertIn("not connected", al[0]["text"])
         self.assertEqual(kinds(alerts_for(stale, 90, True)), {"contact": "bad"})
 
+    def test_charging_but_still_draining_is_worth_a_warning(self):
+        al = alerts_for(report(battery_pct=40, charging=True, charge_rate=-6.0, minutes_left=None), 1, True)
+        self.assertEqual(kinds(al), {"battery": "warn"}); self.assertIn("charging", al[0]["text"])
+        al = alerts_for(report(battery_pct=9, charging=True, charge_rate=-6.0, minutes_left=None), 1, True)
+        self.assertEqual(kinds(al), {"battery": "bad"})
+        self.assertEqual(alerts_for(report(battery_pct=40, charging=True, charge_rate=20.0), 1, True), [])   # filling: fine
+        self.assertEqual(alerts_for(report(battery_pct=40, charging=True), 1, True), [])                      # no rate yet: fine
+        self.assertEqual(alerts_for(report(battery_pct=100, charging=True, charge_rate=0.0), 1, True), [])    # full
+
+    def test_view_gives_minutes_to_full_while_charging(self):
+        t = [100.0]; reg = Registry(now=lambda: t[0])
+        reg.report(report(battery_pct=60, charging=True, charge_rate=30.0))
+        self.assertEqual(reg.view("p1", False)["minutes_to_full"], 80)                 # 40 % at 30 %/h
+        reg.report(report(battery_pct=60, charging=True, charge_rate=-3.0))
+        self.assertIsNone(reg.view("p1", False)["minutes_to_full"])
+        reg.report(report(battery_pct=60, charging=False, charge_rate=30.0))
+        self.assertIsNone(reg.view("p1", False)["minutes_to_full"])
+        reg.report(report(battery_pct=100, charging=True, charge_rate=0.0))
+        self.assertEqual(reg.view("p1", False)["minutes_to_full"], 0)
+
     def test_view_marks_a_silent_phone_offline(self):
         t = [100.0]; reg = Registry(now=lambda: t[0])
         reg.report(report()); self.assertFalse(reg.view("p1", False)["offline"])

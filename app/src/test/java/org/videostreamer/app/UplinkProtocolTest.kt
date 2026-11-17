@@ -139,6 +139,29 @@ class UplinkProtocolTest {
         assertNull(t.minutesLeft(70))
     }
 
+    // --- charging: how fast it is really filling (or still draining) ------------------------------
+    @Test fun chargeRateIsPercentPerHourWhileOnTheCharger() {
+        val t = BatteryTrend(); t.add(0, 50, true); t.add(10 * 60_000, 55, true)
+        assertEquals(30.0, t.chargeRatePerHour()!!, 0.1)                 // +5 % in 10 min
+    }
+
+    @Test fun chargingButStillDrainingIsANegativeRate() {
+        val t = BatteryTrend(); t.add(0, 50, true); t.add(10 * 60_000, 48, true)
+        assertEquals(-12.0, t.chargeRatePerHour()!!, 0.1)
+    }
+
+    @Test fun chargeRateNeedsFiveMinutesAndForgetsWhenUnplugged() {
+        val t = BatteryTrend(); t.add(0, 50, true); t.add(60_000, 51, true)
+        assertNull(t.chargeRatePerHour())
+        t.add(10 * 60_000, 55, true); assertNotNull(t.chargeRatePerHour())
+        t.add(11 * 60_000, 55, false); assertNull(t.chargeRatePerHour())
+    }
+
+    @Test fun reportCarriesTheChargeRate() {
+        assertEquals(24.0, JSONObject(report().copy(chargeRate = 24.0).toJson()).getDouble("charge_rate"), 0.001)
+        assertTrue(JSONObject(report().toJson()).isNull("charge_rate"))
+    }
+
     // --- storage / tilt ----------------------------------------------------------------------
     @Test fun storageMinutesAtTheRecordingBitrate() {
         assertEquals(1025, storageMinutesLeft(400_000_000_000L))

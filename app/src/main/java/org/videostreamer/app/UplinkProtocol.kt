@@ -18,6 +18,8 @@ data class StatusReport(
     val zoomMin: Float? = null, val zoomMax: Float? = null,
     /** The Feature me button: "put me on air until I let go". */
     val feature: Boolean = false,
+    /** While on the charger: % per hour the battery is really gaining (negative = still draining). null = not charging / no history yet. */
+    val chargeRate: Double? = null,
 ) {
     fun toJson(): String = JSONObject().apply {
         put("id", id); put("model", model); put("app", app)
@@ -29,7 +31,7 @@ data class StatusReport(
         put("zoom", zoom.toDouble()); put("tilt_deg", tiltDeg ?: JSONObject.NULL); put("orientation", orientation)
         put("error", error ?: JSONObject.NULL); put("stream_size", streamSize ?: JSONObject.NULL)
         put("zoom_min", zoomMin?.toDouble() ?: JSONObject.NULL); put("zoom_max", zoomMax?.toDouble() ?: JSONObject.NULL)
-        put("follows_record", true); put("feature", feature)
+        put("follows_record", true); put("feature", feature); put("charge_rate", chargeRate ?: JSONObject.NULL)
     }.toString()
 }
 
@@ -114,10 +116,25 @@ fun streamAction(want: Boolean, streamTo: String?, sending: Boolean, lastDest: S
 /** Time left from the recent drain rate (last 30 min of samples). Charging clears the history. */
 class BatteryTrend {
     private val samples = ArrayDeque<Pair<Long, Int>>()
+    private val chargeSamples = ArrayDeque<Pair<Long, Int>>()
     fun add(nowMs: Long, pct: Int, charging: Boolean) {
-        if (charging) { samples.clear(); return }
+        if (charging) {
+            samples.clear()
+            chargeSamples.addLast(nowMs to pct)
+            while (chargeSamples.isNotEmpty() && nowMs - chargeSamples.first().first > WINDOW_MS) chargeSamples.removeFirst()
+            return
+        }
+        chargeSamples.clear()
         samples.addLast(nowMs to pct)
         while (samples.isNotEmpty() && nowMs - samples.first().first > WINDOW_MS) samples.removeFirst()
+    }
+    /** % per hour over the recent charging history (needs 5 minutes of it). Negative = the camera drains faster than the charger fills. */
+    fun chargeRatePerHour(): Double? {
+        if (chargeSamples.size < 2) return null
+        val (t0, p0) = chargeSamples.first(); val (t1, p1) = chargeSamples.last()
+        val minutes = (t1 - t0) / 60_000.0
+        if (minutes < 5) return null
+        return (p1 - p0) / (minutes / 60.0)
     }
     fun minutesLeft(pct: Int): Int? {
         if (samples.size < 2) return null

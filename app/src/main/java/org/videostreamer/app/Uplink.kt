@@ -197,6 +197,7 @@ class Uplink(private val ctx: Context, private val host: UplinkHost, private val
             wi?.rssi?.takeIf { it > -127 }, wi?.linkSpeed?.takeIf { it > 0 },
             host.recording(), host.recSeconds(), host.sending(), host.streamOk(), host.zoom(), tilt, "landscape", host.notice(),
             host.streamSize(), host.zoomRange()?.start, host.zoomRange()?.endInclusive, RigHub.featured.value,
+            if (charging) trend.chargeRatePerHour() else null,
         )
     }
 

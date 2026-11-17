@@ -281,7 +281,8 @@ function renderTile(a, d){
   if (a.guest) { b.textContent = "phone browser"; b.className = "bat"; $(".warns", el).innerHTML = p.streaming ? "" : `<span class="chip">camera connecting…</span>`; return; }
   if (off) { b.textContent = "—"; b.className = "bat"; $(".warns", el).innerHTML = p.alerts.map(x => `<span class="chip ${x.level}">${esc(x.text)}</span>`).join(""); return; }
   const left = fmtMin(p.minutes_left);
-  b.textContent = (p.charging ? "⚡" : "") + p.battery_pct + "%" + (left && !p.charging ? " · " + left : "");
+  const full = p.charging && p.minutes_to_full != null ? (p.minutes_to_full === 0 ? " · full" : " · full in " + fmtMin(p.minutes_to_full)) : "";
+  b.textContent = (p.charging ? "⚡" : "") + p.battery_pct + "%" + (left && !p.charging ? " · " + left : "") + full;
   b.className = "bat " + (p.charging ? "ok" : p.battery_pct < 10 ? "bad" : p.battery_pct < 20 ? "warn" : "");
   $(".warns", el).innerHTML = p.alerts.map(x => `<span class="chip ${x.level}">${esc(x.text)}</span>`).join("");
 }

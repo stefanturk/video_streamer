@@ -106,6 +106,7 @@ class App:
         self._told_collect: Dict[str, list] = {}  # last `collect` state each phone was given
         self._serving = False
         self._pi_rec_why = ""
+        self._rec_policy: Dict[str, tuple] = {}   # aid -> (record 4K?, why not) for the current show
         if self.s.get("mac_url"):
             self.mac = MacLink(self.s["mac_url"], self.s.get("mac_key", ""), self.collector, now, self.log)
         self._cut_at = None                       # (angle, when asked, already sending?) until its picture lands
@@ -224,7 +225,7 @@ class App:
             if self.s["show"] and aid not in self._leveled:
                 self._leveled.add(aid)                # "this is level" at the start of each show, and for a late joiner
                 cmds = cmds + [{"cmd": "level"}]
-            if not follows and self._want_record(a) and r.get("recording") is False \
+            if not follows and self._want_record(a, aid) and r.get("recording") is False \
                     and self.now() - self._last_start.get(aid, -1e9) >= 5:
                 self._last_start[aid] = self.now()          # show is on and this phone is not recording: start it (also late joiners)
                 cmds = cmds + [{"cmd": "rec_start"}]
@@ -346,11 +347,33 @@ class App:
             self.changed.notify_all()
             return True
 
-    def _want_record(self, a: dict) -> bool:
+    def _want_record(self, a: dict, aid: Optional[str] = None) -> bool:
         """The Pi's wish, sent as a state in every reply: record whenever the show is on, every phone, even one kept out of the
         stream (the owner: "I dont think id ever purposely want to stop recording on one camera"). A phone that reconnects (Pi
         reboot, wifi drop, app restart) does the right thing from its first reply, including a Stop it missed."""
-        return bool(self.s["show"])
+        return bool(self.s["show"]) and self._record_policy(aid)[0]
+
+    def _record_policy(self, aid) -> tuple:
+        """(record 4K?, why not): decided once per phone per show, at its first report, so it never flaps. A phone short of space or
+        battery streams only, and the Pi (which then holds the only copy) records it. If the Pi is not recording, the phone records
+        whatever its space: a partial 4K file beats no copy."""
+        if aid is None or not self.s["show"]:
+            return True, ""
+        got = self._rec_policy.get(aid)
+        if got is not None:
+            return got
+        last = self.registry.last_of(aid)
+        if last is None:
+            return True, ""
+        verdict = (True, "")
+        if self._pi_recording():
+            sm, pct = last.get("storage_minutes_left"), last.get("battery_pct")
+            if isinstance(sm, (int, float)) and sm < self.s["set_minutes"] + 5:
+                verdict = (False, f"only {int(sm)} min of space left on the phone")
+            elif isinstance(pct, (int, float)) and not last.get("charging") and pct < 10:
+                verdict = (False, f"battery {int(pct)}%")
+        self._rec_policy[aid] = verdict
+        return verdict
 
     def _kept_out(self) -> set:
         return {aid for aid, a in self.s["angles"].items() if not a.get("enabled", True) or a.get("guest")}   # guests: never auto
@@ -359,7 +382,7 @@ class App:
         a = self.s["angles"][aid]
         if a.get("guest"):
             return self._guest_reply(aid)
-        return {"ok": True, "stream_to": f"{server_ip}:{a['port']}", "stream": self._want_stream(aid), "record": self._want_record(a), "size": self.s["size"],
+        return {"ok": True, "stream_to": f"{server_ip}:{a['port']}", "stream": self._want_stream(aid), "record": self._want_record(a, aid), "size": self.s["size"],
                 "srt_latency_ms": int(getattr(self.engine, "srt_latency_ms", 120)),
                 "snapshot_every": self._photo_every(a), "commands": cmds, "featured": self._featured(aid),
                 "on_air": self._picked == aid,
@@ -579,6 +602,7 @@ class App:
                 self.registry.queue(aid, {"cmd": "level"}); self._leveled.add(aid)
             self.log("show", on=True)
             self._pi_rec_why = ""
+            self._rec_policy = {}
             rs = getattr(self.engine, "record_start", None)
             if rs is not None:
                 self._pi_rec_why = rs(time.strftime("%Y%m%d-%H%M%S", time.localtime(self.now()))) or ""
@@ -598,6 +622,7 @@ class App:
             rstop = getattr(self.engine, "record_stop", None)
             if rstop is not None:
                 rstop()
+            self._rec_policy = {}
             for aid in self.s["angles"]:
                 self.registry.queue(aid, {"cmd": "rec_stop"})
             self._decide()
@@ -712,7 +737,8 @@ class App:
                                "blocked": self._blocked_reason(aid, last, age, bool(bad))})
             return {"phones": phones, "unsafe_files": n_unsafe, "unsafe_gb": round(b_unsafe / 1e9, 1),
                     "mac": (self.mac.public() if self.mac and hasattr(self.mac, "public") else None), "pin_set": self.pin_is_set(),
-                    "auto_collect": bool(self.s.get("auto_collect", True)), "show": bool(self.s["show"])}
+                    "auto_collect": bool(self.s.get("auto_collect", True)), "show": bool(self.s["show"]),
+                    "pi_record": self._pi_record_state()}
 
     def _pi_record_state(self) -> dict:
         rs = getattr(self.engine, "record_status", None)
@@ -991,7 +1017,7 @@ class App:
                                "snapshot_every": a.get("snapshot_every", self.s["snapshot_every"]),
                                "phone": v, "live": aid in live, "on_air": st.get("current") == aid,
                                "streaming": self._want_stream(aid), "failed": bool(self._decision and aid in self._decision.failed),
-                               "featured": self._featured(aid)})
+                               "featured": self._featured(aid), "stream_only": (self._rec_policy.get(aid) or (True, ""))[1] if self.s["show"] else ""})
             levels, no_signal = self._last_audio
             q = self._quiet()
             return {"show": self.s["show"], "output": self.s["output"], "control": self.s["control"], "band": self.s["band"], "bands": sorted(self.assets),

@@ -172,6 +172,42 @@ class AppTests(unittest.TestCase):
         self.app.report(rep("a", recording=True), "1.2.3.4"); self.app.pick("a")
         self.assertFalse(self.app.report(rep("b", recording=False, streaming=False), "1.2.3.4")["stream"])
 
+    # --- storage step 8: the server decides record 4K or stream only, once per phone per show, and says why ------------------------
+    def _start_with_pi_recording(self):
+        self.app.start_show()
+        self.assertTrue(self.eng.rec_on)
+
+    def test_a_phone_without_room_for_the_set_is_stream_only_and_the_pi_keeps_its_copy(self):
+        self._start_with_pi_recording()
+        r = self.app.report(rep("a", recording=False, streaming=False, storage_minutes_left=20), "1.2.3.4")
+        self.assertFalse(r["record"]); self.assertTrue(r["stream"])
+        a = next(x for x in self.app.state()["angles"] if x["id"] == "a")
+        self.assertIn("20 min", a["stream_only"])
+
+    def test_the_decision_is_made_once_per_show_so_it_never_flaps(self):
+        self._start_with_pi_recording()
+        self.app.report(rep("a", recording=False, storage_minutes_left=20), "1.2.3.4")
+        r = self.app.report(rep("a", recording=False, storage_minutes_left=500), "1.2.3.4")        # space freed mid-show: still stream only
+        self.assertFalse(r["record"])
+        self.app.stop_show(); self.app.start_show()
+        self.assertTrue(self.app.report(rep("a", recording=False, storage_minutes_left=500), "1.2.3.4")["record"])   # next show: decided again
+
+    def test_a_low_battery_off_the_charger_is_stream_only_but_on_the_charger_it_records(self):
+        self._start_with_pi_recording()
+        self.assertFalse(self.app.report(rep("a", battery_pct=8, charging=False, recording=False), "1.2.3.4")["record"])
+        self.assertTrue(self.app.report(rep("b", battery_pct=8, charging=True, recording=False), "1.2.3.4")["record"])
+
+    def test_if_the_pi_cannot_record_the_phone_keeps_recording_whatever_its_space(self):
+        self.eng.rec_why = "no recording drive"
+        self.app.start_show()
+        r = self.app.report(rep("a", recording=False, storage_minutes_left=5), "1.2.3.4")
+        self.assertTrue(r["record"])                                                  # a partial 4K file beats no copy at all
+
+    def test_plenty_of_room_records_as_always(self):
+        self._start_with_pi_recording()
+        self.assertTrue(self.app.report(rep("a", recording=False, storage_minutes_left=300), "1.2.3.4")["record"])
+        a = next(x for x in self.app.state()["angles"] if x["id"] == "a"); self.assertEqual("", a["stream_only"])
+
     # --- storage step 6: what the Files sheet and the Show over checklist show ------------------------------------------------
     def _view(self, pid="a"):
         return next(x for x in self.app.files_view()["phones"] if x["id"] == pid)

@@ -429,7 +429,8 @@ function renderTile(a, d){
   const full = p.charging && p.minutes_to_full != null ? (p.minutes_to_full === 0 ? " · full" : " · full in " + fmtMin(p.minutes_to_full)) : "";
   b.textContent = (p.charging ? "⚡" : "") + p.battery_pct + "%" + (left && !p.charging ? " · " + left : "") + full;
   b.className = "bat " + (p.charging ? "ok" : p.battery_pct < 10 ? "bad" : p.battery_pct < 20 ? "warn" : "");
-  $(".warns", el).innerHTML = p.alerts.map(x => `<span class="chip ${x.level}">${esc(x.text)}</span>`).join("");
+  $(".warns", el).innerHTML = (a.stream_only ? `<span class="chip">streaming only: ${esc(a.stream_only)} · the Pi records it</span>` : "")
+    + p.alerts.map(x => `<span class="chip ${x.level}">${esc(x.text)}</span>`).join("");
 }
 // ── source tiles: the band's logos and videos. Tap = on the TVs now and it becomes the "quiet" source.
 function renderSources(){
@@ -619,7 +620,8 @@ function filesHtml(j, mode){
     : `<label style="margin-top:14px">Between shows</label><div class="seg" id="autoc" style="display:flex"><button data-v="1" class="${j.auto_collect ? "on" : ""}">Collect by itself</button><button data-v="0" class="${j.auto_collect ? "" : "on"}">Only when I tap</button></div>
        <div class="hint">Phones that are not recording hand their videos to the Mac as soon as it is there. Nothing is ever deleted without your PIN.</div>
        <div class="row" style="margin-top:14px">${!allSafe && macOk ? `<button class="btn go" id="collectall">Collect all</button>` : ""}${j.pin_set ? `<button class="btn" id="lockpin" title="Forget the PIN on this iPad">Lock</button>` : ""}<button class="btn" style="margin-left:auto" onclick="closeSheet()">Done</button></div>`;
-  return head + mac + phones + foot;
+  const pr = j.pi_record, pir = pr ? `<div class="macbox ${pr.on ? "ok" : ""}"><span class="dot"></span><div style="flex:1"><b>${pr.on ? "The Pi is recording the show" : "The Pi is not recording"}</b><div class="fsum">${pr.on ? "Every stream it receives is saved, also the ones that are not on the TVs." : esc(pr.why || "Starts with the show once a recording drive is set.")}</div></div></div>` : "";
+  return head + mac + pir + phones + foot;
 }
 function wireFiles(j, mode){
   const sh = $("#sheet");

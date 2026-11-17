@@ -57,18 +57,22 @@ def make_handler(app):
         def _pin_cookie(tok: str, age: int = 31536000) -> str:
             return f"vs_pin={tok}; Path=/; HttpOnly; SameSite=Strict; Max-Age={age}"
 
-        def _pin_denied(self, body):
-            """None when the iPad may delete (its cookie, or the PIN in the request); else the refusal to send."""
+        def _pin_denied(self, body) -> bool:
+            """False when the iPad may delete (its cookie, or the PIN in the request). Otherwise the refusal has been sent: True."""
             if app.pin_locked():
-                return self._send(429, {"error": "pin_locked"})
+                self._send(429, {"error": "pin_locked"}); return True
             if not app.pin_is_set():
-                return self._send(403, {"error": "pin_needed", "pin_set": False})
+                self._send(403, {"error": "pin_needed", "pin_set": False}); return True
             m = re.search(r"(?:^|;\s*)vs_pin=(\w+)", self.headers.get("Cookie") or "")
             if m and app.token_ok(m.group(1)):
-                return None
+                return False
             if app.pin_ok(body.get("pin")):
-                return None
-            return self._send(429 if app.pin_locked() else 403, {"error": "pin_locked" if app.pin_locked() else "pin_wrong" if body.get("pin") else "pin_needed", "pin_set": True})
+                return False
+            if app.pin_locked():
+                self._send(429, {"error": "pin_locked", "pin_set": True})
+            else:
+                self._send(403, {"error": "pin_wrong" if body.get("pin") else "pin_needed", "pin_set": True})
+            return True
 
         def _tls(self) -> bool:
             return isinstance(self.connection, ssl.SSLSocket)
@@ -332,21 +336,18 @@ def make_handler(app):
                     ids = body.get("ids")
                     if not isinstance(ids, list) or not all(isinstance(i, int) and not isinstance(i, bool) for i in ids):
                         raise ValueError("bad ids")
-                    denied = self._pin_denied(body)
-                    if denied:
-                        return denied
+                    if self._pin_denied(body):
+                        return
                     n = app.delete_files(str(body["id"]), ids, body.get("force") is True)
                     return self._send(200, {"ok": True, "queued": n, "state": app.state()})
                 elif path == "/api/purge":
-                    denied = self._pin_denied(body)
-                    if denied:
-                        return denied
+                    if self._pin_denied(body):
+                        return
                     app.purge_recordings()
                 elif path == "/api/keep":
                     if not body["on"]:
-                        denied = self._pin_denied(body)
-                        if denied:
-                            return denied
+                        if self._pin_denied(body):
+                            return
                     app.set_keep_recordings(bool(body["on"]))
                 elif path == "/api/source":
                     app.pick_source(str(body["id"]))

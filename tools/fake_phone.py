@@ -5,12 +5,64 @@ to stream, pushes a real SRT stream (ffmpeg test pattern, 1080p30, 1 s GOP) to t
     python3 tools/fake_phone.py --server http://127.0.0.1:9200 --id fake-b --hue 120 --log   (prints every on/off)
 """
 import argparse
+import hashlib
+import http.client
 import json
+import os
 import signal
 import subprocess
 import sys
 import time
+import urllib.parse
 import urllib.request
+
+
+def sha256_file(path):
+    h = hashlib.sha256()
+    with open(path, "rb") as fh:
+        for blk in iter(lambda: fh.read(1 << 20), b""):
+            h.update(blk)
+    return h.hexdigest()
+
+
+def upload(entry, path, chunk=4 << 20, delay=0.0, log=lambda *m: None, stop=lambda: False):
+    """What the real app does with a `collect` entry: ask the helper how much it has (HEAD), send the rest in pieces from there,
+    the SHA-256 on the last piece. Returns True once the helper says verified (or already has it)."""
+    u = urllib.parse.urlparse(entry["url"])
+    size = os.path.getsize(path)
+    if size != entry["size"]:
+        log("upload: file size differs from what was announced"); return False
+
+    def call(method, q, body=None, headers=None):
+        c = http.client.HTTPConnection(u.hostname, u.port, timeout=30)
+        try:
+            c.request(method, u.path + q, body, headers or {})
+            r = c.getresponse(); r.read()
+            return r.status, int(r.getheader("X-Received") or 0)
+        finally:
+            c.close()
+
+    code, got = call("HEAD", "")
+    if code != 200:
+        log("upload: helper says", code); return code == 410
+    sha = sha256_file(path)
+    with open(path, "rb") as fh:
+        while got < size and not stop():
+            fh.seek(got); blk = fh.read(chunk)
+            last = got + len(blk) >= size
+            code, new = call("PUT", f"?offset={got}", blk, {"X-Sha256": sha} if last else {})
+            if code == 409:
+                got = new; continue                                  # the helper has a different amount: go from there
+            if code == 410:
+                return True
+            if code == 422:
+                got = 0; continue                                    # hash mismatch: start the file again
+            if code != 200:
+                log("upload: PUT", code); return False
+            got = new if not last else size
+            if delay:
+                time.sleep(delay)
+    return got >= size
 
 
 def main(argv=None):
@@ -21,12 +73,16 @@ def main(argv=None):
     ap.add_argument("--size", default="1920x1080")
     ap.add_argument("--log", action="store_true")
     ap.add_argument("--docker", action="store_true", help="push with the videostreamer-receiver image (the Mac's ffmpeg has no SRT)")
+    ap.add_argument("--upload", action="append", default=[], metavar="FILE", help="pretend this video file is a finished 4K recording on the phone (never deleted from disk)")
+    ap.add_argument("--chunk-mb", type=float, default=4.0)
+    ap.add_argument("--slow", type=float, default=0.0, help="seconds to wait between pieces (so a test can kill the phone mid-file)")
     ap.add_argument("--seconds", type=float, default=0, help="quit after this long (0 = forever)")
     a = ap.parse_args(argv)
     proc = None
     dest = None
     recording = False
     t_end = time.time() + a.seconds if a.seconds else None
+    files = {i + 1: p for i, p in enumerate(a.upload)}
 
     def stop_push():
         nonlocal proc
@@ -44,7 +100,8 @@ def main(argv=None):
         sending = proc is not None and proc.poll() is None
         status = {"id": a.id, "model": "Fake phone", "app": "fake", "battery_pct": 77, "charging": True, "recording": recording,
                   "rec_seconds": 0, "streaming": sending, "stream_ok": sending, "tilt_deg": 0, "stream_size": a.size,
-                  "temp_c": 31.0, "thermal": 0, "free_gb": 50.0, "wifi_rssi": -50}
+                  "temp_c": 31.0, "thermal": 0, "free_gb": 50.0, "wifi_rssi": -50,
+                  "files": [{"id": i, "name": os.path.basename(p), "size": os.path.getsize(p), "t": int(os.path.getmtime(p))} for i, p in files.items()]}
         try:
             req = urllib.request.Request(a.server + "/api/phone/poll?wait=4", json.dumps(status).encode(),
                                          {"Content-Type": "application/json"})
@@ -58,6 +115,14 @@ def main(argv=None):
                 recording = True
             elif c["cmd"] == "rec_stop":
                 recording = False
+            elif c["cmd"] == "delete":
+                fid = int(c.get("id", 0))
+                if fid in files:
+                    log("delete", files.pop(fid), "(forgotten, the real file is left alone)")
+        for e in reply.get("collect") or []:
+            p = files.get(e["id"])
+            if p:
+                log("collect", e["name"]); ok = upload(e, p, int(a.chunk_mb * (1 << 20)), a.slow, log); log("collect done" if ok else "collect failed")
         want, to = reply.get("stream"), reply.get("stream_to")
         if want and to and (not sending or to != dest):
             stop_push()

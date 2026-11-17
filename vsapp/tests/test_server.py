@@ -40,6 +40,17 @@ class ServerTests(unittest.TestCase):
         self.assertEqual(403, self.js("/api/keep", {"on": False})[0])
         self.assertEqual(200, self.js("/api/keep", {"on": True})[0])                   # keeping is never destructive
 
+    def test_a_refused_delete_does_nothing_at_all(self):
+        self.js("/api/phone/report", {"id": "a", "model": "Pixel", "files": [{"id": 1, "name": "VS_1.mp4", "size": 9, "t": 1}]})
+        self.app.pin_set("4321")
+        for body in ({}, {"pin": "0000"}):
+            self.assertEqual(403, self.js("/api/purge", body)[0])
+            self.assertEqual(403, self.js("/api/delete", dict(body, id="a", ids=[1], force=True))[0])
+            self.assertEqual(403, self.js("/api/keep", dict(body, on=False))[0])
+        self.assertTrue(self.app.state()["keep_recordings"])
+        cmds = self.js("/api/phone/report", {"id": "a", "model": "Pixel"})[1]["commands"]
+        self.assertEqual([], [c for c in cmds if c["cmd"] in ("delete", "purge")])        # nothing was queued behind the refusal
+
     def test_set_pin_then_the_cookie_unlocks_deleting_and_a_wrong_pin_does_not(self):
         self.assertEqual(400, self.js("/api/pin/set", {"pin": "12"})[0])               # 4 to 8 digits
         code, body, h = self.call("/api/pin/set", {"pin": "4321"})

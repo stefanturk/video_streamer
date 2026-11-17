@@ -128,6 +128,7 @@ class Uplink(private val ctx: Context, private val host: UplinkHost, private val
     @Synchronized private fun handle(reply: UplinkReply) {
         val f = featureAfterReply(RigHub.featured.value, reply.featured, System.currentTimeMillis(), featurePressedAt)
         if (f != RigHub.featured.value) { Log.i(TAG, "host.local: featured=$f"); RigHub.featured.value = f }
+        reply.onAir?.let { if (it != RigHub.onAir.value) RigHub.onAir.value = it }
         snapEverySec = reply.snapshotEvery
         reply.size?.let { host.wantSize(it) }
         val follows = reply.record != null          // a 0.17+ server says record as a state; its rec_* commands are only for old apps

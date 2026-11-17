@@ -5,6 +5,7 @@ import android.app.Activity
 import android.content.Context
 import android.content.pm.PackageManager
 import android.graphics.Color
+import android.graphics.drawable.GradientDrawable
 import android.os.Bundle
 import android.util.Log
 import android.view.Gravity
@@ -37,10 +38,14 @@ class MainActivity : Activity() {
     private lateinit var status: TextView
     private lateinit var liveBar: TextView
     private lateinit var featureBtn: Button
+    private lateinit var featuredBox: TextView
+    private lateinit var warnCard: TextView
     private val zoomButtons = mutableMapOf<Float, Button>()
     private var scope: kotlinx.coroutines.CoroutineScope? = null
     private val handler = Handler(Looper.getMainLooper())
     private val tick = object : Runnable { override fun run() { refresh(); handler.postDelayed(this, 1000) } }
+
+    private fun rounded(color: Int, radius: Float = 28f) = GradientDrawable().apply { setColor(color); cornerRadius = radius }
 
     private fun prefs() = getSharedPreferences("vs", MODE_PRIVATE)
 
@@ -57,25 +62,45 @@ class MainActivity : Activity() {
             override fun surfaceDestroyed(h: SurfaceHolder) { RigHub.monitor?.release(); RigHub.monitor = null }
         })
         status = TextView(this).apply {
-            textSize = 22f; setTextColor(Color.WHITE); gravity = Gravity.CENTER
+            textSize = 20f; setTextColor(Color.WHITE); gravity = Gravity.CENTER; setPadding(16, 18, 16, 18)
             setOnLongClickListener { editDestination(); true }   // the only setting: where to send the stream
         }
-        liveBar = TextView(this).apply { text = "LIVE"; textSize = 22f; setTextColor(Color.WHITE); gravity = Gravity.CENTER; setBackgroundColor(Color.RED); visibility = View.INVISIBLE }
+        // Red card, only when host.local cannot be reached: the one thing that needs a person to act
+        warnCard = TextView(this).apply {
+            textSize = 20f; setTextColor(Color.WHITE); gravity = Gravity.CENTER; setPadding(16, 22, 16, 22)
+            setTypeface(typeface, android.graphics.Typeface.BOLD); background = rounded(Color.rgb(190, 20, 30)); visibility = View.GONE
+        }
+        // Green box: this camera is on the TVs right now, whoever put it there. Sits above LIVE.
+        featuredBox = TextView(this).apply {
+            text = "FEATURED"; textSize = 24f; setTextColor(Color.WHITE); gravity = Gravity.CENTER; setPadding(0, 16, 0, 16)
+            setTypeface(typeface, android.graphics.Typeface.BOLD); background = rounded(Color.rgb(30, 160, 70)); visibility = View.GONE
+        }
+        liveBar = TextView(this).apply {
+            text = "LIVE"; textSize = 20f; setTextColor(Color.WHITE); gravity = Gravity.CENTER; setPadding(0, 10, 0, 10)
+            setTypeface(typeface, android.graphics.Typeface.BOLD); background = rounded(Color.RED); visibility = View.INVISIBLE
+        }
         val zoomRow = LinearLayout(this).apply {
-            orientation = LinearLayout.HORIZONTAL
+            orientation = LinearLayout.HORIZONTAL; background = rounded(Color.rgb(34, 34, 34), 40f); setPadding(6, 6, 6, 6)
             for (z in ZoomPolicy.PRESETS) {
-                val b = Button(this@MainActivity).apply { text = if (z == 1f) "1x" else "${z}x"; textSize = 16f; isAllCaps = false; setOnClickListener { setZoom(z) } }
-                zoomButtons[z] = b; addView(b, LinearLayout.LayoutParams(0, -2, 1f))
+                val b = Button(this@MainActivity).apply {
+                    text = if (z == 1f) "1x" else "${z}x"; textSize = 16f; isAllCaps = false; stateListAnimator = null
+                    minWidth = 0; minHeight = 0; setPadding(0, 18, 0, 18); setOnClickListener { setZoom(z) }
+                }
+                zoomButtons[z] = b; addView(b, LinearLayout.LayoutParams(0, -2, 1f).apply { setMargins(3, 0, 3, 0) })
             }
         }
         // Feature me: someone walking around with this phone puts it on air until they press again (or the iPad picks another)
         featureBtn = Button(this).apply {
-            textSize = 20f; isAllCaps = false; setPadding(0, 28, 0, 28)
+            textSize = 20f; isAllCaps = false; stateListAnimator = null; setPadding(0, 34, 0, 34)
             setOnClickListener { RigHub.uplink?.pressFeature(); refresh() }
         }
         val side = LinearLayout(this).apply {
-            orientation = LinearLayout.VERTICAL; gravity = Gravity.CENTER; setPadding(8, 110, 8, 24)
-            addView(liveBar, LinearLayout.LayoutParams(-1, -2)); addView(status, LinearLayout.LayoutParams(-1, -2))
+            orientation = LinearLayout.VERTICAL; gravity = Gravity.CENTER; setPadding(14, 60, 14, 24)
+            background = rounded(Color.rgb(18, 18, 18), 0f)
+            addView(warnCard, LinearLayout.LayoutParams(-1, -2).apply { bottomMargin = 14 })
+            addView(featuredBox, LinearLayout.LayoutParams(-1, -2).apply { bottomMargin = 10 })
+            addView(liveBar, LinearLayout.LayoutParams(-1, -2))
+            addView(status, LinearLayout.LayoutParams(-1, -2).apply { topMargin = 10; bottomMargin = 10 })
             addView(zoomRow, LinearLayout.LayoutParams(-1, -2))
             addView(featureBtn, LinearLayout.LayoutParams(-1, -2).apply { topMargin = 24 })
         }
@@ -116,6 +141,7 @@ class MainActivity : Activity() {
             sc.launch { RigHub.notice.collect { refresh() } }
             sc.launch { RigHub.videoFlowing.collect { refresh() } }
             sc.launch { RigHub.featured.collect { refresh() } }
+            sc.launch { RigHub.onAir.collect { refresh() } }
         }
         handler.post(tick)
     }
@@ -153,16 +179,22 @@ class MainActivity : Activity() {
         val secs = if (rec && RigHub.recSince > 0) (System.currentTimeMillis() - RigHub.recSince) / 1000 else 0L
         val connected = System.currentTimeMillis() - RigHub.lastContactMs < 10_000
         status.text = if (!on && notice == null) "starting camera..." else phoneStatus(rec, secs, connected, RigHub.everConnected, notice)
-        status.setTextColor(if (rec) Color.rgb(255, 90, 90) else Color.WHITE)
+        status.setTextColor(if (rec) Color.rgb(255, 120, 120) else Color.WHITE)
+        status.background = rounded(if (rec) Color.rgb(70, 20, 24) else Color.rgb(34, 34, 34))
+        val warn = controlRoomWarning(connected, RigHub.everConnected, rec)
+        warnCard.visibility = if (warn != null) View.VISIBLE else View.GONE
+        warn?.let { warnCard.text = it }
+        featuredBox.visibility = if (connected && RigHub.onAir.value) View.VISIBLE else View.GONE
         val feat = RigHub.featured.value
         featureBtn.text = if (feat) "★ FEATURED\ntap to stop" else "★ Feature me"
-        featureBtn.setBackgroundColor(if (feat) Color.rgb(255, 215, 122) else Color.rgb(60, 60, 60))
+        featureBtn.background = rounded(if (feat) Color.rgb(255, 215, 122) else Color.rgb(60, 60, 60))
         featureBtn.setTextColor(if (feat) Color.BLACK else Color.WHITE)
         // light the lens the camera is really at (it may have been changed from the iPad), hide steps it doesn't have
         val lit = ZoomPolicy.litPreset(RigHub.camera?.zoomRatio() ?: RigHub.zoom)
         val range = RigHub.camera?.zoomRange()
         for ((z, b) in zoomButtons) {
-            b.alpha = if (z == lit) 1f else 0.5f
+            b.background = rounded(if (z == lit) Color.rgb(235, 235, 235) else Color.TRANSPARENT, 30f)
+            b.setTextColor(if (z == lit) Color.BLACK else Color.rgb(200, 200, 200))
             b.visibility = if (range == null || z in range) View.VISIBLE else View.GONE
         }
     }

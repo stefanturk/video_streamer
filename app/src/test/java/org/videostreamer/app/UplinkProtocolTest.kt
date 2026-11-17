@@ -230,10 +230,26 @@ class UplinkProtocolTest {
     }
 
     @Test fun phoneScreenSaysWhatItIsDoingAndWhyNot() {
-        assertEquals("● RECORDING  3:05\nvideo.lan connected", phoneStatus(true, 185, connected = true, everConnected = true, notice = null))
-        assertEquals("Standing by\nvideo.lan connected: waiting for Start Show", phoneStatus(false, 0, true, true, null))
-        assertEquals("Standing by\nvideo.lan not found: is this phone on travel router wifi?", phoneStatus(false, 0, false, false, null))
-        assertEquals("● RECORDING  0:09\nvideo.lan lost: still recording", phoneStatus(true, 9, false, true, null))
-        assertEquals("Not recording: storage full\nvideo.lan connected", phoneStatus(false, 0, true, true, "storage full"))
+        // connected: nothing about host.local at all, just what the phone is doing
+        assertEquals("● RECORDING  3:05", phoneStatus(true, 185, connected = true, everConnected = true, notice = null))
+        assertEquals("Standing by\nWaiting for Start Show", phoneStatus(false, 0, true, true, null))
+        assertEquals("Not recording: storage full", phoneStatus(false, 0, true, true, "storage full"))
+        // not connected: the second line is gone; the red warning card (controlRoomWarning) says it
+        assertEquals("Standing by", phoneStatus(false, 0, false, false, null))
+        assertEquals("● RECORDING  0:09", phoneStatus(true, 9, false, true, null))
+        assertEquals("● RECORDING  0:09\nstorage low", phoneStatus(true, 9, true, true, "storage low"))
+    }
+
+    @Test fun noControlRoomIsAnUrgentWarningOnlyWhenThereIsNoContact() {
+        assertNull(controlRoomWarning(connected = true, everConnected = true, recording = true))
+        assertEquals("NO CONTROL ROOM\nSwitch this phone to travel router Wi-Fi", controlRoomWarning(false, false, false))
+        assertEquals("LOST THE CONTROL ROOM\nStill recording. Switch to travel router Wi-Fi", controlRoomWarning(false, true, true))
+        assertEquals("LOST THE CONTROL ROOM\nSwitch to travel router Wi-Fi", controlRoomWarning(false, true, false))
+    }
+
+    @Test fun replyCarriesWhetherThePhoneIsOnTheTvs() {
+        assertEquals(true, parseReply("""{"ok":true,"stream":true,"snapshot_every":60,"commands":[],"on_air":true}""")!!.onAir)
+        assertEquals(false, parseReply("""{"ok":true,"stream":false,"snapshot_every":60,"commands":[],"on_air":false}""")!!.onAir)
+        assertNull(parseReply("""{"ok":true,"stream":false,"snapshot_every":60,"commands":[]}""")!!.onAir)   // old server
     }
 }

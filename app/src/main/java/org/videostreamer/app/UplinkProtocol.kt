@@ -47,6 +47,8 @@ data class UplinkReply(
     val record: Boolean? = null,
     /** The Pi features us (on air until we let go or the iPad taps another camera). null = old server. */
     val featured: Boolean? = null,
+    /** This camera is on the TVs right now, whoever put it there (Auto, Smart, an iPad tap, Feature me). null = old server. */
+    val onAir: Boolean? = null,
 )
 
 const val FEATURE_GRACE_MS = 3_000L
@@ -77,6 +79,7 @@ fun parseReply(body: String): UplinkReply? = try {
         srtLatencyMs = j.optInt("srt_latency_ms", DEFAULT_SRT_LATENCY_MS).coerceIn(60, 2000),
         record = if (j.has("record") && !j.isNull("record")) j.optBoolean("record") else null,
         featured = if (j.has("featured") && !j.isNull("featured")) j.optBoolean("featured") else null,
+        onAir = if (j.has("on_air") && !j.isNull("on_air")) j.optBoolean("on_air") else null,
     )
 } catch (e: Exception) { null }
 
@@ -162,20 +165,24 @@ fun recordAction(want: Boolean?, recording: Boolean, cameraOn: Boolean, nowMs: L
     else -> RecordAction.None
 }
 
-/** The phone's two-line screen: what it is doing, and whether host.local is there (and what to check if not). */
+/** What the phone is doing, in one or two lines. Nothing about host.local while it is there; its absence is the red warning card. */
 fun phoneStatus(recording: Boolean, recSeconds: Long, connected: Boolean, everConnected: Boolean, notice: String?): String {
     val first = when {
         recording -> "● RECORDING  %d:%02d".format(recSeconds / 60, recSeconds % 60)
         notice != null -> "Not recording: $notice"
         else -> "Standing by"
     }
-    val second = when {
-        connected && recording -> "host.local connected"
-        connected && notice != null -> "host.local connected"
-        connected -> "host.local connected: waiting for Start Show"
-        recording -> "host.local lost: still recording"
-        everConnected -> "host.local lost: reconnecting"
-        else -> "host.local not found: is this phone on travel router wifi?"
+    return when {
+        recording && notice != null -> "$first\n$notice"
+        !recording && notice == null && connected -> "$first\nWaiting for Start Show"
+        else -> first
     }
-    return "$first\n$second" + if (recording && notice != null) "\n$notice" else ""
+}
+
+/** The urgent card shown only when host.local cannot be reached (null = fine, show nothing). */
+fun controlRoomWarning(connected: Boolean, everConnected: Boolean, recording: Boolean): String? = when {
+    connected -> null
+    !everConnected -> "NO CONTROL ROOM\nSwitch this phone to travel router Wi-Fi"
+    recording -> "LOST THE CONTROL ROOM\nStill recording. Switch to travel router Wi-Fi"
+    else -> "LOST THE CONTROL ROOM\nSwitch to travel router Wi-Fi"
 }

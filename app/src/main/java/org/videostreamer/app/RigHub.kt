@@ -26,6 +26,8 @@ object RigHub {
     @Volatile var zoom = 1f
     /** Feature me is on (as the Pi sees it, or just pressed). */
     val featured = MutableStateFlow(false)
+    /** This camera is on the TVs right now (host.local says so), whoever put it there. */
+    val onAir = MutableStateFlow(false)
     @Volatile var uplink: Uplink? = null
     @Volatile var camera: RigCamera? = null
     @Volatile var service: RigService? = null

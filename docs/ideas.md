@@ -54,6 +54,6 @@ Marked **built** (overnight), **next** (small, safe, worth doing), **needs you**
 
 ## Round 3 (phase 3, 00:30)
 - **Rig health chip** - the Pi (which also runs the lights) shows "hot" or "busy" under the brand before it drops frames. **built (Q7)**
-- **Hide offline tiles** - a toggle that tucks away phones that are not connected so the strip is only what you can use. **next**
+- **Hide offline tiles** - a toggle that tucks away phones that are not connected. **built (Q8)**
 - **Thank-you screen for guests** - after their Feature me turn ends, their page shows "thanks, that was X seconds on the big screen". **next**
 - **Show countdown** - with the set length, a "12 min left" clock in the top bar and a gentle chip at 5 min. **next**

@@ -139,6 +139,7 @@ Rules unchanged (no Pi deploy/restart, no stage_lighting/router/mixer, never del
 - Run 26 (Q5): "Test the TVs" (Stream sheet): colour bars + clock clip (made once with ffmpeg into the state dir) on every screen for up to 60 s, only between shows (refused while the show is on), ends by itself and when the show starts; the program view says "test pattern on the TVs". 319 Pi tests green; checked on a sim instance (on air = testpattern, screenshot shows the pattern). Not run on the real HDMI.
 - Run 27 (Q7, brainstorm round 3): ideas added to docs/ideas.md (rig health, hide offline tiles, guest thank-you, show countdown). Built rig health: App.rig_health() reads load average and (Pi) /sys thermal temperature; /state rig{load,temp_c,warn}; the control room's brand line turns into "warning: the Pi is hot (78 C)" / "the machine is busy" (>=75 C, or load >= 1.5 per core). Mac has no sensor so no temperature there. 321 Pi tests green.
 - [x] Q7. Rig health chip
-- [ ] Q8. Hide offline tiles toggle
+- [x] Q8. Hide offline tiles toggle
 - [ ] Q9. Guest thank-you after their turn
 - [ ] Q10. Show countdown from the set length
+- Run 28 (Q8): "Hide offline" button in the top bar (appears only when some phone is silent or not heard from yet; remembered per device in localStorage; the label says how many are hidden, e.g. "Show offline (2)"). UI only. Checked live in headless Chrome against the Mac show whose two real phones are dead: 4 tiles -> 2 hidden -> still hidden after reload -> 4 again. Pi suite 321 green.

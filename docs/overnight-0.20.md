@@ -1,6 +1,24 @@
 # Overnight 0.20 ledger
 Plan: /Users/the owner/.claude/plans/i-want-to-start-toasty-bentley.md (started 2026-11-16 23:00, hourly runs, 10 max)
 
+## PHASE 2 summary (you asked: keep going, control room must stay usable with viewing/filming, then brainstorm)
+All of P1-P14 shipped and pushed (commits babc2b8 .. a480d59; 313 Pi tests, 48 phone-protocol tests green):
+- **Control room is never blocked** by viewing or filming (checked in one browser: control room + film + watch). /watch has a
+  "Watch anyway" button when it pauses because the phone is filming.
+- **Quiet screen rotation** (band sheet: One screen / Rotate all). **Film code** (Stream sheet: Anyone / Needs the code, in the QR).
+- **Hardening:** a broken or hostile status report could blank the control room for everyone: fixed (reports are cleaned), plus
+  bad lengths, nested JSON, NaN positions, stalled clients (tests/test_abuse.py).
+- **Ready check** bar before Start show (names each problem with the phone; "Set 60 min" stepper makes it check battery and
+  storage against the set), **airtime per camera** on the tiles, **show report** sheet when you stop, **Logo now** panic button,
+  guests are told their place in line, clearer heat warnings.
+- **Phone app (built, NOT installed: both phones are dead at 0-2%):** amber "PLUG ME IN" card, "Dim screen while recording"
+  button, red tally frame when on air. `adb install -r --user 0 dist/videostreamer-debug.apk` once they are charged.
+- **Docs:** docs/ideas.md (brainstorm: built / next / needs you / later), docs/pi-deploy-0.20.md (deploy checklist, not run),
+  docs/big-plans.md (domains + security).
+- **Pi preflight could not run** ("router not found on 192.168.68.x" from the Mac on HomeNet): port 443 on the Pi is still unchecked.
+- **Left for you:** real-domain /film, operator PIN, iPhone/Safari guest test, Pi deploy, rotating the stage_lighting secrets,
+  charging the phones (and checking their last recordings with tools/check_recording.sh).
+
 ## Morning summary (written 23:35 Nov 16 by the overnight run; all 11 items finished in about 40 minutes)
 
 **Shipped (all on main, 283 Pi tests + 46 UplinkProtocol Kotlin tests green):**

@@ -105,6 +105,10 @@ class App:
         self._show_t0: Optional[float] = None     # for the show report: when the show started / ended, cuts, lowest battery seen
         self._show_t1: Optional[float] = None
         self._cuts = 0
+        self.tls_port = None                      # set by __main__ when the https film link runs
+        self.whip_base = "http://127.0.0.1:8889"
+        self.probe_relay = self._tcp_probe_relay
+        self._relay = (-1e9, True)                # (checked at, ok): the probe is cached for a few seconds
         self.wall = time.time                     # wall clock for "when did this show end" (injectable for tests)
         self._guest_names: Dict[str, str] = {}    # guests seen this show: id -> name (they leave; the report keeps them)
         self._guest_names: Dict[str, str] = {}    # guests seen this show by id -> name (they leave; the report keeps them)
@@ -823,6 +827,27 @@ class App:
             return None
         return round(self.s["set_minutes"] * 60 - (self.now() - self._show_t0), 1)
 
+    def _tcp_probe_relay(self) -> bool:
+        """Is MediaMTX (where guests publish) accepting connections?"""
+        import socket
+        from urllib.parse import urlsplit
+        u = urlsplit(self.whip_base)
+        try:
+            with socket.create_connection((u.hostname or "127.0.0.1", u.port or 80), timeout=0.5):
+                return True
+        except OSError:
+            return False
+
+    def _relay_ok(self) -> bool:
+        at, ok = self._relay
+        if self.now() - at >= 5.0:
+            try:
+                ok = bool(self.probe_relay())
+            except Exception:
+                ok = False
+            self._relay = (self.now(), ok)
+        return ok
+
     SHOWS_KEPT = 10
 
     def _shows_path(self) -> str:
@@ -915,6 +940,8 @@ class App:
                 problems.append(f"{n}: app {v['app']} is older than {APP_VERSION} (update it)")
         if not self.s["band"]:
             problems.append("no band chosen")
+        if self.tls_port and not self._relay_ok():
+            problems.append("guests cannot film: the camera relay (MediaMTX) is not running")
         return {"ok": not problems, "problems": problems}
 
     def _name_of(self, aid: Optional[str]) -> Optional[str]:

@@ -78,3 +78,8 @@ Marked **built** (overnight), **next** (small, safe, worth doing), **needs you**
 - **Guests in the show report** - who filmed from a link, by name, with their time on the big screen, even after they closed the page (replaces the "access log" idea: no per-request logging, nothing personal kept). **built (Q17)**
 - **Report history** - the last 10 show reports kept on disk, a "Past shows" list on the Stream sheet. **built (Q18)**
 - **Phone model on the tile** ("Wide (8a)") so you can tell phones apart. **built (Q19)**
+
+## Round 8 (phase 3, 07:00)
+- **Relay check in the ready bar** - "guests cannot film: the camera relay (MediaMTX) is not running" before doors, only when the film link is on. **built (Q20)**
+- **Check the Pi's own services from the ready bar** (mpv/HDMI player running, disk space for HLS in RAM). **next**
+- **One-tap "Fix it" hints** next to each ready problem (e.g. "charge it", "open the app", "pick a band" opening the band sheet). **next**

@@ -435,6 +435,24 @@ class AppTests(unittest.TestCase):
         for fine in ("Wide: app", "Fake: app", "New: app"):
             self.assertNotIn(fine, text)
 
+    def test_ready_check_says_when_the_guest_relay_is_down_but_only_if_guests_are_on(self):
+        self.app.probe_relay = lambda: False
+        self.assertNotIn("relay", " | ".join(self.ready()["problems"]))                  # no film link on this run: nothing to warn about
+        self.app.tls_port = 9443
+        self.assertIn("guests cannot film: the camera relay (MediaMTX) is not running", self.ready()["problems"])
+        self.app.probe_relay = lambda: True; self.t[0] += 6                              # past the few-seconds cache
+        self.assertNotIn("relay", " | ".join(self.ready()["problems"]))
+
+    def test_the_relay_probe_is_not_repeated_every_poll(self):
+        calls = []
+        self.app.tls_port = 9443
+        self.app.probe_relay = lambda: calls.append(1) or True
+        for _ in range(5):
+            self.ready()
+        self.assertEqual(1, len(calls))                                                   # cached for a few seconds
+        self.t[0] += 10; self.ready()
+        self.assertEqual(2, len(calls))
+
     def test_ready_check_wants_a_phone_and_a_band(self):
         self.assertIn("no phones connected yet", self.ready()["problems"]); self.assertIn("no band chosen", self.ready()["problems"])
 

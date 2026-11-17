@@ -4,8 +4,15 @@ import org.junit.Assert.assertEquals
 import org.junit.Test
 
 class ZoomPolicyTest {
-    @Test fun presetsAreHalfOneTwo() {
-        assertEquals(listOf(0.5f, 1f, 2f), ZoomPolicy.PRESETS)
+    @Test fun presetsAreHalfOneTwoThree() {
+        assertEquals(listOf(0.5f, 1f, 2f, 3f), ZoomPolicy.PRESETS)
+    }
+
+    @Test fun litPresetIsTheOneTheCameraIsActuallyAt() {
+        assertEquals(2f, ZoomPolicy.litPreset(1.998f))
+        assertEquals(1f, ZoomPolicy.litPreset(1f))
+        assertEquals(null, ZoomPolicy.litPreset(1.4f))      // between steps (pinched): nothing lit
+        assertEquals(null, ZoomPolicy.litPreset(null))
     }
 
     @Test fun clampKeepsRatioInsideCameraRange() {
@@ -15,7 +22,8 @@ class ZoomPolicyTest {
     }
 
     @Test fun availablePresetsDropsHalfWhenCameraHasNoUltrawide() {
-        assertEquals(listOf(1f, 2f), ZoomPolicy.availablePresets(1f, 8f))
-        assertEquals(listOf(0.5f, 1f, 2f), ZoomPolicy.availablePresets(0.5f, 8f))
+        assertEquals(listOf(1f, 2f, 3f), ZoomPolicy.availablePresets(1f, 8f))
+        assertEquals(listOf(0.5f, 1f, 2f, 3f), ZoomPolicy.availablePresets(0.5f, 8f))
+        assertEquals(listOf(1f, 2f), ZoomPolicy.availablePresets(1f, 2.5f))
     }
 }

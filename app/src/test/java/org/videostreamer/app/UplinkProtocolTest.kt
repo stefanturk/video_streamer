@@ -9,6 +9,14 @@ class UplinkProtocolTest {
         id: String = "pixel-8a-3f9c", battery: Int = 82, minutesLeft: Int? = 214, tilt: Int? = 2, error: String? = null,
     ) = StatusReport(id, "Pixel 8a", "0.14", battery, false, minutesLeft, 36.5, 0, 41.2, 105, -58, 433, true, 642, true, true, 1.0f, tilt, "landscape", error)
 
+    @Test fun reportSaysTheCamerasZoomRangeSoTheIpadShowsOnlyRealSteps() {
+        val j = JSONObject(report().copy(zoom = 2f, zoomMin = 0.5f, zoomMax = 8f).toJson())
+        assertEquals(2.0, j.getDouble("zoom"), 0.001)
+        assertEquals(0.5, j.getDouble("zoom_min"), 0.001)
+        assertEquals(8.0, j.getDouble("zoom_max"), 0.001)
+        assertTrue(JSONObject(report().toJson()).isNull("zoom_min"))     // camera not bound yet: unknown, not made up
+    }
+
     @Test fun reportJsonHasEveryFieldTheServerExpects() {
         val j = JSONObject(report().toJson())
         for (k in listOf("id", "model", "app", "battery_pct", "charging", "minutes_left", "temp_c", "thermal", "free_gb", "storage_minutes_left",

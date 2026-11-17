@@ -1,6 +1,6 @@
 import unittest
 
-from vsapp.brain import SilenceDetector, SmartPicker, parse_lights_state
+from vsapp.brain import AutoDim, SilenceDetector, SmartPicker, parse_lights_state, silent_for_from_state
 
 
 class SilenceTests(unittest.TestCase):
@@ -26,6 +26,55 @@ class SilenceTests(unittest.TestCase):
     def test_unknown_signal_never_counts_as_silence(self):
         d = SilenceDetector(quiet_s=1, back_s=0.5)
         self.assertFalse(d.update(None, 0)); self.assertFalse(d.update(None, 10))
+
+
+class AutoDimTests(unittest.TestCase):
+    """The quiet logo follows the lights' Auto Dim (stage_lighting parts/01_tap_tempo.py AUDIO_DIM_*): it reads the same
+    `audio_silent_for` number with the same thresholds, so the logo comes up with the lights' Pulse (about 1.7 s after the
+    music stops) and goes the moment the music is back."""
+
+    def feed(self, d, pairs):
+        out = None
+        for t, sf in pairs:
+            out = d.update(sf, t)
+        return out
+
+    def test_the_song_stopping_shows_the_logo_after_1_7_s(self):
+        d = AutoDim()
+        self.assertFalse(self.feed(d, [(0, 0.0), (1.0, 1.0), (1.6, 1.6)]))
+        self.assertTrue(d.update(1.75, 1.75))
+
+    def test_a_one_second_fill_does_not(self):
+        d = AutoDim()
+        self.assertFalse(self.feed(d, [(t / 4, (t / 4) % 1.1) for t in range(40)]))    # gaps of up to 1.1 s
+
+    def test_the_music_coming_back_wakes_in_0_1_s(self):
+        d = AutoDim()
+        self.feed(d, [(0, 0.0), (2.0, 2.0)])
+        self.assertTrue(d.update(0.1, 2.25))                 # first loud reading: not yet
+        self.assertFalse(d.update(0.05, 2.36))               # held 0.1 s: wake
+
+    def test_a_reading_between_the_thresholds_changes_nothing(self):
+        d = AutoDim()
+        self.feed(d, [(0, 0.0), (2.0, 2.0)])
+        self.assertTrue(self.feed(d, [(2.25, 0.4), (2.5, 0.4), (3.0, 0.4)]))          # 0.25..0.55: the dead band holds
+
+    def test_a_new_quiet_spell_is_ignored_for_4_s_after_waking(self):
+        d = AutoDim()
+        self.feed(d, [(0, 0.0), (2.0, 2.0), (2.25, 0.0), (2.4, 0.0)])                # woke at 2.4
+        self.assertFalse(self.feed(d, [(4.5, 2.0), (6.3, 3.8)]))                     # still inside the cooldown
+        self.assertTrue(d.update(4.1, 6.5))                                           # cooldown over, still quiet
+
+    def test_unknown_never_counts_as_quiet(self):
+        d = AutoDim()
+        self.feed(d, [(0, 0.0), (2.0, 2.0)])
+        self.assertFalse(d.update(None, 2.2))
+
+    def test_silent_for_is_read_from_the_lights_state(self):
+        self.assertEqual(3.5, silent_for_from_state({"audio_silent_for": 3.5}))
+        self.assertIsNone(silent_for_from_state({"audio_no_signal": True}))          # an older lights build
+        self.assertIsNone(silent_for_from_state({"audio_silent_for": "x"}))
+        self.assertIsNone(silent_for_from_state(None))
 
 
 class SmartTests(unittest.TestCase):

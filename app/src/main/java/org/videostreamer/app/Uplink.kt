@@ -37,6 +37,7 @@ interface UplinkHost {
     fun startRecording()
     fun stopRecording()
     fun setZoom(z: Float)
+    fun zoomRange(): ClosedFloatingPointRange<Float>?
     fun snapshot(): ByteArray?
     /** Delete our finished recordings (prototype clean-up). Runs off the uplink thread. */
     fun purge()
@@ -172,7 +173,7 @@ class Uplink(private val ctx: Context, private val host: UplinkHost, private val
             ctx.getSystemService(PowerManager::class.java).currentThermalStatus, free / 1e9, storageMinutesLeft(free),
             wi?.rssi?.takeIf { it > -127 }, wi?.linkSpeed?.takeIf { it > 0 },
             host.recording(), host.recSeconds(), host.sending(), host.streamOk(), host.zoom(), tilt, "landscape", host.notice(),
-            host.streamSize(),
+            host.streamSize(), host.zoomRange()?.start, host.zoomRange()?.endInclusive,
         )
     }
 
@@ -193,4 +194,4 @@ class Uplink(private val ctx: Context, private val host: UplinkHost, private val
     companion object { const val TAG = "VSUplink" }
 }
 
-object BuildConfigVersion { const val NAME = "0.17" }
+object BuildConfigVersion { const val NAME = "0.18a" }

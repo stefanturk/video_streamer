@@ -26,6 +26,7 @@ object RigHub {
     @Volatile var zoom = 1f
     @Volatile var uplink: Uplink? = null
     @Volatile var camera: RigCamera? = null
+    @Volatile var service: RigService? = null
     @Volatile var encoder: StreamEncoder? = null
     @Volatile var monitor: MonitorDecoder? = null
 }

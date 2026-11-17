@@ -37,7 +37,6 @@ class MainActivity : Activity() {
     private lateinit var status: TextView
     private lateinit var liveBar: TextView
     private val zoomButtons = mutableMapOf<Float, Button>()
-    private var currentZoom = 1f
     private var scope: kotlinx.coroutines.CoroutineScope? = null
     private val handler = Handler(Looper.getMainLooper())
     private val tick = object : Runnable { override fun run() { refresh(); handler.postDelayed(this, 1000) } }
@@ -130,9 +129,8 @@ class MainActivity : Activity() {
     }
 
     private fun setZoom(z: Float) {
-        currentZoom = z; RigHub.zoom = z
-        RigHub.camera?.setZoom(z)
-        Log.i("VS", "zoom $z range=${RigHub.camera?.zoomRange()}")
+        val svc = RigHub.service
+        if (svc != null) svc.applyZoom(z) else { RigHub.zoom = z; RigHub.camera?.setZoom(z) }
         refresh()
     }
 
@@ -148,6 +146,12 @@ class MainActivity : Activity() {
         val connected = System.currentTimeMillis() - RigHub.lastContactMs < 10_000
         status.text = if (!on && notice == null) "starting camera..." else phoneStatus(rec, secs, connected, RigHub.everConnected, notice)
         status.setTextColor(if (rec) Color.rgb(255, 90, 90) else Color.WHITE)
-        for ((z, b) in zoomButtons) b.alpha = if (z == currentZoom) 1f else 0.5f
+        // light the lens the camera is really at (it may have been changed from the iPad), hide steps it doesn't have
+        val lit = ZoomPolicy.litPreset(RigHub.camera?.zoomRatio() ?: RigHub.zoom)
+        val range = RigHub.camera?.zoomRange()
+        for ((z, b) in zoomButtons) {
+            b.alpha = if (z == lit) 1f else 0.5f
+            b.visibility = if (range == null || z in range) View.VISIBLE else View.GONE
+        }
     }
 }

@@ -64,7 +64,8 @@ class RigService : LifecycleService() {
             override fun recSeconds() = if (RigHub.recSince > 0) ((System.currentTimeMillis() - RigHub.recSince) / 1000).toInt() else 0
             override fun sending() = RigHub.sendState.value != null
             override fun streamOk() = RigHub.sendState.value is SendState.Connected && RigHub.videoFlowing.value
-            override fun zoom() = RigHub.zoom
+            override fun zoom() = RigHub.camera?.zoomRatio() ?: RigHub.zoom
+            override fun zoomRange() = RigHub.camera?.zoomRange()
             override fun notice() = RigHub.notice.value
             override fun startStream(dest: String, latencyMs: Int) { main.post { this@RigService.startStream(dest, latencyMs) } }
             override fun requestKeyframe() { encoder?.requestKeyframe() }
@@ -73,7 +74,7 @@ class RigService : LifecycleService() {
             override fun stopStream() { main.post { this@RigService.stopStream() } }
             override fun startRecording() { main.post { this@RigService.startRecording() } }
             override fun stopRecording() { main.post { recorder?.stop() } }
-            override fun setZoom(z: Float) { main.post { RigHub.camera?.setZoom(z); RigHub.zoom = z } }
+            override fun setZoom(z: Float) { main.post { applyZoom(z) } }
             override fun snapshot() = snapshots.jpeg()
             override fun purge() { Thread({ RecordingStore.purge(this@RigService, recorder?.currentName) }, "purge").start() }
         }
@@ -106,7 +107,7 @@ class RigService : LifecycleService() {
         if (dumpStream) dump = FileOutputStream(java.io.File(getExternalFilesDir(null), "stream_debug.h264"))
         // stream size is chosen when the camera starts (changing it means a rebind, which would cut the 4K file)
         val cam = RigCamera(this, this, previewTarget(getSharedPreferences("vs", MODE_PRIVATE).getString("stream_size", null)))
-        camera = cam; RigHub.camera = cam
+        camera = cam; RigHub.camera = cam; RigHub.service = this
         val rec = Recorder4k(this, cam.videoCapture)
         recorder = rec
         lifecycleScope.launchWhenStarted {
@@ -143,9 +144,19 @@ class RigService : LifecycleService() {
         try { cm.requestNetwork(req, cb); wifiCallback = cb } catch (e: Exception) { Log.e(TAG, "wifi request: ${e.message}") }
     }
 
+    /** The one way to change the lens (phone buttons and the iPad). Saved, so a camera restart comes back at the same zoom. */
+    fun applyZoom(z: Float) {
+        RigHub.zoom = z
+        getSharedPreferences("vs", MODE_PRIVATE).edit().putFloat("zoom", z).apply()
+        RigHub.camera?.setZoom(z)
+        Log.i(TAG, "zoom $z range=${RigHub.camera?.zoomRange()}")
+    }
+
     private fun onBound() {
         run {
             bound = true
+            RigHub.zoom = getSharedPreferences("vs", MODE_PRIVATE).getFloat("zoom", RigHub.zoom)
+            RigHub.camera?.setZoom(RigHub.zoom)          // a fresh bind starts at 1x: put the chosen lens back
             RigHub.running.value = true
             Log.i(TAG, "camera on")
             if (pendingRecord) { pendingRecord = false; startRecording() }
@@ -238,6 +249,7 @@ class RigService : LifecycleService() {
     }
 
     override fun onDestroy() {
+        if (RigHub.service === this) RigHub.service = null
         uplink?.stop(); uplink = null; RigHub.uplink = null
         releaseWake()
         // Stop the file first so it finalizes, then release the camera.

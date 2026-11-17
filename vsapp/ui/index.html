@@ -109,11 +109,10 @@ button{font:inherit;color:inherit;border:0;background:none;cursor:pointer}
 <div class="top">
   <div class="brand">host.local<small id="srv">control room</small></div>
   <button class="btn go" id="showbtn" style="min-width:128px">Start show</button>
-  <div class="seg" id="ctl"><button data-v="auto">Auto</button><button data-v="manual">Manual</button><button data-v="smart" id="smartbtn">Smart</button></div>
+  <div class="seg" id="ctl"><button data-v="manual">Manual</button><button data-v="auto">Auto</button><button data-v="smart" id="smartbtn">Smart</button></div>
   <div class="every" id="every"><button data-d="-1" aria-label="faster">−</button><b id="everytxt">every 6 s</b><button data-d="1" aria-label="slower">+</button></div>
   <div class="spacer"></div>
-  <button class="btn" id="watchbtn">Watch</button>
-  <span class="pill" id="alertpill"></span>
+  <button class="btn" id="watchbtn">Stream</button>
 </div>
 
 <div class="prog">
@@ -261,7 +260,7 @@ function renderTile(a, d){
   const t = ensureTile(a), p = a.phone, el = t.el;
   el.classList.toggle("air", !!a.on_air);
   el.classList.toggle("next", d.next === a.id && !a.on_air);
-  el.classList.toggle("off", !a.enabled || a.phone_mode !== "record_stream");
+  el.classList.toggle("off", !a.enabled);
   el.classList.toggle("failed", !!a.failed);
   $(".name", el).textContent = a.name;
   const bad = [];
@@ -269,8 +268,7 @@ function renderTile(a, d){
   else if (d.next === a.id) bad.push(`<span class="b next">NEXT</span>`);
   if (a.streaming && !a.on_air) bad.push(`<span class="b warm">● LIVE</span>`);
   if (p && p.recording) bad.push(`<span class="b rec">● REC</span>`);
-  if (a.phone_mode === "record") bad.push(`<span class="b">REC ONLY</span>`);
-  else if (a.phone_mode === "idle") bad.push(`<span class="b">IDLE</span>`);
+  if (!a.enabled) bad.push(`<span class="b">OUT OF STREAM</span>`);
   $(".badges", el).innerHTML = bad.join("");
   if (p && p.snapshot_age != null) {
     const ts = Math.round(S.server_time - p.snapshot_age);
@@ -320,9 +318,6 @@ function render(){
   smart.title = S.smart_ok ? "follow whoever is playing (mixer channels)" : "needs the mixer multitrack levels and mixer channels set on the angles";
   $("#everytxt").textContent = "every " + S.interval + " s";
   $("#every").classList.toggle("off", S.control === "manual");
-  const n = S.alert_count, pill = $("#alertpill");
-  pill.className = "pill " + (n ? "warn" : "ok");
-  pill.innerHTML = `<span class="dot"></span>${n ? n + " alert" + (n > 1 ? "s" : "") : "all good"}`;
   // program
   const onLogo = S.on_air === "logo";
   const live = S.show;
@@ -372,7 +367,7 @@ function showSheet(html){ $("#sheet").innerHTML = html; $("#scrim").classList.ad
 function closeSheet(){ sheetId = null; $("#scrim").classList.remove("on"); $("#sheet").classList.remove("on"); }
 
 async function openWatch(){
-  showSheet(`<h2>Watch on a TV</h2><div class="hint">Open one of these in any browser (smart-TV browser, Fire TV Silk, a laptop or phone
+  showSheet(`<h2>Stream</h2><div class="hint">Watch on a TV: open one of these in any browser (smart-TV browser, Fire TV Silk, a laptop or phone
     plugged into a TV) on this Wi-Fi. It plays full screen and reconnects by itself. TVs on the Pi's HDMI need nothing.</div>
     <div id="addrs"><div class="hint">…</div></div><div class="row" style="margin-top:14px"><button class="btn" style="margin-left:auto" onclick="closeSheet()">Done</button></div>`);
   try { const r = await (await fetch("/api/addresses")).json(); $("#addrs").innerHTML = r.watch.map(u => `<div class="addr">${esc(u)}</div>`).join(""); }
@@ -384,50 +379,48 @@ function openBands(){
     <div class="row" style="margin-top:14px"><button class="btn" style="margin-left:auto" onclick="closeSheet()">Done</button></div>`);
   $("#bands").onclick = e => { const b = e.target.closest("button"); if (b) api("/api/band", {band:b.dataset.b}).then(closeSheet); };
 }
+let lensWant = null;
 function openSheet(id){
   sheetId = id; const a = S.angles.find(x => x.id === id);
   showSheet(`
     <h2>Angle settings</h2>
     <label>Name</label><input type="text" id="s_name" value="${esc(a.name)}" autocomplete="off">
-    <label>What this phone does</label>
-    <div class="seg" id="s_mode" style="display:flex">
-      <button data-v="record_stream">Record + live</button><button data-v="record">Record only</button><button data-v="idle">Idle</button></div>
-    <div class="hint">Record only keeps it out of the rotation; you still get photos and diagnostics.</div>
     <label>Mixer channels for this angle</label>
     <div class="chs" id="s_chs"></div>
     <div class="hint">Tap the channels of the people this phone films. The bars move with the live mixer. Smart mode follows these (needs the mixer multitrack).</div>
-    <label>Camera</label>
-    <div class="row">
-      <button class="btn" data-z="0.5">0.5×</button><button class="btn" data-z="1.0">1×</button><button class="btn" data-z="2.0">2×</button>
-      <button class="btn" id="s_snap">Photo now</button><button class="btn" id="s_level">Set level</button></div>
-    <div class="hint">“Set level” tells the phone its current angle is normal; it warns if it later tips over.</div>
+    <label>Lens</label>
+    <div class="seg" id="s_lens" style="display:flex">
+      <button data-z="0.5">0.5×</button><button data-z="1">1×</button><button data-z="2">2×</button><button data-z="3">3×</button></div>
+    <div class="hint">The same buttons as on the phone. This zooms the 4K recording too. The phone's level is set by itself at Start show.</div>
     <label>Tile photo when no iPad is open</label>
     <div class="seg" id="s_every" style="display:flex">
       <button data-v="0">Off</button><button data-v="10">10 s</button><button data-v="30">30 s</button><button data-v="60">1 min</button></div>
     <div class="hint">While this page is open, tiles get a new photo every second.</div>
-    <label>Recording</label>
-    <div class="row"><button class="btn" id="s_rec">Start recording</button><button class="btn stop" id="s_stop">Stop recording</button></div>
-    <label>Angle</label>
-    <div class="row"><button class="btn" id="s_enable"></button><button class="btn go" id="s_done" style="margin-left:auto">Done</button></div>`);
+    <label>Stream</label>
+    <div class="row"><button class="btn" id="s_enable"></button><button class="btn go" id="s_done" style="margin-left:auto">Done</button></div>
+    <div class="hint">Kept out: it keeps recording, and Auto and Smart never pick it, but a tap still puts it on.</div>`);
   const sh = $("#sheet");
   $("#s_name").onchange = e => api("/api/angle", {id, name:e.target.value});
-  $("#s_mode").onclick = e => { const b = e.target.closest("button"); if (b) api("/api/angle", {id, phone_mode:b.dataset.v}); };
   $("#s_every").onclick = e => { const b = e.target.closest("button"); if (b) api("/api/angle", {id, snapshot_every:+b.dataset.v}).then(() => api("/api/cmd", {id, cmd:"set_snapshot_every", seconds:+b.dataset.v})); };
-  sh.querySelectorAll("[data-z]").forEach(b => b.onclick = () => api("/api/cmd", {id, cmd:"zoom", value:+b.dataset.z}).then(() => toast("Zoom " + b.dataset.z + "×")));
-  $("#s_level").onclick = () => api("/api/cmd", {id, cmd:"level"}).then(() => toast("Level set"));
-  $("#s_snap").onclick = () => api("/api/cmd", {id, cmd:"snapshot"}).then(() => toast("Photo requested"));
-  $("#s_rec").onclick = () => api("/api/cmd", {id, cmd:"rec_start"}).then(() => toast("Start recording sent"));
-  $("#s_stop").onclick = () => { if (confirm("Stop recording on this phone? The 4K file is the safe copy.")) api("/api/cmd", {id, cmd:"rec_stop"}).then(() => toast("Stop sent")); };
+  $("#s_lens").onclick = e => { const b = e.target.closest("button"); if (!b) return;
+    lensWant = {id, z:+b.dataset.z, until:Date.now() + 4000};      // lit at once; the phone's report confirms it
+    api("/api/cmd", {id, cmd:"zoom", value:+b.dataset.z}).then(() => updateSheetLive()); updateSheetLive(); };
   $("#s_enable").onclick = () => api("/api/angle", {id, enabled:!S.angles.find(x => x.id === id).enabled});
   $("#s_done").onclick = closeSheet;
   updateSheetLive(true);
 }
 function updateSheetLive(force){
   const a = S.angles.find(x => x.id === sheetId); if (!a) return closeSheet();
-  const sm = $("#s_mode"); if (!sm) return;
-  for (const b of sm.children) b.classList.toggle("on", b.dataset.v === a.phone_mode);
+  const lens = $("#s_lens"); if (!lens) return;
+  const p = a.phone || {}, want = lensWant && lensWant.id === a.id && Date.now() < lensWant.until ? lensWant.z : null;
+  const at = want != null ? want : p.zoom;
+  for (const b of lens.children) {
+    const z = +b.dataset.z;
+    b.classList.toggle("on", at != null && Math.abs(at - z) < 0.05);
+    b.style.display = (p.zoom_min == null || (z >= p.zoom_min - 1e-3 && z <= p.zoom_max + 1e-3)) ? "" : "none";
+  }
   for (const b of $("#s_every").children) b.classList.toggle("on", +b.dataset.v === a.snapshot_every);
-  $("#s_enable").textContent = a.enabled ? "Disable this angle" : "Enable this angle";
+  $("#s_enable").textContent = a.enabled ? "Keep out of the Stream" : "Put back in the Stream";
   const lv = S.audio.levels || [], box = $("#s_chs");
   if (force || box.children.length !== lv.length) {
     box.innerHTML = lv.map((_, i) => `<button class="ch" data-i="${i}"><i style="height:0"></i><span>${i + 1}</span></button>`).join("") ||

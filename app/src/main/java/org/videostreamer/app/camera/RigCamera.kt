@@ -60,6 +60,9 @@ class RigCamera(private val context: Context, private val lifecycleOwner: Lifecy
         }, ContextCompat.getMainExecutor(context))
     }
 
+    /** What the camera is actually at (after a rebind it is back at 1x until we set it again). */
+    fun zoomRatio(): Float? = camera?.cameraInfo?.zoomState?.value?.zoomRatio
+
     fun zoomRange(): ClosedFloatingPointRange<Float>? =
         camera?.cameraInfo?.zoomState?.value?.let { it.minZoomRatio..it.maxZoomRatio }
 

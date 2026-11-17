@@ -14,6 +14,8 @@ data class StatusReport(
     val recording: Boolean, val recSeconds: Int, val streaming: Boolean, val streamOk: Boolean, val zoom: Float,
     val tiltDeg: Int?, val orientation: String, val error: String?,
     val streamSize: String? = null,
+    /** The camera's zoom range, so the iPad offers only the lens steps this phone has. null until the camera is bound. */
+    val zoomMin: Float? = null, val zoomMax: Float? = null,
 ) {
     fun toJson(): String = JSONObject().apply {
         put("id", id); put("model", model); put("app", app)
@@ -24,6 +26,7 @@ data class StatusReport(
         put("recording", recording); put("rec_seconds", recSeconds); put("streaming", streaming); put("stream_ok", streamOk)
         put("zoom", zoom.toDouble()); put("tilt_deg", tiltDeg ?: JSONObject.NULL); put("orientation", orientation)
         put("error", error ?: JSONObject.NULL); put("stream_size", streamSize ?: JSONObject.NULL)
+        put("zoom_min", zoomMin?.toDouble() ?: JSONObject.NULL); put("zoom_max", zoomMax?.toDouble() ?: JSONObject.NULL)
         put("follows_record", true)
     }.toString()
 }

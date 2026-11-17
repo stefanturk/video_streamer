@@ -15,6 +15,49 @@ def parse_lights_state(obj) -> Tuple[List[float], Optional[bool]]:
     return levels, (bool(ns) if ns is not None else None)
 
 
+def silent_for_from_state(obj) -> Optional[float]:
+    """stage_lighting /state -> `audio_silent_for` (seconds since the lights' level gate last heard anything), or None when
+    this lights build doesn't publish it."""
+    if not isinstance(obj, dict):
+        return None
+    v = obj.get("audio_silent_for")
+    if isinstance(v, bool) or not isinstance(v, (int, float)):
+        return None
+    return float(v)
+
+
+class AutoDim:
+    """The quiet logo, timed exactly like the lights' Auto Dim (stage_lighting parts/01_tap_tempo.py AUDIO_DIM_*), from the
+    same `audio_silent_for` number, so the logo comes up with the lights' Pulse and leaves when they wake.
+    - quiet: silent_for >= QUIET_S + ENTER_S (about 1.7 s after the last sound);
+    - wake: silent_for < SOUND_S for EXIT_S; between SOUND_S and QUIET_S nothing changes (the lights' dead band);
+    - after a wake, a new quiet spell is ignored for COOLDOWN_S (fills and stop-hits don't flap the logo)."""
+
+    QUIET_S, ENTER_S, SOUND_S, EXIT_S, COOLDOWN_S = 0.55, 1.15, 0.25, 0.1, 4.0
+
+    def __init__(self):
+        self.silent = False
+        self._sound_since: Optional[float] = None
+        self._cool_until = 0.0
+
+    def update(self, silent_for: Optional[float], now: float) -> bool:
+        if silent_for is None:                       # no information: never claim silence
+            self.silent, self._sound_since = False, None
+            return False
+        if not self.silent:
+            if now >= self._cool_until and silent_for >= self.QUIET_S + self.ENTER_S:
+                self.silent = True
+        elif silent_for < self.SOUND_S:
+            if self._sound_since is None:
+                self._sound_since = now
+            if now - self._sound_since >= self.EXIT_S - 1e-6:
+                self.silent, self._sound_since = False, None
+                self._cool_until = now + self.COOLDOWN_S
+        elif silent_for >= self.QUIET_S:
+            self._sound_since = None                  # positive evidence of quiet again
+        return self.silent
+
+
 class SilenceDetector:
     """True once the mixer has been quiet for `quiet_s`; leaves silence only after `back_s` of real sound (a click is not music)."""
 

@@ -6,17 +6,18 @@ import time
 import urllib.request
 from typing import Callable, List, Optional, Tuple
 
-from .brain import parse_lights_state
+from .brain import parse_lights_state, silent_for_from_state
 
 Audio = Tuple[List[float], Optional[bool]]
 
 
 class LightsAudio:
-    """Polls stage_lighting's /state twice a second. If it stops answering (or goes stale) the result is 'unknown'."""
+    """Polls stage_lighting's /state 4 times a second (it answers in 2-4 ms). If it stops answering (or goes stale) the
+    result is 'unknown'."""
 
     def __init__(self, url: str = "http://127.0.0.1:9000/state", now: Callable[[], float] = time.time, stale_s: float = 3.0):
         self.url, self.now, self.stale_s = url, now, stale_s
-        self._val: Audio = ([], None); self._at = 0.0
+        self._val: Audio = ([], None); self._at = 0.0; self._sf: Optional[float] = None
         self._stop = threading.Event()
 
     def start(self):
@@ -28,12 +29,13 @@ class LightsAudio:
     def _run(self):
         while not self._stop.is_set():
             self.poll_once()
-            time.sleep(0.5)
+            time.sleep(0.25)
 
     def poll_once(self):
         try:
             with urllib.request.urlopen(self.url, timeout=1.5) as r:
-                self._val = parse_lights_state(json.loads(r.read()))
+                obj = json.loads(r.read())
+                self._val, self._sf = parse_lights_state(obj), silent_for_from_state(obj)
                 self._at = self.now()
         except Exception:
             pass
@@ -44,6 +46,11 @@ class LightsAudio:
     @property
     def online(self) -> bool:
         return self.now() - self._at <= self.stale_s
+
+    @property
+    def silent_for(self) -> Optional[float]:
+        """The lights' Auto Dim clock, or None (stale, or an older lights build)."""
+        return self._sf if self.online else None
 
 
 class SimAudio:
@@ -62,3 +69,8 @@ class SimAudio:
         return lv, False
 
     online = True
+
+    @property
+    def silent_for(self) -> float:
+        t = self.now() - self.t0
+        return max(0.0, (t % 40.0) - 31.0)

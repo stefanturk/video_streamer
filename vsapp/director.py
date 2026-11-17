@@ -60,6 +60,7 @@ class Director:
         self._following = False                     # smart is following the picker (no timed cut coming)
         self._lost_since: Optional[float] = None    # when the landed on-air angle stopped being what the switcher shows
         self._last: Decision = Decision(None)
+        self.kept_out: Set[str] = set()             # "Keep out of the Stream": never picked by auto/smart, a tap still works
         self.logo_pinned = False                    # the operator tapped the logo
         self.logo_off_until = 0.0                   # a camera tap keeps the auto logo away until then
         self._silent = False
@@ -83,6 +84,9 @@ class Director:
     def auto_logo(self) -> bool:
         """Silence shows the logo by itself in auto and smart; manual means the operator picks."""
         return self.mode != "manual"
+
+    def set_kept_out(self, angles):
+        self.kept_out = set(angles)
 
     def tap(self, angle: str):
         self._tap = angle
@@ -134,13 +138,16 @@ class Director:
         self._go(back, current)
         return avail
 
-    @staticmethod
-    def _after(angle: Optional[str], avail: List[str]) -> Optional[str]:
+    def _after(self, angle: Optional[str], avail: List[str]) -> Optional[str]:
+        """The next angle in rotation order after `angle`, skipping kept-out ones (None if there is none)."""
         if not avail:
             return None
-        if angle in avail:
-            return avail[(avail.index(angle) + 1) % len(avail)]
-        return avail[0]
+        i = avail.index(angle) if angle in avail else -1
+        for k in range(1, len(avail) + 1):
+            a = avail[(i + k) % len(avail)]
+            if a not in self.kept_out:
+                return a
+        return None
 
     def update(self, available: List[str], current: Optional[str], silent: bool = False,
                smart_choice: Optional[str] = None) -> Decision:
@@ -152,6 +159,10 @@ class Director:
                 self.failed.pop(a, None)
         avail = [a for a in available if a not in self.failed]
         self._check_landed(current)
+        # the angle just kept out (a camera fell over) leaves the air at once, in every mode, unless a finger holds it
+        if self.target in self.kept_out and self.held is None and self._hold != self.target and self._tap != self.target \
+                and t >= self.tapped_until and self.wish != self.target:
+            self._go(self._after(self.target, avail), current)
 
         # logo inputs first: they decide whether anything else may show
         self._silent = bool(silent)
@@ -233,14 +244,14 @@ class Director:
                     self._was_silent = False
                     self.target_since = t
                 if self.target not in avail:                   # nothing yet, or the on-air phone died
-                    first = smart_choice if (self.mode == "smart" and smart_choice in avail) else self._after(self.target, avail)
+                    first = smart_choice if (self.mode == "smart" and smart_choice in avail and smart_choice not in self.kept_out) else self._after(self.target, avail)
                     self._go(first, current)
                 elif self.mode == "manual":
                     if self.wish in avail and self.wish != self.target:
                         self._go(self.wish, current)
                 elif self.mode == "smart" and t < self.tapped_until:
                     pass
-                elif self.mode == "smart" and smart_choice is not None:
+                elif self.mode == "smart" and smart_choice is not None and smart_choice not in self.kept_out:
                     self._following = True
                     if smart_choice in avail and smart_choice != self.target:
                         self._go(smart_choice, current)

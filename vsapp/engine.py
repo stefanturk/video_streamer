@@ -122,6 +122,18 @@ def port_open(host: str, port: int, timeout: float = 0.3) -> bool:
         return False
 
 
+class _Gated:
+    """A reader's view of the frame queue: once its stop event is set, its frames are dropped, so a restarted source never
+    mixes frames from the old reader (the old logo) with the new one."""
+
+    def __init__(self, q, stop: threading.Event):
+        self.q, self.stop = q, stop
+
+    def put(self, item):
+        if not self.stop.is_set():
+            self.q.put(item)
+
+
 class Engine:
     def __init__(self, ffmpeg_cmd: str = "ffmpeg", hold: float = 6.0, hdmi_cmd: Optional[str] = None,
                  stream_cmd: Optional[str] = None, dead_after: float = 2.0, log: Callable = lambda *a: None,
@@ -155,9 +167,12 @@ class Engine:
     # --- configuration ----------------------------------------------------------------------
     def define(self, name: str, kind: str, port: Optional[int] = None, path: Optional[str] = None):
         """Declare an angle. kind: phone (SRT on `port`) or clip (looping TS `path`)."""
+        new = {"kind": kind, "port": port, "path": path}
         with self.lock:
-            self.sources[name] = {"kind": kind, "port": port, "path": path}
+            old, self.sources[name] = self.sources.get(name), new
             self.sw.set_kind(name, "clip" if kind == "clip" else "phone")
+        if old is not None and old != new and name in self._stops:
+            self._stop_source(name)              # a new file (the logo became the video) or port: the old reader must go
         if self._receiving() and name not in self._stops and self._wanted(name):
             self._start_source(name)
 
@@ -264,9 +279,9 @@ class Engine:
         src = self.sources[name]
         ev = threading.Event(); self._stops[name] = ev
         if src["kind"] == "clip" or name in self.sim_files:
-            target, args = file_reader, (name, src["path"] or self.sim_files[name], self.q, ev)
+            target, args = file_reader, (name, src["path"] or self.sim_files[name], _Gated(self.q, ev), ev)
         else:
-            target, args = srt_reader, (name, src["port"], self.ffmpeg_cmd, self.q, ev, self.srt_latency_ms)
+            target, args = srt_reader, (name, src["port"], self.ffmpeg_cmd, _Gated(self.q, ev), ev, self.srt_latency_ms)
         threading.Thread(target=target, args=args, daemon=True).start()
 
     def _stop_source(self, name: str):

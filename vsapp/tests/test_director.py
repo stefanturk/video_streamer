@@ -32,6 +32,58 @@ class Base(unittest.TestCase):
         return dec
 
 
+class KeptOut(Base):
+    """Keep out of the Stream: auto and smart never pick the angle, a tap still shows it (the normal tap rules)."""
+
+    def test_auto_skips_a_kept_out_angle(self):
+        self.d.set_kept_out({"b"})
+        self.step()
+        self.assertEqual("a", self.step(0.0).target)
+        self.assertEqual("c", self.step(6.1).target)
+        self.assertEqual("a", self.step(6.1).target)
+
+    def test_keeping_the_on_air_angle_out_moves_off_it_at_once(self):
+        self.step()
+        self.d.set_kept_out({"a"})
+        self.assertEqual("b", self.step(0.0).target)
+
+    def test_in_manual_too(self):
+        self.d.set_mode("manual")
+        self.step()
+        self.d.set_kept_out({"a"})
+        self.assertEqual("b", self.step(0.0).target)
+
+    def test_a_tap_shows_it_for_one_interval_then_rotation_carries_on(self):
+        self.d.set_kept_out({"b"})
+        self.step()
+        self.d.tap("b")
+        self.assertEqual("b", self.step(0.0).target)
+        self.assertEqual("b", self.step(5.9).target)
+        self.assertEqual("c", self.step(0.2).target)
+
+    def test_a_manual_tap_stays_until_the_next_tap(self):
+        self.d.set_mode("manual")
+        self.d.set_kept_out({"b"})
+        self.step()
+        self.d.tap("b")
+        self.assertEqual("b", self.step(0.0).target)
+        self.assertEqual("b", self.step(60.0).target)
+
+    def test_a_hold_works_on_it(self):
+        self.d.set_kept_out({"b"})
+        self.step()
+        self.d.hold("b")
+        self.assertEqual("b", self.step(0.0).target)
+        self.d.release()
+        self.assertEqual("a", self.step(0.1).target)
+
+    def test_smart_never_follows_it(self):
+        self.d.set_mode("smart")
+        self.d.set_kept_out({"b"})
+        self.step(smart="a")
+        self.assertEqual("a", self.step(3.0, smart="b").target)
+
+
 class AutoCycle(Base):
     def test_starts_on_the_first_available_angle(self):
         dec = self.step()

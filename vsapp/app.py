@@ -7,12 +7,11 @@ import time
 from typing import Callable, Dict, List, Optional
 
 from . import assets as assets_mod
-from .brain import SilenceDetector, SmartPicker
+from .brain import AutoDim, SilenceDetector, SmartPicker
 from .director import MODES as CONTROLS, Director
 from .engine import OUTPUTS
 from .registry import Registry
 
-PHONE_MODES = ("record_stream", "record", "idle")
 COMMANDS = ("rec_start", "rec_stop", "zoom", "snapshot", "set_snapshot_every", "level", "keyframe")
 LOGO = "logo"          # engine source name of the current band's logo clip
 CONTACT_S = 15.0       # a phone silent for longer than this is not put on air
@@ -49,15 +48,17 @@ class App:
         self._want_since: Dict[str, float] = {}   # when each phone was first asked to stream (alert grace)
         self.assets: Dict = {}
         self.silence = SilenceDetector(self.s["silence_s"])
+        self.autodim = AutoDim()
         self.picker: Optional[SmartPicker] = None
         self._smart_pick: Optional[str] = None
         self._last_audio = ([], None)
         self._last_start: Dict[str, float] = {}
         self._purge: set = set()                  # phones to clean up once they report they stopped recording
+        self._leveled: set = set()                # phones told "your angle now is level" this show
         self.reload_assets()
         for aid, a in self.s["angles"].items():
-            if a.get("enabled", True):
-                self.engine.define(aid, "phone", port=a["port"])
+            self.engine.define(aid, "phone", port=a["port"])     # kept-out angles too: a tap can still show them
+        self.director.set_kept_out(self._kept_out())
         self.engine.set_control("manual")              # the Director decides; the switcher only executes
         if self.s["output"] == "neither":              # the TVs and the iPad view are always on now (logo between shows)
             self.s["output"] = "hdmi"
@@ -102,7 +103,7 @@ class App:
             port = self.srt_base
             while port in used:
                 port += 1
-            a = {"name": model or aid, "port": port, "phone_mode": "record_stream", "audio_channels": [], "enabled": True,
+            a = {"name": model or aid, "port": port, "audio_channels": [], "enabled": True,
                  "order": len(self.s["angles"])}
             self.s["angles"][aid] = a
             self.engine.define(aid, "phone", port=port)
@@ -118,6 +119,9 @@ class App:
             follows = bool(r.get("follows_record"))     # 0.17+: obeys the reply's `record` state, so the rec_* commands are noise
             if follows:
                 cmds = [c for c in cmds if c.get("cmd") not in ("rec_start", "rec_stop")]
+            if self.s["show"] and aid not in self._leveled:
+                self._leveled.add(aid)                # "this is level" at the start of each show, and for a late joiner
+                cmds = cmds + [{"cmd": "level"}]
             if aid in self._purge and r.get("recording") is False:
                 self._purge.discard(aid)              # the phone has finished and closed its file: delete the test recordings
                 cmds = cmds + [{"cmd": "purge"}]
@@ -134,9 +138,13 @@ class App:
             return reply
 
     def _want_record(self, a: dict) -> bool:
-        """The Pi's wish, sent as a state in every reply: record during the show, unless the angle is off or idle. A phone that
-        reconnects (Pi reboot, wifi drop, app restart) does the right thing from its first reply, including a Stop it missed."""
-        return bool(self.s["show"]) and a.get("enabled", True) and a.get("phone_mode") != "idle"
+        """The Pi's wish, sent as a state in every reply: record whenever the show is on, every phone, even one kept out of the
+        stream (the owner: "I dont think id ever purposely want to stop recording on one camera"). A phone that reconnects (Pi
+        reboot, wifi drop, app restart) does the right thing from its first reply, including a Stop it missed."""
+        return bool(self.s["show"])
+
+    def _kept_out(self) -> set:
+        return {aid for aid, a in self.s["angles"].items() if not a.get("enabled", True)}
 
     def _reply(self, aid: str, server_ip: str, cmds: List[dict]) -> dict:
         a = self.s["angles"][aid]
@@ -193,7 +201,7 @@ class App:
         return self._may_stream(aid, a) and self._decision is not None and aid in self._decision.streaming
 
     def _may_stream(self, aid: str, a: dict) -> bool:
-        return self.s["show"] and a.get("enabled", True) and a.get("phone_mode") == "record_stream" and self.s["output"] != "neither"
+        return bool(self.s["show"]) and self.s["output"] != "neither"
 
     def _available(self) -> List[str]:
         out = []
@@ -235,24 +243,17 @@ class App:
             a = self._ensure_angle(aid)
             if "name" in fields:
                 a["name"] = str(fields["name"])[:60]
-            if "phone_mode" in fields:
-                if fields["phone_mode"] not in PHONE_MODES:
-                    raise ValueError("bad phone_mode")
-                a["phone_mode"] = fields["phone_mode"]
             if "audio_channels" in fields:
                 a["audio_channels"] = sorted({int(c) for c in fields["audio_channels"]})
             if "snapshot_every" in fields:
                 a["snapshot_every"] = max(0, int(fields["snapshot_every"]))
             if "enabled" in fields:
-                a["enabled"] = bool(fields["enabled"])
-                if a["enabled"]:
-                    self.engine.define(aid, "phone", port=a["port"])
-                else:
-                    self.engine.undefine(aid)
+                a["enabled"] = bool(fields["enabled"])     # False = "Keep out of the Stream"
+                self.director.set_kept_out(self._kept_out())
             self._save()
             self._rebuild_picker()
             self._decide()
-            self.changed.notify_all()                 # e.g. set to idle: the phone hears record=false at once
+            self.changed.notify_all()
 
     def command(self, aid: str, cmd: dict):
         if cmd.get("cmd") not in COMMANDS:
@@ -265,6 +266,9 @@ class App:
     def start_show(self):
         with self.lock:
             self.s["show"] = True; self._save()
+            self._leveled = set()
+            for aid in self.s["angles"]:              # phones waiting in a long-poll get it now (others on their first report)
+                self.registry.queue(aid, {"cmd": "level"}); self._leveled.add(aid)
             self.log("show", on=True)
             self._decide()
             self.changed.notify_all()                 # every phone hears record=true now, not at its next poll
@@ -388,8 +392,12 @@ class App:
         with self.lock:
             levels, no_signal = self.audio.get()
             self._last_audio = (levels, no_signal)
-            self.silence.quiet_s = self.s["silence_s"]
-            silent = self.silence.update(no_signal, self.now())
+            sf = getattr(self.audio, "silent_for", None)
+            if sf is not None:                        # the lights publish their Auto Dim clock: follow it exactly
+                silent = self.silence.silent = self.autodim.update(sf, self.now())
+            else:                                     # older lights build: the slow no_signal flag
+                self.silence.quiet_s = self.s["silence_s"]
+                silent = self.silence.update(no_signal, self.now())
             has_logo = assets_mod.logo_for(self.assets, self.s["band"]) is not None
             self._silent = bool(silent and has_logo)
             self._smart_pick = None
@@ -414,10 +422,10 @@ class App:
             n_alerts = 0
             for aid, a in sorted(self.s["angles"].items(), key=lambda kv: kv[1].get("order", 0)):
                 overdue = self._want_stream(aid) and self.now() - self._want_since.get(aid, self.now()) > STREAM_GRACE_S
-                v = self.registry.view(aid, overdue, a.get("phone_mode", "record_stream") if self.s["show"] else "idle")
+                v = self.registry.view(aid, overdue, "record_stream" if self.s["show"] else "idle")
                 if v:
                     n_alerts += len(v["alerts"])
-                angles.append({"id": aid, "name": a["name"], "kind": "phone", "port": a["port"], "phone_mode": a["phone_mode"],
+                angles.append({"id": aid, "name": a["name"], "kind": "phone", "port": a["port"],
                                "audio_channels": a["audio_channels"], "enabled": a.get("enabled", True),
                                "snapshot_every": a.get("snapshot_every", self.s["snapshot_every"]),
                                "phone": v, "live": aid in live, "on_air": st.get("current") == aid,

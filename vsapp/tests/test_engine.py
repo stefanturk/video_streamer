@@ -38,6 +38,27 @@ class EngineTests(unittest.TestCase):
         e.start(); self.addCleanup(e.stop)
         return e
 
+    def test_redefining_a_running_clip_plays_the_new_file(self):
+        """the owner, 2026-11-16: tapping the Band A video tile showed the logo. The logo source was re-defined with the
+        video's path while its reader kept looping the old logo file."""
+        import vsapp.engine as eng
+        started = []
+        real = eng.file_reader
+        def spy(name, path, q, stop, *a, **k):
+            started.append((name, path, stop))
+            return real(name, path, q, stop, *a, **k)
+        eng.file_reader = spy; self.addCleanup(setattr, eng, "file_reader", real)
+        e = self.make(); e.set_output("hdmi")
+        e.define("logo", "clip", path=self.p["red"])
+        self.assertTrue(wait_for(lambda: any(n == "logo" for n, _, _ in started)))
+        e.define("logo", "clip", path=self.p["green"])
+        self.assertTrue(wait_for(lambda: any(n == "logo" and p == self.p["green"] for n, p, _ in started)))
+        old = [ev for n, p, ev in started if n == "logo" and p == self.p["red"]]
+        self.assertTrue(all(ev.is_set() for ev in old))     # the old logo reader was told to stop
+        e.define("logo", "clip", path=self.p["green"])       # same file again: no restart
+        time.sleep(0.2)
+        self.assertEqual(1, sum(1 for n, p, _ in started if n == "logo" and p == self.p["green"]))
+
     def test_neither_receives_nothing(self):
         e = self.make()
         time.sleep(1.0)

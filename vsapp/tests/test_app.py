@@ -244,6 +244,23 @@ class AppTests(unittest.TestCase):
         self.app.report(rep("b", feature=False), "1.2.3.4")
         self.assertEqual(self.eng.last("pick"), "a")
 
+    def test_the_reply_says_on_air_whoever_put_the_phone_there(self):
+        self.live("a", "b")
+        self.app.pick("b")                                       # an iPad tap, not the phone's Feature me
+        self.assertTrue(self.app.report(rep("b"), "1.2.3.4")["on_air"])
+        self.assertFalse(self.app.report(rep("a"), "1.2.3.4")["on_air"])
+
+    def test_a_cut_wakes_the_long_poll_of_the_phone_going_on_air(self):
+        self.live("a", "b")
+        self.app.report(rep("b"), "1.2.3.4")
+        out = {}
+        th = threading.Thread(target=lambda: out.update(self.app.poll(rep("b", streaming=False), "1.2.3.4", wait=3.0)))
+        t0 = time.monotonic(); th.start(); time.sleep(0.2)
+        self.app.pick("b")
+        th.join(4)
+        self.assertTrue(out.get("on_air"))
+        self.assertLess(time.monotonic() - t0, 2.0)
+
     def test_an_ipad_tap_on_another_camera_turns_the_phone_button_off(self):
         self.live("a", "b", "c")
         self.app.report(rep("b", feature=True), "1.2.3.4")

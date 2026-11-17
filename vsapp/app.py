@@ -246,7 +246,8 @@ class App:
             return self._guest_reply(aid)
         return {"ok": True, "stream_to": f"{server_ip}:{a['port']}", "stream": self._want_stream(aid), "record": self._want_record(a), "size": self.s["size"],
                 "srt_latency_ms": int(getattr(self.engine, "srt_latency_ms", 120)),
-                "snapshot_every": self._photo_every(a), "commands": cmds, "featured": self._featured(aid)}
+                "snapshot_every": self._photo_every(a), "commands": cmds, "featured": self._featured(aid),
+                "on_air": self._picked == aid}           # on the TVs now, whoever put it there: the phone shows FEATURED
 
     def _featured(self, aid: str) -> bool:
         return aid in self.director.featured()
@@ -358,7 +359,7 @@ class App:
             if aid not in d.streaming:
                 del self._want_since[aid]
         feat = tuple(self.director.featured())
-        if before is None or before.streaming != d.streaming or feat != getattr(self, "_feat_seen", ()):
+        if before is None or before.streaming != d.streaming or before.target != d.target or feat != getattr(self, "_feat_seen", ()):
             self._feat_seen = feat
             self.changed.notify_all()
 

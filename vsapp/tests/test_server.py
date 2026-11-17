@@ -86,6 +86,12 @@ class ServerTests(unittest.TestCase):
         _, r = self.js("/api/phone/report", {"id": "a"})
         self.assertIn({"cmd": "crop", "x": 0.7, "y": 0.2, "scale": 1.0, "ramp_s": 4.0}, r["commands"])
 
+    def test_the_qr_link_carries_the_film_code(self):
+        self.app.join_urls = ["https://host.local/film"]
+        self.assertEqual(["https://host.local/film"], self.js("/api/addresses")[1]["join"])
+        self.js("/api/film_code", {"on": True}); c = self.js("/state")[1]["film_code"]
+        self.assertEqual([f"https://host.local/film?code={c}"], self.js("/api/addresses")[1]["join"])
+
     def test_quiet_rotation_switch(self):
         self.assertEqual(200, self.js("/api/quiet_rotate", {"on": True})[0])
         self.assertTrue(self.js("/state")[1]["quiet_rotate"])
@@ -347,6 +353,21 @@ class JoinServerTests(unittest.TestCase):
                 if path != "/health":
                     csp = r.headers["Content-Security-Policy"]
                     self.assertIn("default-src 'self'", csp); self.assertIn("frame-ancestors 'self'", csp)
+
+    def test_with_a_film_code_the_guest_door_wants_it_everywhere(self):
+        self.app.set_film_code(True); c = self.app.state()["film_code"]
+        guest = lambda **k: json.dumps(dict({"id": "guest-ab12", "guest": True, "model": "Ana"}, **k)).encode()
+        self.assertEqual(403, self.call("/api/phone/poll?wait=0", guest())[0])
+        self.assertEqual(403, self.call("/api/phone/poll?wait=0", guest(code="wrong0"))[0])
+        self.assertEqual(200, self.call("/api/phone/poll?wait=0", guest(code=c))[0])
+        self.assertEqual(403, self.call("/join/whip?id=guest-ab12", b"v=0", "application/sdp")[0])
+        self.assertEqual(403, self.call("/join/whip?id=guest-ab12&code=wrong0", b"v=0", "application/sdp")[0])
+        self.assertEqual(201, self.call(f"/join/whip?id=guest-ab12&code={c}", b"v=0", "application/sdp")[0])
+        self.assertEqual(403, self.call("/api/phone/snapshot?id=guest-ab12", b"\xff\xd8x", "image/jpeg")[0])
+        self.assertEqual(200, self.call(f"/api/phone/snapshot?id=guest-ab12&code={c}", b"\xff\xd8x", "image/jpeg")[0])
+        self.assertEqual(403, self.call("/join/leave?id=guest-ab12", b"")[0])          # a stranger cannot remove a guest
+        self.assertEqual(200, self.call(f"/join/leave?id=guest-ab12&code={c}", b"")[0])
+        self.assertEqual(200, self.call("/film")[0])                                    # the page itself still loads: it explains
 
     def test_a_guest_leaving_the_page_is_forgotten_over_https(self):
         self.app.report({"id": "guest-ab12", "guest": True}, "127.0.0.1")

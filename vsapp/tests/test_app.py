@@ -777,6 +777,19 @@ class GuestTests(unittest.TestCase):
         self.later(4)
         self.assertNotIn("guest-ab12", [x["id"] for x in self.app.state()["angles"]])
 
+    def test_the_film_code_is_off_by_default_and_a_switch_makes_a_new_one_each_time(self):
+        self.assertEqual("", self.app.state()["film_code"]); self.assertTrue(self.app.film_code_ok(None))
+        self.app.set_film_code(True); c1 = self.app.state()["film_code"]
+        self.assertRegex(c1, r"^[a-z0-9]{6}$")
+        self.assertTrue(self.app.film_code_ok(c1)); self.assertFalse(self.app.film_code_ok("nope")); self.assertFalse(self.app.film_code_ok(None))
+        self.app.set_film_code(False); self.assertEqual("", self.app.state()["film_code"]); self.assertTrue(self.app.film_code_ok("anything"))
+        self.app.set_film_code(True); self.assertNotEqual(c1, self.app.state()["film_code"])
+
+    def test_the_film_code_is_remembered(self):
+        self.app.set_film_code(True); c = self.app.state()["film_code"]
+        app2 = App(self.path, self.eng, Registry(), self.audio, assets_dir=self.dir, now=lambda: 0)
+        self.assertEqual(c, app2.state()["film_code"])
+
     def test_a_phone_that_is_filming_cannot_also_watch(self):
         self.app.report(guest(), "1.2.3.4"); self.app.note_client("guest-ab12", "192.168.68.77")
         self.assertTrue(self.app.filming_ip("192.168.68.77"))             # the same phone asking for /watch

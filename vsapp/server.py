@@ -46,6 +46,11 @@ def make_handler(app):
         protocol_version = "HTTP/1.1"
         _csp = False
 
+        @staticmethod
+        def _code(query: str):
+            m = re.search(r"(?:^|&)code=(\w+)", query)
+            return m.group(1) if m else None
+
         def _tls(self) -> bool:
             return isinstance(self.connection, ssl.SSLSocket)
 
@@ -136,8 +141,9 @@ def make_handler(app):
                 return self._send(200, data, "application/vnd.apple.mpegurl" if m.group(2) == "m3u8" else "video/mp2t")
             if path == "/api/addresses":
                 port = self.server.server_address[1]
+                code = app.s.get("film_code") or ""
                 return self._send(200, {"watch": net.watch_urls(getattr(app, "public_port", None) or port, net.local_ips()),
-                                        "join": list(getattr(app, "join_urls", None) or []),   # set once the https guest page runs
+                                        "join": [u + (f"?code={code}" if code else "") for u in (getattr(app, "join_urls", None) or [])],
                                         "webrtc": "webrtc" in (getattr(app.engine, "sinks", None) or {}),
                                         "filming": app.filming_ip(self.client_address[0])})   # this client is a phone in the show
             m = re.fullmatch(r"/source/(logos|loops)/([\w \-][\w .\-]*)\.jpg", urllib.parse.unquote(path))
@@ -194,6 +200,9 @@ def make_handler(app):
                         raise ValueError("id required")
                     if self._tls() and not (GUEST_ID.fullmatch(str(r["id"])) and r.get("guest") is True):
                         return self._send(403, {"error": "guests only"})   # no posing as a real phone from the guests' door
+                    if self._tls() and not app.film_code_ok(r.get("code")):
+                        return self._send(403, {"error": "code"})
+                    r.pop("code", None)
                     app.note_client(str(r["id"]), self.client_address[0])
                     return self._send(200, app.report(r, self.connection.getsockname()[0]))
                 if path == "/api/phone/poll":
@@ -202,6 +211,9 @@ def make_handler(app):
                         raise ValueError("id required")
                     if self._tls() and not (GUEST_ID.fullmatch(str(r["id"])) and r.get("guest") is True):
                         return self._send(403, {"error": "guests only"})
+                    if self._tls() and not app.film_code_ok(r.get("code")):
+                        return self._send(403, {"error": "code"})
+                    r.pop("code", None)
                     app.note_client(str(r["id"]), self.client_address[0])
                     m = re.search(r"(?:^|&)wait=([\d.]+)", query)
                     return self._send(200, app.poll(r, self.connection.getsockname()[0], float(m.group(1)) if m else 4.0))
@@ -210,12 +222,16 @@ def make_handler(app):
                     m = re.search(r"(?:^|&)id=([\w\-]+)", query)
                     if not m or not GUEST_ID.fullmatch(m.group(1)):
                         raise ValueError("bad guest id")
+                    if self._tls() and not app.film_code_ok(self._code(query)):
+                        return self._send(403, {"error": "code"})
                     return self._send(200, {"ok": app.guest_leave(m.group(1))})
                 if path == "/join/whip":             # a guest's camera offer, passed on to MediaMTX (no second certificate there)
                     offer = self._body(MAX_SDP)      # read first, so a refusal below is not cut off by the unread body
                     m = re.search(r"(?:^|&)id=([\w\-]+)", query)
                     if not m or not GUEST_ID.fullmatch(m.group(1)):
                         raise ValueError("bad guest id")
+                    if self._tls() and not app.film_code_ok(self._code(query)):
+                        return self._send(403, {"error": "code"})
                     if not app.guest_ok(m.group(1)):
                         return self._send(403, {"error": "not in the show"})
                     self._kick_old_publisher(m.group(1))
@@ -234,6 +250,8 @@ def make_handler(app):
                     data = self._body(MAX_JPEG)
                     if self._tls() and not GUEST_ID.fullmatch(m.group(1)):
                         return self._send(403, {"error": "guests only"})
+                    if self._tls() and not app.film_code_ok(self._code(query)):
+                        return self._send(403, {"error": "code"})
                     if not data.startswith(b"\xff\xd8"):
                         raise ValueError("not a jpeg")
                     app.registry.set_snapshot(m.group(1), data)
@@ -257,6 +275,8 @@ def make_handler(app):
                     app.set_keep_recordings(bool(body["on"]))
                 elif path == "/api/source":
                     app.pick_source(str(body["id"]))
+                elif path == "/api/film_code":
+                    app.set_film_code(bool(body["on"]))
                 elif path == "/api/quiet_rotate":
                     app.set_quiet_rotate(bool(body["on"]))
                 elif path == "/api/interval":

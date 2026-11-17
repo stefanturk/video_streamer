@@ -69,6 +69,8 @@ if (!id || !/^guest-[a-z0-9]{4,16}$/.test(id)) {
   id = "guest-" + Array.from(crypto.getRandomValues(new Uint8Array(8)), b => "abcdefghijklmnopqrstuvwxyz0123456789"[b % 36]).join("");
   store("vs_guest_id", id);
 }
+// A show can need a code (the QR link carries ?code=...): sent with every call so strangers' pages are refused
+const code = new URLSearchParams(location.search).get("code") || "", cq = code ? "&code=" + encodeURIComponent(code) : "";
 const nameBox = $("#name"); nameBox.value = store("vs_guest_name") || "";
 nameBox.addEventListener("input", () => { store("vs_guest_name", nameBox.value.trim()); kick(); });
 
@@ -145,7 +147,7 @@ async function publish() {
     await my.setLocalDescription(await my.createOffer());
     await new Promise(r => { if (my.iceGatheringState === "complete") return r();
       my.onicegatheringstatechange = () => my.iceGatheringState === "complete" && r(); setTimeout(r, 1500); });
-    const r = await fetch("/join/whip?id=" + id, {method: "POST", headers: {"Content-Type": "application/sdp"}, body: my.localDescription.sdp});
+    const r = await fetch("/join/whip?id=" + id + cq, {method: "POST", headers: {"Content-Type": "application/sdp"}, body: my.localDescription.sdp});
     if (!r.ok) throw new Error("whip " + r.status);
     await my.setRemoteDescription({type: "answer", sdp: await r.text()});
     try { const p = sender.getParameters(); (p.encodings && p.encodings[0] || {}).maxBitrate = 3000000; await sender.setParameters(p); } catch (e) {}
@@ -156,7 +158,7 @@ async function publish() {
 }
 
 // --- closing the page takes this guest off the control room straight away (no "didn't start" tile left behind) ---
-function leave() { if (moved) return; try { navigator.sendBeacon("/join/leave?id=" + encodeURIComponent(id), new Blob([""], {type: "text/plain"})); } catch (e) {} }
+function leave() { if (moved) return; try { navigator.sendBeacon("/join/leave?id=" + encodeURIComponent(id) + cq, new Blob([""], {type: "text/plain"})); } catch (e) {} }
 addEventListener("pagehide", leave);
 
 // --- talk to the show: long-poll like the phones ---
@@ -165,7 +167,7 @@ async function loop() {
   if (looping) return; looping = true;
   for (; !moved;) {
     const mySeq = seq; ctl = new AbortController();
-    const body = {id, guest: true, model: nameBox.value.trim() || "Guest", feature: want, streaming: sendState === "on",
+    const body = {id, guest: true, model: nameBox.value.trim() || "Guest", feature: want, streaming: sendState === "on", code,
                   landscape: landscape(), camera: !!stream};
     try {
       const r = await fetch("/api/phone/poll?wait=" + (last ? 4 : 0), {method: "POST", body: JSON.stringify(body),
@@ -201,7 +203,7 @@ function snap() {
   if (!stream || !v.videoWidth) return;
   const g = cv.getContext("2d"), vw = v.videoWidth, vh = v.videoHeight, k = Math.max(480 / vw, 270 / vh);
   g.drawImage(v, (480 - vw * k) / 2, (270 - vh * k) / 2, vw * k, vh * k);
-  cv.toBlob(b => b && fetch("/api/phone/snapshot?id=" + id, {method: "POST", body: b, headers: {"Content-Type": "image/jpeg"}}).catch(() => {}),
+  cv.toBlob(b => b && fetch("/api/phone/snapshot?id=" + id + cq, {method: "POST", body: b, headers: {"Content-Type": "image/jpeg"}}).catch(() => {}),
             "image/jpeg", 0.7);
 }
 
@@ -219,6 +221,7 @@ function paint() {
   let label = "Feature me", why = "";
   if (moved && !stream) why = "<b>Filming moved to your other tab.</b> Tap below to film from this one instead.";
   else if (!stream) why = "Film the show with your phone. Press <b>★ Feature me</b> and your camera is on the big screen.";
+  else if (L.error === "code") why = "<b>This film link needs a code.</b> Scan the QR code on the iPad again.";
   else if (L.lost) why = "<b>Lost host.local.</b> Check you're on the party Wi-Fi.";
   else if (L.full) why = "<b>The show is full</b> (4 guest cameras). Trying again…";
   else if (!L.show) why = "<b>The show hasn't started yet.</b> Keep this page open.";

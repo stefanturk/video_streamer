@@ -1,7 +1,9 @@
 """HTTP for host.local: phone uplink, iPad API, snapshots, static UI. Stdlib http.server, like stage_lighting."""
+import http.client
 import json
 import os
 import re
+import ssl
 import threading
 import urllib.parse
 from http.server import BaseHTTPRequestHandler, ThreadingHTTPServer
@@ -11,6 +13,8 @@ from . import net
 UI_DIR = os.path.join(os.path.dirname(__file__), "ui")
 MAX_JSON = 64 * 1024
 MAX_JPEG = 400 * 1024
+MAX_SDP = 32 * 1024
+GUEST_ID = re.compile(r"guest-[a-z0-9]{4,16}")
 
 
 def make_handler(app):
@@ -66,6 +70,15 @@ def make_handler(app):
             if path == "/state":
                 app.saw_viewer()                    # an open control room: tiles get a photo every second
                 return self._send(200, app.state())
+            if path in ("/join", "/join.html"):           # the guests' camera page: https only (the camera needs it)
+                if not isinstance(self.connection, ssl.SSLSocket):
+                    tls = getattr(app, "tls_port", None)
+                    if not tls:
+                        return self._send(404, {"error": "guests can't join here"})
+                    host = (self.headers.get("Host") or "host.local").split(":")[0]
+                    return self._send(302, b"", "text/plain", {"Location": f"https://{host}{'' if tls == 443 else ':%d' % tls}/join"})
+                with open(os.path.join(UI_DIR, "join.html"), "rb") as fh:
+                    return self._send(200, fh.read(), "text/html; charset=utf-8")
             if path in ("/watch", "/watch.html"):
                 with open(os.path.join(UI_DIR, "watch.html"), "rb") as fh:
                     return self._send(200, fh.read(), "text/html; charset=utf-8")
@@ -124,6 +137,21 @@ def make_handler(app):
                         raise ValueError("id required")
                     m = re.search(r"(?:^|&)wait=([\d.]+)", query)
                     return self._send(200, app.poll(r, self.connection.getsockname()[0], float(m.group(1)) if m else 4.0))
+                if path == "/join/whip":             # a guest's camera offer, passed on to MediaMTX (no second certificate there)
+                    m = re.search(r"(?:^|&)id=([\w\-]+)", query)
+                    if not m or not GUEST_ID.fullmatch(m.group(1)):
+                        raise ValueError("bad guest id")
+                    if not app.guest_ok(m.group(1)):
+                        return self._send(403, {"error": "not in the show"})
+                    offer = self._body(MAX_SDP)
+                    base = urllib.parse.urlsplit(getattr(app, "whip_base", None) or "http://127.0.0.1:8889")
+                    try:
+                        c = http.client.HTTPConnection(base.hostname, base.port or 80, timeout=10)
+                        c.request("POST", f"/{m.group(1)}/whip", offer, {"Content-Type": "application/sdp"})
+                        r = c.getresponse(); answer = r.read(); c.close()
+                    except OSError:
+                        return self._send(502, {"error": "camera relay (MediaMTX) is not running"})
+                    return self._send(r.status, answer, r.getheader("Content-Type") or "application/sdp")
                 if path == "/api/phone/snapshot":
                     m = re.search(r"(?:^|&)id=([\w.\-]+)", query)
                     if not m:
@@ -171,6 +199,31 @@ def make_handler(app):
                 return self._send(400, {"error": str(e) or "bad request"})
 
     return Handler
+
+
+class _TLSServer(ThreadingHTTPServer):
+    """https for /join. The handshake happens in the request's own thread, so a slow or wary phone holds up nobody."""
+    daemon_threads = True
+
+    def finish_request(self, request, client_address):
+        request.settimeout(15)
+        try:
+            request = self.ctx.wrap_socket(request, server_side=True)
+        except (ssl.SSLError, OSError):
+            return                                  # "not safe" pages: the browser hangs up before the guest taps through
+        request.settimeout(None)
+        super().finish_request(request, client_address)
+
+    def handle_error(self, request, client_address):
+        pass
+
+
+def serve_tls(app, port: int, certfile: str, keyfile: str, host: str = "0.0.0.0") -> ThreadingHTTPServer:
+    srv = _TLSServer((host, port), make_handler(app))
+    srv.ctx = ssl.SSLContext(ssl.PROTOCOL_TLS_SERVER)
+    srv.ctx.load_cert_chain(certfile, keyfile)
+    threading.Thread(target=srv.serve_forever, daemon=True).start()
+    return srv
 
 
 def serve(app, port: int = 9200, host: str = "0.0.0.0") -> ThreadingHTTPServer:

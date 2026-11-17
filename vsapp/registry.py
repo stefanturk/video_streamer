@@ -87,6 +87,11 @@ class Registry:
             seen = self._seen.get(pid)
         return None if seen is None else self.now() - seen
 
+    def forget(self, pid: str):
+        with self._lock:
+            for d in (self._last, self._seen, self._cmds, self._snap):
+                d.pop(pid, None)
+
     def queue(self, pid: str, cmd: dict):
         with self._lock:
             q = self._cmds.setdefault(pid, [])

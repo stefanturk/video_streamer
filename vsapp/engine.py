@@ -12,7 +12,7 @@ import time
 from typing import Callable, Dict, Iterable, List, Optional, Set
 
 from vsswitch.core import Switcher
-from vsswitch.run import file_reader, listener_cmd, srt_reader
+from vsswitch.run import file_reader, listener_cmd, pull_reader, srt_reader
 
 OUTPUTS = ("hdmi", "stream", "both", "neither")
 
@@ -154,6 +154,7 @@ class Engine:
         self.sources: Dict[str, dict] = {}          # name -> {kind, port|path}
         self.output = "neither"
         self.hls_dir = hls_dir
+        self.pull_ffmpeg = hls_ffmpeg               # guests are read with the local ffmpeg (RTSP from MediaMTX), not the SRT one
         self.sinks: Dict[str, Sink] = {"hdmi": Sink("hdmi", hdmi_cmd, ready=hdmi_connected), "stream": Sink("stream", stream_cmd)}
         if hls_dir:
             os.makedirs(hls_dir, exist_ok=True)
@@ -169,7 +170,7 @@ class Engine:
 
     # --- configuration ----------------------------------------------------------------------
     def define(self, name: str, kind: str, port: Optional[int] = None, path: Optional[str] = None):
-        """Declare an angle. kind: phone (SRT on `port`) or clip (looping TS `path`)."""
+        """Declare an angle. kind: phone (SRT on `port`), clip (looping TS `path`) or guest (read from the URL `path`)."""
         new = {"kind": kind, "port": port, "path": path}
         with self.lock:
             old, self.sources[name] = self.sources.get(name), new
@@ -283,6 +284,8 @@ class Engine:
         ev = threading.Event(); self._stops[name] = ev
         if src["kind"] == "clip" or name in self.sim_files:
             target, args = file_reader, (name, src["path"] or self.sim_files[name], _Gated(self.q, ev), ev)
+        elif src["kind"] == "guest":
+            target, args = pull_reader, (name, src["path"], self.pull_ffmpeg, _Gated(self.q, ev), ev)
         else:
             target, args = srt_reader, (name, src["port"], self.ffmpeg_cmd, _Gated(self.q, ev), ev, self.srt_latency_ms)
         threading.Thread(target=target, args=args, daemon=True).start()

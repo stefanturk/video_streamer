@@ -28,7 +28,7 @@ caffeinate -dimsu -w $$ & PIDS+=($!)        # no sleep (screen or Wi-Fi) while t
 WEBRTC=()
 if [ -x tools/mediamtx/bin-mac/mediamtx ]; then
   tools/mediamtx/bin-mac/mediamtx tools/mediamtx/mediamtx-mac.yml > out/mac/mediamtx.log 2>&1 & PIDS+=($!)
-  WEBRTC=(--webrtc-srt udp://127.0.0.1:8891)
+  WEBRTC=(--webrtc-srt udp://127.0.0.1:8891 --tls-port 9443)    # MediaMTX also relays the guests' cameras (/join)
 else
   echo "  (no MediaMTX: run MAC=1 tools/fetch_mediamtx.sh for the near-live program view)"
 fi
@@ -39,6 +39,7 @@ cat <<MSG
   ---------------------
   Control room : http://localhost:9200        (other devices: $SERVER)
   Watch        : http://localhost:9200/watch
+  Guests join  : https://$IP:9443/join     (tap through the certificate warning)
   Phones       : adb shell am start -n org.videostreamer.app/.MainActivity --es server $SERVER
                  (or long-press the status text on the phone and type $SERVER)
 

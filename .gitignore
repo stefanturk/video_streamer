@@ -12,3 +12,6 @@ settings.json
 secrets.local.json
 tools/mediamtx/bin/
 tools/mediamtx/bin-mac/
+tls-*.pem
+tls-names.txt
+tls.cnf

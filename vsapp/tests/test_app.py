@@ -613,3 +613,99 @@ class PhotoLadderTests(unittest.TestCase):
         th.join(3)
         self.assertLess(time.monotonic() - t0, 1.0)
         self.assertEqual(out["r"]["snapshot_every"], 1)
+
+
+def guest(pid="guest-ab12", **kw):
+    r = {"id": pid, "guest": True, "model": "Ana", "streaming": True, "feature": False}
+    r.update(kw); return r
+
+
+class GuestTests(unittest.TestCase):
+    """0.19c: a browser on /join is a 'phone' that only films (no 4K file); its camera reaches us through MediaMTX."""
+    def setUp(self):
+        self.dir = tempfile.mkdtemp()
+        self.t = [1000.0]
+        self.eng = FakeEngine(); self.audio = FakeAudio()
+        self.path = os.path.join(self.dir, "settings.json")
+        self.app = App(self.path, self.eng, Registry(now=lambda: self.t[0]), self.audio, assets_dir=os.path.join(self.dir, "assets"),
+                       now=lambda: self.t[0], srt_base=9000)
+        self.app.set_output("hdmi"); self.app.start_show()
+        self.app.report(rep("a"), "1.2.3.4")
+
+    def later(self, s):
+        for _ in range(int(s * 4)):
+            self.t[0] += 0.25
+            self.app.tick()
+
+    def test_a_guest_gets_an_angle_read_from_mediamtx_and_no_srt_port(self):
+        self.app.report(guest(), "1.2.3.4")
+        self.assertEqual(("guest", None, "rtsp://127.0.0.1:8554/guest-ab12"), self.eng.defined["guest-ab12"])
+        a = [x for x in self.app.state()["angles"] if x["id"] == "guest-ab12"][0]
+        self.assertTrue(a["guest"]); self.assertEqual("Ana", a["name"])
+
+    def test_a_guest_reply_has_no_recording_and_no_stream_target(self):
+        r = self.app.report(guest(), "1.2.3.4")
+        self.assertNotIn("record", r); self.assertNotIn("stream_to", r)
+        self.assertFalse(r["featured"]); self.assertFalse(r["on_air"]); self.assertTrue(r["show"])
+        self.assertEqual([], [c for c in r["commands"] if c["cmd"] in ("rec_start", "level")])
+
+    def test_auto_never_picks_a_guest(self):
+        self.app.report(rep("b"), "1.2.3.4"); self.app.report(guest(), "1.2.3.4")
+        for _ in range(8):
+            self.later(self.app.s["interval"])
+            for p in ("a", "b"):
+                self.app.report(rep(p), "1.2.3.4")
+            self.app.report(guest(), "1.2.3.4")
+        self.assertNotIn("guest-ab12", [c[1] for c in self.eng.calls if c[0] == "pick"])
+
+    def test_feature_me_lasts_one_auto_change_time_then_waits_one_more(self):
+        n = self.app.s["interval"]
+        r = self.app.report(guest(feature=True), "1.2.3.4")
+        self.assertTrue(r["featured"]); self.assertTrue(r["on_air"])
+        self.assertEqual("guest-ab12", self.eng.last("pick"))
+        self.assertAlmostEqual(n, r["feature_left"], delta=0.5)
+        self.later(n + 0.5)
+        r = self.app.report(guest(feature=True), "1.2.3.4")          # the page has not noticed yet
+        self.assertFalse(r["featured"]); self.assertEqual("a", self.eng.last("pick"))
+        self.assertGreater(r["again_in"], 0)
+        r = self.app.report(guest(feature=False), "1.2.3.4")
+        r = self.app.report(guest(feature=True), "1.2.3.4")            # pressed again too soon: nothing
+        self.assertFalse(r["featured"])
+        self.later(n)
+        self.app.report(guest(feature=False), "1.2.3.4")
+        r = self.app.report(guest(feature=True), "1.2.3.4")
+        self.assertTrue(r["featured"]); self.assertEqual(0, r["again_in"])
+
+    def test_guests_are_not_saved(self):
+        self.app.report(guest(), "1.2.3.4")
+        self.app.set_angle("a", {"name": "Horns"})
+        with open(self.path) as fh:
+            self.assertEqual(["a"], list(json.load(fh)["angles"]))
+
+    def test_the_fifth_guest_is_told_the_show_is_full(self):
+        for i in range(4):
+            self.assertTrue(self.app.report(guest(f"guest-{i}"), "1.2.3.4")["ok"])
+        r = self.app.report(guest("guest-9"), "1.2.3.4")
+        self.assertEqual((False, True), (r["ok"], r["full"]))
+        self.assertNotIn("guest-9", self.eng.defined)
+        self.assertTrue(self.app.report(guest("guest-0"), "1.2.3.4")["ok"])    # those already in stay in
+        self.assertFalse(self.app.guest_ok("guest-9")); self.assertTrue(self.app.guest_ok("guest-0"))
+
+    def test_a_guest_kept_out_cannot_feature(self):
+        self.app.report(guest(), "1.2.3.4")
+        self.app.set_angle("guest-ab12", {"enabled": False})
+        r = self.app.report(guest(feature=True), "1.2.3.4")
+        self.assertFalse(r["featured"]); self.assertTrue(r["blocked"])
+        self.assertEqual("a", self.eng.last("pick"))
+
+    def test_a_gone_guest_is_forgotten(self):
+        self.app.report(guest(), "1.2.3.4")
+        self.later(61)
+        self.assertNotIn("guest-ab12", self.eng.defined)
+        self.assertNotIn("guest-ab12", [x["id"] for x in self.app.state()["angles"]])
+        self.assertTrue(self.app.report(guest("guest-new"), "1.2.3.4")["ok"])
+
+    def test_the_tap_still_puts_a_guest_on_air(self):
+        self.app.report(guest(), "1.2.3.4")
+        self.app.pick("guest-ab12")
+        self.assertEqual("guest-ab12", self.eng.last("pick"))

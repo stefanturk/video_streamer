@@ -6,7 +6,11 @@ api: no
 metrics: no
 pprof: no
 playback: no
-rtsp: no
+# guests' cameras (/join): vsapp reads each one back here, this machine only
+rtsp: yes
+rtspAddress: 127.0.0.1:8554
+rtspTransports: [tcp]
+rtspEncryption: "no"
 rtmp: no
 hls: no
 moq: no
@@ -22,3 +26,6 @@ webrtcICEServers2: []
 paths:
   program:
     source: udp+mpegts://127.0.0.1:8891
+  # 0.19c guests: the /join page publishes its camera here (WHIP, proxied by vsapp's https server)
+  "~^guest-":
+    source: publisher

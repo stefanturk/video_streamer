@@ -68,6 +68,40 @@ def srt_reader(name, port, ffmpeg_cmd, q, stop, latency_ms=300):
             time.sleep(0.1 if not persistent else 1.0)
 
 
+def pull_cmd(url, ffmpeg_cmd="ffmpeg"):
+    """Read an angle that we call (a guest's camera on MediaMTX) and copy its video to MPEG-TS on stdout."""
+    pre = ["-rtsp_transport", "tcp"] if url.startswith("rtsp://") else []
+    return shlex.split(ffmpeg_cmd) + ["-hide_banner", "-nostdin", "-loglevel", "error", "-fflags", "nobuffer",
+                                      "-probesize", "65536", "-analyzeduration", "0"] + pre + \
+        ["-i", url, "-map", "0:v:0", "-c", "copy", "-flush_packets", "1", "-f", "mpegts", "-"]
+
+
+def pull_reader(name, url, ffmpeg_cmd, q, stop, retry_s=1.0):
+    """Like srt_reader, for a source we connect to: ffmpeg exits while nobody publishes there, so try again every retry_s."""
+    argv = pull_cmd(url, ffmpeg_cmd)
+    cur = [None]
+
+    def _stopper():                        # one for the reader's life: a blocked read must not outlive stop
+        stop.wait()
+        if cur[0] is not None:
+            cur[0].kill()
+    threading.Thread(target=_stopper, daemon=True).start()
+    while not stop.is_set():
+        p = cur[0] = subprocess.Popen(argv, stdin=subprocess.DEVNULL, stdout=subprocess.PIPE, stderr=subprocess.DEVNULL)
+        if stop.is_set():
+            p.kill()
+        sp = Splitter()
+        with p.stdout:
+            while not stop.is_set():
+                data = p.stdout.read1(188 * 64) if hasattr(p.stdout, "read1") else p.stdout.read(188 * 64)
+                if not data:
+                    break
+                for f in sp.feed(data):
+                    q.put((name, f))
+        p.kill(); p.wait()
+        stop.wait(retry_s)
+
+
 def file_reader(name, path, q, stop, loop=True):
     """Dev source: replay a .ts file in real time (loops; timestamps restart each loop, like a reconnect)."""
     while not stop.is_set():

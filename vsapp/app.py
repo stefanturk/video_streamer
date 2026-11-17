@@ -21,6 +21,9 @@ LIVE_PHOTO_S = 1       # tile photo rate while an iPad has the control room open
 VIEWER_S = 6.0         # ... i.e. fetched /state within this many seconds
 ZOOM_SCALE = 2.0       # hold on the program view: the stream zooms 2x on that spot ...
 ZOOM_RAMP_S = 4.0      # ... easing in over 4 s, and out over 4 s on let-go
+GUEST_MAX = 4          # guests (browsers on /join) filming at once: the Pi relays each one
+GUEST_FORGET_S = 60.0  # a guest page silent this long is gone: its tile goes
+GUEST_READ = "rtsp://127.0.0.1:8554"   # where the engine reads a guest's camera (MediaMTX; path = the guest's id)
 
 DEFAULTS = {"show": False, "output": "hdmi", "control": "auto", "band": None, "interval": 6.0, "silence_s": 4.0, "snapshot_every": 30,
             "size": "1080p", "angles": {}, "quiet_source": {},
@@ -61,6 +64,9 @@ class App:
         self._cut_at = None                       # (angle, when asked, already sending?) until its picture lands
         self._leveled: set = set()                # phones told "your angle now is level" this show
         self._zoom_at = (0.5, 0.5)                # where the program view was held
+        self.guest_read = GUEST_READ
+        self._guest_feat: Dict[str, float] = {}   # guest -> when its Feature me started (it lasts one interval)
+        self._guest_wait: Dict[str, float] = {}   # guest -> when it may press Feature me again
         self.reload_assets()
         for aid, a in self.s["angles"].items():
             self.engine.define(aid, "phone", port=a["port"])     # kept-out angles too: a tap can still show them
@@ -97,8 +103,9 @@ class App:
 
     def _save(self):
         tmp = self.path + ".tmp"
+        s = dict(self.s, angles={k: v for k, v in self.s["angles"].items() if not v.get("guest")})   # guests come and go
         with open(tmp, "w") as fh:
-            json.dump(self.s, fh, indent=1)
+            json.dump(s, fh, indent=1)
         os.replace(tmp, self.path)
 
     # --- angles / phones --------------------------------------------------------------------
@@ -118,6 +125,8 @@ class App:
 
     def report(self, r: dict, server_ip: str) -> dict:
         """A phone's status POST. Returns the reply (stream target, wanted stream state, snapshot interval, queued commands)."""
+        if r.get("guest"):
+            return self._guest_report(r)
         with self.lock:
             aid = str(r["id"])
             a = self._ensure_angle(aid, r.get("model"))
@@ -150,6 +159,78 @@ class App:
             self._told_feat[aid] = reply["featured"]
             return reply
 
+    # --- guests (0.19c): a browser on /join that films for one interval at a time, never picked by Auto or Smart ---------
+    def _guests(self) -> List[str]:
+        return [aid for aid, a in self.s["angles"].items() if a.get("guest")]
+
+    def guest_ok(self, aid: str) -> bool:
+        """May this guest publish its camera (it has a place in the show)?"""
+        with self.lock:
+            return bool((self.s["angles"].get(aid) or {}).get("guest"))
+
+    def _guest_report(self, r: dict) -> dict:
+        with self.lock:
+            aid = str(r["id"])
+            a = self.s["angles"].get(aid)
+            if a is None:
+                active = [g for g in self._guests() if self.registry.age(g) is not None and self.registry.age(g) <= CONTACT_S]
+                if len(active) >= GUEST_MAX:
+                    return {"ok": False, "full": True, "guest": True, "show": bool(self.s["show"]), "commands": []}
+                a = {"name": "Guest", "port": None, "audio_channels": [], "enabled": True, "order": 1000 + len(self.s["angles"]),
+                     "guest": True}
+                self.s["angles"][aid] = a
+                self.engine.define(aid, "guest", path=f"{self.guest_read.rstrip('/')}/{aid}")
+                self.director.set_kept_out(self._kept_out())
+                self.log("guest", angle=aid, on=True)
+            if r.get("model"):
+                a["name"] = str(r["model"])[:40]
+            self.registry.report(r)                   # status + tile photo age; guests get no commands
+            f = bool(r.get("feature"))
+            if f != self._feature_said.get(aid, False):
+                self._feature_said[aid] = f
+                if not f:
+                    self.director.feature(aid, False)
+                elif a.get("enabled", True) and self.s["show"] and self.now() >= self._guest_wait.get(aid, 0.0):
+                    self.director.feature(aid, True)
+                    self._guest_feat[aid] = self.now()
+                    self.log("feature", angle=aid, on=True)
+            self._decide()
+            return self._guest_reply(aid)
+
+    def _guest_reply(self, aid: str) -> dict:
+        a, t = self.s["angles"][aid], self.now()
+        feat = self._featured(aid)
+        return {"ok": True, "guest": True, "show": bool(self.s["show"]), "featured": feat,
+                "feature_left": round(max(0.0, self._guest_feat.get(aid, t) + self.s["interval"] - t), 1) if feat else 0,
+                "again_in": round(max(0.0, self._guest_wait.get(aid, 0.0) - t), 1), "interval": self.s["interval"],
+                "on_air": self.engine.status().get("current") == aid, "blocked": not a.get("enabled", True),
+                "stream": False, "snapshot_every": self._photo_every(a), "commands": []}
+
+    def _guest_turns(self, after: bool):
+        """Before the Director runs: a guest's Feature me ends after one interval. After: a guest no longer featured (time up,
+        let go, or the iPad cut away) waits one interval before it may press again."""
+        t, n = self.now(), self.s["interval"]
+        for aid, at in list(self._guest_feat.items()):
+            if not after and t - at >= n:
+                self.director.feature(aid, False)
+            elif after and aid not in self.director.featured():
+                del self._guest_feat[aid]
+                self._guest_wait[aid] = t + n
+                self.log("feature", angle=aid, on=False)
+
+    def _forget_guests(self):
+        for aid in self._guests():
+            if (self.registry.age(aid) or 0.0) > GUEST_FORGET_S:
+                del self.s["angles"][aid]
+                self.engine.undefine(aid)
+                self.registry.forget(aid)
+                for d in (self._guest_feat, self._guest_wait, self._feature_said, self._told, self._told_every, self._told_rec,
+                          self._told_feat):
+                    d.pop(aid, None)
+                self.director.feature(aid, False)
+                self.director.set_kept_out(self._kept_out())
+                self.log("guest", angle=aid, on=False)
+
     def _want_record(self, a: dict) -> bool:
         """The Pi's wish, sent as a state in every reply: record whenever the show is on, every phone, even one kept out of the
         stream (the owner: "I dont think id ever purposely want to stop recording on one camera"). A phone that reconnects (Pi
@@ -157,10 +238,12 @@ class App:
         return bool(self.s["show"])
 
     def _kept_out(self) -> set:
-        return {aid for aid, a in self.s["angles"].items() if not a.get("enabled", True)}
+        return {aid for aid, a in self.s["angles"].items() if not a.get("enabled", True) or a.get("guest")}   # guests: never auto
 
     def _reply(self, aid: str, server_ip: str, cmds: List[dict]) -> dict:
         a = self.s["angles"][aid]
+        if a.get("guest"):
+            return self._guest_reply(aid)
         return {"ok": True, "stream_to": f"{server_ip}:{a['port']}", "stream": self._want_stream(aid), "record": self._want_record(a), "size": self.s["size"],
                 "srt_latency_ms": int(getattr(self.engine, "srt_latency_ms", 120)),
                 "snapshot_every": self._photo_every(a), "commands": cmds, "featured": self._featured(aid)}
@@ -197,21 +280,32 @@ class App:
             last_rec = self._told_rec.get(aid)
             last_feat = self._told_feat.get(aid)
             reply = self.report(r, server_ip)
-            disagrees = reply["stream"] != bool(r.get("streaming"))
+            if not reply.get("ok", True):
+                return reply                          # a guest the show has no room for
+            sig = lambda x: (x.get("stream"), x.get("snapshot_every"), x.get("record"), x.get("featured"), x.get("on_air"),
+                             x.get("blocked"), x.get("show"))
+            if r.get("guest"):
+                last_sig = (self._told.get(aid), last_every, None, last_feat, None, None, None)
+                disagrees = False
+            else:
+                last_sig = (last, last_every, last_rec, last_feat, reply.get("on_air"), reply.get("blocked"), reply.get("show"))
+                disagrees = reply["stream"] != bool(r.get("streaming"))
             if disagrees and time.monotonic() - self._early.get(aid, -1e9) >= 2.0:
                 self._early[aid] = time.monotonic()
             else:
-                while not reply["commands"] and reply["stream"] == last and reply["snapshot_every"] == last_every \
-                        and reply["record"] == last_rec and reply["featured"] == last_feat:
+                if r.get("guest"):
+                    last_sig = sig(reply)                 # a guest's poll waits for any change from what this report said
+                while not reply["commands"] and sig(reply) == last_sig:
                     left = deadline - time.monotonic()
                     if left <= 0:
                         break
                     self.changed.wait(left)
                     reply = self._reply(aid, server_ip, self.registry.take(aid))
-            self._told[aid] = reply["stream"]
-            self._told_every[aid] = reply["snapshot_every"]
-            self._told_rec[aid] = reply["record"]
-            self._told_feat[aid] = reply["featured"]
+            if aid in self.s["angles"]:
+                self._told[aid] = reply["stream"]
+                self._told_every[aid] = reply["snapshot_every"]
+                self._told_rec[aid] = reply.get("record")
+                self._told_feat[aid] = reply["featured"]
             return reply
 
     def _want_stream(self, aid: str) -> bool:
@@ -234,8 +328,10 @@ class App:
         st = self.engine.status()
         before = self._decision
         smart = self._smart_pick if self.s["control"] == "smart" else None
+        self._guest_turns(after=False)
         d = self.director.update(self._available(), st.get("current"), silent=self._silent, smart_choice=smart)
         self._decision = d
+        self._guest_turns(after=True)
         z = self.director.take_unzoom()
         if z is not None:                             # a tap or a feature ended the zoom: that phone drops its crop now
             self._crop(z, 1.0, 0.0)
@@ -334,7 +430,7 @@ class App:
             for aid in self.s["angles"]:
                 self.registry.queue(aid, {"cmd": "rec_stop"})
             if not self.s["keep_recordings"]:
-                self._purge = set(self.s["angles"])
+                self._purge = set(self.s["angles"]) - set(self._guests())
             self._decide()
             self.changed.notify_all()
 
@@ -455,6 +551,7 @@ class App:
             has_logo = assets_mod.logo_for(self.assets, self.s["band"]) is not None
             self._silent = bool(silent and has_logo)
             self._smart_pick = None
+            self._forget_guests()
             if self.s["control"] == "smart" and self.picker and levels and not silent:
                 self._smart_pick = self.picker.update(levels, self.now())
             self._decide()
@@ -479,7 +576,8 @@ class App:
                 v = self.registry.view(aid, overdue, "record_stream" if self.s["show"] else "idle")
                 if v:
                     n_alerts += len(v["alerts"])
-                angles.append({"id": aid, "name": a["name"], "kind": "phone", "port": a["port"],
+                angles.append({"id": aid, "name": a["name"], "kind": "guest" if a.get("guest") else "phone", "port": a["port"],
+                               "guest": bool(a.get("guest")),
                                "audio_channels": a["audio_channels"], "enabled": a.get("enabled", True),
                                "snapshot_every": a.get("snapshot_every", self.s["snapshot_every"]),
                                "phone": v, "live": aid in live, "on_air": st.get("current") == aid,

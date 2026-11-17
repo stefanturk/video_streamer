@@ -5,6 +5,7 @@ On the Mac:  python3 -m vsapp --sim        (fake phones, fake band, no Pi needed
 import argparse
 import os
 import signal
+import subprocess
 import sys
 import threading
 import time
@@ -13,7 +14,8 @@ from .app import App
 from .audio import LightsAudio, SimAudio
 from .engine import Engine
 from .registry import Registry
-from .server import serve
+from . import net
+from .server import serve, serve_tls
 
 HERE = os.path.dirname(os.path.dirname(os.path.abspath(__file__)))
 
@@ -46,6 +48,9 @@ def main(argv=None):
     ap.add_argument("--also-port", type=int, action="append", default=[], help="listen here too (80 on the Pi, for bare http://host.local)")
     ap.add_argument("--public-port", type=int, default=None, help="port people reach us on (80 behind nginx on the Pi)")
     ap.add_argument("--webrtc-srt", default=None, help="MediaMTX SRT address for the iPad's WebRTC preview, e.g. srt://127.0.0.1:8890")
+    ap.add_argument("--tls-port", type=int, default=0, help="https port for guests' /join page (443 on the Pi, 9443 on the Mac; 0 = off)")
+    ap.add_argument("--guest-read", default="rtsp://127.0.0.1:8554", help="where MediaMTX serves a guest's camera")
+    ap.add_argument("--whip", default="http://127.0.0.1:8889", help="MediaMTX's WebRTC address (guests publish there)")
     ap.add_argument("--stream-cmd", default=None, help="command that reads MPEG-TS on stdin for stream-out")
     ap.add_argument("--ffmpeg-cmd", default="ffmpeg")
     ap.add_argument("--docker", action="store_true", help="Mac: run the SRT listeners in the videostreamer-receiver image")
@@ -77,8 +82,18 @@ def main(argv=None):
     engine.start()
     app = App(settings, engine, Registry(), audio, assets_dir=assets_dir, srt_base=a.srt_base if not a.sim else 9300)
     app.public_port = a.public_port or (80 if 80 in a.also_port else None)
+    app.guest_read, app.whip_base = a.guest_read, a.whip
     srv = serve(app, a.port)
     extra = [serve(app, p) for p in a.also_port]
+    if a.tls_port:
+        ips = [ip for ip in net.local_ips() if not ip.startswith("127.")]
+        try:
+            cert, key = net.ensure_cert(os.path.dirname(os.path.abspath(settings)), ips)
+            extra.append(serve_tls(app, a.tls_port, cert, key))
+            app.tls_port, app.join_urls = a.tls_port, net.join_urls(a.tls_port, ips)
+            print(f"guests join at {app.join_urls[0]}", flush=True)
+        except (OSError, subprocess.CalledProcessError) as e:     # port taken, no openssl: the show runs, guests can't join
+            print(f"no guest page (https port {a.tls_port}): {e}", flush=True)
     if a.sim:
         if not app.s["band"]:
             app.set_band(m["band"])

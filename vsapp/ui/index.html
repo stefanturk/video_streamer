@@ -73,7 +73,7 @@ button{font:inherit;color:inherit;border:0;background:none;cursor:pointer}
 .chip{font-size:10.5px;font-weight:800;padding:3px 7px;border-radius:5px;background:rgba(40,32,5,.85);color:var(--warn)}
 .chip.bad{background:rgba(50,8,10,.88);color:#ff8086}
 .b{font-size:10px;font-weight:800;letter-spacing:1.2px;padding:3px 6px;border-radius:5px;background:rgba(0,0,0,.7);color:#ccc}
-.b.air{background:var(--air);color:#fff}.b.next{background:var(--next);color:#000}.b.warm{color:var(--ok)}.b.rec{color:#ff8a8a}.b.feat{background:#ffd77a;color:#000}
+.b.air{background:var(--air);color:#fff}.b.next{background:var(--next);color:#000}.b.warm{color:var(--ok)}.b.rec{color:#ff8a8a}.b.feat{background:#ffd77a;color:#000}.b.guest{background:#2a6fdb;color:#fff}
 .tile.air{border-color:var(--air);box-shadow:0 0 0 1px var(--air),0 0 14px 2px rgba(224,32,32,.45)}
 .tile.next{border-color:var(--next)}
 .tile.press{border-color:#fff;box-shadow:0 0 0 3px #fff,0 0 18px 5px rgba(255,255,255,.75)}
@@ -265,7 +265,8 @@ function renderTile(a, d){
   else if (d.next === a.id) bad.push(`<span class="b next">NEXT</span>`);
   if (a.streaming && !a.on_air) bad.push(`<span class="b warm">● LIVE</span>`);
   if (p && p.recording) bad.push(`<span class="b rec">● REC</span>`);
-  if (!a.enabled) bad.push(`<span class="b">OUT OF STREAM</span>`);
+  if (a.guest) bad.push(`<span class="b guest">GUEST</span>`);
+  if (!a.enabled) bad.push(`<span class="b">${a.guest ? "BLOCKED" : "OUT OF STREAM"}</span>`);
   $(".badges", el).innerHTML = bad.join("");
   if (p && p.snapshot_age != null) {
     const ts = Math.round(S.server_time - p.snapshot_age);
@@ -273,6 +274,7 @@ function renderTile(a, d){
   }
   const b = $(".bat", el);
   if (!p) { b.textContent = ""; $(".warns", el).innerHTML = `<span class="chip">waiting for this phone</span>`; return; }
+  if (a.guest) { b.textContent = "phone browser"; b.className = "bat"; $(".warns", el).innerHTML = p.streaming ? "" : `<span class="chip">camera connecting…</span>`; return; }
   const left = fmtMin(p.minutes_left);
   b.textContent = (p.charging ? "⚡" : "") + p.battery_pct + "%" + (left && !p.charging ? " · " + left : "");
   b.className = "bat " + (p.charging ? "ok" : p.battery_pct < 10 ? "bad" : p.battery_pct < 20 ? "warn" : "");
@@ -434,7 +436,8 @@ function updateSheetLive(force){
     b.style.display = (p.zoom_min == null || (z >= p.zoom_min - 0.1 && z <= p.zoom_max + 0.1)) ? "" : "none";
   }
   for (const b of $("#s_every").children) b.classList.toggle("on", +b.dataset.v === a.snapshot_every);
-  $("#s_enable").textContent = a.enabled ? "Keep out of the Stream" : "Put back in the Stream";
+  $("#s_enable").textContent = a.guest ? (a.enabled ? "Block this guest" : "Let this guest feature again")
+                                        : (a.enabled ? "Keep out of the Stream" : "Put back in the Stream");
   const lv = S.audio.levels || [], box = $("#s_chs");
   if (force || box.children.length !== lv.length) {
     box.innerHTML = lv.map((_, i) => `<button class="ch" data-i="${i}"><i style="height:0"></i><span>${i + 1}</span></button>`).join("") ||

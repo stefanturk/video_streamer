@@ -207,3 +207,71 @@ class SnapshotCacheTests(unittest.TestCase):
         with self.assertRaises(urllib.error.HTTPError) as cm:
             urllib.request.urlopen(req, timeout=5)
         self.assertEqual(cm.exception.code, 304)
+
+
+class JoinServerTests(unittest.TestCase):
+    """0.19c: the guest page needs https (camera access); its WHIP offer is passed on to MediaMTX."""
+    def setUp(self):
+        import ssl
+        from http.server import BaseHTTPRequestHandler, ThreadingHTTPServer
+        from vsapp.net import ensure_cert
+        from vsapp.server import serve_tls
+        self.dir = tempfile.mkdtemp()
+        self.app = App(os.path.join(self.dir, "s.json"), FakeEngine(), Registry(), FakeAudio(), assets_dir=self.dir)
+        self.app.start_show()
+        seen = self.seen = {}
+
+        class Up(BaseHTTPRequestHandler):                    # stands in for MediaMTX's WHIP endpoint
+            def log_message(self, *a): pass
+            def do_POST(self):
+                seen["path"], seen["ctype"] = self.path, self.headers.get("Content-Type")
+                seen["body"] = self.rfile.read(int(self.headers["Content-Length"]))
+                out = b"v=0 answer"
+                self.send_response(201); self.send_header("Content-Type", "application/sdp")
+                self.send_header("Location", "/x/whip/1"); self.send_header("Content-Length", str(len(out))); self.end_headers()
+                self.wfile.write(out)
+        self.up = ThreadingHTTPServer(("127.0.0.1", 0), Up)
+        import threading; threading.Thread(target=self.up.serve_forever, daemon=True).start()
+        self.addCleanup(self.up.shutdown)
+        self.app.whip_base = f"http://127.0.0.1:{self.up.server_address[1]}"
+        cert, key = ensure_cert(self.dir, ["127.0.0.1"])
+        self.srv = serve_tls(self.app, 0, cert, key, host="127.0.0.1")
+        self.addCleanup(self.srv.shutdown)
+        self.base = f"https://127.0.0.1:{self.srv.server_address[1]}"
+        self.ctx = ssl.create_default_context(); self.ctx.check_hostname = False; self.ctx.verify_mode = ssl.CERT_NONE
+
+    def call(self, path, data=None, ctype="application/json"):
+        req = urllib.request.Request(self.base + path, data=data, headers={"Content-Type": ctype})
+        try:
+            with urllib.request.urlopen(req, timeout=5, context=self.ctx) as r:
+                return r.status, r.read()
+        except urllib.error.HTTPError as e:
+            return e.code, e.read()
+
+    def test_the_join_page_is_served_over_https(self):
+        code, body = self.call("/join")
+        self.assertEqual(200, code); self.assertIn(b"Feature me", body)
+
+    def test_a_guest_polls_over_https_like_a_phone(self):
+        code, body = self.call("/api/phone/poll?wait=0", json.dumps({"id": "guest-ab12", "guest": True, "model": "Ana"}).encode())
+        self.assertEqual(200, code); self.assertTrue(json.loads(body)["guest"])
+
+    def test_whip_is_passed_on_to_mediamtx_for_a_guest_in_the_show(self):
+        self.app.report({"id": "guest-ab12", "guest": True}, "127.0.0.1")
+        code, body = self.call("/join/whip?id=guest-ab12", b"v=0 offer", "application/sdp")
+        self.assertEqual((201, b"v=0 answer"), (code, body))
+        self.assertEqual(("/guest-ab12/whip", "application/sdp", b"v=0 offer"), (self.seen["path"], self.seen["ctype"], self.seen["body"]))
+
+    def test_whip_refuses_unknown_guests_and_odd_ids(self):
+        self.assertEqual(403, self.call("/join/whip?id=guest-nobody", b"v=0", "application/sdp")[0])
+        self.assertEqual(400, self.call("/join/whip?id=program", b"v=0", "application/sdp")[0])
+        self.assertEqual({}, self.seen)
+
+    def test_join_on_plain_http_sends_you_to_https(self):
+        srv = serve(self.app, port=0, host="127.0.0.1"); self.addCleanup(srv.shutdown)
+        self.app.tls_port = 9443
+        import http.client
+        c = http.client.HTTPConnection("127.0.0.1", srv.server_address[1], timeout=5)
+        c.request("GET", "/join", headers={"Host": "192.168.68.52:9200"})
+        r = c.getresponse()
+        self.assertEqual((302, "https://192.168.68.52:9443/join"), (r.status, r.getheader("Location")))

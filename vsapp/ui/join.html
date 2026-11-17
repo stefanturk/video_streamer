@@ -1,0 +1,211 @@
+<!doctype html>
+<html lang="en">
+<head>
+<meta charset="utf-8">
+<meta name="viewport" content="width=device-width, initial-scale=1, viewport-fit=cover">
+<meta name="apple-mobile-web-app-capable" content="yes">
+<title>host.local join</title>
+<style>
+  :root { --bg:#000; --fg:#eee; --dim:#888; --line:#222; --acc:#f5c400; --air:#e0242b; --font:-apple-system, system-ui, sans-serif; }
+  * { box-sizing: border-box; }
+  html, body { margin: 0; height: 100%; background: var(--bg); color: var(--fg); font: 16px var(--font); }
+  body { display: grid; grid-template-rows: auto 1fr; min-height: 100%; padding: env(safe-area-inset-top) env(safe-area-inset-right) env(safe-area-inset-bottom) env(safe-area-inset-left); }
+  .stage { position: relative; background: #0b0b0b; aspect-ratio: 16/9; width: 100%; max-height: 62vh; overflow: hidden; }
+  video { position: absolute; inset: 0; width: 100%; height: 100%; object-fit: cover; }
+  .pill { position: absolute; left: 10px; top: 10px; padding: 5px 10px; border-radius: 999px; font: 700 13px var(--font); letter-spacing: .05em;
+          background: rgba(0,0,0,.6); color: var(--dim); text-transform: uppercase; }
+  .pill.air { background: var(--air); color: #fff; }
+  .flip { position: absolute; right: 10px; top: 10px; width: 44px; height: 44px; border-radius: 50%; border: 0; background: rgba(0,0,0,.55);
+          color: #fff; font-size: 20px; display: none; }
+  .turn { position: absolute; inset: 0; display: none; align-items: center; justify-content: center; flex-direction: column; gap: 8px;
+          background: rgba(0,0,0,.72); font: 600 18px var(--font); text-align: center; padding: 20px; }
+  .turn b { font-size: 42px; display: block; transform: rotate(90deg); }
+  .panel { padding: 14px 16px 22px; display: flex; flex-direction: column; gap: 14px; align-items: stretch; }
+  .msg { color: var(--dim); font-size: 15px; line-height: 1.4; min-height: 2.8em; }
+  .msg b { color: var(--fg); }
+  input { width: 100%; padding: 12px 14px; border-radius: 10px; border: 1px solid var(--line); background: #0d0d0d; color: var(--fg);
+          font: 16px var(--font); }
+  .start { padding: 16px; border-radius: 14px; border: 0; background: var(--acc); color: #000; font: 700 19px var(--font); }
+  .feat { position: relative; align-self: center; width: 150px; height: 150px; border-radius: 50%; border: 0; background: var(--acc);
+          color: #000; font: 800 18px/1.15 var(--font); display: none; touch-action: manipulation; }
+  .feat .star { display: block; font-size: 38px; line-height: 1; margin-bottom: 4px; }
+  .feat.on { background: var(--air); color: #fff; }
+  .feat:disabled { background: #2a2a2a; color: #777; }
+  .feat svg { position: absolute; inset: -8px; width: calc(100% + 16px); height: calc(100% + 16px); transform: rotate(-90deg); pointer-events: none; }
+  .feat circle { fill: none; stroke: var(--air); stroke-width: 6; stroke-linecap: round; transition: stroke-dashoffset .25s linear; }
+  @media (orientation: landscape) {
+    body { grid-template-rows: 1fr; grid-template-columns: minmax(0, 1.7fr) minmax(240px, 1fr); }
+    .stage { max-height: none; height: 100%; aspect-ratio: auto; }
+    .panel { justify-content: center; }
+  }
+</style>
+</head>
+<body>
+<div class="stage">
+  <video id="v" autoplay muted playsinline></video>
+  <div class="pill" id="pill">not filming</div>
+  <button class="flip" id="flip" aria-label="Switch camera">⟲</button>
+  <div class="turn" id="turn"><b>📱</b>Turn your phone sideways<small style="color:var(--dim);font-weight:400">the show is wide, like a TV</small></div>
+</div>
+<div class="panel">
+  <div class="msg" id="msg">Film the show with your phone. Press <b>★ Feature me</b> and your camera is on the big screen.</div>
+  <input id="name" maxlength="40" placeholder="Your name" autocomplete="nickname">
+  <button class="start" id="start">Start my camera</button>
+  <button class="feat" id="feat" disabled>
+    <svg viewBox="0 0 100 100"><circle id="ring" cx="50" cy="50" r="47"/></svg>
+    <span class="star">★</span><span id="featlabel">Feature me</span>
+  </button>
+</div>
+<script>
+// A guest's phone as a camera in the show: it reports and polls like the host.local app (/api/phone/poll), and sends its
+// camera to MediaMTX over WebRTC (WHIP, through /join/whip). Feature me puts it on air for one auto change time.
+const $ = s => document.querySelector(s);
+const v = $("#v"), msg = $("#msg"), pill = $("#pill"), feat = $("#feat"), ring = $("#ring");
+const RING = 2 * Math.PI * 47; ring.style.strokeDasharray = RING; ring.style.strokeDashoffset = RING;
+
+function store(k, val) { try { if (val === undefined) return localStorage.getItem(k); localStorage.setItem(k, val); } catch (e) { return null; } }
+let id = store("vs_guest_id");
+if (!id || !/^guest-[a-z0-9]{4,16}$/.test(id)) {
+  id = "guest-" + Array.from(crypto.getRandomValues(new Uint8Array(8)), b => "abcdefghijklmnopqrstuvwxyz0123456789"[b % 36]).join("");
+  store("vs_guest_id", id);
+}
+const nameBox = $("#name"); nameBox.value = store("vs_guest_name") || "";
+nameBox.addEventListener("input", () => { store("vs_guest_name", nameBox.value.trim()); kick(); });
+
+let stream = null, facing = "environment", pc = null, sender = null, sendState = "off";
+let want = false, seq = 0, last = null, ctl = null, snapTimer = null, lastSnapEvery = -1, wakeLock = null;
+const landscape = () => innerWidth > innerHeight;
+
+async function camera() {
+  const s = await navigator.mediaDevices.getUserMedia({audio: false,
+    video: {facingMode: {ideal: facing}, width: {ideal: 1280}, height: {ideal: 720}, frameRate: {ideal: 30}}});
+  if (stream) stream.getTracks().forEach(t => t.stop());
+  stream = s; v.srcObject = s;
+  if (sender) await sender.replaceTrack(s.getVideoTracks()[0]);
+}
+
+$("#start").onclick = async () => {
+  if (!window.isSecureContext || !navigator.mediaDevices) { msg.innerHTML = "This page needs <b>https</b>. Open the link from the QR code again."; return; }
+  try { await camera(); } catch (e) {
+    msg.innerHTML = "<b>No camera.</b> Allow the camera for this page (the aA or ⓘ next to the address), then try again."; return;
+  }
+  $("#start").style.display = "none"; $("#flip").style.display = "block"; feat.style.display = "block";
+  try { wakeLock = await navigator.wakeLock.request("screen"); } catch (e) {}
+  loop();                                                // join the show once filming: an idle page takes no place
+};
+$("#flip").onclick = async () => { facing = facing === "environment" ? "user" : "environment"; try { await camera(); } catch (e) {} };
+document.addEventListener("visibilitychange", async () => {
+  if (document.visibilityState === "visible" && stream) { try { wakeLock = await navigator.wakeLock.request("screen"); } catch (e) {} kick(); }
+});
+
+// --- the camera to MediaMTX (H.264 only: the show splices it without re-encoding) ---
+async function publish() {
+  if (!stream || !last || !last.ok) return;
+  if (pc) { try { pc.close(); } catch (e) {} }
+  const my = pc = new RTCPeerConnection();
+  sendState = "connecting";
+  const tx = my.addTransceiver(stream.getVideoTracks()[0], {direction: "sendonly"});
+  sender = tx.sender;
+  const h264 = (RTCRtpSender.getCapabilities("video") || {codecs: []}).codecs.filter(c => /h264/i.test(c.mimeType));
+  if (h264.length && tx.setCodecPreferences) tx.setCodecPreferences(h264);
+  my.onconnectionstatechange = () => {
+    if (my !== pc) return;
+    sendState = my.connectionState === "connected" ? "on" : my.connectionState;
+    if (["failed", "closed", "disconnected"].includes(my.connectionState)) setTimeout(() => { if (my === pc) publish(); }, 2000);
+    paint(); kick();
+  };
+  try {
+    await my.setLocalDescription(await my.createOffer());
+    await new Promise(r => { if (my.iceGatheringState === "complete") return r();
+      my.onicegatheringstatechange = () => my.iceGatheringState === "complete" && r(); setTimeout(r, 1500); });
+    const r = await fetch("/join/whip?id=" + id, {method: "POST", headers: {"Content-Type": "application/sdp"}, body: my.localDescription.sdp});
+    if (!r.ok) throw new Error("whip " + r.status);
+    await my.setRemoteDescription({type: "answer", sdp: await r.text()});
+    try { const p = sender.getParameters(); (p.encodings && p.encodings[0] || {}).maxBitrate = 3000000; await sender.setParameters(p); } catch (e) {}
+  } catch (e) {
+    sendState = "failed"; paint();
+    setTimeout(() => { if (my === pc) publish(); }, 3000);
+  }
+}
+
+// --- talk to the show: long-poll like the phones ---
+function kick() { if (ctl) ctl.abort(); }
+async function loop() {
+  for (;;) {
+    const mySeq = seq; ctl = new AbortController();
+    const body = {id, guest: true, model: nameBox.value.trim() || "Guest", feature: want, streaming: sendState === "on",
+                  landscape: landscape(), camera: !!stream};
+    try {
+      const r = await fetch("/api/phone/poll?wait=" + (last ? 4 : 0), {method: "POST", body: JSON.stringify(body),
+        headers: {"Content-Type": "application/json"}, signal: ctl.signal, cache: "no-store"});
+      const was = last; last = await r.json();
+      if (mySeq === seq) want = !!last.featured;          // the reply to what we said last is the truth
+      if (last.ok && (!was || !was.ok) && stream) publish();
+      photos(last.snapshot_every || 0);
+      paint();
+      if (!last.ok) await new Promise(r => setTimeout(r, 10000));
+    } catch (e) {
+      if (e.name !== "AbortError") { last = last && Object.assign({}, last, {lost: true}); paint(); await new Promise(r => setTimeout(r, 2000)); }
+    }
+  }
+}
+
+feat.onclick = () => {
+  if (!last || feat.disabled) return;
+  want = !want; seq++;
+  if (want) { feat.classList.add("on"); }
+  kick();
+};
+
+// --- a tile photo for the control room ---
+function photos(every) {
+  if (every === lastSnapEvery) return;
+  lastSnapEvery = every; clearInterval(snapTimer);
+  if (every > 0) snapTimer = setInterval(snap, every * 1000);
+}
+const cv = document.createElement("canvas"); cv.width = 480; cv.height = 270;
+function snap() {
+  if (!stream || !v.videoWidth) return;
+  const g = cv.getContext("2d"), vw = v.videoWidth, vh = v.videoHeight, k = Math.max(480 / vw, 270 / vh);
+  g.drawImage(v, (480 - vw * k) / 2, (270 - vh * k) / 2, vw * k, vh * k);
+  cv.toBlob(b => b && fetch("/api/phone/snapshot?id=" + id, {method: "POST", body: b, headers: {"Content-Type": "image/jpeg"}}).catch(() => {}),
+            "image/jpeg", 0.7);
+}
+
+// --- what the guest sees ---
+let leftAt = 0, leftWas = 0, againAt = 0;
+function paint() {
+  const L = last || {}, now = performance.now();
+  if (L.feature_left !== undefined && L.feature_left !== leftWas) { leftWas = L.feature_left; leftAt = now + L.feature_left * 1000; }
+  if (L.again_in !== undefined) againAt = now + L.again_in * 1000;
+  const turn = stream && !landscape();
+  $("#turn").style.display = turn ? "flex" : "none";
+  pill.className = "pill" + (L.on_air ? " air" : "");
+  pill.textContent = !stream ? "not filming" : L.on_air ? "● on air" : sendState === "on" ? "camera ready" : "connecting…";
+  const again = Math.ceil((againAt - now) / 1000), left = Math.max(0, (leftAt - now) / 1000);
+  let label = "Feature me", why = "";
+  if (!stream) why = "Film the show with your phone. Press <b>★ Feature me</b> and your camera is on the big screen.";
+  else if (L.lost) why = "<b>Lost host.local.</b> Check you're on the party Wi-Fi.";
+  else if (L.full) why = "<b>The show is full</b> (4 guest cameras). Trying again…";
+  else if (!L.show) why = "<b>The show hasn't started yet.</b> Keep this page open.";
+  else if (L.blocked) why = "The director has <b>turned your camera off</b> for now.";
+  else if (sendState !== "on") why = "Connecting your camera…";
+  else if (L.featured) why = L.on_air ? "<b>You're on the big screen!</b> Hold steady." : "<b>Your turn is coming…</b> (taking turns with others)";
+  else if (again > 0) why = "Nice shot! You can feature again in a moment.";
+  else why = "Point at the stage, then press <b>★ Feature me</b> for " + Math.round(L.interval || 6) + " seconds on the big screen.";
+  msg.innerHTML = why;
+  const off = !stream || !L.ok || !L.show || L.blocked || L.lost || sendState !== "on" || turn || (!L.featured && again > 0);
+  feat.disabled = off && !L.featured;
+  feat.classList.toggle("on", !!L.featured);
+  if (L.featured) label = Math.ceil(left) + " s · stop";
+  else if (again > 0) label = "again in " + again;
+  else if (turn) label = "turn sideways";
+  $("#featlabel").textContent = label;
+  ring.style.strokeDashoffset = L.featured && L.interval ? RING * (1 - left / L.interval) : RING;
+}
+setInterval(paint, 250);
+addEventListener("resize", () => { paint(); kick(); });
+paint();
+</script>
+</body>
+</html>

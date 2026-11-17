@@ -441,10 +441,17 @@ function qrCard(title, sub, url){
 async function openWatch(){
   showSheet(`<h2>Stream</h2><div class="hint">Point a phone camera at a code. TVs on the Pi's HDMI need nothing.</div>
     <div id="qrs" class="qrs"><div class="hint">…</div></div><div id="addrs"></div>
+    <div id="roster"></div>
     <label style="margin-top:14px">Who can film</label>
     <div class="seg" id="f_code" style="display:flex"><button data-v="0" class="${S.film_code ? "" : "on"}">Anyone with the link</button><button data-v="1" class="${S.film_code ? "on" : ""}">Needs the code</button></div>
     <div class="hint">${S.film_code ? "The code is in the QR link above. Turning it off and on again makes a new one." : "Anyone on this Wi-Fi who opens the film link can add a camera (up to 4)."}</div>
     <div class="row" style="margin-top:14px"><button class="btn" style="margin-left:auto" onclick="closeSheet()">Done</button></div>`);
+  // who is filming from a link right now, with a Block button each (a blocked guest stays on screen but is never put on air)
+  const guests = (S.angles || []).filter(x => x.guest);
+  $("#roster").innerHTML = guests.length ? `<label style="margin-top:14px">Filming from a link now (${guests.length}/4)</label>` + guests.map(g =>
+    `<div style="display:flex;align-items:center;gap:8px;margin:5px 0"><span style="flex:1;overflow:hidden;text-overflow:ellipsis;white-space:nowrap">${esc(g.name)}${g.on_air ? " · on air" : ""}${g.enabled ? "" : " · blocked"}</span>
+      <button class="btn" data-g="${esc(g.id)}" data-on="${g.enabled ? 0 : 1}">${g.enabled ? "Block" : "Allow"}</button></div>`).join("") : "";
+  $("#roster").onclick = e => { const b = e.target.closest("button[data-g]"); if (b) api("/api/angle", {id: b.dataset.g, enabled: b.dataset.on === "1"}).then(() => setTimeout(openWatch, 300)); };
   $("#f_code").onclick = e => { const x = e.target.closest("button"); if (!x) return; api("/api/film_code", {on: x.dataset.v === "1"}).then(() => setTimeout(openWatch, 300)); };
   try {
     const r = await (await fetch("/api/addresses")).json(), join = r.join || [];

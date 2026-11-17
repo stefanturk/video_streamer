@@ -39,6 +39,12 @@ class UplinkProtocolTest {
         assertFalse(featureAfterReply(want = false, featured = true, nowMs = 10_000, pressedAtMs = 9_000))
     }
 
+    @Test fun cropCommandIsParsed() {
+        val c = parseReply("""{"stream":true,"snapshot_every":5,"commands":[{"cmd":"crop","x":0.25,"y":0.75,"scale":2.0,"ramp_s":4.0}]}""")!!.commands[0]
+        assertEquals("crop", c.cmd)
+        assertEquals(0.25, c.x!!, 1e-9); assertEquals(0.75, c.y!!, 1e-9); assertEquals(2.0, c.scale!!, 1e-9); assertEquals(4.0, c.rampS!!, 1e-9)
+    }
+
     @Test fun reportJsonHasEveryFieldTheServerExpects() {
         val j = JSONObject(report().toJson())
         for (k in listOf("id", "model", "app", "battery_pct", "charging", "minutes_left", "temp_c", "thermal", "free_gb", "storage_minutes_left",

@@ -24,6 +24,13 @@ class StreamEncoder(private val onFrame: (EncodedFrame) -> Unit) {
     val bytesOut = AtomicLong()
     @Volatile var configuredSize: String = "none"
     @Volatile var bitrateMode: String = "none"
+    @Volatile private var renderer: CropRenderer? = null
+
+    /** Hold-to-zoom from the iPad: ease the stream (only) to `scale`x around (cx, cy) over rampMs. */
+    fun crop(cx: Float, cy: Float, scale: Float, rampMs: Long) {
+        val r = renderer
+        if (r == null) Log.w(TAG, "crop: no GL stage, stream stays wide") else r.crop(cx, cy, scale, rampMs)
+    }
 
     val surfaceProvider = Preview.SurfaceProvider { request: SurfaceRequest ->
         val w = request.resolution.width
@@ -69,9 +76,14 @@ class StreamEncoder(private val onFrame: (EncodedFrame) -> Unit) {
         c.start()
         codec = c
         configuredSize = "${w}x$h $bitrateMode"
-        Log.i(TAG, "stream encoder started $configuredSize @ $bitrate bps")
+        // the camera draws into a GL stage that can crop (hold-to-zoom); without GL it feeds the encoder directly as before
+        val gl = try { CropRenderer(surface, w, h).start() } catch (e: Throwable) { Log.w(TAG, "no crop stage: ${e.message}"); null }
+        renderer = gl
+        Log.i(TAG, "stream encoder started $configuredSize @ $bitrate bps, crop=${gl != null}")
         // Release the codec only after CameraX is finished with the surface.
-        request.provideSurface(surface, { handler.post(it) }) {
+        request.provideSurface(gl?.input ?: surface, { handler.post(it) }) {
+            if (renderer === gl) renderer = null
+            gl?.release()
             try { c.stop() } catch (_: Exception) {}
             c.release(); surface.release()
             if (codec === c) codec = null

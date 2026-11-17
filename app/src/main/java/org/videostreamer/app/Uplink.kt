@@ -37,6 +37,8 @@ interface UplinkHost {
     fun startRecording()
     fun stopRecording()
     fun setZoom(z: Float)
+    /** Hold-to-zoom: crop the stream only (the 4K file stays wide). */
+    fun crop(x: Float, y: Float, scale: Float, rampMs: Long)
     fun zoomRange(): ClosedFloatingPointRange<Float>?
     fun snapshot(): ByteArray?
     /** Delete our finished recordings (prototype clean-up). Runs off the uplink thread. */
@@ -133,6 +135,7 @@ class Uplink(private val ctx: Context, private val host: UplinkHost, private val
             "rec_start" -> if (!follows) host.startRecording()
             "rec_stop" -> if (!follows) host.stopRecording()
             "zoom" -> c.value?.let { host.setZoom(it.toFloat()) }
+            "crop" -> host.crop((c.x ?: 0.5).toFloat(), (c.y ?: 0.5).toFloat(), (c.scale ?: 1.0).toFloat(), ((c.rampS ?: 0.0) * 1000).toLong())
             "snapshot" -> snapNow = true
             "set_snapshot_every" -> c.seconds?.let { snapEverySec = it }
             "level" -> refGravity = gravity
@@ -213,4 +216,4 @@ class Uplink(private val ctx: Context, private val host: UplinkHost, private val
     companion object { const val TAG = "VSUplink" }
 }
 
-object BuildConfigVersion { const val NAME = "0.18b" }
+object BuildConfigVersion { const val NAME = "0.18c" }

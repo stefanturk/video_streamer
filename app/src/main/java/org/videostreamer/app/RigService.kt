@@ -69,6 +69,7 @@ class RigService : LifecycleService() {
             override fun notice() = RigHub.notice.value
             override fun startStream(dest: String, latencyMs: Int) { main.post { this@RigService.startStream(dest, latencyMs) } }
             override fun requestKeyframe() { encoder?.requestKeyframe() }
+            override fun crop(x: Float, y: Float, scale: Float, rampMs: Long) { encoder?.crop(x, y, scale, rampMs) }
             override fun streamSize() = encoder?.configuredSize?.substringBefore(' ')?.takeIf { it.contains('x') }
             override fun wantSize(size: String) { getSharedPreferences("vs", MODE_PRIVATE).edit().putString("stream_size", size).apply() }
             override fun stopStream() { main.post { this@RigService.stopStream() } }

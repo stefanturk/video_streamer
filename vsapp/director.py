@@ -16,6 +16,8 @@ Rules (agreed 2026-11-16):
           the logo comes back if it is still quiet. In manual, silence changes nothing.
           Tapping "logo" puts it on until a camera is tapped; a hold shows its angle and let-go returns to the logo.
           While the logo is on the rotation freezes and one phone stays warm; when it goes, a fresh interval starts.
+- zoom:   a hold on the program view zooms the on-air phone's stream (a crop, the 4K file stays wide). While zoomed, and
+          until the zoom-out has eased back, nothing changes: no cut, no logo, no rotation. A tap or a Feature me ends it.
 - make-before-break: the outgoing phone keeps streaming until the new one's picture lands, plus `overlap` s.
 - an angle that has not landed `start_timeout` s after being asked is rolled back and skipped for `retry_after` s.
 """
@@ -69,6 +71,9 @@ class Director:
         self.logo_pinned = False                    # the operator tapped the logo
         self.logo_off_until = 0.0                   # a camera tap keeps the auto logo away until then
         self._silent = False
+        self.zoomed: Optional[str] = None           # the phone zoomed in from the program view
+        self.frozen_until = 0.0                     # the scene holds still until then (inf while zoomed)
+        self._unzoom: Optional[str] = None          # a tap or a feature ended a zoom: that phone must drop its crop
 
     # --- inputs from the iPad ---------------------------------------------------------------
     def set_mode(self, mode: str):
@@ -121,6 +126,25 @@ class Director:
             if a not in out:
                 out.append(a)
         return out
+
+    def zoom_on(self) -> Optional[str]:
+        """Freeze the scene on the angle on air now. Returns it, or None if no camera is on air (nothing to zoom)."""
+        d = self._last
+        if self.target is None or not self.landed or d.logo or d.target != self.target:
+            return None
+        self.zoomed, self.frozen_until = self.target, float("inf")
+        return self.target
+
+    def take_unzoom(self) -> Optional[str]:
+        z, self._unzoom = self._unzoom, None
+        return z
+
+    def zoom_off(self, ramp_s: float = 4.0) -> Optional[str]:
+        """Finger up: the scene stays frozen while the phone eases back out. Returns the zoomed angle."""
+        z = self.zoomed
+        if z is not None and self.frozen_until == float("inf"):
+            self.frozen_until = self.now() + max(0.0, float(ramp_s))
+        return z
 
     # --- the decision -----------------------------------------------------------------------
     def _go(self, angle: Optional[str], current: Optional[str]):
@@ -179,6 +203,17 @@ class Director:
                smart_choice: Optional[str] = None) -> Decision:
         """available: angles that can stream right now, in rotation order. current: what the switcher shows."""
         t = self.now()
+        if self.zoomed is not None:
+            if self._tap is not None or self._holds or any(on for _, on in self._features):
+                self._unzoom, self.zoomed, self.frozen_until = self.zoomed, None, 0.0    # a person asked for another shot
+            elif t < self.frozen_until:
+                self._check_landed(current)
+                d = self._last
+                self._last = Decision(self.target, None, set(d.streaming), d.held, d.logo, self.landed, set(d.failed))
+                return self._last
+            else:                                            # the zoom-out has finished: a fresh turn from here
+                self.zoomed, self.frozen_until = None, 0.0
+                self.target_since = self.landed_at = t
         self.failed = {a: ft for a, ft in self.failed.items() if t - ft < self.retry_after}
         for a in [self._tap] + self._holds + [a for a, on in self._features if on]:   # a person asking always gets a fresh try
             if a is not None:
@@ -351,7 +386,8 @@ class Director:
     def status(self) -> dict:
         t = self.now()
         due = None
-        if self.mode != "manual" and self.landed and self.held is None and not self._was_silent and not self._following:
+        if self.mode != "manual" and self.landed and self.held is None and not self._was_silent and not self._following \
+                and self.zoomed is None:
             due = max(0.0, self.target_since + self.interval - t)
         d = self._last
         back = None
@@ -360,4 +396,4 @@ class Director:
         return {"mode": self.mode, "interval": self.interval, "target": d.target, "next": d.next, "held": d.held,
                 "streaming": sorted(d.streaming), "landed": d.landed, "failed": sorted(d.failed), "next_cut_in": due,
                 "logo": d.logo, "auto_logo": self.auto_logo, "logo_pinned": self.logo_pinned, "logo_back_in": back,
-                "holders": self._holder_angles(), "featured": self.featured()}
+                "holders": self._holder_angles(), "featured": self.featured(), "zoomed": self.zoomed}

@@ -64,6 +64,27 @@ class ServerTests(unittest.TestCase):
         self.assertEqual(r["stream_to"], "127.0.0.1:9000")
         self.assertEqual(r["commands"], [{"cmd": "zoom", "value": 2.0}])
 
+    def test_zoom_endpoints_crop_the_on_air_phone_and_refuse_without_one(self):
+        self.assertEqual(400, self.js("/api/zoom", {"x": 0.5, "y": 0.5})[0])
+        self.js("/api/output", {"mode": "hdmi"}); self.js("/api/show", {"on": True})
+        for _ in range(2):
+            self.js("/api/phone/report", {"id": "a", "model": "Pixel 7a", "battery_pct": 50})
+        self.assertEqual(200, self.js("/api/zoom", {"x": 0.3, "y": 0.6})[0])
+        _, r = self.js("/api/phone/report", {"id": "a"})
+        self.assertIn({"cmd": "crop", "x": 0.3, "y": 0.6, "scale": 2.0, "ramp_s": 4.0}, r["commands"])
+        self.assertEqual(200, self.js("/api/zoom/off", {})[0])
+        _, r = self.js("/api/phone/report", {"id": "a"})
+        self.assertIn({"cmd": "crop", "x": 0.3, "y": 0.6, "scale": 1.0, "ramp_s": 4.0}, r["commands"])
+
+    def test_release_of_one_finger(self):
+        self.js("/api/show", {"on": True})
+        for p in ("a", "b", "c"):
+            self.js("/api/phone/report", {"id": p})
+        self.js("/api/hold", {"angle": "b"}); self.js("/api/hold", {"angle": "c"})
+        self.js("/api/release", {"angle": "c"})
+        _, st = self.js("/state")
+        self.assertEqual(["b"], st["director"]["holders"])
+
     def test_state_lists_the_phone(self):
         self.js("/api/phone/report", {"id": "a", "model": "Pixel 7a", "battery_pct": 5})
         _, st = self.js("/state")

@@ -278,6 +278,34 @@ class AppTests(unittest.TestCase):
         self.assertEqual(["b"], st["director"]["featured"])
         self.assertTrue([x for x in st["angles"] if x["id"] == "b"][0]["featured"])
 
+    def crops(self, pid):
+        return [c for c in self.app.report(rep(pid), "1.2.3.4")["commands"] if c["cmd"] == "crop"]
+
+    def test_zoom_tells_the_on_air_phone_to_crop_its_stream(self):
+        self.live("a", "b")
+        self.app.zoom(0.25, 0.75)
+        self.assertEqual([{"cmd": "crop", "x": 0.25, "y": 0.75, "scale": 2.0, "ramp_s": 4.0}], self.crops("a"))
+        self.assertEqual([], self.crops("b"))
+        self.app.zoom_off()
+        self.assertEqual([{"cmd": "crop", "x": 0.25, "y": 0.75, "scale": 1.0, "ramp_s": 4.0}], self.crops("a"))
+
+    def test_zoom_with_nothing_on_air_is_refused(self):
+        with self.assertRaises(ValueError):
+            self.app.zoom(0.5, 0.5)
+
+    def test_zoom_point_is_kept_inside_the_picture(self):
+        self.live("a"); self.app.report(rep("a"), "1.2.3.4")      # the cut has landed
+        self.app.zoom(-3, 9)
+        c = self.crops("a")[0]
+        self.assertEqual((0.0, 1.0), (c["x"], c["y"]))
+
+    def test_a_tap_during_a_zoom_drops_the_crop_at_once(self):
+        self.live("a", "b")
+        self.app.zoom(0.5, 0.5); self.crops("a")
+        self.app.pick("b")
+        self.assertEqual([{"cmd": "crop", "x": 0.5, "y": 0.5, "scale": 1.0, "ramp_s": 0.0}], self.crops("a"))
+        self.assertEqual(self.eng.last("pick"), "b")
+
     def test_auto_cycles_on_the_interval_from_settings(self):
         self.app.set_interval(4)
         self.live("a", "b")

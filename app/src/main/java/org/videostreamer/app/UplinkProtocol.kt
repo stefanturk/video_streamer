@@ -33,7 +33,9 @@ data class StatusReport(
     }.toString()
 }
 
-data class UplinkCommand(val cmd: String, val value: Double? = null, val seconds: Int? = null)
+data class UplinkCommand(val cmd: String, val value: Double? = null, val seconds: Int? = null,
+                         /** crop: zoom centre (0-1 of the picture), zoom factor, and how long to ease there. */
+                         val x: Double? = null, val y: Double? = null, val scale: Double? = null, val rampS: Double? = null)
 
 data class UplinkReply(
     val streamTo: String?, val stream: Boolean, val snapshotEvery: Int, val commands: List<UplinkCommand>,
@@ -66,7 +68,9 @@ fun parseReply(body: String): UplinkReply? = try {
         snapshotEvery = j.optInt("snapshot_every", 60),
         commands = (0 until cmds.length()).mapNotNull { i ->
             cmds.optJSONObject(i)?.let { c ->
-                UplinkCommand(c.optString("cmd"), if (c.has("value")) c.optDouble("value") else null, if (c.has("seconds")) c.optInt("seconds") else null)
+                fun d(k: String) = if (c.has(k) && !c.isNull(k)) c.optDouble(k) else null
+                UplinkCommand(c.optString("cmd"), d("value"), if (c.has("seconds")) c.optInt("seconds") else null,
+                    d("x"), d("y"), d("scale"), d("ramp_s"))
             }
         },
         size = if (j.isNull("size")) null else j.optString("size").ifEmpty { null },

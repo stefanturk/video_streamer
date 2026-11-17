@@ -19,6 +19,8 @@ POLL_WAIT = 4.0        # long-poll: answer at once on a change, else after this 
 STREAM_GRACE_S = 8.0   # a phone just asked to stream is not "down" until this long has passed
 LIVE_PHOTO_S = 1       # tile photo rate while an iPad has the control room open ...
 VIEWER_S = 6.0         # ... i.e. fetched /state within this many seconds
+ZOOM_SCALE = 2.0       # hold on the program view: the stream zooms 2x on that spot ...
+ZOOM_RAMP_S = 4.0      # ... easing in over 4 s, and out over 4 s on let-go
 
 DEFAULTS = {"show": False, "output": "hdmi", "control": "auto", "band": None, "interval": 6.0, "silence_s": 4.0, "snapshot_every": 30,
             "size": "1080p", "angles": {}, "quiet_source": {},
@@ -58,6 +60,7 @@ class App:
         self._purge: set = set()                  # phones to clean up once they report they stopped recording
         self._cut_at = None                       # (angle, when asked, already sending?) until its picture lands
         self._leveled: set = set()                # phones told "your angle now is level" this show
+        self._zoom_at = (0.5, 0.5)                # where the program view was held
         self.reload_assets()
         for aid, a in self.s["angles"].items():
             self.engine.define(aid, "phone", port=a["port"])     # kept-out angles too: a tap can still show them
@@ -233,6 +236,9 @@ class App:
         smart = self._smart_pick if self.s["control"] == "smart" else None
         d = self.director.update(self._available(), st.get("current"), silent=self._silent, smart_choice=smart)
         self._decision = d
+        z = self.director.take_unzoom()
+        if z is not None:                             # a tap or a feature ended the zoom: that phone drops its crop now
+            self._crop(z, 1.0, 0.0)
         if self._quiet() is not None:
             self.engine.set_override(LOGO if d.logo else None)
         if d.target != self._picked:
@@ -283,6 +289,31 @@ class App:
         with self.lock:
             self.registry.queue(aid, {k: v for k, v in cmd.items() if k in ("cmd", "value", "seconds")})
             self.changed.notify_all()
+
+    def _crop(self, aid: str, scale: float, ramp_s: float):
+        x, y = self._zoom_at
+        self.registry.queue(aid, {"cmd": "crop", "x": x, "y": y, "scale": scale, "ramp_s": ramp_s})
+        self.changed.notify_all()
+
+    def zoom(self, x: float, y: float):
+        """Hold on the program view at (x, y), 0-1 of the picture: the on-air phone's stream zooms in there (the 4K file
+        stays wide) and the scene freezes until the zoom-out is done."""
+        with self.lock:
+            aid = self.director.zoom_on()
+            if aid is None:
+                raise ValueError("no camera on air to zoom")
+            self._zoom_at = (min(1.0, max(0.0, float(x))), min(1.0, max(0.0, float(y))))
+            self._crop(aid, ZOOM_SCALE, ZOOM_RAMP_S)
+            self.log("zoom", angle=aid, x=self._zoom_at[0], y=self._zoom_at[1])
+            self._decide()
+
+    def zoom_off(self):
+        with self.lock:
+            aid = self.director.zoom_off(ZOOM_RAMP_S)
+            if aid is not None:
+                self._crop(aid, 1.0, ZOOM_RAMP_S)
+                self.log("zoom", angle=aid, off=True)
+            self._decide()
 
     # --- the show ---------------------------------------------------------------------------
     def start_show(self):

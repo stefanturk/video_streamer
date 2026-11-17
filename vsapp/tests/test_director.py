@@ -681,3 +681,55 @@ class Holders(Base):
         self.assertEqual("a", self.step(30).target)
         self.d.feature("a", False)
         self.assertEqual("a", self.step(0.1).target)
+
+
+class Zoom(Base):
+    """Hold on the program view: the on-air phone zooms its stream; the scene never changes until the zoom-out has finished."""
+
+    def test_zoom_freezes_auto_rotation(self):
+        self.step()
+        self.assertEqual("a", self.d.zoom_on())
+        self.assertEqual("a", self.step(30).target)
+        self.assertIsNone(self.d.status()["next_cut_in"])
+
+    def test_the_scene_waits_for_the_zoom_out_then_a_fresh_interval_starts(self):
+        self.step()
+        self.d.zoom_on(); self.step(10)
+        self.d.zoom_off(ramp_s=4.0)
+        self.assertEqual("a", self.step(3.9).target)          # still easing out
+        self.assertEqual("a", self.step(0.2).target)          # done: a fresh interval
+        self.assertEqual("a", self.step(5.0).target)
+        self.assertEqual("b", self.step(1.0).target)
+
+    def test_zoom_freezes_the_logo(self):
+        self.step()
+        self.d.zoom_on()
+        self.assertFalse(self.step(5, silent=True).logo)
+
+    def test_zoom_freezes_taking_turns(self):
+        self.step()
+        self.d.hold("b"); self.step(0.1); self.d.hold("c"); self.step(0.1)
+        self.d.zoom_on()
+        self.assertEqual("c", self.step(10).target)
+
+    def test_a_tap_ends_the_zoom_and_cuts(self):
+        self.step()
+        self.d.zoom_on(); self.step(1)
+        self.d.tap("b")
+        dec = self.step(0.1)
+        self.assertEqual("b", dec.target)
+        self.assertEqual("a", self.d.take_unzoom())          # the app tells a to drop its crop
+        self.assertIsNone(self.d.take_unzoom())
+        self.assertIsNone(self.d.zoomed)
+
+    def test_a_feature_ends_the_zoom(self):
+        self.step()
+        self.d.zoom_on(); self.step(1)
+        self.d.feature("c", True)
+        self.assertEqual("c", self.step(0.1).target)
+
+    def test_no_zoom_on_the_logo_or_nothing(self):
+        self.assertIsNone(self.d.zoom_on())                   # nothing on air yet
+        self.step()
+        self.step(1.0, silent=True)
+        self.assertIsNone(self.d.zoom_on())                   # the logo is on air

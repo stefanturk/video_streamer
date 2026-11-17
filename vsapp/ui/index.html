@@ -378,7 +378,8 @@ function renderTile(a, d){
   el.style.display = hideOffline && (off || (!a.phone && !a.guest)) ? "none" : "";      // silent now, or not heard from yet           // "Hide offline": only what you can use
   el.classList.toggle("failed", !!a.failed && !off && !a.guest);       // "didn't start" says nothing about a phone we cannot hear, or a guest
   const air = S.airtime && S.airtime[a.id];
-  $(".name", el).textContent = a.name + (air >= 1 ? " · on air " + Math.floor(air / 60) + ":" + String(Math.floor(air % 60)).padStart(2, "0") : "");
+  const model = a.phone && a.phone.model && !a.guest ? String(a.phone.model).replace(/^Pixel\s*/i, "") : "";    // "Pixel 7a" -> "7a"
+  $(".name", el).textContent = a.name + (model && !a.name.includes(model) ? " (" + model + ")" : "") + (air >= 1 ? " · on air " + Math.floor(air / 60) + ":" + String(Math.floor(air % 60)).padStart(2, "0") : "");
   const bad = [];
   if (a.featured) bad.push(`<span class="b feat">★ FEATURED</span>`);
   else if (a.on_air) bad.push(`<span class="b air">${d.held === a.id ? "HOLD" : "ON AIR"}</span>`);

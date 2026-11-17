@@ -146,3 +146,7 @@ Rules unchanged (no Pi deploy/restart, no stage_lighting/router/mixer, never del
 - Run 29 (Q9): guest thank-you. The guest reply carries air_s (seconds this guest has been on the big screen this show, from the airtime counter); after their turn the film page says "Thanks! You were on the big screen for N seconds. You can go again in a moment." Test written first (red) then green; 322 Pi tests green. Page text not eyeballed in a browser (a small string change in an existing branch).
 - Run 30 (Q10): show countdown. /state left_s (set length minus time since Start show; negative = over; null between shows); the control room shows "9:54 left" next to the Hide/Logo buttons, amber in the last 5 minutes, "over by 3:00" in red. Test first (red) then green; 323 Pi tests green; checked on a sim run (set 10 min -> "9:54 left").
 - All Q items done. Next runs: brainstorm round 4 (add 3 ideas, build one) until the owner ends the cron.
+- Run 31 (brainstorm round 4 + Q11): ideas in docs/ideas.md (back button, beep on dropout, copy show report, per-camera ready tap). Built Back: App.back() ("last channel": the camera on air before this one, toggles on repeat, refused when nothing before or that camera has gone), /api/back, "Back" button and key B. A cut to or from the logo does not count. Tests first (red -> green), 326 Pi tests green; checked on a sim run: keys 1,2,3 then Back -> previous camera, key b -> back again.
+- [x] Q11. Back button
+- [ ] Q12. Copy the show report (button on the report sheet)
+- [ ] Q13. Optional beep when a phone drops mid-show

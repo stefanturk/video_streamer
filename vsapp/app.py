@@ -99,6 +99,7 @@ class App:
         self._cuts = 0
         self._bat_min: Dict[str, int] = {}
         self.read_rig = _read_rig
+        self._prev_cam: Optional[str] = None      # the camera on air before the current one (for Back)
         self._test_was_on = False
         self._test_until = 0.0                    # test pattern on the TVs until then (0 = off)
         self.make_test_clip = self._ffmpeg_test_clip
@@ -426,6 +427,8 @@ class App:
             self.engine.set_override(None)
         self._test_was_on = bool(self._test_until)
         if d.target != self._picked:
+            if self._picked and self._picked != LOGO and d.target != self._picked and d.target != LOGO:
+                self._prev_cam = self._picked          # remembered for Back (a cut to or from the logo does not count)
             self._picked = d.target
             if self.s["show"]:
                 self._cuts += 1
@@ -586,6 +589,17 @@ class App:
             self.director.tap(aid)
             self.log("logo" if aid == LOGO else "tap", angle=aid)
             self._decide()
+
+    def back(self):
+        """Last channel: cut to the camera that was on air before this one (pressing again returns). Refused if there is none or
+        it is not available any more."""
+        with self.lock:
+            prev = self._prev_cam
+            if not prev:
+                raise ValueError("nothing to go back to yet")
+            if prev not in self._available():
+                raise ValueError("that camera is not available")
+            self.pick(prev)
 
     def hold(self, aid: str):
         """Finger down on a tile: that angle while held."""

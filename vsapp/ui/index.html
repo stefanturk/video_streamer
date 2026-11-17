@@ -129,6 +129,7 @@ button{font:inherit;color:inherit;border:0;background:none;cursor:pointer}
   <div class="spacer"></div>
   <b id="clock" style="display:none;font-size:15px;margin-right:6px"></b>
   <button class="btn" id="hidebtn" title="Tuck away phones that are not connected">Hide offline</button>
+  <button class="btn" id="backbtn" title="Back to the camera that was on before (key B)">Back</button>
   <button class="btn" id="panicbtn" title="Logo on the TVs now. Stays until you tap a camera.">Logo now</button>
   <button class="btn" id="watchbtn">Stream</button>
 </div>
@@ -231,7 +232,7 @@ $("#every").onclick = e => {
   api("/api/interval", {seconds:v});
 };
 $("#watchbtn").onclick = openWatch;
-// Keyboard (a laptop running the show): 1-9 = cut to that camera, L = logo now, M / A / S = manual / auto / smart. Ignored while typing
+// Keyboard (a laptop running the show): 1-9 = cut to that camera, B = back, L = logo now, M / A / S = manual / auto / smart. Ignored while typing
 // in a box or with a sheet open.
 addEventListener("keydown", e => {
   if (!S || e.ctrlKey || e.metaKey || e.altKey || e.repeat) return;
@@ -242,6 +243,7 @@ addEventListener("keydown", e => {
     const a = S.angles[+k - 1];
     if (a && a.enabled) api("/api/pick", {angle: a.id}).then(() => toast("Cut to " + a.name)).catch(() => {});
   } else if (k === "l") $("#panicbtn").click();
+  else if (k === "b") $("#backbtn").click();
   else if (k === "m" || k === "a" || k === "s") { const b = $(`#ctl button[data-v="${{m:"manual", a:"auto", s:"smart"}[k]}"]`); if (b && !b.disabled) b.click(); }
 });
 // Hide offline: phones that are not connected leave the strip (remembered on this device)
@@ -249,6 +251,8 @@ let hideOffline = false; try { hideOffline = localStorage.getItem("vs_hide_offli
 function paintHide(){ const b = $("#hidebtn"), n = (S && S.angles || []).filter(a => !a.guest && (!a.phone || a.phone.offline)).length;
   b.classList.toggle("go", hideOffline); b.textContent = hideOffline ? "Show offline" + (n ? " (" + n + ")" : "") : "Hide offline"; b.style.display = n || hideOffline ? "" : "none"; }
 $("#hidebtn").onclick = () => { hideOffline = !hideOffline; try { localStorage.setItem("vs_hide_offline", hideOffline ? "1" : "0"); } catch (e) {} render(); paintHide(); };
+// Back: like "last channel", the camera that was on before this one; again returns
+$("#backbtn").onclick = () => api("/api/back", {}).then(() => toast("Back")).catch(() => {});
 // Panic: the logo on the TVs right now, and nothing changes until you tap a camera (the same as tapping the Logo tile)
 $("#panicbtn").onclick = () => api("/api/pick", {angle: "logo"}).then(() => toast("Logo on the TVs. Tap a camera to bring it back.")).catch(() => toast("This band has no logo"));
 

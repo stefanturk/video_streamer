@@ -115,6 +115,9 @@ class ServerTests(unittest.TestCase):
         self.js("/api/show", {"on": True})
         self.assertEqual(400, self.js("/api/test_tvs", {"on": True})[0])
 
+    def test_back_endpoint_is_refused_with_nothing_before(self):
+        self.assertEqual(400, self.js("/api/back", {})[0])
+
     def test_set_length_endpoint(self):
         self.assertEqual(200, self.js("/api/set_minutes", {"minutes": 75})[0])
         self.assertEqual(75, self.js("/state")[1]["set_minutes"])

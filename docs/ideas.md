@@ -57,3 +57,9 @@ Marked **built** (overnight), **next** (small, safe, worth doing), **needs you**
 - **Hide offline tiles** - a toggle that tucks away phones that are not connected. **built (Q8)**
 - **Thank-you screen for guests** - after their turn the page shows how many seconds they were on the big screen. **built (Q9)**
 - **Show countdown** - "12 min left" clock in the top bar, amber at 5 min, red when over. **built (Q10)**
+
+## Round 4 (phase 3, 02:30)
+- **Back button** - "last channel": cut to the camera that was on before, press again to return (key B). **built (Q11)**
+- **Beep when a phone drops mid-show** - a short tone on the control room device when a phone goes silent or a battery turns red (off by default, a switch). **next**
+- **Copy the show report** - a Copy button on the report sheet (plain text for a message or a notebook). **next**
+- **Per-camera "ready" tap** - each camera operator taps a button on their phone ("I'm set") and the ready bar waits for all of them. **later**

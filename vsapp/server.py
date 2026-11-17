@@ -274,6 +274,8 @@ def make_handler(app):
                 body = self._json()
                 if path == "/api/pick":
                     app.pick(str(body["angle"]))
+                elif path == "/api/back":
+                    app.back()
                 elif path == "/api/hold":
                     app.hold(str(body["angle"]))
                 elif path == "/api/release":

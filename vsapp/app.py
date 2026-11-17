@@ -29,7 +29,7 @@ GUEST_FORGET_S = 10.0  # a guest page silent this long is gone: its tile goes (a
 GUEST_READ = "rtsp://127.0.0.1:8554"   # where the engine reads a guest's camera (MediaMTX; path = the guest's id)
 
 DEFAULTS = {"show": False, "output": "hdmi", "control": "auto", "band": None, "interval": 6.0, "silence_s": 4.0, "snapshot_every": 30,
-            "size": "1080p", "angles": {}, "quiet_source": {}, "quiet_rotate": False, "film_code": "",
+            "size": "1080p", "angles": {}, "quiet_source": {}, "quiet_rotate": False, "film_code": "", "set_minutes": 60,
             "keep_recordings": True}    # False = delete each phone's finished files after Stop show. Deleting is never on the iPad:
                                         # the owner or Claude runs tools/purge_recordings.sh after checking the files saved
 
@@ -586,6 +586,14 @@ class App:
         return next((x for x in src if x["id"] == want), None) or next((x for x in src if x["kind"] == "logo"), None) \
             or (src[0] if src else None)
 
+    def set_set_minutes(self, minutes: float):
+        """How long the set is: the ready check warns about phones whose battery or storage will not last it."""
+        with self.lock:
+            m = float(minutes)
+            if m != m or m in (float("inf"), float("-inf")):
+                raise ValueError("not a length")
+            self.s["set_minutes"] = int(min(600, max(10, round(m)))); self._save()
+
     def set_film_code(self, on: bool):
         """Film link: open (as before) or needs a code that the QR carries. Turning it on makes a fresh code every time."""
         with self.lock:
@@ -713,7 +721,7 @@ class App:
                     "engine": st, "on_air": st.get("current"), "on_air_name": self._name_of(st.get("current")),
                     "audio": {"online": bool(getattr(self.audio, "online", True)), "levels": levels, "no_signal": no_signal,
                               "silent": self.silence.silent},
-                    "alert_count": n_alerts, "server_time": self.now(), "interval": self.s["interval"], "size": self.s["size"], "auto_logo": self.director.auto_logo, "quiet_rotate": bool(self.s.get("quiet_rotate")), "film_code": self.s.get("film_code") or "", "ready": self.readiness(), "report": self.show_report(),
+                    "alert_count": n_alerts, "server_time": self.now(), "interval": self.s["interval"], "size": self.s["size"], "auto_logo": self.director.auto_logo, "quiet_rotate": bool(self.s.get("quiet_rotate")), "film_code": self.s.get("film_code") or "", "ready": self.readiness(), "set_minutes": self.s["set_minutes"], "report": self.show_report(),
                     "airtime": {k: round(v, 1) for k, v in self._airtime.items()}, "keep_recordings": self.s["keep_recordings"], "webrtc": "webrtc" in (getattr(self.engine, "sinks", None) or {}),
                     "director": self.director.status(), "photo_every": self._photo_every({}), "smart_ok": self.picker is not None and bool(levels)}
 
@@ -743,10 +751,14 @@ class App:
             if v is None or v.get("offline"):
                 problems.append(f"{n}: not connected"); continue
             pct, sm = v.get("battery_pct"), v.get("storage_minutes_left")
+            sets = self.s["set_minutes"]
+            ml = v.get("minutes_left")
             if pct is not None and not v.get("charging") and pct < self.READY_BATTERY:
                 problems.append(f"{n}: battery {pct}% and not charging")
-            if sm is not None and sm < self.READY_STORAGE_MIN:
-                problems.append(f"{n}: storage for only {int(sm)} min")
+            elif ml is not None and not v.get("charging") and ml < sets:
+                problems.append(f"{n}: battery may not last the set (about {int(ml)} min left, the set is {sets})")
+            if sm is not None and sm < max(self.READY_STORAGE_MIN, sets):
+                problems.append(f"{n}: storage for only {int(sm)} min" + (f" (the set is {sets})" if sets > self.READY_STORAGE_MIN else ""))
             if (v.get("thermal") or 0) >= 2 or (v.get("temp_c") or 0) >= 40:
                 problems.append(f"{n}: hot")
             if v.get("wifi_rssi") is not None and v["wifi_rssi"] < -75:

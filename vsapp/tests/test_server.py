@@ -92,6 +92,11 @@ class ServerTests(unittest.TestCase):
         self.js("/api/film_code", {"on": True}); c = self.js("/state")[1]["film_code"]
         self.assertEqual([f"https://host.local/film?code={c}"], self.js("/api/addresses")[1]["join"])
 
+    def test_set_length_endpoint(self):
+        self.assertEqual(200, self.js("/api/set_minutes", {"minutes": 75})[0])
+        self.assertEqual(75, self.js("/state")[1]["set_minutes"])
+        self.assertEqual(400, self.js("/api/set_minutes", {"minutes": "long"})[0])
+
     def test_quiet_rotation_switch(self):
         self.assertEqual(200, self.js("/api/quiet_rotate", {"on": True})[0])
         self.assertTrue(self.js("/state")[1]["quiet_rotate"])

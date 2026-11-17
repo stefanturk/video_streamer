@@ -298,6 +298,26 @@ class AppTests(unittest.TestCase):
             self.assertIn(want, text)
         self.assertFalse(self.ready()["ok"])
 
+    def test_ready_check_knows_the_set_length(self):
+        self.assertEqual(60, self.app.state()["set_minutes"])
+        self.app.report(rep("a", battery_pct=60, minutes_left=50, charging=False, storage_minutes_left=500), "1.2.3.4")
+        self.app.set_angle("a", {"name": "Horns"})
+        self.assertIn("Horns: battery may not last the set (about 50 min left, the set is 60)", self.ready()["problems"])
+        self.app.set_set_minutes(45)
+        self.assertNotIn("Horns: battery may not last", " | ".join(self.ready()["problems"]))
+        self.app.report(rep("a", battery_pct=60, minutes_left=50, charging=True, storage_minutes_left=500), "1.2.3.4")
+        self.app.set_set_minutes(120)                                      # on a charger the estimate does not apply
+        self.assertNotIn("battery may not last", " | ".join(self.ready()["problems"]))
+        self.app.report(rep("a", storage_minutes_left=90, charging=True), "1.2.3.4")
+        self.assertIn("Horns: storage for only 90 min (the set is 120)", self.ready()["problems"])
+
+    def test_set_length_is_kept_sane_and_remembered(self):
+        self.app.set_set_minutes(5); self.assertEqual(10, self.app.state()["set_minutes"])
+        self.app.set_set_minutes(99999); self.assertEqual(600, self.app.state()["set_minutes"])
+        self.app.set_set_minutes(90)
+        app2 = App(self.path, self.eng, Registry(), self.audio, assets_dir=self.dir, now=lambda: 0)
+        self.assertEqual(90, app2.state()["set_minutes"])
+
     def test_a_low_battery_on_the_charger_is_fine_and_a_silent_phone_is_not_connected(self):
         self.app.report(rep("a", battery_pct=12, charging=True), "1.2.3.4"); self.app.set_angle("a", {"name": "Horns"})
         self.assertNotIn("Horns: battery", " | ".join(self.ready()["problems"]))

@@ -37,6 +37,7 @@ button{font:inherit;color:inherit;border:0;background:none;cursor:pointer}
 .pill.ok{color:var(--ok)}.pill.warn{color:var(--warn)}.pill.bad{color:var(--bad)}
 .dot{width:8px;height:8px;border-radius:50%;background:currentColor;display:inline-block}
 .ready{border-radius:8px;padding:6px 10px;font-weight:700;font-size:13px;display:none;background:#1b1b1b;border:1px solid #2a2a2a;color:#cfcfcf}
+.ready .setlen{background:#262626;border-radius:6px;padding:0 9px;margin:0 3px;font-weight:800}
 .ready.ok{display:block;color:#8fd19e}.ready.no{display:block;border-color:#7a3a1a;color:#ffb27a}.ready span{display:inline-block;margin:2px 10px 2px 0}
 .offline{background:var(--bad);color:#fff;text-align:center;padding:6px;border-radius:8px;font-weight:700;display:none}
 
@@ -126,6 +127,7 @@ button{font:inherit;color:inherit;border:0;background:none;cursor:pointer}
   <div class="seg" id="ctl"><button data-v="manual">Manual</button><button data-v="auto">Auto</button><button data-v="smart" id="smartbtn">Smart</button></div>
   <div class="every" id="every"><button data-d="-1" aria-label="faster">−</button><b id="everytxt">every 6 s</b><button data-d="1" aria-label="slower">+</button></div>
   <div class="spacer"></div>
+  <button class="btn" id="panicbtn" title="Logo on the TVs now. Stays until you tap a camera.">Logo now</button>
   <button class="btn" id="watchbtn">Stream</button>
 </div>
 
@@ -191,7 +193,9 @@ function readyBanner(){
   const e = $("#ready"), r = S.ready;
   if (!r || S.show) { e.style.display = "none"; e.className = "ready"; return; }
   e.className = "ready " + (r.ok ? "ok" : "no");
-  e.innerHTML = r.ok ? "✓ Ready to start" : "Before you start: " + r.problems.map(p => `<span>• ${esc(p)}</span>`).join("");
+  e.innerHTML = (r.ok ? "✓ Ready to start" : "Before you start: " + r.problems.map(p => `<span>• ${esc(p)}</span>`).join(""))
+    + `<span style="float:right;color:#9a9a9a;font-weight:600">Set <button class="setlen" data-d="-15">−</button> ${S.set_minutes} min <button class="setlen" data-d="15">+</button></span>`;
+  e.querySelectorAll(".setlen").forEach(b => b.onclick = () => api("/api/set_minutes", {minutes: S.set_minutes + +b.dataset.d}));
 }
 setInterval(poll, 500); poll();
 
@@ -212,6 +216,8 @@ $("#every").onclick = e => {
   api("/api/interval", {seconds:v});
 };
 $("#watchbtn").onclick = openWatch;
+// Panic: the logo on the TVs right now, and nothing changes until you tap a camera (the same as tapping the Logo tile)
+$("#panicbtn").onclick = () => api("/api/pick", {angle: "logo"}).then(() => toast("Logo on the TVs. Tap a camera to bring it back.")).catch(() => toast("This band has no logo"));
 
 // ── program view: the shared player (vendor/program.js, also /watch): WebRTC ~0.3 s behind, HLS when there's no MediaMTX
 const pv = $("#pv"); let pvWanted = false;

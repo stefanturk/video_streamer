@@ -244,6 +244,36 @@ class AppTests(unittest.TestCase):
         self.app.report(rep("b", feature=False), "1.2.3.4")
         self.assertEqual(self.eng.last("pick"), "a")
 
+    def ready(self):
+        return self.app.state()["ready"]
+
+    def test_ready_check_is_green_when_every_phone_is_fit_to_start(self):
+        self.app.report(rep("a", free_gb=100.0, storage_minutes_left=500, wifi_rssi=-50, charging=False), "1.2.3.4")
+        r = self.ready()
+        self.assertEqual([p for p in r["problems"] if "band" not in p], [])
+
+    def test_ready_check_names_each_problem_with_the_phone(self):
+        self.app.report(rep("a", battery_pct=12, charging=False), "1.2.3.4"); self.app.set_angle("a", {"name": "Horns"})
+        self.app.report(rep("b", storage_minutes_left=20), "1.2.3.4"); self.app.set_angle("b", {"name": "Wide"})
+        self.app.report(rep("c", thermal=2, wifi_rssi=-82, tilt_deg=60), "1.2.3.4"); self.app.set_angle("c", {"name": "Back"})
+        text = " | ".join(self.ready()["problems"])
+        for want in ("Horns: battery 12%", "Wide: storage for only 20 min", "Back: hot", "Back: weak Wi-Fi", "Back: tipped over"):
+            self.assertIn(want, text)
+        self.assertFalse(self.ready()["ok"])
+
+    def test_a_low_battery_on_the_charger_is_fine_and_a_silent_phone_is_not_connected(self):
+        self.app.report(rep("a", battery_pct=12, charging=True), "1.2.3.4"); self.app.set_angle("a", {"name": "Horns"})
+        self.assertNotIn("Horns: battery", " | ".join(self.ready()["problems"]))
+        self.t[0] += 30
+        self.assertIn("Horns: not connected", self.ready()["problems"])
+
+    def test_ready_check_wants_a_phone_and_a_band(self):
+        self.assertIn("no phones connected yet", self.ready()["problems"]); self.assertIn("no band chosen", self.ready()["problems"])
+
+    def test_guests_and_phones_kept_out_do_not_count_against_ready(self):
+        self.app.report(rep("a", battery_pct=5), "1.2.3.4"); self.app.set_angle("a", {"enabled": False})
+        self.assertNotIn("battery", " | ".join(self.ready()["problems"]))
+
     def test_the_reply_says_on_air_whoever_put_the_phone_there(self):
         self.live("a", "b")
         self.app.pick("b")                                       # an iPad tap, not the phone's Feature me

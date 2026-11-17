@@ -691,8 +691,37 @@ class App:
                     "engine": st, "on_air": st.get("current"), "on_air_name": self._name_of(st.get("current")),
                     "audio": {"online": bool(getattr(self.audio, "online", True)), "levels": levels, "no_signal": no_signal,
                               "silent": self.silence.silent},
-                    "alert_count": n_alerts, "server_time": self.now(), "interval": self.s["interval"], "size": self.s["size"], "auto_logo": self.director.auto_logo, "quiet_rotate": bool(self.s.get("quiet_rotate")), "film_code": self.s.get("film_code") or "", "keep_recordings": self.s["keep_recordings"], "webrtc": "webrtc" in (getattr(self.engine, "sinks", None) or {}),
+                    "alert_count": n_alerts, "server_time": self.now(), "interval": self.s["interval"], "size": self.s["size"], "auto_logo": self.director.auto_logo, "quiet_rotate": bool(self.s.get("quiet_rotate")), "film_code": self.s.get("film_code") or "", "ready": self.readiness(), "keep_recordings": self.s["keep_recordings"], "webrtc": "webrtc" in (getattr(self.engine, "sinks", None) or {}),
                     "director": self.director.status(), "photo_every": self._photo_every({}), "smart_ok": self.picker is not None and bool(levels)}
+
+    READY_BATTERY = 30      # % a phone not on a charger needs to start a show
+    READY_STORAGE_MIN = 60  # minutes of 4K a phone needs room for
+
+    def readiness(self) -> dict:
+        """Is the rig fit to start? Names every problem with the phone it belongs to (guests and kept-out phones don't count)."""
+        problems: List[str] = []
+        phones = [(aid, a) for aid, a in self.s["angles"].items() if not a.get("guest") and a.get("enabled", True)]
+        if not phones:
+            problems.append("no phones connected yet")
+        for aid, a in sorted(phones, key=lambda kv: kv[1].get("order", 0)):
+            v = self.registry.view(aid, False, "idle")
+            n = a["name"]
+            if v is None or v.get("offline"):
+                problems.append(f"{n}: not connected"); continue
+            pct, sm = v.get("battery_pct"), v.get("storage_minutes_left")
+            if pct is not None and not v.get("charging") and pct < self.READY_BATTERY:
+                problems.append(f"{n}: battery {pct}% and not charging")
+            if sm is not None and sm < self.READY_STORAGE_MIN:
+                problems.append(f"{n}: storage for only {int(sm)} min")
+            if (v.get("thermal") or 0) >= 2 or (v.get("temp_c") or 0) >= 40:
+                problems.append(f"{n}: hot")
+            if v.get("wifi_rssi") is not None and v["wifi_rssi"] < -75:
+                problems.append(f"{n}: weak Wi-Fi")
+            if v.get("tilt_deg") is not None and abs(v["tilt_deg"]) > 25:
+                problems.append(f"{n}: tipped over")
+        if not self.s["band"]:
+            problems.append("no band chosen")
+        return {"ok": not problems, "problems": problems}
 
     def _name_of(self, aid: Optional[str]) -> Optional[str]:
         if aid == LOGO:

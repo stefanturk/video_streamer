@@ -70,14 +70,16 @@ def make_handler(app):
             if path == "/state":
                 app.saw_viewer()                    # an open control room: tiles get a photo every second
                 return self._send(200, app.state())
-            if path in ("/join", "/join.html"):           # the guests' camera page: https only (the camera needs it)
+            if path in ("/film", "/film.html", "/join", "/join.html"):   # the guests' camera page: https only (the camera needs it)
                 if not isinstance(self.connection, ssl.SSLSocket):
                     tls = getattr(app, "tls_port", None)
                     if not tls:
-                        return self._send(404, {"error": "guests can't join here"})
+                        return self._send(404, {"error": "guests can't film here"})
                     host = (self.headers.get("Host") or "host.local").split(":")[0]
-                    return self._send(302, b"", "text/plain", {"Location": f"https://{host}{'' if tls == 443 else ':%d' % tls}/join"})
-                with open(os.path.join(UI_DIR, "join.html"), "rb") as fh:
+                    return self._send(302, b"", "text/plain", {"Location": f"https://{host}{'' if tls == 443 else ':%d' % tls}/film"})
+                if path.startswith("/join"):                  # the old name: links and QR codes printed before 0.20 keep working
+                    return self._send(302, b"", "text/plain", {"Location": "/film"})
+                with open(os.path.join(UI_DIR, "film.html"), "rb") as fh:
                     return self._send(200, fh.read(), "text/html; charset=utf-8")
             if path in ("/watch", "/watch.html"):
                 with open(os.path.join(UI_DIR, "watch.html"), "rb") as fh:

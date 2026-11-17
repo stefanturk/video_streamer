@@ -178,8 +178,8 @@ class ServerTests(unittest.TestCase):
 
     def test_addresses_have_no_join_link_until_guests_can_join(self):
         self.assertEqual([], self.js("/api/addresses")[1]["join"])
-        self.app.join_urls = ["https://host.local/join"]
-        self.assertEqual(["https://host.local/join"], self.js("/api/addresses")[1]["join"])
+        self.app.join_urls = ["https://host.local/film"]
+        self.assertEqual(["https://host.local/film"], self.js("/api/addresses")[1]["join"])
 
     def test_addresses_say_webrtc_when_the_engine_feeds_mediamtx(self):
         self.eng.sinks = {"webrtc": object()}
@@ -251,9 +251,17 @@ class JoinServerTests(unittest.TestCase):
         except urllib.error.HTTPError as e:
             return e.code, e.read()
 
-    def test_the_join_page_is_served_over_https(self):
-        code, body = self.call("/join")
+    def test_the_film_page_is_served_over_https(self):
+        code, body = self.call("/film")
         self.assertEqual(200, code); self.assertIn(b"Feature me", body)
+        self.assertIn(b"film", body.lower()); self.assertNotIn(b"host.local join", body)
+
+    def test_the_old_join_link_goes_to_film(self):
+        import http.client
+        port = int(self.base.rsplit(":", 1)[1].split("/")[0])
+        c = http.client.HTTPSConnection("127.0.0.1", port, timeout=5, context=self.ctx)
+        c.request("GET", "/join"); r = c.getresponse(); r.read()
+        self.assertEqual((302, "/film"), (r.status, r.getheader("Location")))
 
     def test_a_guest_polls_over_https_like_a_phone(self):
         code, body = self.call("/api/phone/poll?wait=0", json.dumps({"id": "guest-ab12", "guest": True, "model": "Ana"}).encode())
@@ -283,4 +291,4 @@ class JoinServerTests(unittest.TestCase):
         c = http.client.HTTPConnection("127.0.0.1", srv.server_address[1], timeout=5)
         c.request("GET", "/join", headers={"Host": "192.168.68.52:9200"})
         r = c.getresponse()
-        self.assertEqual((302, "https://192.168.68.52:9443/join"), (r.status, r.getheader("Location")))
+        self.assertEqual((302, "https://192.168.68.52:9443/film"), (r.status, r.getheader("Location")))

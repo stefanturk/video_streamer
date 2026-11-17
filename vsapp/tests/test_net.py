@@ -18,8 +18,8 @@ class WatchUrlTests(unittest.TestCase):
 class JoinTests(unittest.TestCase):
     def test_join_urls_use_the_name_on_443_and_ip_port_otherwise(self):
         from vsapp.net import join_urls
-        self.assertEqual(["https://host.local/join", "https://192.168.8.161/join"], join_urls(443, ["192.168.8.161", "127.0.0.1"]))
-        self.assertEqual(["https://10.0.0.5:9443/join"], join_urls(9443, ["10.0.0.5"]))
+        self.assertEqual(["https://host.local/film", "https://192.168.8.161/film"], join_urls(443, ["192.168.8.161", "127.0.0.1"]))
+        self.assertEqual(["https://10.0.0.5:9443/film"], join_urls(9443, ["10.0.0.5"]))
 
     def test_the_certificate_is_made_once_and_again_when_the_address_changes(self):
         import os, subprocess, tempfile

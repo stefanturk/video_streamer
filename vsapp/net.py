@@ -35,8 +35,8 @@ def join_urls(port: int, ips: List[str]) -> List[str]:
     """The guests' camera page (https: browsers only allow the camera on a secure page)."""
     real = [ip for ip in ips if not ip.startswith("127.")]
     if port == 443:
-        return ["https://host.local/join"] + [f"https://{ip}/join" for ip in real]
-    return [f"https://{ip}:{port}/join" for ip in real] or [f"https://localhost:{port}/join"]
+        return ["https://host.local/film"] + [f"https://{ip}/film" for ip in real]
+    return [f"https://{ip}:{port}/film" for ip in real] or [f"https://localhost:{port}/film"]
 
 
 def ensure_cert(state_dir: str, ips: List[str]) -> Tuple[str, str]:

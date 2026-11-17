@@ -38,6 +38,13 @@ object RigPolicy {
         return out
     }
 
+    /** No word from host.local for this long ends the recording (a Pi restart, ~10 s, rides through; leaving the venue does not). */
+    const val LOST_CONTACT_MS = 120_000L
+
+    /** True once host.local has been silent for [limitMs]. Never true before the first contact (lastContactMs 0). */
+    fun lostContact(lastContactMs: Long, nowMs: Long, limitMs: Long = LOST_CONTACT_MS): Boolean =
+        lastContactMs > 0 && nowMs - lastContactMs > limitMs
+
     fun missingPermissionNotice(camera: Boolean, notifications: Boolean): String? = when {
         !camera -> "camera permission needed"
         !notifications -> "notification permission needed"

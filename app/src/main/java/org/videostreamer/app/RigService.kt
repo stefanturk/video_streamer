@@ -186,6 +186,12 @@ class RigService : LifecycleService() {
                     Action.StopStream -> { Log.w(TAG, "policy: stop stream $c"); RigHub.notice.value = "stream stopped (heat or battery)"; stopStream() }
                     Action.StopRecording -> { Log.w(TAG, "policy: stop recording $c"); RigHub.notice.value = "recording stopped (storage, heat or battery)"; recorder?.stop() }
                 }
+                // walked off the Wi-Fi (or the Pi is gone for good): close the file; host.local's record=true restarts it on return
+                if (RigPolicy.lostContact(RigHub.lastContactMs, System.currentTimeMillis()) && (RigHub.recording.value || RigHub.sendState.value != null)) {
+                    Log.w(TAG, "host.local silent for ${(System.currentTimeMillis() - RigHub.lastContactMs) / 1000} s: stop")
+                    RigHub.notice.value = "host.local lost: recording stopped"
+                    stopStream(); recorder?.stop()
+                }
                 main.postDelayed(this, 5000)
             }
         }, 5000)
@@ -243,10 +249,23 @@ class RigService : LifecycleService() {
         wifiCallback = null
     }
 
-    /** Swiping the app away ends the rig, unless a recording is running (that only stops with a Stop). */
+    /**
+     * Swiping the app away ends the rig: stop the stream, close the 4K file, and only then stop the service (onDestroy
+     * releases the camera, which must outlive the file's finalize). host.local sees the phone go quiet and drops it.
+     */
     override fun onTaskRemoved(rootIntent: Intent?) {
         super.onTaskRemoved(rootIntent)
-        if (!RigHub.recording.value) stopSelf()
+        Log.i(TAG, "app closed: stopping (recording=${RigHub.recording.value})")
+        uplink?.stop()                       // no reply may restart the recording while it closes
+        stopStream()
+        if (!RigHub.recording.value) { stopSelf(); return }
+        recorder?.stop()
+        val until = System.currentTimeMillis() + 5000
+        main.post(object : Runnable {
+            override fun run() {
+                if (!RigHub.recording.value || System.currentTimeMillis() > until) stopSelf() else main.postDelayed(this, 100)
+            }
+        })
     }
 
     override fun onDestroy() {

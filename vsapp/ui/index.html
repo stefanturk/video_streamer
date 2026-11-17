@@ -102,6 +102,12 @@ button{font:inherit;color:inherit;border:0;background:none;cursor:pointer}
 .ch span{position:relative}
 .row{display:flex;flex-wrap:wrap;gap:8px}
 .hint{color:var(--dim);font-size:12px;margin-top:6px;line-height:1.4}
+.qrs{display:flex;flex-wrap:wrap;gap:14px;margin-top:12px}
+.qrcard{flex:1 1 240px;max-width:340px;background:var(--panel2);border-radius:12px;padding:14px;text-align:center}
+.qrtitle{font-weight:700;font-size:18px;margin-bottom:10px}
+.qr{background:#fff;border-radius:8px;width:100%;max-width:260px;margin:0 auto;aspect-ratio:1}
+.qr svg{display:block;width:100%;height:100%}
+.qrurl{font:600 15px ui-monospace,Menlo,monospace;margin:10px 0 4px;word-break:break-all;-webkit-user-select:all;user-select:all}
 .addr{font:700 20px ui-monospace,Menlo,monospace;padding:10px 12px;background:var(--panel2);border-radius:10px;margin-top:8px;-webkit-user-select:all;user-select:all}
 .toast{position:fixed;left:50%;bottom:22px;transform:translateX(-50%);background:#222;border:1px solid #333;padding:10px 16px;border-radius:10px;font-weight:700;display:none;z-index:20}
 </style>
@@ -138,6 +144,7 @@ button{font:inherit;color:inherit;border:0;background:none;cursor:pointer}
 
 <script src="/vendor/hls.min.js"></script>
 <script src="/vendor/program.js"></script>
+<script src="/vendor/qrcode.js"></script>
 <script>
 "use strict";
 const $ = (s, r=document) => r.querySelector(s);
@@ -362,12 +369,23 @@ function render(){
 function showSheet(html){ $("#sheet").innerHTML = html; $("#scrim").classList.add("on"); $("#sheet").classList.add("on"); $("#scrim").onclick = closeSheet; }
 function closeSheet(){ sheetId = null; $("#scrim").classList.remove("on"); $("#sheet").classList.remove("on"); }
 
+// a QR code people scan with their phone camera (dark on white, with the quiet margin scanners need)
+function qrSvg(url){
+  try { const q = qrcode(0, "M"); q.addData(url); q.make(); return q.createSvgTag({cellSize: 6, margin: 4, scalable: true}); } catch (e) { return ""; }
+}
+function qrCard(title, sub, url){
+  return `<div class="qrcard"><div class="qrtitle">${esc(title)}</div><div class="qr">${qrSvg(url)}</div><div class="qrurl">${esc(url)}</div><div class="hint">${sub}</div></div>`;
+}
 async function openWatch(){
-  showSheet(`<h2>Stream</h2><div class="hint">Watch on a TV: open one of these in any browser (smart-TV browser, Fire TV Silk, a laptop or phone
-    plugged into a TV) on this Wi-Fi. It plays full screen and reconnects by itself. TVs on the Pi's HDMI need nothing.</div>
-    <div id="addrs"><div class="hint">…</div></div><div class="row" style="margin-top:14px"><button class="btn" style="margin-left:auto" onclick="closeSheet()">Done</button></div>`);
-  try { const r = await (await fetch("/api/addresses")).json(); $("#addrs").innerHTML = r.watch.map(u => `<div class="addr">${esc(u)}</div>`).join(""); }
-  catch (e) { $("#addrs").innerHTML = `<div class="hint">could not list addresses</div>`; }
+  showSheet(`<h2>Stream</h2><div class="hint">Point a phone camera at a code. TVs on the Pi's HDMI need nothing.</div>
+    <div id="qrs" class="qrs"><div class="hint">…</div></div><div id="addrs"></div>
+    <div class="row" style="margin-top:14px"><button class="btn" style="margin-left:auto" onclick="closeSheet()">Done</button></div>`);
+  try {
+    const r = await (await fetch("/api/addresses")).json(), join = r.join || [];
+    $("#qrs").innerHTML = (join.length ? qrCard("Join the show", "iPhone or any phone: add your camera for a few seconds with ★ Feature me. Tap through the certificate warning.", join[0]) : "")
+      + qrCard("Watch", "Any browser on this Wi-Fi (a TV's browser, a laptop or phone plugged into a TV). Full screen, reconnects by itself.", r.watch[0]);
+    $("#addrs").innerHTML = `<div class="hint" style="margin-top:12px">Other addresses</div>` + join.concat(r.watch).slice(1).filter(u => u !== r.watch[0]).map(u => `<div class="addr">${esc(u)}</div>`).join("");
+  } catch (e) { $("#qrs").innerHTML = `<div class="hint">could not list addresses</div>`; }
 }
 function openBands(){
   showSheet(`<h2>Band</h2><div class="hint">Its logos and videos become tiles. The one you tap last also plays whenever the band is quiet and between shows.</div>

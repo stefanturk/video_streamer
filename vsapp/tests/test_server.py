@@ -168,6 +168,16 @@ class ServerTests(unittest.TestCase):
         self.assertTrue(any(u.endswith("/watch") for u in r["watch"]))
         self.assertFalse(r["webrtc"])
 
+    def test_qr_library_is_served_for_the_stream_sheet(self):
+        code, body, h = self.call("/vendor/qrcode.js")
+        self.assertEqual(code, 200); self.assertIn("javascript", h["Content-Type"]); self.assertIn(b"createSvgTag", body)
+        self.assertIn(b"/vendor/qrcode.js", self.call("/")[1])
+
+    def test_addresses_have_no_join_link_until_guests_can_join(self):
+        self.assertEqual([], self.js("/api/addresses")[1]["join"])
+        self.app.join_urls = ["https://host.local/join"]
+        self.assertEqual(["https://host.local/join"], self.js("/api/addresses")[1]["join"])
+
     def test_addresses_say_webrtc_when_the_engine_feeds_mediamtx(self):
         self.eng.sinks = {"webrtc": object()}
         self.assertTrue(self.js("/api/addresses")[1]["webrtc"])

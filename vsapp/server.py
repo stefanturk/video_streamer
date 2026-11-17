@@ -69,8 +69,8 @@ def make_handler(app):
             if path in ("/watch", "/watch.html"):
                 with open(os.path.join(UI_DIR, "watch.html"), "rb") as fh:
                     return self._send(200, fh.read(), "text/html; charset=utf-8")
-            if path == "/vendor/hls.min.js":
-                with open(os.path.join(UI_DIR, "vendor", "hls.min.js"), "rb") as fh:
+            if path in ("/vendor/hls.min.js", "/vendor/qrcode.js"):   # third-party, pinned: cache for a day
+                with open(os.path.join(UI_DIR, "vendor", path.rsplit("/", 1)[1]), "rb") as fh:
                     return self._send(200, fh.read(), "application/javascript", {"Cache-Control": "max-age=86400"})
             if path == "/vendor/program.js":            # the program player shared by the control room and /watch (ours: changes with releases)
                 with open(os.path.join(UI_DIR, "vendor", "program.js"), "rb") as fh:
@@ -87,6 +87,7 @@ def make_handler(app):
             if path == "/api/addresses":
                 port = self.server.server_address[1]
                 return self._send(200, {"watch": net.watch_urls(getattr(app, "public_port", None) or port, net.local_ips()),
+                                        "join": list(getattr(app, "join_urls", None) or []),   # set once the https guest page runs
                                         "webrtc": "webrtc" in (getattr(app.engine, "sinks", None) or {})})
             m = re.fullmatch(r"/source/(logos|loops)/([\w \-][\w .\-]*)\.jpg", urllib.parse.unquote(path))
             if m or path.startswith("/source/"):

@@ -19,13 +19,13 @@ with sync_playwright() as p:
     b = p.chromium.launch(channel="chrome", headless=True, args=["--use-fake-device-for-media-stream", "--use-fake-ui-for-media-stream"])
     ctx = b.new_context(ignore_https_errors=True, permissions=["camera"])
     pg = ctx.new_page(); pg.goto("https://localhost:9443/film"); pg.fill("#name", "Flaky"); pg.click("#start")
-    print("start ready:", wait(pg, ("camera ready", "on air")), guests())
-    gid = guests()[0][0]
+    print("start ready:", wait(pg, ("camera ready", "on air")), guests())   # other guests may linger up to 10 s from earlier runs
+    gid = [g for g in guests() if g[1] == "Flaky"][0][0]
     ctx.set_offline(True); print("offline for 20 s ...")
     time.sleep(20)
     print("while offline the show has forgotten them:", guests())
     ctx.set_offline(False); t0 = time.time()
     ok = wait(pg, ("camera ready", "on air"), 40)
     print("back after %.1fs, pill: %s" % (time.time() - t0, pill(pg)), "| ready:", ok)
-    g = guests(); print("guests:", g, "| same id:", bool(g) and g[0][0] == gid)
+    g = guests(); mine = [x for x in g if x[1] == "Flaky"]; print("guests:", g, "| same id:", bool(mine) and mine[0][0] == gid)
     b.close()

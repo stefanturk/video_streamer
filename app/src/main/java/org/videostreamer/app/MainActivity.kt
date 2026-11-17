@@ -40,6 +40,9 @@ class MainActivity : Activity() {
     private lateinit var featureBtn: Button
     private lateinit var featuredBox: TextView
     private lateinit var warnCard: TextView
+    private lateinit var nudgeCard: TextView
+    private lateinit var root: LinearLayout
+    private lateinit var dimBtn: Button
     private val zoomButtons = mutableMapOf<Float, Button>()
     private var scope: kotlinx.coroutines.CoroutineScope? = null
     private val handler = Handler(Looper.getMainLooper())
@@ -70,6 +73,16 @@ class MainActivity : Activity() {
             textSize = 20f; setTextColor(Color.WHITE); gravity = Gravity.CENTER; setPadding(16, 22, 16, 22)
             setTypeface(typeface, android.graphics.Typeface.BOLD); background = rounded(Color.rgb(190, 20, 30)); visibility = View.GONE
         }
+        // Amber card: running down and not charging
+        nudgeCard = TextView(this).apply {
+            textSize = 20f; setTextColor(Color.BLACK); gravity = Gravity.CENTER; setPadding(16, 18, 16, 18)
+            setTypeface(typeface, android.graphics.Typeface.BOLD); background = rounded(Color.rgb(255, 190, 40)); visibility = View.GONE
+        }
+        // Dim: the phone sits in the dark filming; a black screen saves battery and heat
+        dimBtn = Button(this).apply {
+            textSize = 15f; isAllCaps = false; stateListAnimator = null; setPadding(0, 18, 0, 18)
+            setOnClickListener { prefs().edit().putBoolean("dim", !prefs().getBoolean("dim", false)).apply(); refresh() }
+        }
         // Green box: this camera is on the TVs right now, whoever put it there. Sits above LIVE.
         featuredBox = TextView(this).apply {
             text = "FEATURED"; textSize = 24f; setTextColor(Color.WHITE); gravity = Gravity.CENTER; setPadding(0, 16, 0, 16)
@@ -98,17 +111,20 @@ class MainActivity : Activity() {
             orientation = LinearLayout.VERTICAL; gravity = Gravity.CENTER; setPadding(14, 60, 14, 24)
             background = rounded(Color.rgb(18, 18, 18), 0f)
             addView(warnCard, LinearLayout.LayoutParams(-1, -2).apply { bottomMargin = 14 })
+            addView(nudgeCard, LinearLayout.LayoutParams(-1, -2).apply { bottomMargin = 14 })
             addView(featuredBox, LinearLayout.LayoutParams(-1, -2).apply { bottomMargin = 10 })
             addView(liveBar, LinearLayout.LayoutParams(-1, -2))
             addView(status, LinearLayout.LayoutParams(-1, -2).apply { topMargin = 10; bottomMargin = 10 })
             addView(zoomRow, LinearLayout.LayoutParams(-1, -2))
             addView(featureBtn, LinearLayout.LayoutParams(-1, -2).apply { topMargin = 24 })
+            addView(dimBtn, LinearLayout.LayoutParams(-1, -2).apply { topMargin = 14 })
         }
-        setContentView(LinearLayout(this).apply {
+        root = LinearLayout(this).apply {
             orientation = LinearLayout.HORIZONTAL; setBackgroundColor(Color.BLACK)
             addView(monitorView, LinearLayout.LayoutParams(0, -1, 1f).apply { gravity = Gravity.CENTER })
             addView(side, LinearLayout.LayoutParams(420, -1))
-        })
+        }
+        setContentView(root)
         if (checkSelfPermission(Manifest.permission.CAMERA) != PackageManager.PERMISSION_GRANTED)
             requestPermissions(arrayOf(Manifest.permission.CAMERA, Manifest.permission.POST_NOTIFICATIONS), 1)
         askToStayAwake()
@@ -185,6 +201,17 @@ class MainActivity : Activity() {
         warnCard.visibility = if (warn != null) View.VISIBLE else View.GONE
         warn?.let { warnCard.text = it }
         featuredBox.visibility = if (connected && RigHub.onAir.value) View.VISIBLE else View.GONE
+        // tally: a red frame round the whole screen while this camera is on the TVs (visible from across the room)
+        root.background = GradientDrawable().apply { setColor(Color.BLACK); if (connected && RigHub.onAir.value) setStroke(14, Color.rgb(220, 30, 40)) }
+        val bm = getSystemService(android.os.BatteryManager::class.java)
+        val nudge = batteryNudge(bm.getIntProperty(android.os.BatteryManager.BATTERY_PROPERTY_CAPACITY), bm.isCharging)
+        nudgeCard.visibility = if (nudge != null) View.VISIBLE else View.GONE
+        nudge?.let { nudgeCard.text = it }
+        val dim = prefs().getBoolean("dim", false)
+        dimBtn.text = if (dim) "Dim screen while recording: ON" else "Dim screen while recording: off"
+        dimBtn.background = rounded(if (dim) Color.rgb(50, 70, 110) else Color.rgb(40, 40, 40))
+        dimBtn.setTextColor(Color.WHITE)
+        window.attributes = window.attributes.also { it.screenBrightness = screenBrightnessFor(rec, dim) }
         val feat = RigHub.featured.value
         featureBtn.text = if (feat) "★ FEATURED\ntap to stop" else "★ Feature me"
         featureBtn.background = rounded(if (feat) Color.rgb(255, 215, 122) else Color.rgb(60, 60, 60))

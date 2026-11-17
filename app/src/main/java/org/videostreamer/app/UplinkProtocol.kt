@@ -203,3 +203,13 @@ fun controlRoomWarning(connected: Boolean, everConnected: Boolean, recording: Bo
     recording -> "LOST THE CONTROL ROOM\nStill recording. Switch to travel router Wi-Fi"
     else -> "LOST THE CONTROL ROOM\nSwitch to travel router Wi-Fi"
 }
+
+/** A big "plug me in" message for a phone that is running down off the charger (null = nothing to say). */
+fun batteryNudge(pct: Int, charging: Boolean): String? = when {
+    charging || pct > 20 -> null
+    pct <= 10 -> "PLUG ME IN NOW\nBattery $pct%"
+    else -> "PLUG ME IN\nBattery $pct%"
+}
+
+/** Window brightness: nearly black while recording with Dim on (saves battery and heat on a phone in the dark), else the system's. */
+fun screenBrightnessFor(recording: Boolean, dim: Boolean): Float = if (recording && dim) 0.01f else -1f

@@ -270,6 +270,19 @@ class UplinkProtocolTest {
         assertEquals("LOST THE CONTROL ROOM\nSwitch to travel router Wi-Fi", controlRoomWarning(false, true, false))
     }
 
+    @Test fun lowBatteryOffTheChargerAsksToBePluggedIn() {
+        assertNull(batteryNudge(50, false)); assertNull(batteryNudge(15, true)); assertNull(batteryNudge(21, false))
+        assertEquals("PLUG ME IN\nBattery 20%", batteryNudge(20, false))
+        assertEquals("PLUG ME IN NOW\nBattery 9%", batteryNudge(9, false))
+        assertNull(batteryNudge(9, true))                                   // on the charger: nothing to say
+    }
+
+    @Test fun dimmingOnlyWhileRecordingAndWhenAskedFor() {
+        assertEquals(0.01f, screenBrightnessFor(recording = true, dim = true), 0.0001f)
+        assertEquals(-1f, screenBrightnessFor(recording = true, dim = false), 0.0001f)     // -1 = the system's own level
+        assertEquals(-1f, screenBrightnessFor(recording = false, dim = true), 0.0001f)     // setting up: you need to see it
+    }
+
     @Test fun replyCarriesWhetherThePhoneIsOnTheTvs() {
         assertEquals(true, parseReply("""{"ok":true,"stream":true,"snapshot_every":60,"commands":[],"on_air":true}""")!!.onAir)
         assertEquals(false, parseReply("""{"ok":true,"stream":false,"snapshot_every":60,"commands":[],"on_air":false}""")!!.onAir)

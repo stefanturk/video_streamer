@@ -24,6 +24,8 @@ object RigHub {
     @Volatile var lastContactMs = 0L
     @Volatile var everConnected = false
     @Volatile var zoom = 1f
+    /** Feature me is on (as the Pi sees it, or just pressed). */
+    val featured = MutableStateFlow(false)
     @Volatile var uplink: Uplink? = null
     @Volatile var camera: RigCamera? = null
     @Volatile var service: RigService? = null

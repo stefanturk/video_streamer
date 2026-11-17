@@ -9,6 +9,9 @@ Rules (agreed 2026-11-16):
 - manual: a tap stays on air until the next tap.
 - smart:  follow the SmartPicker (needs multitrack mixer levels); a tap holds for one interval; no choice -> behave like auto.
 - hold:   finger down = that angle now, finger up = back to what was on before (that one stays warm meanwhile).
+- feature: a phone's "Feature me" button holds its angle like a finger that stays down, in every mode and over the logo,
+          until the phone lets go, the iPad taps another camera, or the phone disappears.
+          Several holders (fingers and features) alternate every interval / 4; all of them stay warm.
 - logo:   in auto and smart, silence shows the band logo. A tap always wins: that angle goes on air for one interval, then
           the logo comes back if it is still quiet. In manual, silence changes nothing.
           Tapping "logo" puts it on until a camera is tapped; a hold shows its angle and let-go returns to the logo.
@@ -47,15 +50,17 @@ class Director:
         self.target_since = 0.0
         self.leaving: Optional[str] = None          # the outgoing angle, kept streaming until the cut lands + overlap
         self.leaving_until: Optional[float] = None
-        self.held: Optional[str] = None
+        self.held: Optional[str] = None              # the holder on air now
+        self.holders: List[tuple] = []                # (kind, angle) in arrival order; kind = "finger" | "feature"
         self.before_hold: Optional[str] = None
+        self.landed_at = 0.0
         self.wish: Optional[str] = None             # manual: the last tap, applied once that angle can stream
         self.tapped_until = 0.0                     # smart: a tap wins until then
         self.failed: Dict[str, float] = {}
         self._tap: Optional[str] = None
-        self._hold: Optional[str] = None
-        self._release = False
-        self._keep = False
+        self._holds: List[str] = []
+        self._releases: List[tuple] = []             # (angle or None = every finger, keep)
+        self._features: List[tuple] = []             # (angle, on)
         self._was_silent = False
         self._following = False                     # smart is following the picker (no timed cut coming)
         self._lost_since: Optional[float] = None    # when the landed on-air angle stopped being what the switcher shows
@@ -97,12 +102,25 @@ class Director:
         self._tap = angle
 
     def hold(self, angle: str):
-        self._hold = angle
+        self._holds.append(angle)
 
-    def release(self, keep: bool = False):
-        """Finger up. keep=True: it was a quick tap, so stay on the held angle as if it had been tapped."""
-        self._release = True
-        self._keep = keep
+    def release(self, angle: Optional[str] = None, keep: bool = False):
+        """Finger up (angle None = every finger). keep=True: it was a quick tap, so stay on it as if it had been tapped."""
+        self._releases.append((angle, bool(keep)))
+
+    def feature(self, angle: str, on: bool):
+        """A phone's Feature me button went on or off."""
+        self._features.append((angle, bool(on)))
+
+    def featured(self) -> List[str]:
+        return [a for k, a in self.holders if k == "feature"]
+
+    def _holder_angles(self) -> List[str]:
+        out: List[str] = []
+        for _, a in self.holders:
+            if a not in out:
+                out.append(a)
+        return out
 
     # --- the decision -----------------------------------------------------------------------
     def _go(self, angle: Optional[str], current: Optional[str]):
@@ -117,6 +135,7 @@ class Director:
     def _check_landed(self, current: Optional[str]):
         if self.target is not None and not self.landed and current == self.target:
             self.landed = True
+            self.landed_at = self.now()
             self.target_since = self.requested_at       # the turn counts from the ask, so start time does not stretch the cycle
             if self.leaving:
                 self.leaving_until = self.now() + self.overlap
@@ -130,8 +149,10 @@ class Director:
         if self.wish == bad:
             self.wish = None
         if self.held == bad:
+            self.holders = [h for h in self.holders if h[1] != bad]
             self.held = None
-            back = self.before_hold
+            rest = self._holder_angles()
+            back = rest[0] if rest else self.before_hold
         elif back_to_current:
             back = current
         else:                                   # move on to the one after it in the rotation
@@ -159,13 +180,13 @@ class Director:
         """available: angles that can stream right now, in rotation order. current: what the switcher shows."""
         t = self.now()
         self.failed = {a: ft for a, ft in self.failed.items() if t - ft < self.retry_after}
-        for a in (self._tap, self._hold):            # a person asking for an angle always gets a fresh try
+        for a in [self._tap] + self._holds + [a for a, on in self._features if on]:   # a person asking always gets a fresh try
             if a is not None:
                 self.failed.pop(a, None)
         avail = [a for a in available if a not in self.failed]
         self._check_landed(current)
         # the angle just kept out (a camera fell over) leaves the air at once, in every mode, unless a finger holds it
-        if self.target in self.kept_out and self.held is None and self._hold != self.target and self._tap != self.target \
+        if self.target in self.kept_out and self.held is None and self.target not in self._holds and self._tap != self.target \
                 and t >= self.tapped_until and self.wish != self.target:
             self._go(self._after(self.target, avail), current)
 
@@ -176,12 +197,11 @@ class Director:
         elif self._tap is not None and self._tap in avail:     # a tap on a phone that is not there changes nothing
             self.logo_pinned = False
             self.logo_off_until = t + self.interval
-        if self._release and self._keep and self.held is not None:
+        if any(k for _, k in self._releases) and self.held is not None:
             self.logo_pinned = False
             self.logo_off_until = t + self.interval
-        if self._hold == LOGO:
-            self._hold = None
-        logo = self._logo_on(t, self.held is not None or self._hold is not None)
+        self._holds = [h for h in self._holds if h != LOGO]
+        logo = self._logo_on(t, self.held is not None or bool(self._holds) or any(on for _, on in self._features))
         silent = logo                               # below, "silent" means: the logo is what the TVs show
 
         # under the logo a requested angle cannot show up, so its start clock waits for the music to come back
@@ -199,43 +219,73 @@ class Director:
         else:
             self._lost_since = None
 
-        # iPad inputs
-        if self._release:
-            self._release, self._hold = False, None
-            if self.held is not None and self._keep:
-                kept, self.held = self.held, None
-                if self.mode == "manual":
-                    self.wish = kept
-                else:
-                    self.tapped_until = t + self.interval
-                    if self.landed:
-                        self.target_since = t
-            elif self.held is not None:
-                back, self.held = self.before_hold, None
-                if back in avail:
-                    self._go(back, current)
-                    if self.landed:
-                        self.target_since = t
-            self._keep = False
-        if self._hold is not None:
-            h, self._hold = self._hold, None
+        # iPad and phone inputs
+        was = self._holder_angles()
+        before_shown = current if (not self.landed and current in avail) else self.target   # what the TVs show now
+        keep_tap = None                              # a quick tap on the last finger: stay on it as a tap
+        for angle, keep in self._releases:
+            gone = [a for k, a in self.holders if k == "finger" and (angle is None or a == angle)]
+            self.holders = [h for h in self.holders if not (h[0] == "finger" and (angle is None or h[1] == angle))]
+            if keep and gone:
+                keep_tap = angle if angle is not None else (self.held if self.held in gone else gone[-1])
+        self._releases = []
+        new: Optional[str] = None
+        for angle, on in self._features:
+            self.holders = [h for h in self.holders if h != ("feature", angle)]
+            if on and angle in avail:
+                self.holders.append(("feature", angle)); new = angle
+        self._features = []
+        for h in self._holds:
             if h in avail:
-                if self.held is None:                  # a second finger keeps the original "go back to"
-                    self.before_hold = current if (not self.landed and current in avail) else self.target   # what was shown
-                self.held = h
-                self._go(h, current)
+                self.holders = [x for x in self.holders if x != ("finger", h)]
+                self.holders.append(("finger", h)); new = h
+        self._holds = []
+        tapped = None
         if self._tap is not None:
             x, self._tap = self._tap, None
-            if self.mode == "manual":
-                self.wish = x
-            elif x in avail:
-                self._go(x, current)
-                self.tapped_until = t + self.interval
-
-        if self.held is not None and self.held not in avail:     # the held phone died: behave as if released
-            self.held = None
-            if self.before_hold in avail:
-                self._go(self.before_hold, current)
+            if x in avail or self.mode == "manual":
+                if x != LOGO:                        # a tap on another camera ends every feature but its own
+                    self.holders = [h for h in self.holders if h[0] != "feature" or h[1] == x]
+                if x in avail and x in self._holder_angles():
+                    new = x
+                tapped = x
+        self.holders = [h for h in self.holders if h[1] in avail]    # a holder whose phone died lets go
+        rest = self._holder_angles()
+        if rest:
+            if not was:
+                self.before_hold = before_shown
+            if new in rest:
+                pick = new
+            elif self.held not in rest:
+                pick = self._next_holder(self.held, was, rest)
+            elif len(rest) > 1 and self.landed and self.target == self.held and t >= self.landed_at + self.interval / 4.0:
+                pick = self._next_holder(self.held, rest, rest)     # several holders take turns
+            else:
+                pick = self.held
+            self.held = pick
+            self._go(pick, current)
+        else:
+            if was:
+                self.held = None
+                if keep_tap is not None:
+                    if self.mode == "manual":
+                        self.wish = keep_tap
+                    else:
+                        if keep_tap in avail:
+                            self._go(keep_tap, current)
+                        self.tapped_until = t + self.interval
+                        if self.landed:
+                            self.target_since = t
+                elif tapped is None and self.before_hold in avail:
+                    self._go(self.before_hold, current)
+                    if self.landed:
+                        self.target_since = t
+            if tapped is not None:
+                if self.mode == "manual":
+                    self.wish = tapped
+                elif tapped in avail:
+                    self._go(tapped, current)
+                    self.tapped_until = t + self.interval
         silent = self._logo_on(t, self.held is not None)
 
         # the rules
@@ -272,7 +322,7 @@ class Director:
             self.leaving, self.leaving_until = None, None   # the logo is always ready, so the old phone may stop
 
         streaming: Set[str] = set()
-        for a in (self.target, nxt, self.before_hold if self.held else None):
+        for a in [self.target, nxt, self.before_hold if self.held else None] + (self._holder_angles() if self.held else []):
             if a:
                 streaming.add(a)
         if self.leaving and (not self.landed or (self.leaving_until is not None and t < self.leaving_until)):
@@ -282,6 +332,16 @@ class Director:
         streaming &= set(available) - set(self.failed)
         self._last = Decision(self.target, nxt, streaming, self.held, silent, self.landed, set(self.failed))
         return self._last
+
+    @staticmethod
+    def _next_holder(cur: Optional[str], order: List[str], rest: List[str]) -> str:
+        """The holder after `cur` in `order` that is still holding (the first one if none follows)."""
+        if cur in order:
+            i = order.index(cur)
+            for a in order[i + 1:] + order[:i]:
+                if a in rest:
+                    return a
+        return rest[0]
 
     def _logo_on(self, t: float, holding: bool) -> bool:
         if holding:
@@ -299,4 +359,5 @@ class Director:
             back = self.logo_off_until - t
         return {"mode": self.mode, "interval": self.interval, "target": d.target, "next": d.next, "held": d.held,
                 "streaming": sorted(d.streaming), "landed": d.landed, "failed": sorted(d.failed), "next_cut_in": due,
-                "logo": d.logo, "auto_logo": self.auto_logo, "logo_pinned": self.logo_pinned, "logo_back_in": back}
+                "logo": d.logo, "auto_logo": self.auto_logo, "logo_pinned": self.logo_pinned, "logo_back_in": back,
+                "holders": self._holder_angles(), "featured": self.featured()}

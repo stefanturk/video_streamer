@@ -234,6 +234,50 @@ class AppTests(unittest.TestCase):
         self.app.release()
         self.assertEqual(self.eng.last("pick"), "a")
 
+    def test_feature_me_puts_the_phone_on_air_and_the_reply_says_so(self):
+        self.live("a", "b")
+        self.assertFalse(self.app.report(rep("b"), "1.2.3.4")["featured"])
+        reply = self.app.report(rep("b", feature=True), "1.2.3.4")
+        self.assertTrue(reply["featured"])
+        self.assertEqual(self.eng.last("pick"), "b")
+        self.assertTrue(self.app.report(rep("b", feature=True), "1.2.3.4")["featured"])   # still on, not toggled
+        self.app.report(rep("b", feature=False), "1.2.3.4")
+        self.assertEqual(self.eng.last("pick"), "a")
+
+    def test_an_ipad_tap_on_another_camera_turns_the_phone_button_off(self):
+        self.live("a", "b", "c")
+        self.app.report(rep("b", feature=True), "1.2.3.4")
+        self.app.pick("c")
+        reply = self.app.report(rep("b", feature=True), "1.2.3.4")   # the phone has not heard yet: no new press
+        self.assertFalse(reply["featured"])
+        self.assertEqual(self.eng.last("pick"), "c")
+
+    def test_a_poll_wakes_when_the_phone_is_no_longer_featured(self):
+        self.live("a", "b", "c")
+        self.app.report(rep("b", feature=True), "1.2.3.4")
+        out = {}
+        th = threading.Thread(target=lambda: out.update(self.app.poll(rep("b", feature=True), "1.2.3.4", wait=3.0)))
+        t0 = time.monotonic(); th.start(); time.sleep(0.1)
+        self.app.pick("c"); th.join(4)
+        self.assertFalse(out["featured"])
+        self.assertLess(time.monotonic() - t0, 2.0)
+
+    def test_release_of_one_finger_keeps_the_other(self):
+        self.live("a", "b", "c")
+        self.app.hold("b"); self.app.hold("c")
+        self.assertEqual(self.eng.last("pick"), "c")
+        self.app.release(angle="c")
+        self.assertEqual(self.eng.last("pick"), "b")
+        self.app.release(angle="b")
+        self.assertEqual(self.eng.last("pick"), "a")
+
+    def test_state_lists_featured_angles(self):
+        self.live("a", "b")
+        self.app.report(rep("b", feature=True), "1.2.3.4")
+        st = self.app.state()
+        self.assertEqual(["b"], st["director"]["featured"])
+        self.assertTrue([x for x in st["angles"] if x["id"] == "b"][0]["featured"])
+
     def test_auto_cycles_on_the_interval_from_settings(self):
         self.app.set_interval(4)
         self.live("a", "b")

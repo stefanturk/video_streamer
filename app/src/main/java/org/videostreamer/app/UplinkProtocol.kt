@@ -16,6 +16,8 @@ data class StatusReport(
     val streamSize: String? = null,
     /** The camera's zoom range, so the iPad offers only the lens steps this phone has. null until the camera is bound. */
     val zoomMin: Float? = null, val zoomMax: Float? = null,
+    /** The Feature me button: "put me on air until I let go". */
+    val feature: Boolean = false,
 ) {
     fun toJson(): String = JSONObject().apply {
         put("id", id); put("model", model); put("app", app)
@@ -27,7 +29,7 @@ data class StatusReport(
         put("zoom", zoom.toDouble()); put("tilt_deg", tiltDeg ?: JSONObject.NULL); put("orientation", orientation)
         put("error", error ?: JSONObject.NULL); put("stream_size", streamSize ?: JSONObject.NULL)
         put("zoom_min", zoomMin?.toDouble() ?: JSONObject.NULL); put("zoom_max", zoomMax?.toDouble() ?: JSONObject.NULL)
-        put("follows_record", true)
+        put("follows_record", true); put("feature", feature)
     }.toString()
 }
 
@@ -41,7 +43,16 @@ data class UplinkReply(
     val srtLatencyMs: Int = DEFAULT_SRT_LATENCY_MS,
     /** The Pi's wish as a state: true = be recording, false = don't. null = no opinion (old server): change nothing. */
     val record: Boolean? = null,
+    /** The Pi features us (on air until we let go or the iPad taps another camera). null = old server. */
+    val featured: Boolean? = null,
 )
+
+const val FEATURE_GRACE_MS = 3_000L
+
+/** The Feature me button shows what the Pi says, except just after a press (the Pi may not have heard yet). An iPad tap on
+ *  another camera, or no show running, turns it back off. */
+fun featureAfterReply(want: Boolean, featured: Boolean?, nowMs: Long, pressedAtMs: Long): Boolean =
+    if (featured == null || nowMs - pressedAtMs < FEATURE_GRACE_MS) want else featured
 
 const val DEFAULT_SRT_LATENCY_MS = 200
 const val POLL_WAIT_S = 4
@@ -61,6 +72,7 @@ fun parseReply(body: String): UplinkReply? = try {
         size = if (j.isNull("size")) null else j.optString("size").ifEmpty { null },
         srtLatencyMs = j.optInt("srt_latency_ms", DEFAULT_SRT_LATENCY_MS).coerceIn(60, 2000),
         record = if (j.has("record") && !j.isNull("record")) j.optBoolean("record") else null,
+        featured = if (j.has("featured") && !j.isNull("featured")) j.optBoolean("featured") else null,
     )
 } catch (e: Exception) { null }
 

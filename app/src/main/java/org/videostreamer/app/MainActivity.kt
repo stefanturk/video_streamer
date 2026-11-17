@@ -36,6 +36,7 @@ class AspectSurfaceView(context: Context) : SurfaceView(context) {
 class MainActivity : Activity() {
     private lateinit var status: TextView
     private lateinit var liveBar: TextView
+    private lateinit var featureBtn: Button
     private val zoomButtons = mutableMapOf<Float, Button>()
     private var scope: kotlinx.coroutines.CoroutineScope? = null
     private val handler = Handler(Looper.getMainLooper())
@@ -67,10 +68,16 @@ class MainActivity : Activity() {
                 zoomButtons[z] = b; addView(b, LinearLayout.LayoutParams(0, -2, 1f))
             }
         }
+        // Feature me: someone walking around with this phone puts it on air until they press again (or the iPad picks another)
+        featureBtn = Button(this).apply {
+            textSize = 20f; isAllCaps = false; setPadding(0, 28, 0, 28)
+            setOnClickListener { RigHub.uplink?.pressFeature(); refresh() }
+        }
         val side = LinearLayout(this).apply {
             orientation = LinearLayout.VERTICAL; gravity = Gravity.CENTER; setPadding(8, 110, 8, 24)
             addView(liveBar, LinearLayout.LayoutParams(-1, -2)); addView(status, LinearLayout.LayoutParams(-1, -2))
             addView(zoomRow, LinearLayout.LayoutParams(-1, -2))
+            addView(featureBtn, LinearLayout.LayoutParams(-1, -2).apply { topMargin = 24 })
         }
         setContentView(LinearLayout(this).apply {
             orientation = LinearLayout.HORIZONTAL; setBackgroundColor(Color.BLACK)
@@ -108,6 +115,7 @@ class MainActivity : Activity() {
             sc.launch { RigHub.sendState.collect { refresh() } }
             sc.launch { RigHub.notice.collect { refresh() } }
             sc.launch { RigHub.videoFlowing.collect { refresh() } }
+            sc.launch { RigHub.featured.collect { refresh() } }
         }
         handler.post(tick)
     }
@@ -146,6 +154,10 @@ class MainActivity : Activity() {
         val connected = System.currentTimeMillis() - RigHub.lastContactMs < 10_000
         status.text = if (!on && notice == null) "starting camera..." else phoneStatus(rec, secs, connected, RigHub.everConnected, notice)
         status.setTextColor(if (rec) Color.rgb(255, 90, 90) else Color.WHITE)
+        val feat = RigHub.featured.value
+        featureBtn.text = if (feat) "★ FEATURED\ntap to stop" else "★ Feature me"
+        featureBtn.setBackgroundColor(if (feat) Color.rgb(255, 215, 122) else Color.rgb(60, 60, 60))
+        featureBtn.setTextColor(if (feat) Color.BLACK else Color.WHITE)
         // light the lens the camera is really at (it may have been changed from the iPad), hide steps it doesn't have
         val lit = ZoomPolicy.litPreset(RigHub.camera?.zoomRatio() ?: RigHub.zoom)
         val range = RigHub.camera?.zoomRange()

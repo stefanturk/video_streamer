@@ -65,6 +65,18 @@ class Uplink(private val ctx: Context, private val host: UplinkHost, private val
     private var lastWant: Boolean? = null
     private var lastRecStartMs = 0L
     private var lastRecWant: Boolean? = null
+    @Volatile private var featurePressedAt = 0L
+
+    /** The Feature me button: toggle, and tell host.local now rather than at the end of the current long-poll. */
+    fun pressFeature() {
+        RigHub.featured.value = !RigHub.featured.value
+        featurePressedAt = System.currentTimeMillis()
+        Thread({
+            try {
+                post("/api/phone/report", status().toJson().toByteArray(), "application/json")?.let { parseReply(String(it)) }?.let { handle(it) }
+            } catch (e: Exception) { Log.d(TAG, "feature: ${e.message}") }
+        }, "uplink-feature").also { it.isDaemon = true }.start()
+    }
 
     fun start() {
         if (running) return
@@ -106,6 +118,14 @@ class Uplink(private val ctx: Context, private val host: UplinkHost, private val
         if (raw == null && pollSupported && lastCode == 404) { pollSupported = false; Log.i(TAG, "server has no long-poll: using reports") }
         if (raw == null && !pollSupported) raw = post("/api/phone/report", body, "application/json")
         val reply = raw?.let { parseReply(String(it)) } ?: return false
+        handle(reply)
+        return true
+    }
+
+    /** Act on a reply (from the long-poll, or the quick report a Feature me press sends). */
+    @Synchronized private fun handle(reply: UplinkReply) {
+        val f = featureAfterReply(RigHub.featured.value, reply.featured, System.currentTimeMillis(), featurePressedAt)
+        if (f != RigHub.featured.value) { Log.i(TAG, "host.local: featured=$f"); RigHub.featured.value = f }
         snapEverySec = reply.snapshotEvery
         reply.size?.let { host.wantSize(it) }
         val follows = reply.record != null          // a 0.17+ server says record as a state; its rec_* commands are only for old apps
@@ -139,7 +159,6 @@ class Uplink(private val ctx: Context, private val host: UplinkHost, private val
             StreamAction.Stop -> { lastDest = null; host.stopStream() }
             StreamAction.None -> {}
         }
-        return true
     }
 
     private fun snapLoop() {
@@ -173,7 +192,7 @@ class Uplink(private val ctx: Context, private val host: UplinkHost, private val
             ctx.getSystemService(PowerManager::class.java).currentThermalStatus, free / 1e9, storageMinutesLeft(free),
             wi?.rssi?.takeIf { it > -127 }, wi?.linkSpeed?.takeIf { it > 0 },
             host.recording(), host.recSeconds(), host.sending(), host.streamOk(), host.zoom(), tilt, "landscape", host.notice(),
-            host.streamSize(), host.zoomRange()?.start, host.zoomRange()?.endInclusive,
+            host.streamSize(), host.zoomRange()?.start, host.zoomRange()?.endInclusive, RigHub.featured.value,
         )
     }
 
@@ -194,4 +213,4 @@ class Uplink(private val ctx: Context, private val host: UplinkHost, private val
     companion object { const val TAG = "VSUplink" }
 }
 
-object BuildConfigVersion { const val NAME = "0.18a" }
+object BuildConfigVersion { const val NAME = "0.18b" }

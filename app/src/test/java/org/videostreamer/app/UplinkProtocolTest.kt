@@ -17,6 +17,28 @@ class UplinkProtocolTest {
         assertTrue(JSONObject(report().toJson()).isNull("zoom_min"))     // camera not bound yet: unknown, not made up
     }
 
+    @Test fun reportSaysWhetherFeatureMeIsPressed() {
+        assertFalse(JSONObject(report().toJson()).getBoolean("feature"))
+        assertTrue(JSONObject(report().copy(feature = true).toJson()).getBoolean("feature"))
+    }
+
+    @Test fun replySaysWhetherThePiFeaturesUs() {
+        assertEquals(true, parseReply("""{"stream":true,"snapshot_every":5,"commands":[],"featured":true}""")!!.featured)
+        assertNull(parseReply("""{"stream":true,"snapshot_every":5,"commands":[]}""")!!.featured)   // old server
+    }
+
+    @Test fun featureButtonFollowsThePiExceptRightAfterAPress() {
+        // pressed 1 s ago, the Pi has not heard yet: keep showing the press
+        assertTrue(featureAfterReply(want = true, featured = false, nowMs = 10_000, pressedAtMs = 9_000))
+        // the iPad tapped another camera (or the show is off): the button goes off
+        assertFalse(featureAfterReply(want = true, featured = false, nowMs = 20_000, pressedAtMs = 9_000))
+        assertTrue(featureAfterReply(want = true, featured = true, nowMs = 20_000, pressedAtMs = 9_000))
+        // an old server says nothing: the button is ours
+        assertTrue(featureAfterReply(want = true, featured = null, nowMs = 20_000, pressedAtMs = 9_000))
+        // let go 1 s ago and the Pi still says featured: stay off
+        assertFalse(featureAfterReply(want = false, featured = true, nowMs = 10_000, pressedAtMs = 9_000))
+    }
+
     @Test fun reportJsonHasEveryFieldTheServerExpects() {
         val j = JSONObject(report().toJson())
         for (k in listOf("id", "model", "app", "battery_pct", "charging", "minutes_left", "temp_c", "thermal", "free_gb", "storage_minutes_left",

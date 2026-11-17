@@ -70,7 +70,7 @@ button{font:inherit;color:inherit;border:0;background:none;cursor:pointer}
 .chip{font-size:10.5px;font-weight:800;padding:3px 7px;border-radius:5px;background:rgba(40,32,5,.85);color:var(--warn)}
 .chip.bad{background:rgba(50,8,10,.88);color:#ff8086}
 .b{font-size:10px;font-weight:800;letter-spacing:1.2px;padding:3px 6px;border-radius:5px;background:rgba(0,0,0,.7);color:#ccc}
-.b.air{background:var(--air);color:#fff}.b.next{background:var(--next);color:#000}.b.warm{color:var(--ok)}.b.rec{color:#ff8a8a}
+.b.air{background:var(--air);color:#fff}.b.next{background:var(--next);color:#000}.b.warm{color:var(--ok)}.b.rec{color:#ff8a8a}.b.feat{background:#ffd77a;color:#000}
 .tile.air{border-color:var(--air);box-shadow:0 0 0 1px var(--air),0 0 14px 2px rgba(224,32,32,.45)}
 .tile.next{border-color:var(--next)}
 .tile.press{border-color:#fff;box-shadow:0 0 0 3px #fff,0 0 18px 5px rgba(255,255,255,.75)}
@@ -238,7 +238,7 @@ function bindPress(el, id){
   const up = keepIfShort => e => {
     if (!down) return; down = false; el.classList.remove("press");
     const short = performance.now() - t0 < HOLD_MS;
-    api("/api/release", {keep: keepIfShort && short}).catch(() => {});
+    api("/api/release", {angle:id, keep: keepIfShort && short}).catch(() => {});   // only this finger: two fingers = two holds
   };
   el.addEventListener("pointerup", up(true));
   el.addEventListener("pointercancel", up(false));
@@ -264,7 +264,8 @@ function renderTile(a, d){
   el.classList.toggle("failed", !!a.failed);
   $(".name", el).textContent = a.name;
   const bad = [];
-  if (a.on_air) bad.push(`<span class="b air">${d.held === a.id ? "HOLD" : "ON AIR"}</span>`);
+  if (a.on_air) bad.push(`<span class="b air">${a.featured ? "ON AIR" : d.held === a.id ? "HOLD" : "ON AIR"}</span>`);
+  if (a.featured) bad.push(`<span class="b feat">★ FEATURED</span>`);
   else if (d.next === a.id) bad.push(`<span class="b next">NEXT</span>`);
   if (a.streaming && !a.on_air) bad.push(`<span class="b warm">● LIVE</span>`);
   if (p && p.recording) bad.push(`<span class="b rec">● REC</span>`);
@@ -325,6 +326,7 @@ function render(){
   const tag = $("#airtag");
   if (!S.show) { tag.className = "tag logo"; tag.textContent = "between shows"; }
   else if (onLogo) { tag.className = "tag logo"; tag.textContent = "logo"; }
+  else if (d.held && (d.featured || []).includes(d.held)) { tag.className = "tag hold"; tag.textContent = "featured"; }
   else if (d.held) { tag.className = "tag hold"; tag.textContent = "hold"; }
   else { tag.className = "tag air"; tag.textContent = "on air"; }
   $("#airname").textContent = live ? (S.on_air_name || "") : "";
@@ -333,7 +335,11 @@ function render(){
   else if (d.logo_pinned && !d.held) nt.innerHTML = `<span class="tag logo">logo: tap a camera to go back</span>`;
   else if (d.logo_back_in != null && !d.held) nt.innerHTML = `<span class="tag logo">quiet: logo back in ${Math.ceil(d.logo_back_in)} s</span>`;
   else if (S.audio.silent && S.auto_logo && !d.held) nt.innerHTML = `<span class="tag logo">quiet → logo (tap a camera to show it)</span>`;
-  else if (d.held) nt.innerHTML = `<span class="tag">let go to return</span>`;
+  else if ((d.featured || []).length) {
+    const names = d.featured.map(id => (S.angles.find(a => a.id === id) || {name:id}).name);
+    nt.innerHTML = `<span class="tag">featured: ${esc(names.join(" + "))} · tap another camera to end</span>`;
+  }
+  else if (d.held) nt.innerHTML = `<span class="tag">${(d.holders || []).length > 1 ? "taking turns · " : ""}let go to return</span>`;
   else if (S.control === "manual") nt.innerHTML = `<span class="tag">manual</span>`;
   else if (d.next_cut_in != null) {
     const nx = S.angles.find(a => a.id === d.next);

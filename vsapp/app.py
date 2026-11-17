@@ -43,6 +43,8 @@ class App:
         self._told: Dict[str, bool] = {}          # last stream flag each phone was given
         self._told_every: Dict[str, int] = {}     # last photo rate each phone was given
         self._told_rec: Dict[str, bool] = {}      # last `record` each phone was given
+        self._told_feat: Dict[str, bool] = {}     # last `featured` each phone was given
+        self._feature_said: Dict[str, bool] = {}  # each phone's last Feature me button state (a change is a press)
         self._viewer_t = -1e9                     # when an iPad last fetched /state
         self._early: Dict[str, float] = {}        # when a poll last answered early because the phone disagreed
         self._want_since: Dict[str, float] = {}   # when each phone was first asked to stream (alert grace)
@@ -117,6 +119,12 @@ class App:
             aid = str(r["id"])
             a = self._ensure_angle(aid, r.get("model"))
             cmds = self.registry.report(r)
+            if "feature" in r:                        # 0.18+: the Feature me button; only a change counts, so a tap on the
+                f = bool(r["feature"])                # iPad that ended it is not undone by the phone's next report
+                if f != self._feature_said.get(aid, False):
+                    self.director.feature(aid, f)
+                    self.log("feature", angle=aid, on=f)
+                self._feature_said[aid] = f
             follows = bool(r.get("follows_record"))     # 0.17+: obeys the reply's `record` state, so the rec_* commands are noise
             if follows:
                 cmds = [c for c in cmds if c.get("cmd") not in ("rec_start", "rec_stop")]
@@ -136,6 +144,7 @@ class App:
             self._told[aid] = reply["stream"]
             self._told_every[aid] = reply["snapshot_every"]
             self._told_rec[aid] = reply["record"]
+            self._told_feat[aid] = reply["featured"]
             return reply
 
     def _want_record(self, a: dict) -> bool:
@@ -151,7 +160,10 @@ class App:
         a = self.s["angles"][aid]
         return {"ok": True, "stream_to": f"{server_ip}:{a['port']}", "stream": self._want_stream(aid), "record": self._want_record(a), "size": self.s["size"],
                 "srt_latency_ms": int(getattr(self.engine, "srt_latency_ms", 120)),
-                "snapshot_every": self._photo_every(a), "commands": cmds}
+                "snapshot_every": self._photo_every(a), "commands": cmds, "featured": self._featured(aid)}
+
+    def _featured(self, aid: str) -> bool:
+        return aid in self.director.featured()
 
     def saw_viewer(self):
         """An iPad fetched /state: tiles want a photo every second for the next few seconds. Wakes polls when it starts."""
@@ -180,13 +192,14 @@ class App:
             last = self._told.get(aid)
             last_every = self._told_every.get(aid)
             last_rec = self._told_rec.get(aid)
+            last_feat = self._told_feat.get(aid)
             reply = self.report(r, server_ip)
             disagrees = reply["stream"] != bool(r.get("streaming"))
             if disagrees and time.monotonic() - self._early.get(aid, -1e9) >= 2.0:
                 self._early[aid] = time.monotonic()
             else:
                 while not reply["commands"] and reply["stream"] == last and reply["snapshot_every"] == last_every \
-                        and reply["record"] == last_rec:
+                        and reply["record"] == last_rec and reply["featured"] == last_feat:
                     left = deadline - time.monotonic()
                     if left <= 0:
                         break
@@ -195,6 +208,7 @@ class App:
             self._told[aid] = reply["stream"]
             self._told_every[aid] = reply["snapshot_every"]
             self._told_rec[aid] = reply["record"]
+            self._told_feat[aid] = reply["featured"]
             return reply
 
     def _want_stream(self, aid: str) -> bool:
@@ -241,7 +255,9 @@ class App:
         for aid in list(self._want_since):
             if aid not in d.streaming:
                 del self._want_since[aid]
-        if before is None or before.streaming != d.streaming:
+        feat = tuple(self.director.featured())
+        if before is None or before.streaming != d.streaming or feat != getattr(self, "_feat_seen", ()):
+            self._feat_seen = feat
             self.changed.notify_all()
 
     def set_angle(self, aid: str, fields: dict):
@@ -345,9 +361,10 @@ class App:
             self.log("hold", angle=aid)
             self._decide()
 
-    def release(self, keep: bool = False):
+    def release(self, keep: bool = False, angle: Optional[str] = None):
+        """Finger up: one finger (angle) or all of them (None, older iPad pages)."""
         with self.lock:
-            self.director.release(keep)
+            self.director.release(angle, keep=keep)
             self._decide()
 
     def set_band(self, band: Optional[str]):
@@ -435,7 +452,8 @@ class App:
                                "audio_channels": a["audio_channels"], "enabled": a.get("enabled", True),
                                "snapshot_every": a.get("snapshot_every", self.s["snapshot_every"]),
                                "phone": v, "live": aid in live, "on_air": st.get("current") == aid,
-                               "streaming": self._want_stream(aid), "failed": bool(self._decision and aid in self._decision.failed)})
+                               "streaming": self._want_stream(aid), "failed": bool(self._decision and aid in self._decision.failed),
+                               "featured": self._featured(aid)})
             levels, no_signal = self._last_audio
             q = self._quiet()
             return {"show": self.s["show"], "output": self.s["output"], "control": self.s["control"], "band": self.s["band"], "bands": sorted(self.assets),

@@ -134,7 +134,7 @@ def make_handler(app):
                 elif path == "/api/hold":
                     app.hold(str(body["angle"]))
                 elif path == "/api/release":
-                    app.release(bool(body.get("keep")))
+                    app.release(bool(body.get("keep")), angle=(str(body["angle"]) if body.get("angle") else None))
                 elif path == "/api/purge":
                     app.purge_recordings()
                 elif path == "/api/keep":

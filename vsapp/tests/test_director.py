@@ -564,3 +564,120 @@ class View(Base):
 
 if __name__ == "__main__":
     unittest.main()
+
+
+class Holders(Base):
+    """Feature me (a phone asks to be on air) and iPad fingers: one holder is on air in every mode and over the logo;
+    several alternate every interval / 4 (1.5 s at every 6 s); none = back to what was on before the first."""
+
+    def test_a_featured_phone_goes_on_air_and_stays(self):
+        self.step()
+        self.d.feature("c", True)
+        dec = self.step(0.1)
+        self.assertEqual("c", dec.target)
+        self.assertEqual("c", dec.held)
+        self.assertEqual("c", self.step(60).target)          # auto does not cut away
+        self.assertEqual(["c"], self.d.status()["featured"])
+
+    def test_unfeature_goes_back_to_what_was_on(self):
+        self.step()
+        self.d.feature("c", True); self.step(0.1)
+        self.d.feature("c", False)
+        dec = self.step(0.1)
+        self.assertEqual("a", dec.target)
+        self.assertIsNone(dec.held)
+
+    def test_feature_steers_in_manual(self):
+        self.d.set_mode("manual")
+        self.step()
+        self.d.feature("b", True)
+        self.assertEqual("b", self.step(0.1).target)
+        self.d.feature("b", False)
+        self.assertEqual("a", self.step(0.1).target)
+
+    def test_feature_beats_the_logo(self):
+        self.step()
+        dec = self.step(1.0, silent=True)
+        self.assertTrue(dec.logo)
+        self.d.feature("b", True)
+        dec = self.step(0.1, silent=True)
+        self.assertEqual("b", dec.target)
+        self.assertFalse(dec.logo)
+        self.d.feature("b", False)
+        self.assertTrue(self.step(0.1, silent=True).logo)
+
+    def test_an_ipad_tap_on_another_camera_ends_the_feature(self):
+        self.step()
+        self.d.feature("c", True); self.step(0.1)
+        self.d.tap("b")
+        dec = self.step(0.1)
+        self.assertEqual("b", dec.target)
+        self.assertIsNone(dec.held)
+        self.assertEqual([], self.d.status()["featured"])
+
+    def test_a_tap_on_the_featured_camera_keeps_it_featured(self):
+        self.step()
+        self.d.feature("c", True); self.step(0.1)
+        self.d.tap("c"); self.step(0.1)
+        self.assertEqual(["c"], self.d.status()["featured"])
+
+    def test_a_featured_phone_that_disappears_is_dropped(self):
+        self.step()
+        self.d.feature("c", True); self.step(0.1)
+        dec = self.step(0.1, available=["a", "b"])
+        self.assertEqual("a", dec.target)
+        self.assertEqual([], self.d.status()["featured"])
+
+    def test_feature_on_a_phone_that_is_not_available_is_ignored(self):
+        self.step()
+        self.d.feature("z", True)
+        self.assertEqual("a", self.step(0.1).target)
+        self.assertEqual([], self.d.status()["featured"])
+
+    def test_two_featured_phones_alternate_every_quarter_interval(self):
+        self.step()
+        self.d.feature("b", True); self.step(0.1)
+        self.d.feature("c", True)
+        self.assertEqual("c", self.step(0.1).target)          # the newest goes on at once
+        dec = self.step(1.0)
+        self.assertEqual("c", dec.target)
+        self.assertIn("b", dec.streaming)                     # the other holder stays warm
+        self.assertEqual("b", self.step(0.6).target)          # 1.5 s after c landed
+        self.assertEqual("b", self.step(1.0).target)
+        self.assertEqual("c", self.step(0.6).target)
+
+    def test_a_feature_and_an_ipad_hold_alternate(self):
+        self.step()
+        self.d.feature("b", True); self.step(0.1)
+        self.d.hold("c"); self.assertEqual("c", self.step(0.1).target)
+        self.assertEqual("b", self.step(1.6).target)
+        self.d.release("c")                                    # let go of c: only the feature is left
+        self.assertEqual("b", self.step(0.1).target)
+        self.assertEqual("b", self.step(10).target)
+
+    def test_two_fingers_on_two_tiles_alternate_and_let_go_of_one_keeps_the_other(self):
+        self.step()
+        self.d.hold("b"); self.step(0.1)
+        self.d.hold("c"); self.assertEqual("c", self.step(0.1).target)
+        self.assertEqual("b", self.step(1.6).target)
+        self.assertEqual("c", self.step(1.6).target)
+        self.d.release("c")
+        self.assertEqual("b", self.step(0.1).target)
+        self.d.release("b")
+        self.assertEqual("a", self.step(0.1).target)          # back to what was on before the first finger
+
+    def test_letting_go_of_the_last_finger_with_a_feature_left_stays_on_the_feature(self):
+        self.step()
+        self.d.hold("c"); self.step(0.1)
+        self.d.feature("b", True); self.step(0.1)
+        self.d.release()                                        # all fingers up
+        self.assertEqual("b", self.step(0.1).target)
+        self.d.feature("b", False)
+        self.assertEqual("a", self.step(0.1).target)
+
+    def test_a_feature_on_the_camera_already_on_air_just_keeps_it(self):
+        self.step()
+        self.d.feature("a", True)
+        self.assertEqual("a", self.step(30).target)
+        self.d.feature("a", False)
+        self.assertEqual("a", self.step(0.1).target)

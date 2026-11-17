@@ -281,6 +281,39 @@ class AppTests(unittest.TestCase):
         self.t[0] += 600; self.app.tick()                                   # the Pi was suspended / the Mac slept
         self.assertLess(self.app.state()["airtime"]["a"], 5)
 
+    def _clip_maker(self):
+        made = []
+        def make(path):
+            open(path, "wb").write(b"ts"); made.append(path)
+        self.app.make_test_clip = make
+        return made
+
+    def test_test_tvs_puts_a_test_pattern_on_the_screens_only_between_shows(self):
+        made = self._clip_maker()
+        self.app.set_test_tvs(True)
+        self.assertTrue(self.app.state()["test_tvs"]); self.assertEqual(1, len(made))
+        self.assertEqual(made[0], self.eng.defined["testpattern"][2]); self.assertEqual("testpattern", self.eng.last("override"))
+        self.app.set_test_tvs(False)
+        self.assertFalse(self.app.state()["test_tvs"]); self.assertIsNone(self.eng.last("override"))
+        self.app.set_test_tvs(True); self.assertEqual(1, len(made))                      # the clip is made once
+        self.app.set_test_tvs(False); self.app.start_show()
+        with self.assertRaises(ValueError):
+            self.app.set_test_tvs(True)                                                  # not while the show is on air
+
+    def test_the_test_pattern_ends_by_itself_and_when_the_show_starts(self):
+        self._clip_maker(); self.app.set_test_tvs(True)
+        self.t[0] += 61; self.app.tick()
+        self.assertFalse(self.app.state()["test_tvs"]); self.assertIsNone(self.eng.last("override"))
+        self.app.set_test_tvs(True); self.app.start_show()
+        self.assertFalse(self.app.state()["test_tvs"])
+
+    def test_a_missing_ffmpeg_is_a_clear_error_not_a_crash(self):
+        def boom(path): raise OSError("no ffmpeg")
+        self.app.make_test_clip = boom
+        with self.assertRaises(ValueError):
+            self.app.set_test_tvs(True)
+        self.assertFalse(self.app.state()["test_tvs"])
+
     def ready(self):
         return self.app.state()["ready"]
 

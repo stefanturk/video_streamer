@@ -108,6 +108,13 @@ class ServerTests(unittest.TestCase):
         self.assertLessEqual(len(phones), 16)
         self.assertEqual(200, self.js("/api/phone/report", {"id": "fake-0", "model": "x"})[0])      # known phones keep working
 
+    def test_test_tvs_endpoint_refuses_while_the_show_is_on(self):
+        self.app.make_test_clip = lambda path: open(path, "wb").write(b"ts")
+        self.assertEqual(200, self.js("/api/test_tvs", {"on": True})[0]); self.assertTrue(self.js("/state")[1]["test_tvs"])
+        self.assertEqual(200, self.js("/api/test_tvs", {"on": False})[0])
+        self.js("/api/show", {"on": True})
+        self.assertEqual(400, self.js("/api/test_tvs", {"on": True})[0])
+
     def test_set_length_endpoint(self):
         self.assertEqual(200, self.js("/api/set_minutes", {"minutes": 75})[0])
         self.assertEqual(75, self.js("/state")[1]["set_minutes"])

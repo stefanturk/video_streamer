@@ -382,7 +382,8 @@ function render(){
   const live = S.show;
   $("#screen").classList.toggle("air", live && !!S.on_air);
   const tag = $("#airtag");
-  if (!S.show) { tag.className = "tag logo"; tag.textContent = "between shows"; }
+  if (S.test_tvs) { tag.className = "tag logo"; tag.textContent = "test pattern on the TVs"; }
+  else if (!S.show) { tag.className = "tag logo"; tag.textContent = "between shows"; }
   else if (onLogo) { tag.className = "tag logo"; tag.textContent = "logo"; }
   else if (d.held && (d.featured || []).includes(d.held)) { tag.className = "tag hold"; tag.textContent = "featured"; }
   else if (d.held) { tag.className = "tag hold"; tag.textContent = "hold"; }
@@ -442,10 +443,14 @@ async function openWatch(){
   showSheet(`<h2>Stream</h2><div class="hint">Point a phone camera at a code. TVs on the Pi's HDMI need nothing.</div>
     <div id="qrs" class="qrs"><div class="hint">…</div></div><div id="addrs"></div>
     <div id="roster"></div>
+    <label style="margin-top:14px">TVs</label>
+    <div class="row"><button class="btn" id="testtv" ${S.show ? "disabled" : ""}>${S.test_tvs ? "Stop the test pattern" : "Test the TVs"}</button></div>
+    <div class="hint">${S.show ? "Stop the show first: the test pattern replaces the program." : "Puts colour bars and a clock on every screen for up to a minute, to check cables, overscan and which screen is which."}</div>
     <label style="margin-top:14px">Who can film</label>
     <div class="seg" id="f_code" style="display:flex"><button data-v="0" class="${S.film_code ? "" : "on"}">Anyone with the link</button><button data-v="1" class="${S.film_code ? "on" : ""}">Needs the code</button></div>
     <div class="hint">${S.film_code ? "The code is in the QR link above. Turning it off and on again makes a new one." : "Anyone on this Wi-Fi who opens the film link can add a camera (up to 4)."}</div>
     <div class="row" style="margin-top:14px"><button class="btn" style="margin-left:auto" onclick="closeSheet()">Done</button></div>`);
+  $("#testtv").onclick = () => api("/api/test_tvs", {on: !S.test_tvs}).then(() => setTimeout(openWatch, 300));
   // who is filming from a link right now, with a Block button each (a blocked guest stays on screen but is never put on air)
   const guests = (S.angles || []).filter(x => x.guest);
   $("#roster").innerHTML = guests.length ? `<label style="margin-top:14px">Filming from a link now (${guests.length}/4)</label>` + guests.map(g =>

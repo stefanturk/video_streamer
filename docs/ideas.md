@@ -47,7 +47,7 @@ Marked **built** (overnight), **next** (small, safe, worth doing), **needs you**
 ## Round 2 (added in phase 3)
 - **Keyboard shortcuts** for a laptop-run show: 1-9 cut to that camera, L logo now, M/A/S manual/auto/smart; ignored while a sheet is open
   or you are typing. **built (Q4)**
-- **Test pattern to the TVs** - color bars + a "LEFT/RIGHT" label out of HDMI so you can check cabling and overscan before doors. **next**
-- **Guest roster** on the Stream sheet - who is in the show, a Block button each, without hunting for tiles. **next**
+- **Test pattern to the TVs** - colour bars + clock out of HDMI to check cabling and overscan before doors. **built (Q5)**
+- **Guest roster** on the Stream sheet - who is in the show, a Block button each. **built (Q6)**
 - **Auto-lower stream quality when a phone gets hot** (1080p -> 720p) instead of pausing the stream. **later**
 - **Camera order** - drag tiles into the order the keys 1-9 use. **later**

@@ -4,6 +4,7 @@ import hmac
 import json
 import os
 import secrets
+import subprocess
 import threading
 import time
 from typing import Callable, Dict, List, Optional
@@ -15,6 +16,8 @@ from .engine import OUTPUTS
 from .registry import Registry
 
 COMMANDS = ("rec_start", "rec_stop", "zoom", "snapshot", "set_snapshot_every", "level", "keyframe")
+TEST_PATTERN = "testpattern"   # engine source name of the test pattern clip ("Test the TVs")
+TEST_PATTERN_S = 60.0          # ... which takes itself off after this long
 LOGO = "logo"          # engine source name of the current band's logo clip
 CONTACT_S = 15.0       # a phone silent for longer than this is not put on air
 POLL_WAIT = 4.0        # long-poll: answer at once on a change, else after this long (that is also the status cadence)
@@ -84,6 +87,9 @@ class App:
         self._show_t1: Optional[float] = None
         self._cuts = 0
         self._bat_min: Dict[str, int] = {}
+        self._test_was_on = False
+        self._test_until = 0.0                    # test pattern on the TVs until then (0 = off)
+        self.make_test_clip = self._ffmpeg_test_clip
         self._rot_id: Optional[str] = None        # quiet-screen rotation: the source on now (None = the chosen one)
         self._rot_at = 0.0
         self._guest_feat: Dict[str, float] = {}   # guest -> when its Feature me started (it lasts one interval)
@@ -397,8 +403,15 @@ class App:
         if z is not None:                             # a tap or a feature ended the zoom: that phone drops its crop now
             self._crop(z, 1.0, 0.0)
         self._rotate_quiet(d.logo)
-        if self._quiet() is not None:
+        if self._test_until and (self.s["show"] or self.now() >= self._test_until):
+            self._test_until = 0.0                    # the show started, or a minute passed: the test pattern ends by itself
+        if self._test_until:
+            self.engine.set_override(TEST_PATTERN)
+        elif self._quiet() is not None:
             self.engine.set_override(LOGO if d.logo else None)
+        elif self._test_was_on:
+            self.engine.set_override(None)
+        self._test_was_on = bool(self._test_until)
         if d.target != self._picked:
             self._picked = d.target
             if self.s["show"]:
@@ -599,6 +612,31 @@ class App:
                 raise ValueError("not a length")
             self.s["set_minutes"] = int(min(600, max(10, round(m)))); self._save()
 
+    def _ffmpeg_test_clip(self, path: str):
+        """A looping test pattern clip (colour bars, grid, moving clock) made once with ffmpeg."""
+        subprocess.run(["ffmpeg", "-v", "error", "-y", "-f", "lavfi", "-i", "testsrc2=s=1920x1080:r=30", "-t", "6", "-c:v", "libx264",
+                        "-preset", "ultrafast", "-g", "30", "-bf", "0", "-sc_threshold", "0", "-b:v", "5M", "-pix_fmt", "yuv420p",
+                        "-f", "mpegts", path], check=True, timeout=60, stdout=subprocess.DEVNULL, stderr=subprocess.DEVNULL)
+
+    def set_test_tvs(self, on: bool):
+        """Put a test pattern on the TVs (to check cables, overscan and which screen is which) for up to a minute. Only between
+        shows: it would replace the program."""
+        with self.lock:
+            if not on:
+                self._test_until = 0.0
+                self._decide(); return
+            if self.s["show"]:
+                raise ValueError("stop the show first: the test pattern replaces the program")
+            path = os.path.join(os.path.dirname(os.path.abspath(self.path)), "testpattern.ts")
+            if not os.path.isfile(path):
+                try:
+                    self.make_test_clip(path)
+                except (OSError, subprocess.SubprocessError) as e:
+                    raise ValueError("could not make the test pattern (is ffmpeg installed?)")
+            self.engine.define(TEST_PATTERN, "clip", path=path)
+            self._test_until = self.now() + TEST_PATTERN_S
+            self._decide()
+
     def set_film_code(self, on: bool):
         """Film link: open (as before) or needs a code that the QR carries. Turning it on makes a fresh code every time."""
         with self.lock:
@@ -726,7 +764,7 @@ class App:
                     "engine": st, "on_air": st.get("current"), "on_air_name": self._name_of(st.get("current")),
                     "audio": {"online": bool(getattr(self.audio, "online", True)), "levels": levels, "no_signal": no_signal,
                               "silent": self.silence.silent},
-                    "alert_count": n_alerts, "server_time": self.now(), "interval": self.s["interval"], "size": self.s["size"], "auto_logo": self.director.auto_logo, "quiet_rotate": bool(self.s.get("quiet_rotate")), "film_code": self.s.get("film_code") or "", "ready": self.readiness(), "set_minutes": self.s["set_minutes"], "report": self.show_report(),
+                    "alert_count": n_alerts, "server_time": self.now(), "interval": self.s["interval"], "size": self.s["size"], "auto_logo": self.director.auto_logo, "quiet_rotate": bool(self.s.get("quiet_rotate")), "film_code": self.s.get("film_code") or "", "test_tvs": bool(self._test_until), "ready": self.readiness(), "set_minutes": self.s["set_minutes"], "report": self.show_report(),
                     "airtime": {k: round(v, 1) for k, v in self._airtime.items()}, "keep_recordings": self.s["keep_recordings"], "webrtc": "webrtc" in (getattr(self.engine, "sinks", None) or {}),
                     "director": self.director.status(), "photo_every": self._photo_every({}), "smart_ok": self.picker is not None and bool(levels)}
 

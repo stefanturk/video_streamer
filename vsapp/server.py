@@ -290,6 +290,8 @@ def make_handler(app):
                     app.set_keep_recordings(bool(body["on"]))
                 elif path == "/api/source":
                     app.pick_source(str(body["id"]))
+                elif path == "/api/test_tvs":
+                    app.set_test_tvs(bool(body["on"]))
                 elif path == "/api/set_minutes":
                     app.set_set_minutes(float(body["minutes"]))
                 elif path == "/api/film_code":

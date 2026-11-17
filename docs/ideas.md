@@ -1,0 +1,45 @@
+# Ideas for making this better for live shows (brainstorm, 2026-11-16 night)
+
+Marked **built** (overnight), **next** (small, safe, worth doing), **needs you** (a decision or hardware), **later** (big).
+
+## Before the show
+- **Ready check** - one list that says "ready" or names the problems: every phone online, battery or charging, storage for the
+  set, Wi-Fi strong, not hot, band chosen. Tonight's 7a/8a at 10% with no charger is exactly what it would have caught. **built (P8)**
+- **Charge plan** - the tile already knows minutes left; a "will it last the set?" line using the set length you type in. **next**
+- **Phone tray checklist** - a printable card: stand, lens clean, 4K on, charger in, Wi-Fi = travel router. **needs you**
+- **Preflight from the Pi** - the read-only check (tools/pi_preflight.sh) runs from the iPad as a button. **later**
+
+## During the show
+- **Airtime per camera** - how long each angle was on the TVs, live on the tile ("on air 3:20"), so you can see who is
+  being ignored. **built (P9)**
+- **Panic / fallback** - one big button: logo now, and nothing changes until you tap a camera (the Logo tile does this; make
+  it a dedicated thumb-sized button on the control room). **next**
+- **Guest turn order** - when 3 guests all press Feature me, today they take turns by who pressed first; show their queue
+  position on their page ("you're 2nd"). **next**
+- **Audio on the program** - the TVs show video with no mixer sound; the real fix is the stage_lighting mixer tap. **needs you** (OK needed)
+- **Smart zoom** - the Smart mode picks the camera; it could also nudge a gentle crop onto the loudest performer. **later**
+- **Tally light on the phone** - the phone's screen border goes red when it is on air (the FEATURED box is the first step). **next**
+
+## After the show
+- **Recording check** - after Stop show, the control room lists each phone's file with size and "plays: yes/no" (today
+  tools/check_recording.sh does it by hand over adb). **later** (needs the phones to report their files)
+- **Show report** - one page: length, airtime per camera, cuts, alerts, which phones ran low. The data is already in the show
+  log. **next**
+- **Guest clips** - keep each guest's on-air seconds on the Pi (MediaMTX can record the guest path). **needs you** (privacy: do
+  guests agree to be recorded?)
+
+## Safety and security
+- **Operator PIN** for the control room (today anyone on the LAN can purge recordings). **needs you** (decision), see big-plans.md.
+- **Show code for /film** - **built (P3)**.
+- **Router/venue Wi-Fi isolation check** - a phone that can't reach host.local says why (client isolation, wrong network). **next**
+
+## Phone app
+- **Screen dimming while recording** - the phones sit in the dark; a black "dim" screen saves battery and heat (the 8a
+  overheated on a pad). **next**
+- **Low-battery nudge** - at 20% the phone shows a big "plug me in". **next**
+- **Landscape lock + stand tilt guide** - a level indicator while setting up. **later**
+
+## Platform
+- **Real domains** (steezysound.com/film and /watch) - docs/big-plans.md. **needs you**
+- **iPhone/Safari guest test** - nobody has opened /film on an iPhone yet. **needs you** (an iPhone)
+- **Pi deploy of 0.19c/0.20** - docs/pi-deploy-0.20.md. **needs you**

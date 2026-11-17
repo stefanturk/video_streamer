@@ -1,0 +1,20 @@
+# Overnight 0.20 ledger
+Plan: /Users/the owner/.claude/plans/i-want-to-start-toasty-bentley.md (started 2026-11-16 23:00, hourly runs, 10 max)
+
+## Morning summary
+(written by the last run)
+
+## Items
+- [ ] 1. Phone keeps recording when host.local is lost
+- [ ] 2. Phone right-side panel: new look, red no-control-room warning, no "connected" text
+- [ ] 3. Phone green FEATURED box when on the TVs
+- [ ] 4. Control room: disconnected phone = blank tile + one clear message
+- [ ] 5. Charging: full-in estimate, "charging but still draining" warning
+- [ ] 6. Hold-to-zoom follows the finger
+- [ ] 7. Guest closes page -> tile goes fast, no "didn't start"
+- [ ] 8. join -> film (/join redirects)
+- [ ] 9. One camera job per phone (newest film tab wins; watch blocked while filming)
+- [ ] 9b. Security hardening (guest https serves only guest routes, limits, headers)
+- [ ] 10. Robustness sweep, version 0.20, docs/big-plans.md (steezysound.com/film + /watch, security), morning summary
+
+## Log

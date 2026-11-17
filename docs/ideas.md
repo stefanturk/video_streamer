@@ -61,5 +61,5 @@ Marked **built** (overnight), **next** (small, safe, worth doing), **needs you**
 ## Round 4 (phase 3, 02:30)
 - **Back button** - "last channel": cut to the camera that was on before, press again to return (key B). **built (Q11)**
 - **Beep when a phone drops mid-show** - a short tone on the control room device when a phone goes silent or a battery turns red (off by default, a switch). **next**
-- **Copy the show report** - a Copy button on the report sheet (plain text for a message or a notebook). **next**
+- **Copy the show report** - a Copy button on the report sheet (plain text). **built (Q12)**
 - **Per-camera "ready" tap** - each camera operator taps a button on their phone ("I'm set") and the ready bar waits for all of them. **later**

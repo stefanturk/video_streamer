@@ -148,5 +148,6 @@ Rules unchanged (no Pi deploy/restart, no stage_lighting/router/mixer, never del
 - All Q items done. Next runs: brainstorm round 4 (add 3 ideas, build one) until the owner ends the cron.
 - Run 31 (brainstorm round 4 + Q11): ideas in docs/ideas.md (back button, beep on dropout, copy show report, per-camera ready tap). Built Back: App.back() ("last channel": the camera on air before this one, toggles on repeat, refused when nothing before or that camera has gone), /api/back, "Back" button and key B. A cut to or from the logo does not count. Tests first (red -> green), 326 Pi tests green; checked on a sim run: keys 1,2,3 then Back -> previous camera, key b -> back again.
 - [x] Q11. Back button
-- [ ] Q12. Copy the show report (button on the report sheet)
+- [x] Q12. Copy the show report (button on the report sheet)
 - [ ] Q13. Optional beep when a phone drops mid-show
+- Run 32 (Q12): "Copy" on the show report sheet puts the report on the clipboard as plain text (length, cuts, airtime per camera with %, lowest battery); works on http (no clipboard API on the LAN) through a hidden-textarea fallback. UI only; checked in headless Chrome on a sim show (text printed, toast "Report copied"). 326 Pi tests green. Minor: "1 cuts" (no singular) in the text.

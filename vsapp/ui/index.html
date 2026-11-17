@@ -214,6 +214,15 @@ function setProgram(want, why){
       api("/api/zoom", {x, y}).catch(() => { zoomed = false; ring.classList.remove("on", "in"); });
     }, HOLD_MS);
   });
+  let lastMove = 0;
+  scr.addEventListener("pointermove", e => {            // zoomed and still holding: the picture follows the finger (about 8 times a second)
+    if (!zoomed || e.pointerId !== pid) return;
+    const now = performance.now(); if (now - lastMove < 120) return; lastMove = now;
+    const r = scr.getBoundingClientRect();
+    const x = Math.min(1, Math.max(0, (e.clientX - r.left) / r.width)), y = Math.min(1, Math.max(0, (e.clientY - r.top) / r.height));
+    ring.style.left = (x * 100) + "%"; ring.style.top = (y * 100) + "%";
+    api("/api/zoom/move", {x, y}).catch(() => {});
+  });
   const up = e => {
     if (e.pointerId !== pid) return; pid = null;
     if (timer) { clearTimeout(timer); timer = null; }

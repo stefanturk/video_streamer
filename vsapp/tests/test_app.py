@@ -306,6 +306,21 @@ class AppTests(unittest.TestCase):
         self.app.zoom_off()
         self.assertEqual([{"cmd": "crop", "x": 0.25, "y": 0.75, "scale": 1.0, "ramp_s": 4.0}], self.crops("a"))
 
+    def test_moving_the_finger_while_zoomed_pans_the_crop(self):
+        self.live("a", "b")
+        self.app.zoom(0.25, 0.75); self.crops("a")
+        self.app.zoom_move(0.6, 0.4)
+        self.assertEqual([{"cmd": "crop", "x": 0.6, "y": 0.4, "scale": 2.0, "ramp_s": 0.3}], self.crops("a"))
+        self.app.zoom_move(5, -5)                                   # kept inside the picture
+        c = self.crops("a")[0]; self.assertEqual((1.0, 0.0), (c["x"], c["y"]))
+
+    def test_a_pan_when_not_zoomed_or_after_let_go_is_ignored(self):
+        self.live("a")
+        self.app.zoom_move(0.5, 0.5); self.assertEqual([], self.crops("a"))
+        self.app.zoom(0.5, 0.5); self.crops("a")
+        self.app.zoom_off(); self.crops("a")
+        self.app.zoom_move(0.9, 0.9); self.assertEqual([], self.crops("a"))      # a late move must not re-zoom
+
     def test_zoom_with_nothing_on_air_is_refused(self):
         with self.assertRaises(ValueError):
             self.app.zoom(0.5, 0.5)

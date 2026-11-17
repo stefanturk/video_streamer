@@ -170,6 +170,8 @@ def make_handler(app):
                     app.release(bool(body.get("keep")), angle=(str(body["angle"]) if body.get("angle") else None))
                 elif path == "/api/zoom":
                     app.zoom(float(body["x"]), float(body["y"]))
+                elif path == "/api/zoom/move":
+                    app.zoom_move(float(body["x"]), float(body["y"]))
                 elif path == "/api/zoom/off":
                     app.zoom_off()
                 elif path == "/api/purge":

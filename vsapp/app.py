@@ -21,6 +21,7 @@ LIVE_PHOTO_S = 1       # tile photo rate while an iPad has the control room open
 VIEWER_S = 6.0         # ... i.e. fetched /state within this many seconds
 ZOOM_SCALE = 2.0       # hold on the program view: the stream zooms 2x on that spot ...
 ZOOM_RAMP_S = 4.0      # ... easing in over 4 s, and out over 4 s on let-go
+ZOOM_MOVE_RAMP_S = 0.3 # moving the finger while zoomed: the picture follows with a short ease
 GUEST_MAX = 4          # guests (browsers on /join) filming at once: the Pi relays each one
 GUEST_FORGET_S = 60.0  # a guest page silent this long is gone: its tile goes
 GUEST_READ = "rtsp://127.0.0.1:8554"   # where the engine reads a guest's camera (MediaMTX; path = the guest's id)
@@ -400,12 +401,24 @@ class App:
             if aid is None:
                 raise ValueError("no camera on air to zoom")
             self._zoom_at = (min(1.0, max(0.0, float(x))), min(1.0, max(0.0, float(y))))
+            self._zoom_held = True
             self._crop(aid, ZOOM_SCALE, ZOOM_RAMP_S)
             self.log("zoom", angle=aid, x=self._zoom_at[0], y=self._zoom_at[1])
             self._decide()
 
+    def zoom_move(self, x: float, y: float):
+        """The finger moved while held: the zoomed picture follows it (a short ease, the scene is still frozen). Ignored unless
+        a hold is down, so a late move after let-go cannot zoom back in."""
+        with self.lock:
+            aid = self.director.zoomed
+            if aid is None or not getattr(self, "_zoom_held", False):
+                return
+            self._zoom_at = (min(1.0, max(0.0, float(x))), min(1.0, max(0.0, float(y))))
+            self._crop(aid, ZOOM_SCALE, ZOOM_MOVE_RAMP_S)
+
     def zoom_off(self):
         with self.lock:
+            self._zoom_held = False
             aid = self.director.zoom_off(ZOOM_RAMP_S)
             if aid is not None:
                 self._crop(aid, 1.0, ZOOM_RAMP_S)

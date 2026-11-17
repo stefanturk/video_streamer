@@ -72,9 +72,12 @@ class ServerTests(unittest.TestCase):
         self.assertEqual(200, self.js("/api/zoom", {"x": 0.3, "y": 0.6})[0])
         _, r = self.js("/api/phone/report", {"id": "a"})
         self.assertIn({"cmd": "crop", "x": 0.3, "y": 0.6, "scale": 2.0, "ramp_s": 4.0}, r["commands"])
+        self.assertEqual(200, self.js("/api/zoom/move", {"x": 0.7, "y": 0.2})[0])
+        _, r = self.js("/api/phone/report", {"id": "a"})
+        self.assertIn({"cmd": "crop", "x": 0.7, "y": 0.2, "scale": 2.0, "ramp_s": 0.3}, r["commands"])
         self.assertEqual(200, self.js("/api/zoom/off", {})[0])
         _, r = self.js("/api/phone/report", {"id": "a"})
-        self.assertIn({"cmd": "crop", "x": 0.3, "y": 0.6, "scale": 1.0, "ramp_s": 4.0}, r["commands"])
+        self.assertIn({"cmd": "crop", "x": 0.7, "y": 0.2, "scale": 1.0, "ramp_s": 4.0}, r["commands"])
 
     def test_release_of_one_finger(self):
         self.js("/api/show", {"on": True})

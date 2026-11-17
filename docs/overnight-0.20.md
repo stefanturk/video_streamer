@@ -1,6 +1,24 @@
 # Overnight 0.20 ledger
 Plan: /Users/the owner/.claude/plans/i-want-to-start-toasty-bentley.md (started 2026-11-16 23:00, hourly runs, 10 max)
 
+## START HERE (updated 08:25 Nov 17): the whole night in one place
+48 commits since 0.19c (3e44ca4); **340 Pi tests and 111 phone-side tests pass**; everything is on main. Read in this order:
+1. **Do first:** charge the phones (both died at 0-2% overnight; their recordings were closed cleanly by the 2% rule, check the
+   last file of each with `tools/check_recording.sh`), then `adb install -r --user 0 dist/videostreamer-debug.apk` on each
+   (adds the PLUG ME IN card, Dim button, red tally frame, FEATURED box, red no-control-room card). The new phone screen has
+   never been seen by me (lock screen): please look at it.
+2. **The Mac show is running the newest code** (restarted 07:50); open http://localhost:9200/ for the control room.
+3. **Not done because it needs you:** Pi deploy (checklist docs/pi-deploy-0.20.md; the preflight could not reach the Pi
+   overnight, so port 443 there is unchecked), real domains (docs/big-plans.md), operator PIN, iPhone/Safari test of /film,
+   rotating the stage_lighting secrets.
+4. **New in the control room since the first summary:** ready bar (battery/storage/Wi-Fi/heat/tipped/old app/relay/HDMI/disk
+   problems named per phone, with Choose/How buttons and a "Set N min" stepper), set clock, Logo now + Back + keys 1-9/B/L/M/A/S,
+   Hide offline, phone model on tiles, airtime on tiles, show report (guests by name, Copy button) and the last ten shows,
+   Test the TVs, quiet-screen rotation, film link Open/Closed + code + guest roster with Block, beep on dropout (off), rig
+   health chip. Phone: keeps recording without the control room, plug-me-in, dim, tally.
+5. Ideas not built are in docs/ideas.md (each marked next / needs you / later). The cron is still running twice an hour and
+   deletes itself after 9:00; tell me to stop it earlier if you want.
+
 ## PHASE 2 summary (you asked: keep going, control room must stay usable with viewing/filming, then brainstorm)
 All of P1-P14 shipped and pushed (commits babc2b8 .. a480d59; 313 Pi tests, 48 phone-protocol tests green):
 - **Control room is never blocked** by viewing or filming (checked in one browser: control room + film + watch). /watch has a
@@ -174,3 +192,5 @@ Rules unchanged (no Pi deploy/restart, no stage_lighting/router/mixer, never del
 - Run 41 (Q21): ready problems with a fix get a button. /state ready.fix is a list parallel to problems ("band" for "no band chosen", "install" for an older app, "" otherwise); the bar shows "Choose" (opens the band sheet) and "How" (a sheet with the exact `adb install -r --user 0 dist/videostreamer-debug.apk`). Test first (red -> green); caught a class clash while checking (my buttons reused .setlen, whose handler changes the set length) and gave them their own class. 338 Pi tests green; checked on a sim instance with no band: banner shows "no band chosen [Choose]", clicking opens the Band sheet, no JS errors.
 - Run 42 (Q22): the ready check also says "the TVs' HDMI player is not running (cable out, or no TV switched on?)" when an HDMI player is configured (the Pi) but not running, and "almost no space left for the web view (N MB)" under 100 MB free where the HLS segments go (RAM on the Pi). Neither fires where there is no such thing (Mac, sim). Tests first (red -> green), 340 Pi tests green. Live: restarted the Mac show (newest code); readiness lists only the two silent phones, sinks show hdmi not configured so no HDMI warning. Not exercised on the real Pi.
 - All Q items done: next run = brainstorm round 9.
+- Run 43 (brainstorm round 9 + Q23): wrote the START HERE block at the top of this ledger (48 commits, 340 Pi + 111 phone tests green, do-first list, what needs the owner, what is new). Docs only.
+- [x] Q23. Morning handover

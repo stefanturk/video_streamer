@@ -83,3 +83,8 @@ Marked **built** (overnight), **next** (small, safe, worth doing), **needs you**
 - **Relay check in the ready bar** - "guests cannot film: the camera relay (MediaMTX) is not running" before doors, only when the film link is on. **built (Q20)**
 - **Check the Pi's own services from the ready bar** (HDMI player running, space for the web view). **built (Q22)**
 - **One-tap "Fix it" hints** next to each ready problem: "Choose" for no band, "How" for an old app. **built (Q21)**
+
+## Round 9 (phase 3, 08:25)
+- **Morning handover** - one START HERE block at the top of the ledger with what to do first and what is untested. **built (Q23)**
+- **Long-press menu on a tile** (rename, keep out, zoom lens) instead of hunting for the gear. **later**
+- **Stand-setup guide on the phone** - a level indicator and "is it landscape" tick while you place the phone on its stand. **later**

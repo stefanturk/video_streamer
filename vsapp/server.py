@@ -141,8 +141,6 @@ def make_handler(app):
                     app.set_keep_recordings(bool(body["on"]))
                 elif path == "/api/source":
                     app.pick_source(str(body["id"]))
-                elif path == "/api/autologo":
-                    app.set_auto_logo(bool(body["on"]))
                 elif path == "/api/interval":
                     app.set_interval(float(body["seconds"]))
                 elif path == "/api/show":

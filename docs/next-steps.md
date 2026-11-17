@@ -77,9 +77,9 @@ I'd do these in order and stop at the first surprise:
 
 ## Answered: the logo never locks you out (0.15c)
 - the owner: "I'm the controller", and it should work like Auto Dim in the lights.
-- **Auto logo** switch in the top bar (on by default): quiet shows the logo by itself.
+- Auto and Smart show the logo by themselves when it goes quiet. Manual never does: the camera you picked stays on.
+  (0.17b removed the separate "Auto logo" switch: the owner, "just make that part of auto and smarts behavior".)
 - A tap on a camera always wins. Under the logo it shows at once, and the logo comes back one interval later if it is still quiet.
-- Auto logo off: the cameras keep going through quiet moments.
 - Tapping the Logo tile puts the logo on until you tap a camera (the band choice is on its ⚙).
 
 ## Nice-to-haves (unchanged order)

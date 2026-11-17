@@ -260,8 +260,9 @@ class Silence(Base):
 
 
 class LogoControl(Base):
-    """the owner, 2026-11-16: "I'm the controller". Auto logo works like stage_lighting's Auto Dim: on by default, a tap
-    always wins for one interval, then auto brings the logo back if it is still quiet. Off = the logo only when tapped."""
+    """the owner, 2026-11-16: "I'm the controller", then "remove the auto logo button, make it part of auto and smart".
+    Auto and Smart show the logo on silence; a tap always wins for one interval, then the logo comes back if it is still
+    quiet. Manual never shows the logo by itself, only when its tile is tapped."""
 
     def quiet(self):
         self.step()
@@ -284,14 +285,24 @@ class LogoControl(Base):
         self.assertTrue(dec.logo)
         self.assertEqual("b", dec.target)          # the tapped angle stays warm under the logo
 
-    def test_a_tap_under_the_logo_works_in_manual_too(self):
-        self.d.set_mode("manual")
+    def test_smart_shows_the_logo_on_silence_too(self):
+        self.d.set_mode("smart")
         self.quiet()
-        self.d.tap("c")
-        dec = self.step(0.0, silent=True)
+
+    def test_manual_never_shows_the_logo_by_itself(self):
+        self.d.set_mode("manual")
+        self.step()
+        dec = self.step(1.0, silent=True)
         self.assertFalse(dec.logo)
-        self.assertEqual("c", dec.target)
-        self.assertTrue(self.step(6.1, silent=True).logo)
+        self.assertEqual("a", self.step(30.0, silent=True).target)   # the camera you picked stays on through the quiet
+        self.assertFalse(self.d.status()["auto_logo"])
+
+    def test_switching_to_manual_under_the_logo_brings_the_camera_back(self):
+        self.quiet()
+        self.d.set_mode("manual")
+        self.assertFalse(self.step(0.0, silent=True).logo)
+        self.d.set_mode("auto")
+        self.assertTrue(self.step(0.0, silent=True).logo)
 
     def test_music_back_during_the_tap_carries_on_normally(self):
         self.quiet()
@@ -300,13 +311,6 @@ class LogoControl(Base):
         dec = self.step(5.0)
         self.assertFalse(dec.logo)
         self.assertEqual("c", dec.target)          # auto cycles on from the tapped angle
-
-    def test_auto_logo_off_never_shows_the_logo_by_itself(self):
-        self.d.set_auto_logo(False)
-        self.step()
-        dec = self.step(1.0, silent=True)
-        self.assertFalse(dec.logo)
-        self.assertEqual("b", self.step(5.1, silent=True).target)   # and auto keeps cycling through the quiet
 
     def test_tapping_the_logo_puts_it_on_until_a_camera_is_tapped(self):
         self.step()
@@ -326,7 +330,6 @@ class LogoControl(Base):
         self.d.set_mode("manual"); self.d.tap("zz")
         self.assertTrue(self.step(0.0).logo)
         self.d.set_mode("auto")
-        self.d.set_auto_logo(True)
         self.d.tap("b"); self.step(0.0); self.step(7.0)   # un-pin, and let that tap's interval run out
         self.d.tap("zz")
         dec = self.step(1.0, silent=True)

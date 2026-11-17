@@ -21,7 +21,7 @@ STREAM_GRACE_S = 8.0   # a phone just asked to stream is not "down" until this l
 LIVE_PHOTO_S = 1       # tile photo rate while an iPad has the control room open ...
 VIEWER_S = 6.0         # ... i.e. fetched /state within this many seconds
 
-DEFAULTS = {"show": False, "output": "hdmi", "control": "auto", "band": None, "interval": 6.0, "silence_s": 4.0, "auto_logo": True, "snapshot_every": 30,
+DEFAULTS = {"show": False, "output": "hdmi", "control": "auto", "band": None, "interval": 6.0, "silence_s": 4.0, "snapshot_every": 30,
             "size": "1080p", "angles": {}, "quiet_source": {},
             "keep_recordings": True}    # False = delete each phone's finished files after Stop show. Deleting is never on the iPad:
                                         # the owner or Claude runs tools/purge_recordings.sh after checking the files saved
@@ -38,7 +38,6 @@ class App:
         self.s = self._load()
         self.director = Director(interval=self.s["interval"], start_timeout=6.0, retry_after=10.0, now=now)  # real phones: SRT handshake + keyframe can take 3-5 s
         self.director.set_mode(self.s["control"])
-        self.director.set_auto_logo(self.s["auto_logo"])
         self._decision = None
         self._picked: Optional[str] = None
         self._silent = False
@@ -329,14 +328,6 @@ class App:
             self.log("logo" if aid == LOGO else "tap", angle=aid)
             self._decide()
 
-    def set_auto_logo(self, on: bool):
-        """Like stage_lighting's Auto Dim: on = silence shows the logo by itself."""
-        with self.lock:
-            self.s["auto_logo"] = bool(on); self._save()
-            self.director.set_auto_logo(on)
-            self.log("auto_logo", on=bool(on))
-            self._decide()
-
     def hold(self, aid: str):
         """Finger down on a tile: that angle while held."""
         with self.lock:
@@ -440,7 +431,7 @@ class App:
                     "engine": st, "on_air": st.get("current"), "on_air_name": self._name_of(st.get("current")),
                     "audio": {"online": bool(getattr(self.audio, "online", True)), "levels": levels, "no_signal": no_signal,
                               "silent": self.silence.silent},
-                    "alert_count": n_alerts, "server_time": self.now(), "interval": self.s["interval"], "size": self.s["size"], "auto_logo": self.s["auto_logo"], "keep_recordings": self.s["keep_recordings"], "webrtc": "webrtc" in (getattr(self.engine, "sinks", None) or {}),
+                    "alert_count": n_alerts, "server_time": self.now(), "interval": self.s["interval"], "size": self.s["size"], "auto_logo": self.director.auto_logo, "keep_recordings": self.s["keep_recordings"], "webrtc": "webrtc" in (getattr(self.engine, "sinks", None) or {}),
                     "director": self.director.status(), "photo_every": self._photo_every({}), "smart_ok": self.picker is not None and bool(levels)}
 
     def _name_of(self, aid: Optional[str]) -> Optional[str]:

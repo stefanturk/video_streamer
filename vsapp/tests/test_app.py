@@ -389,13 +389,12 @@ class AppTests(unittest.TestCase):
         self.assertIsNone(self.eng.last("override"))
         self.assertEqual(self.eng.last("pick"), "b")
 
-    def test_auto_logo_off_keeps_the_cameras_on_through_the_quiet_and_persists(self):
+    def test_manual_keeps_the_camera_on_through_the_quiet(self):
         self._quiet_with_a_phone()
-        self.app.set_auto_logo(False)
+        self.app.set_control("manual")
         self.assertIsNone(self.eng.last("override"))
         self.assertFalse(self.app.state()["auto_logo"])
-        app2 = App(self.path, FakeEngine(), Registry(), FakeAudio(), assets_dir=self.dir, now=lambda: 0)
-        self.assertFalse(app2.state()["auto_logo"])
+        self.assertFalse(hasattr(self.app, "set_auto_logo"))      # no switch any more: it is part of auto and smart
 
     def test_tapping_the_logo_puts_it_on_even_with_music(self):
         self._logo(); self.app.reload_assets(); self.app.set_band("Band A")

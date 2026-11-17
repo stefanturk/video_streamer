@@ -9,8 +9,8 @@ Rules (agreed 2026-11-16):
 - manual: a tap stays on air until the next tap.
 - smart:  follow the SmartPicker (needs multitrack mixer levels); a tap holds for one interval; no choice -> behave like auto.
 - hold:   finger down = that angle now, finger up = back to what was on before (that one stays warm meanwhile).
-- logo:   with auto logo on (like stage_lighting's Auto Dim), silence shows the band logo. A tap always wins: that angle goes
-          on air for one interval, then the logo comes back if it is still quiet. Auto logo off: silence changes nothing.
+- logo:   in auto and smart, silence shows the band logo. A tap always wins: that angle goes on air for one interval, then
+          the logo comes back if it is still quiet. In manual, silence changes nothing.
           Tapping "logo" puts it on until a camera is tapped; a hold shows its angle and let-go returns to the logo.
           While the logo is on the rotation freezes and one phone stays warm; when it goes, a fresh interval starts.
 - make-before-break: the outgoing phone keeps streaming until the new one's picture lands, plus `overlap` s.
@@ -60,7 +60,6 @@ class Director:
         self._following = False                     # smart is following the picker (no timed cut coming)
         self._lost_since: Optional[float] = None    # when the landed on-air angle stopped being what the switcher shows
         self._last: Decision = Decision(None)
-        self.auto_logo = True
         self.logo_pinned = False                    # the operator tapped the logo
         self.logo_off_until = 0.0                   # a camera tap keeps the auto logo away until then
         self._silent = False
@@ -80,8 +79,10 @@ class Director:
             raise ValueError("interval must be 1-600 s")
         self.interval = seconds
 
-    def set_auto_logo(self, on: bool):
-        self.auto_logo = bool(on)
+    @property
+    def auto_logo(self) -> bool:
+        """Silence shows the logo by itself in auto and smart; manual means the operator picks."""
+        return self.mode != "manual"
 
     def tap(self, angle: str):
         self._tap = angle

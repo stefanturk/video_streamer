@@ -111,7 +111,6 @@ button{font:inherit;color:inherit;border:0;background:none;cursor:pointer}
   <button class="btn go" id="showbtn" style="min-width:128px">Start show</button>
   <div class="seg" id="ctl"><button data-v="auto">Auto</button><button data-v="manual">Manual</button><button data-v="smart" id="smartbtn">Smart</button></div>
   <div class="every" id="every"><button data-d="-1" aria-label="faster">−</button><b id="everytxt">every 6 s</b><button data-d="1" aria-label="slower">+</button></div>
-  <div class="seg" id="autologo" title="on: the logo shows by itself when the band goes quiet (a tap still wins). off: only when you tap the logo tile"><button>Auto logo</button></div>
   <div class="spacer"></div>
   <button class="btn" id="watchbtn">Watch</button>
   <span class="pill" id="alertpill"></span>
@@ -175,7 +174,6 @@ $("#every").onclick = e => {
   api("/api/interval", {seconds:v});
 };
 $("#watchbtn").onclick = openWatch;
-$("#autologo").onclick = () => S && api("/api/autologo", {on: !S.auto_logo}).then(() => toast(S.auto_logo ? "Auto logo on: quiet shows the logo" : "Auto logo off: the logo only when you tap it"));
 
 // ── program view: the same HLS the TVs' browsers play
 const pv = $("#pv"); let hls = null, pc = null, pvRetry = null, pvWanted = false, rtcFails = 0;
@@ -307,7 +305,7 @@ function renderSources(){
   box.querySelectorAll(".src").forEach(el => {
     const x = want.find(y => y.id === el.dataset.id), quiet = !!(x && x.quiet);
     el.classList.toggle("air", quiet && S.on_air === "logo");
-    $(".bat", el).textContent = quiet ? (S.auto_logo ? "plays when quiet" : "quiet source (auto off)") : "tap to play";
+    $(".bat", el).textContent = quiet ? (S.auto_logo ? "plays when quiet" : "tap to play (manual)") : "tap to play";
     $(".badges", el).innerHTML = quiet && S.on_air === "logo" ? `<span class="b air">ON AIR</span>` : "";
   });
 }
@@ -322,8 +320,6 @@ function render(){
   smart.title = S.smart_ok ? "follow whoever is playing (mixer channels)" : "needs the mixer multitrack levels and mixer channels set on the angles";
   $("#everytxt").textContent = "every " + S.interval + " s";
   $("#every").classList.toggle("off", S.control === "manual");
-  $("#autologo").firstElementChild.classList.toggle("on", !!S.auto_logo);
-  $("#autologo").style.display = S.has_logo ? "" : "none";
   const n = S.alert_count, pill = $("#alertpill");
   pill.className = "pill " + (n ? "warn" : "ok");
   pill.innerHTML = `<span class="dot"></span>${n ? n + " alert" + (n > 1 ? "s" : "") : "all good"}`;

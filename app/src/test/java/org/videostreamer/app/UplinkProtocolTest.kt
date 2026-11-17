@@ -223,6 +223,9 @@ class UplinkProtocolTest {
     @Test fun stopsOnlyWhenThePiSaysSoNeverBecauseThePiIsGone() {
         assertEquals(RecordAction.Stop, recordAction(false, recording = true, cameraOn = true, nowMs = 0, lastStartMs = 0))
         assertEquals(RecordAction.None, recordAction(null, recording = true, cameraOn = true, nowMs = 0, lastStartMs = 0))
+        // no reply for ten minutes (left the Wi-Fi): still recording; when contact returns with record=true nothing restarts
+        assertEquals(RecordAction.None, recordAction(null, recording = true, cameraOn = true, nowMs = 600_000, lastStartMs = 0))
+        assertEquals(RecordAction.None, recordAction(true, recording = true, cameraOn = true, nowMs = 700_000, lastStartMs = 0))
         assertEquals(RecordAction.None, recordAction(false, recording = false, cameraOn = true, nowMs = 0, lastStartMs = 0))
     }
 

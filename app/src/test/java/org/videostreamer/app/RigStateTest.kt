@@ -128,15 +128,4 @@ class RigStateTest {
         assertEquals("too hot", RigPolicy.refuseStart(10_000_000_000L, 80, true, thermal = RigPolicy.THERMAL_CRITICAL))
         assertNull(RigPolicy.refuseStart(10_000_000_000L, 80, true, thermal = RigPolicy.THERMAL_SEVERE))
     }
-
-    // --- lost host.local: a Pi restart rides through, walking off the Wi-Fi ends the file after 2 min ----------
-    @Test fun lostContactOnlyAfterTwoMinutes() {
-        val t0 = 1_000_000L
-        assertFalse(RigPolicy.lostContact(t0, t0 + 119_000))
-        assertTrue(RigPolicy.lostContact(t0, t0 + 121_000))
-    }
-
-    @Test fun neverConnectedIsNotLost() {
-        assertFalse(RigPolicy.lostContact(0L, 10_000_000L))
-    }
 }

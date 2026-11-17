@@ -5,7 +5,7 @@ Plan: /Users/the owner/.claude/plans/i-want-to-start-toasty-bentley.md (started 
 (written by the last run)
 
 ## Items
-- [ ] 1. Phone keeps recording when host.local is lost
+- [x] 1. Phone keeps recording when host.local is lost
 - [ ] 2. Phone right-side panel: new look, red no-control-room warning, no "connected" text
 - [ ] 3. Phone green FEATURED box when on the TVs
 - [ ] 4. Control room: disconnected phone = blank tile + one clear message
@@ -19,3 +19,4 @@ Plan: /Users/the owner/.claude/plans/i-want-to-start-toasty-bentley.md (started 
 
 ## Log
 - Run 0 (23:10): item 3 server half done and pushed: poll/report reply now has on_air (+ cut wakes long-poll). Phone half (Kotlin parse, RigHub.onAir, green box) still to do. Cron changed to every 15 min; model switched Opus->Sonnet mid-run.
+- Run 1 (23:1x): item 1 done. Removed the 2-min lostContact stop (RigState/RigService) and its tests; recordAction tests now pin "no reply for 10 min keeps recording". Swipe-away stop untouched. Kotlin tests green (./build_android.sh test, 11 classes). Live check folds into item 2 install. Note: gradlew does not exist; Kotlin tests run via ./build_android.sh test (Docker).

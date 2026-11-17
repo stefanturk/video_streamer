@@ -186,12 +186,8 @@ class RigService : LifecycleService() {
                     Action.StopStream -> { Log.w(TAG, "policy: stop stream $c"); RigHub.notice.value = "stream stopped (heat or battery)"; stopStream() }
                     Action.StopRecording -> { Log.w(TAG, "policy: stop recording $c"); RigHub.notice.value = "recording stopped (storage, heat or battery)"; recorder?.stop() }
                 }
-                // walked off the Wi-Fi (or the Pi is gone for good): close the file; host.local's record=true restarts it on return
-                if (RigPolicy.lostContact(RigHub.lastContactMs, System.currentTimeMillis()) && (RigHub.recording.value || RigHub.sendState.value != null)) {
-                    Log.w(TAG, "host.local silent for ${(System.currentTimeMillis() - RigHub.lastContactMs) / 1000} s: stop")
-                    RigHub.notice.value = "host.local lost: recording stopped"
-                    stopStream(); recorder?.stop()
-                }
+                // host.local lost (walked off the Wi-Fi, Pi gone): keep recording. Someone will gather the phone and stop it by hand.
+                // Only a person stops a recording: swipe the app away (onTaskRemoved) or an explicit record=false from host.local.
                 main.postDelayed(this, 5000)
             }
         }, 5000)

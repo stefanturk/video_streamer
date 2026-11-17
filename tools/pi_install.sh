@@ -22,6 +22,7 @@ TAR="$(mktemp -t vsapp_pi).tgz"
 trap 'rm -f "$TAR"' EXIT
 items="vsapp vsswitch tools/soak.py tools/pi_preflight.sh"
 [ -d assets ] && items="$items assets"
+[ -x tools/mediamtx/bin/mediamtx ] && items="$items tools/mediamtx" || echo "note: no MediaMTX (run tools/fetch_mediamtx.sh): the iPad preview stays on HLS"
 [ "$SIM" = 1 ] && items="$items out/sim"
 COPYFILE_DISABLE=1 tar czf "$TAR" --no-xattrs --exclude __pycache__ --exclude tests --exclude 'showlog.jsonl' $items
 want="$(shasum -a 256 "$TAR" | cut -d' ' -f1)"
@@ -55,7 +56,7 @@ Wants=network-online.target
 [Service]
 User=stefan
 WorkingDirectory=/home/stefan/video_streamer
-ExecStart=/usr/bin/python3 -u -m vsapp --port 9200 --also-port 80 --srt-base 9100 --hdmi pi --lights http://127.0.0.1:9000/state --hls-dir /run/video_lan/hls
+ExecStart=/usr/bin/python3 -u -m vsapp --port 9200 --also-port 80 --srt-base 9100 --hdmi pi --lights http://127.0.0.1:9000/state --hls-dir /run/video_lan/hls --webrtc-srt srt://127.0.0.1:8890
 Restart=always
 RestartSec=3
 # glibc gives each thread its own malloc arena; with ~32 threads that crept from 120 to 220+ MB in 12 min on the Pi.
@@ -78,8 +79,31 @@ AmbientCapabilities=CAP_NET_BIND_SERVICE
 WantedBy=multi-user.target
 UNIT
 sudo install -m 644 /tmp/video_streamer.service /etc/systemd/system/video_streamer.service && rm /tmp/video_streamer.service
+if [ -x ~/video_streamer/tools/mediamtx/bin/mediamtx ]; then
+cat > /tmp/video_mediamtx.service <<'UNIT'
+[Unit]
+Description=host.local WebRTC preview (MediaMTX)
+After=network-online.target
+Wants=network-online.target
+
+[Service]
+User=stefan
+WorkingDirectory=/home/stefan/video_streamer/tools/mediamtx
+ExecStart=/home/stefan/video_streamer/tools/mediamtx/bin/mediamtx /home/stefan/video_streamer/tools/mediamtx/mediamtx.yml
+Restart=always
+RestartSec=3
+MemoryMax=200M
+MemorySwapMax=0
+Nice=5
+
+[Install]
+WantedBy=multi-user.target
+UNIT
+sudo install -m 644 /tmp/video_mediamtx.service /etc/systemd/system/video_mediamtx.service && rm /tmp/video_mediamtx.service
+fi
 sudo systemctl daemon-reload
+if [ -e /etc/systemd/system/video_mediamtx.service ]; then sudo systemctl enable video_mediamtx >/dev/null 2>&1; [ $START = 1 ] && sudo systemctl restart video_mediamtx; fi
 sudo systemctl enable video_streamer >/dev/null 2>&1
 if [ $START = 1 ]; then sudo systemctl restart video_streamer; sleep 3; fi
-echo \"video_streamer: \$(systemctl is-active video_streamer)  stage_lighting: \$(systemctl is-active stage_lighting)\"
+echo \"video_streamer: \$(systemctl is-active video_streamer)  mediamtx: \$(systemctl is-active video_mediamtx 2>/dev/null)  stage_lighting: \$(systemctl is-active stage_lighting)\"
 "

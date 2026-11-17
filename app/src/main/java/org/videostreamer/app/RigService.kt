@@ -6,6 +6,11 @@ import android.app.NotificationManager
 import android.content.Context
 import android.content.Intent
 import android.content.pm.ServiceInfo
+import android.net.ConnectivityManager
+import android.net.Network
+import android.net.NetworkCapabilities
+import android.net.NetworkRequest
+import android.net.wifi.WifiManager
 import android.os.BatteryManager
 import android.os.Environment
 import android.os.Handler
@@ -44,6 +49,8 @@ class RigService : LifecycleService() {
     private var pendingRecord = false
     @Volatile private var lastFrameMs = 0L
     private var wakeLock: PowerManager.WakeLock? = null
+    private val wifiLocks = mutableListOf<WifiManager.WifiLock>()
+    private var wifiCallback: ConnectivityManager.NetworkCallback? = null
     private val cameraRetry = CameraRetry(3)
     private val snapshots = SnapshotMaker({ sizePart(0) }, { sizePart(1) })
     private var uplink: Uplink? = null
@@ -106,7 +113,6 @@ class RigService : LifecycleService() {
             rec.state.collect { st ->
                 RigHub.recording.value = st is RecState.Recording
                 RigHub.recSince = (st as? RecState.Recording)?.since ?: 0L
-                if (st is RecState.Recording) acquireWake() else releaseWake()
                 if (st is RecState.Failed) { Log.e(TAG, "recording failed: ${st.message}"); RigHub.notice.value = "recording failed" }
             }
         }
@@ -115,8 +121,26 @@ class RigService : LifecycleService() {
             if (cameraRetry.shouldRetry()) main.postDelayed({ if (camera === cam) cam.bind(enc.surfaceProvider, { e -> Log.e(TAG, e) }) { onBound() } }, 5000)
             else RigHub.notice.value = RigPolicy.CAMERA_ERROR
         }) { onBound() }
+        acquireWake()       // the Pi must reach the phone with the screen off or another app in front, recording or not
+        useWifi()
         startSafetyLoop()
         startUplink()
+    }
+
+    /**
+     * Send everything over wifi, even when that wifi has no internet (the venue). Otherwise Android routes our traffic to
+     * mobile data or a "better" network and host.local is never found.
+     */
+    private fun useWifi() {
+        if (wifiCallback != null) return
+        val cm = getSystemService(ConnectivityManager::class.java)
+        val req = NetworkRequest.Builder().addTransportType(NetworkCapabilities.TRANSPORT_WIFI)
+            .removeCapability(NetworkCapabilities.NET_CAPABILITY_INTERNET).build()
+        val cb = object : ConnectivityManager.NetworkCallback() {
+            override fun onAvailable(n: Network) { cm.bindProcessToNetwork(n); Log.i(TAG, "using wifi $n") }
+            override fun onLost(n: Network) { if (cm.boundNetworkForProcess == n) cm.bindProcessToNetwork(null); Log.w(TAG, "wifi lost $n") }
+        }
+        try { cm.requestNetwork(req, cb); wifiCallback = cb } catch (e: Exception) { Log.e(TAG, "wifi request: ${e.message}") }
     }
 
     private fun onBound() {
@@ -182,18 +206,30 @@ class RigService : LifecycleService() {
 
     private fun startRecording() {
         if (!bound) { pendingRecord = true; return }
-        conditions().let { RigPolicy.refuseStart(it.freeBytes, it.batteryPct, it.charging) }?.let { RigHub.notice.value = it; Log.w(TAG, "refused to record: $it"); return }
+        conditions().let { RigPolicy.refuseStart(it.freeBytes, it.batteryPct, it.charging, it.thermal) }?.let { RigHub.notice.value = it; Log.w(TAG, "refused to record: $it"); return }
         RigHub.notice.value = null
         recorder?.start()?.onFailure { Log.e(TAG, "start failed: ${it.message}"); RigHub.notice.value = "could not start recording" }
         Log.i(TAG, "recording started")
     }
 
+    /** CPU and wifi stay awake while the app runs (the camera is on anyway, so this costs little on top). */
     private fun acquireWake() {
-        if (wakeLock?.isHeld == true) return
-        wakeLock = getSystemService(PowerManager::class.java).newWakeLock(PowerManager.PARTIAL_WAKE_LOCK, "videostreamer:rec").apply { acquire(6 * 3600_000L) }
+        if (wakeLock?.isHeld != true)
+            wakeLock = getSystemService(PowerManager::class.java).newWakeLock(PowerManager.PARTIAL_WAKE_LOCK, "videostreamer:rig").apply { acquire(12 * 3600_000L) }
+        if (wifiLocks.isEmpty()) {
+            val wm = applicationContext.getSystemService(WifiManager::class.java)
+            @Suppress("DEPRECATION") val modes = listOf(WifiManager.WIFI_MODE_FULL_HIGH_PERF, WifiManager.WIFI_MODE_FULL_LOW_LATENCY)
+            for (m in modes) try { wifiLocks += wm.createWifiLock(m, "videostreamer:$m").apply { setReferenceCounted(false); acquire() } }
+                catch (e: Exception) { Log.w(TAG, "wifi lock $m: ${e.message}") }
+        }
     }
 
-    private fun releaseWake() { wakeLock?.let { if (it.isHeld) it.release() }; wakeLock = null }
+    private fun releaseWake() {
+        wakeLock?.let { if (it.isHeld) it.release() }; wakeLock = null
+        wifiLocks.forEach { if (it.isHeld) it.release() }; wifiLocks.clear()
+        wifiCallback?.let { cb -> try { getSystemService(ConnectivityManager::class.java).apply { unregisterNetworkCallback(cb); bindProcessToNetwork(null) } } catch (_: Exception) {} }
+        wifiCallback = null
+    }
 
     /** Swiping the app away ends the rig, unless a recording is running (that only stops with a Stop). */
     override fun onTaskRemoved(rootIntent: Intent?) {

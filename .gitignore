@@ -10,3 +10,4 @@ out/
 assets/
 settings.json
 secrets.local.json
+tools/mediamtx/bin/

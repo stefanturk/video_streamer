@@ -123,4 +123,9 @@ class RigStateTest {
         assertFalse(r.shouldRetry())
         assertEquals("camera busy or unavailable", RigPolicy.CAMERA_ERROR)
     }
+
+    @Test fun doesNotRestartATooHotPhoneThePiKeepsAskingFor() {
+        assertEquals("too hot", RigPolicy.refuseStart(10_000_000_000L, 80, true, thermal = RigPolicy.THERMAL_CRITICAL))
+        assertNull(RigPolicy.refuseStart(10_000_000_000L, 80, true, thermal = RigPolicy.THERMAL_SEVERE))
+    }
 }

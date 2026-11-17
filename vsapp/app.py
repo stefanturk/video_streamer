@@ -44,6 +44,7 @@ class App:
         self._silent = False
         self._told: Dict[str, bool] = {}          # last stream flag each phone was given
         self._told_every: Dict[str, int] = {}     # last photo rate each phone was given
+        self._told_rec: Dict[str, bool] = {}      # last `record` each phone was given
         self._viewer_t = -1e9                     # when an iPad last fetched /state
         self._early: Dict[str, float] = {}        # when a poll last answered early because the phone disagreed
         self._want_since: Dict[str, float] = {}   # when each phone was first asked to stream (alert grace)
@@ -115,11 +116,14 @@ class App:
             aid = str(r["id"])
             a = self._ensure_angle(aid, r.get("model"))
             cmds = self.registry.report(r)
+            follows = bool(r.get("follows_record"))     # 0.17+: obeys the reply's `record` state, so the rec_* commands are noise
+            if follows:
+                cmds = [c for c in cmds if c.get("cmd") not in ("rec_start", "rec_stop")]
             if aid in self._purge and r.get("recording") is False:
                 self._purge.discard(aid)              # the phone has finished and closed its file: delete the test recordings
                 cmds = cmds + [{"cmd": "purge"}]
                 self.log("purge", angle=aid)
-            if self.s["show"] and a.get("enabled", True) and a["phone_mode"] != "idle" and r.get("recording") is False \
+            if not follows and self._want_record(a) and r.get("recording") is False \
                     and self.now() - self._last_start.get(aid, -1e9) >= 5:
                 self._last_start[aid] = self.now()          # show is on and this phone is not recording: start it (also late joiners)
                 cmds = cmds + [{"cmd": "rec_start"}]
@@ -127,11 +131,17 @@ class App:
             reply = self._reply(aid, server_ip, cmds)
             self._told[aid] = reply["stream"]
             self._told_every[aid] = reply["snapshot_every"]
+            self._told_rec[aid] = reply["record"]
             return reply
+
+    def _want_record(self, a: dict) -> bool:
+        """The Pi's wish, sent as a state in every reply: record during the show, unless the angle is off or idle. A phone that
+        reconnects (Pi reboot, wifi drop, app restart) does the right thing from its first reply, including a Stop it missed."""
+        return bool(self.s["show"]) and a.get("enabled", True) and a.get("phone_mode") != "idle"
 
     def _reply(self, aid: str, server_ip: str, cmds: List[dict]) -> dict:
         a = self.s["angles"][aid]
-        return {"ok": True, "stream_to": f"{server_ip}:{a['port']}", "stream": self._want_stream(aid), "size": self.s["size"],
+        return {"ok": True, "stream_to": f"{server_ip}:{a['port']}", "stream": self._want_stream(aid), "record": self._want_record(a), "size": self.s["size"],
                 "srt_latency_ms": int(getattr(self.engine, "srt_latency_ms", 120)),
                 "snapshot_every": self._photo_every(a), "commands": cmds}
 
@@ -161,12 +171,14 @@ class App:
             aid = str(r.get("id"))
             last = self._told.get(aid)
             last_every = self._told_every.get(aid)
+            last_rec = self._told_rec.get(aid)
             reply = self.report(r, server_ip)
             disagrees = reply["stream"] != bool(r.get("streaming"))
             if disagrees and time.monotonic() - self._early.get(aid, -1e9) >= 2.0:
                 self._early[aid] = time.monotonic()
             else:
-                while not reply["commands"] and reply["stream"] == last and reply["snapshot_every"] == last_every:
+                while not reply["commands"] and reply["stream"] == last and reply["snapshot_every"] == last_every \
+                        and reply["record"] == last_rec:
                     left = deadline - time.monotonic()
                     if left <= 0:
                         break
@@ -174,6 +186,7 @@ class App:
                     reply = self._reply(aid, server_ip, self.registry.take(aid))
             self._told[aid] = reply["stream"]
             self._told_every[aid] = reply["snapshot_every"]
+            self._told_rec[aid] = reply["record"]
             return reply
 
     def _want_stream(self, aid: str) -> bool:
@@ -240,6 +253,7 @@ class App:
             self._save()
             self._rebuild_picker()
             self._decide()
+            self.changed.notify_all()                 # e.g. set to idle: the phone hears record=false at once
 
     def command(self, aid: str, cmd: dict):
         if cmd.get("cmd") not in COMMANDS:
@@ -254,6 +268,7 @@ class App:
             self.s["show"] = True; self._save()
             self.log("show", on=True)
             self._decide()
+            self.changed.notify_all()                 # every phone hears record=true now, not at its next poll
 
     def stop_show(self):
         """Explicit stop by the operator: tell every phone to stop recording, once."""
@@ -425,7 +440,7 @@ class App:
                     "engine": st, "on_air": st.get("current"), "on_air_name": self._name_of(st.get("current")),
                     "audio": {"online": bool(getattr(self.audio, "online", True)), "levels": levels, "no_signal": no_signal,
                               "silent": self.silence.silent},
-                    "alert_count": n_alerts, "server_time": self.now(), "interval": self.s["interval"], "size": self.s["size"], "auto_logo": self.s["auto_logo"], "keep_recordings": self.s["keep_recordings"],
+                    "alert_count": n_alerts, "server_time": self.now(), "interval": self.s["interval"], "size": self.s["size"], "auto_logo": self.s["auto_logo"], "keep_recordings": self.s["keep_recordings"], "webrtc": "webrtc" in (getattr(self.engine, "sinks", None) or {}),
                     "director": self.director.status(), "photo_every": self._photo_every({}), "smart_ok": self.picker is not None and bool(levels)}
 
     def _name_of(self, aid: Optional[str]) -> Optional[str]:

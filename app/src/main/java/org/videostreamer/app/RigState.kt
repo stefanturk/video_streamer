@@ -20,8 +20,9 @@ object RigPolicy {
     const val THERMAL_CRITICAL = 4
     const val CAMERA_ERROR = "camera busy or unavailable"
 
-    fun refuseStart(freeBytes: Long, batteryPct: Int = 100, charging: Boolean = true): String? = when {
+    fun refuseStart(freeBytes: Long, batteryPct: Int = 100, charging: Boolean = true, thermal: Int = 0): String? = when {
         freeBytes < MIN_START_BYTES -> "storage full"
+        thermal >= THERMAL_CRITICAL -> "too hot"
         !charging && batteryPct <= STOP_RECORDING_BATTERY -> "battery empty"
         else -> null
     }

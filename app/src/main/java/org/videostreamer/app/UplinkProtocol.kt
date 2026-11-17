@@ -24,6 +24,7 @@ data class StatusReport(
         put("recording", recording); put("rec_seconds", recSeconds); put("streaming", streaming); put("stream_ok", streamOk)
         put("zoom", zoom.toDouble()); put("tilt_deg", tiltDeg ?: JSONObject.NULL); put("orientation", orientation)
         put("error", error ?: JSONObject.NULL); put("stream_size", streamSize ?: JSONObject.NULL)
+        put("follows_record", true)
     }.toString()
 }
 
@@ -35,6 +36,8 @@ data class UplinkReply(
     val size: String? = null,
     /** SRT latency; the larger of both ends wins, so the phone must not ask for more than the LAN needs. */
     val srtLatencyMs: Int = DEFAULT_SRT_LATENCY_MS,
+    /** The Pi's wish as a state: true = be recording, false = don't. null = no opinion (old server): change nothing. */
+    val record: Boolean? = null,
 )
 
 const val DEFAULT_SRT_LATENCY_MS = 200
@@ -54,6 +57,7 @@ fun parseReply(body: String): UplinkReply? = try {
         },
         size = if (j.isNull("size")) null else j.optString("size").ifEmpty { null },
         srtLatencyMs = j.optInt("srt_latency_ms", DEFAULT_SRT_LATENCY_MS).coerceIn(60, 2000),
+        record = if (j.has("record") && !j.isNull("record")) j.optBoolean("record") else null,
     )
 } catch (e: Exception) { null }
 
@@ -122,4 +126,37 @@ fun phoneId(model: String, androidId: String): String {
     val slug = model.trim().lowercase().replace(Regex("[^a-z0-9]+"), "-").trim('-')
     val suffix = androidId.lowercase().filter { it.isLetterOrDigit() }.take(4).padEnd(4, '0')
     return "$slug-$suffix"
+}
+
+enum class RecordAction { None, Start, Stop }
+
+const val REC_RETRY_MS = 5_000L
+
+/**
+ * Record when the Pi says record. Only an explicit false stops: losing the Pi (no reply, or an old server: null) never stops a
+ * recording. A start that did not take (storage, heat, camera) is retried at most every 5 s. Without a camera yet, the start
+ * is queued by the service until it is bound.
+ */
+fun recordAction(want: Boolean?, recording: Boolean, cameraOn: Boolean, nowMs: Long, lastStartMs: Long): RecordAction = when {
+    want == true && !recording && nowMs - lastStartMs >= REC_RETRY_MS -> RecordAction.Start
+    want == false && recording -> RecordAction.Stop
+    else -> RecordAction.None
+}
+
+/** The phone's two-line screen: what it is doing, and whether host.local is there (and what to check if not). */
+fun phoneStatus(recording: Boolean, recSeconds: Long, connected: Boolean, everConnected: Boolean, notice: String?): String {
+    val first = when {
+        recording -> "● RECORDING  %d:%02d".format(recSeconds / 60, recSeconds % 60)
+        notice != null -> "Not recording: $notice"
+        else -> "Standing by"
+    }
+    val second = when {
+        connected && recording -> "host.local connected"
+        connected && notice != null -> "host.local connected"
+        connected -> "host.local connected: waiting for Start Show"
+        recording -> "host.local lost: still recording"
+        everConnected -> "host.local lost: reconnecting"
+        else -> "host.local not found: is this phone on travel router wifi?"
+    }
+    return "$first\n$second" + if (recording && notice != null) "\n$notice" else ""
 }

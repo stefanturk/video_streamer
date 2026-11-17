@@ -34,21 +34,19 @@ class AspectSurfaceView(context: Context) : SurfaceView(context) {
 }
 
 class MainActivity : Activity() {
-    private lateinit var mainButton: Button
     private lateinit var status: TextView
     private lateinit var liveBar: TextView
     private val zoomButtons = mutableMapOf<Float, Button>()
     private var currentZoom = 1f
     private var scope: kotlinx.coroutines.CoroutineScope? = null
     private val handler = Handler(Looper.getMainLooper())
-    private val dimRunnable = Runnable { dimScreen() }
     private val tick = object : Runnable { override fun run() { refresh(); handler.postDelayed(this, 1000) } }
 
     private fun prefs() = getSharedPreferences("vs", MODE_PRIVATE)
 
     override fun onCreate(savedInstanceState: Bundle?) {
         super.onCreate(savedInstanceState)
-        window.addFlags(WindowManager.LayoutParams.FLAG_KEEP_SCREEN_ON)
+        // The screen is not held on: it times out like any app's to save power. The rig lives in RigService and keeps going.
         val monitorView = AspectSurfaceView(this)
         monitorView.holder.addCallback(object : SurfaceHolder.Callback {
             override fun surfaceCreated(h: SurfaceHolder) {
@@ -59,11 +57,10 @@ class MainActivity : Activity() {
             override fun surfaceDestroyed(h: SurfaceHolder) { RigHub.monitor?.release(); RigHub.monitor = null }
         })
         status = TextView(this).apply {
-            textSize = 15f; setTextColor(Color.WHITE); gravity = Gravity.CENTER
+            textSize = 22f; setTextColor(Color.WHITE); gravity = Gravity.CENTER
             setOnLongClickListener { editDestination(); true }   // the only setting: where to send the stream
         }
         liveBar = TextView(this).apply { text = "LIVE"; textSize = 22f; setTextColor(Color.WHITE); gravity = Gravity.CENTER; setBackgroundColor(Color.RED); visibility = View.INVISIBLE }
-        mainButton = Button(this).apply { textSize = 28f; setOnClickListener { toggle() } }
         val zoomRow = LinearLayout(this).apply {
             orientation = LinearLayout.HORIZONTAL
             for (z in ZoomPolicy.PRESETS) {
@@ -74,7 +71,7 @@ class MainActivity : Activity() {
         val side = LinearLayout(this).apply {
             orientation = LinearLayout.VERTICAL; gravity = Gravity.CENTER; setPadding(8, 110, 8, 24)
             addView(liveBar, LinearLayout.LayoutParams(-1, -2)); addView(status, LinearLayout.LayoutParams(-1, -2))
-            addView(zoomRow, LinearLayout.LayoutParams(-1, -2)); addView(mainButton, LinearLayout.LayoutParams(-1, 0, 1f))
+            addView(zoomRow, LinearLayout.LayoutParams(-1, -2))
         }
         setContentView(LinearLayout(this).apply {
             orientation = LinearLayout.HORIZONTAL; setBackgroundColor(Color.BLACK)
@@ -83,7 +80,17 @@ class MainActivity : Activity() {
         })
         if (checkSelfPermission(Manifest.permission.CAMERA) != PackageManager.PERMISSION_GRANTED)
             requestPermissions(arrayOf(Manifest.permission.CAMERA, Manifest.permission.POST_NOTIFICATIONS), 1)
+        askToStayAwake()
         refresh()
+    }
+
+    /** The phones sit still on stands, so Doze would cut their network with the screen off. Ask once to be left alone. */
+    private fun askToStayAwake() {
+        val pm = getSystemService(android.os.PowerManager::class.java)
+        if (pm.isIgnoringBatteryOptimizations(packageName)) return
+        try {
+            startActivity(android.content.Intent(android.provider.Settings.ACTION_REQUEST_IGNORE_BATTERY_OPTIMIZATIONS, android.net.Uri.parse("package:$packageName")))
+        } catch (e: Exception) { Log.w("VS", "battery exemption: ${e.message}") }
     }
 
     override fun onStart() {
@@ -95,11 +102,10 @@ class MainActivity : Activity() {
             prefs().edit().remove("dest").apply()     // 0.15 and older kept a hand-typed stream address; host.local decides now
             // adb shell am start -n org.videostreamer.app/.MainActivity --es server http://192.168.68.52:9200  (no typing on the phone)
             intent.getStringExtra("server")?.let { u -> prefs().edit().putString("server", u.trim()).apply(); intent.removeExtra("server") }
-            if (intent.getBooleanExtra("autostart", false) && !RigHub.recording.value) { startSession(); intent.removeExtra("autostart") }
         }
         scope = kotlinx.coroutines.MainScope().also { sc ->
             sc.launch { RigHub.running.collect { refresh() } }
-            sc.launch { RigHub.recording.collect { refresh(); scheduleDim() } }
+            sc.launch { RigHub.recording.collect { refresh() } }
             sc.launch { RigHub.sendState.collect { refresh() } }
             sc.launch { RigHub.notice.collect { refresh() } }
             sc.launch { RigHub.videoFlowing.collect { refresh() } }
@@ -110,18 +116,9 @@ class MainActivity : Activity() {
     override fun onStop() {
         super.onStop()
         scope?.cancel(); scope = null
-        handler.removeCallbacks(tick); handler.removeCallbacks(dimRunnable)
+        handler.removeCallbacks(tick)
         // The rig keeps running when the app is left or the screen locks, so host.local can always reach the phone and Start Show
         // starts it (0.15 turned the camera off here, and a locked phone dropped off host.local). Swipe the app away to end it.
-    }
-
-    private fun startSession() {
-        startService(RigService.intent(this, RigService.ACTION_REC_START))   // queued until the camera is bound; host.local starts the stream
-    }
-
-    private fun toggle() {
-        // The phone's button is the recording only. Whether this phone streams is host.local's call (it is on air or about to be).
-        if (RigHub.recording.value) startService(RigService.intent(this, RigService.ACTION_REC_STOP)) else startSession()
     }
 
     private fun editDestination() {
@@ -139,40 +136,18 @@ class MainActivity : Activity() {
         refresh()
     }
 
-    // Power saving: 3 minutes into a recording the screen drops to minimum brightness and stops being held awake; a touch restores it.
-    private fun scheduleDim() {
-        handler.removeCallbacks(dimRunnable)
-        if (RigHub.recording.value) handler.postDelayed(dimRunnable, 180_000) else wakeScreen()
-    }
-
-    private fun dimScreen() {
-        window.clearFlags(WindowManager.LayoutParams.FLAG_KEEP_SCREEN_ON)
-        window.attributes = window.attributes.also { it.screenBrightness = 0.01f }
-    }
-
-    private fun wakeScreen() {
-        window.addFlags(WindowManager.LayoutParams.FLAG_KEEP_SCREEN_ON)
-        window.attributes = window.attributes.also { it.screenBrightness = WindowManager.LayoutParams.BRIGHTNESS_OVERRIDE_NONE }
-    }
-
-    override fun onUserInteraction() {
-        super.onUserInteraction()
-        wakeScreen(); scheduleDim()
-    }
-
     private fun refresh() {
         val rec = RigHub.recording.value
         val on = RigHub.running.value
         val send = RigHub.sendState.value
         val camOk = checkSelfPermission(Manifest.permission.CAMERA) == PackageManager.PERMISSION_GRANTED
         val notice = RigPolicy.missingPermissionNotice(camOk, true) ?: RigHub.notice.value
-        mainButton.text = if (rec || send != null) "Stop" else "Start"
-        mainButton.isEnabled = on
         val flowing = RigHub.videoFlowing.value
         liveBar.visibility = if (isLive(send, flowing)) View.VISIBLE else View.INVISIBLE
         val secs = if (rec && RigHub.recSince > 0) (System.currentTimeMillis() - RigHub.recSince) / 1000 else 0L
-        status.text = if (!on && notice == null) "starting camera..." else statusLine(rec, secs, send, notice, flowing) +
-            (if (!rec) "\nhold here for settings" else "")
+        val connected = System.currentTimeMillis() - RigHub.lastContactMs < 10_000
+        status.text = if (!on && notice == null) "starting camera..." else phoneStatus(rec, secs, connected, RigHub.everConnected, notice)
+        status.setTextColor(if (rec) Color.rgb(255, 90, 90) else Color.WHITE)
         for ((z, b) in zoomButtons) b.alpha = if (z == currentZoom) 1f else 0.5f
     }
 }

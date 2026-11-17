@@ -151,6 +151,46 @@ class AppTests(unittest.TestCase):
         self.assertEqual(self.cmds(), [])
         self.assertNotIn("rec_start", self.cmds(recording=False))             # and it does not restart
 
+    def test_every_reply_says_whether_the_pi_wants_this_phone_recording(self):
+        rec = lambda **kw: self.app.report(rep("a", **kw), "1.2.3.4")["record"]
+        self.assertFalse(rec())
+        self.app.start_show()
+        self.assertTrue(rec(recording=False)); self.assertTrue(rec(recording=False))   # a state, not a one-shot: never throttled
+        self.app.set_angle("a", {"phone_mode": "idle"}); self.assertFalse(rec())
+        self.app.set_angle("a", {"phone_mode": "record"}); self.assertTrue(rec())
+        self.app.set_angle("a", {"enabled": False}); self.assertFalse(rec())
+        self.app.set_angle("a", {"enabled": True}); self.app.stop_show()
+        self.assertFalse(rec())
+
+    def test_phones_that_follow_record_get_no_rec_commands(self):
+        self.app.report(rep("a"), "1.2.3.4")
+        self.app.start_show(); self.app.stop_show()
+        self.assertEqual(self.cmds(follows_record=True), [])                    # the queued rec_stop is not sent ...
+        self.app.start_show(); self.t[0] += 10
+        self.assertEqual(self.cmds(recording=False, follows_record=True), [])  # ... nor the start nag
+
+    def test_a_restarted_pi_with_the_show_on_wants_a_returning_phone_recording(self):
+        self.app.start_show()
+        app2 = App(self.path, FakeEngine(), Registry(), FakeAudio(), assets_dir=self.dir, now=lambda: 0)
+        self.assertTrue(app2.report(rep("a", recording=True, follows_record=True), "1.2.3.4")["record"])
+
+    def test_poll_wakes_the_moment_the_show_starts(self):
+        self.app.poll(rep("a", streaming=False, recording=False), "1.2.3.4", wait=0.01)
+        out = {}
+        def waiter():
+            t0 = time.monotonic(); out["r"] = self.app.poll(rep("a", streaming=False, recording=False), "1.2.3.4", wait=3.0)
+            out["dt"] = time.monotonic() - t0
+        th = threading.Thread(target=waiter); th.start()
+        time.sleep(0.15)
+        self.app.start_show()
+        th.join(4)
+        self.assertTrue(out["r"]["record"]); self.assertLess(out["dt"], 1.0)
+
+    def test_state_says_whether_the_webrtc_preview_exists(self):
+        self.assertFalse(self.app.state()["webrtc"])
+        self.eng.sinks = {"webrtc": object()}
+        self.assertTrue(self.app.state()["webrtc"])
+
     def test_show_state_survives_a_restart(self):
         self.app.start_show()
         app2 = App(self.path, FakeEngine(), Registry(), FakeAudio(), assets_dir=self.dir, now=lambda: 0)

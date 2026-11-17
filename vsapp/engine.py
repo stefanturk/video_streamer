@@ -4,6 +4,7 @@ import glob
 import os
 import queue
 import shlex
+import socket
 import subprocess
 import sys
 import threading
@@ -106,11 +107,27 @@ def hls_cmd(hls_dir: str, ffmpeg: str = "ffmpeg") -> str:
             f"-hls_segment_filename {d}/seg%06d.ts {d}/index.m3u8")
 
 
+def webrtc_cmd(srt_base: str, path: str = "program", ffmpeg: str = "ffmpeg") -> str:
+    """Program TS on stdin -> MediaMTX over local SRT (no re-encode). MediaMTX serves it as WebRTC (WHEP) for the iPad's
+    near-live preview (~0.3 s, vs 2-3 s for HLS)."""
+    url = shlex.quote(f"{srt_base.rstrip('/')}?streamid=publish:{path}&pkt_size=1316&latency=20000")
+    return f"{ffmpeg} -hide_banner -nostdin -loglevel error -fflags +genpts -f mpegts -i - -c copy -f mpegts {url}"
+
+
+def port_open(host: str, port: int, timeout: float = 0.3) -> bool:
+    try:
+        with socket.create_connection((host, port), timeout=timeout):
+            return True
+    except OSError:
+        return False
+
+
 class Engine:
     def __init__(self, ffmpeg_cmd: str = "ffmpeg", hold: float = 6.0, hdmi_cmd: Optional[str] = None,
                  stream_cmd: Optional[str] = None, dead_after: float = 2.0, log: Callable = lambda *a: None,
                  sim_files: Optional[Dict[str, str]] = None, sim_start_delay: float = 0.4, srt_latency_ms: int = 120,
-                 hls_dir: Optional[str] = None, hls_ffmpeg: str = "ffmpeg"):
+                 hls_dir: Optional[str] = None, hls_ffmpeg: str = "ffmpeg", webrtc_srt: Optional[str] = None,
+                 webrtc_ready: Optional[Callable[[], bool]] = None):
         self.ffmpeg_cmd, self.log = ffmpeg_cmd, log
         self.sim_files = sim_files or {}            # dev: a phone angle that replays a .ts file instead of listening on SRT
         self.sim_start_delay = sim_start_delay      # dev: how long a sim phone takes to start sending once told
@@ -126,6 +143,9 @@ class Engine:
         if hls_dir:
             os.makedirs(hls_dir, exist_ok=True)
             self.sinks["hls"] = Sink("hls", hls_cmd(hls_dir, hls_ffmpeg))
+        if webrtc_srt:                               # only while MediaMTX answers (its API port), so a missing one costs nothing
+            self.sinks["webrtc"] = Sink("webrtc", webrtc_cmd(webrtc_srt, ffmpeg=hls_ffmpeg),
+                                        ready=webrtc_ready or (lambda: port_open("127.0.0.1", 8889)), ready_every=5.0)
         self.hdmi_cmd, self.stream_cmd = hdmi_cmd, stream_cmd
         self._stops: Dict[str, threading.Event] = {}
         self._running = threading.Event()
@@ -178,6 +198,8 @@ class Engine:
         wants = [("hdmi", mode in ("hdmi", "both")), ("stream", mode in ("stream", "both"))]
         if "hls" in self.sinks:
             wants.append(("hls", mode != "neither"))     # web viewers + the iPad program view: on whenever we receive
+        if "webrtc" in self.sinks:
+            wants.append(("webrtc", mode != "neither"))
         for key, want in wants:
             s = self.sinks[key]
             if key == "hls" and want and s.thread is None:

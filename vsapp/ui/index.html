@@ -178,13 +178,37 @@ $("#watchbtn").onclick = openWatch;
 $("#autologo").onclick = () => S && api("/api/autologo", {on: !S.auto_logo}).then(() => toast(S.auto_logo ? "Auto logo on: quiet shows the logo" : "Auto logo off: the logo only when you tap it"));
 
 // ── program view: the same HLS the TVs' browsers play
-const pv = $("#pv"); let hls = null, pvRetry = null, pvWanted = false;
+const pv = $("#pv"); let hls = null, pc = null, pvRetry = null, pvWanted = false, rtcFails = 0;
+// WebRTC first (MediaMTX on the Pi, ~0.3 s behind, like the TVs); HLS (2-3 s) when the Pi has no MediaMTX or WebRTC fails.
+function pvStop(){
+  if (hls) { hls.destroy(); hls = null; }
+  if (pc) { const p = pc; pc = null; try { p.close(); } catch (e) {} }
+  pv.srcObject = null;
+}
+async function whep(){
+  const p = new RTCPeerConnection(); pc = p;
+  p.addTransceiver("video", {direction: "recvonly"});
+  p.ontrack = e => { pv.srcObject = e.streams[0] || new MediaStream([e.track]); pv.play().catch(() => {}); };
+  p.onconnectionstatechange = () => {
+    if (pc === p && ["failed", "disconnected", "closed"].includes(p.connectionState)) { rtcFails++; clearTimeout(pvRetry); pvRetry = setTimeout(pvStart, 1500); }
+    if (p.connectionState === "connected") rtcFails = 0;
+  };
+  await p.setLocalDescription(await p.createOffer());
+  await new Promise(ok => { if (p.iceGatheringState === "complete") return ok(); p.onicegatheringstatechange = () => p.iceGatheringState === "complete" && ok(); setTimeout(ok, 800); });
+  const r = await fetch(`http://${location.hostname}:8889/program/whep`, {method: "POST", headers: {"Content-Type": "application/sdp"}, body: p.localDescription.sdp});
+  if (!r.ok) throw new Error("whep " + r.status);
+  await p.setRemoteDescription({type: "answer", sdp: await r.text()});
+}
 async function pvStart(){
   clearTimeout(pvRetry);
-  if (hls) { hls.destroy(); hls = null; }
+  pvStop();
   if (!pvWanted) return;
+  if (S && S.webrtc && window.RTCPeerConnection && rtcFails < 3) {
+    try { await whep(); return; } catch (e) { rtcFails++; pvStop(); }
+  }
   try { const r = await fetch("/program/index.m3u8", {cache:"no-store"}); if (!r.ok || !(await r.text()).includes(".ts")) throw 0; }
   catch (e) { pvRetry = setTimeout(pvStart, 2000); return; }
+  if (rtcFails >= 3) setTimeout(() => { rtcFails = 0; }, 30000);       // try WebRTC again later
   if (window.Hls && Hls.isSupported()) {
     hls = new Hls({liveSyncDurationCount:2, liveMaxLatencyDurationCount:5, maxLiveSyncPlaybackRate:1.15, backBufferLength:10});
     hls.on(Hls.Events.ERROR, (e, d) => { if (d.fatal) pvRetry = setTimeout(pvStart, 1500); });
@@ -201,7 +225,7 @@ pv.addEventListener("playing", () => $("#pmsg").style.display = "none");
 pv.addEventListener("waiting", () => { if (pvWanted) $("#pmsg").style.display = "flex"; });
 function setProgram(want, why){
   $("#pmsgsub").textContent = why;
-  if (want !== pvWanted) { pvWanted = want; if (!want) { $("#pmsg").style.display = "flex"; pv.removeAttribute("src"); pv.load(); } pvStart(); }
+  if (want !== pvWanted) { pvWanted = want; if (!want) { $("#pmsg").style.display = "flex"; pvStop(); pv.removeAttribute("src"); pv.load(); } pvStart(); }
   if (!want) $("#pmsg").style.display = "flex";
 }
 

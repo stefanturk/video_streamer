@@ -3,7 +3,9 @@ import tempfile
 import time
 import unittest
 
-from vsapp.engine import Sink, hdmi_connected
+import socket
+
+from vsapp.engine import Engine, Sink, hdmi_connected, port_open, webrtc_cmd
 
 
 class SinkReadyTests(unittest.TestCase):
@@ -40,6 +42,22 @@ class SinkReadyTests(unittest.TestCase):
 
     def test_no_drm_at_all_counts_as_connected(self):
         self.assertTrue(hdmi_connected(os.path.join(tempfile.mkdtemp(), "nope")))   # Mac: let mpv open a window
+
+
+
+class WebrtcTests(unittest.TestCase):
+    def test_webrtc_feed_copies_the_program_to_mediamtx_over_srt(self):
+        c = webrtc_cmd("srt://127.0.0.1:8890", "program")
+        self.assertIn("-c copy", c); self.assertIn("-f mpegts", c)
+        self.assertIn("srt://127.0.0.1:8890?streamid=publish:program", c)
+
+    def test_engine_has_a_webrtc_sink_only_when_asked_and_only_feeds_a_running_mediamtx(self):
+        self.assertNotIn("webrtc", Engine().sinks)
+        e = Engine(webrtc_srt="srt://127.0.0.1:8890")
+        self.assertIn("webrtc", e.sinks)
+        srv = socket.socket(); srv.bind(("127.0.0.1", 0)); srv.listen(1); self.addCleanup(srv.close)
+        self.assertTrue(port_open("127.0.0.1", srv.getsockname()[1]))
+        self.assertFalse(port_open("127.0.0.1", 1))
 
 
 if __name__ == "__main__":

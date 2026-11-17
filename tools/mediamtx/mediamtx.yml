@@ -1,0 +1,26 @@
+# MediaMTX on the Pi: only the iPad's near-live program preview (WebRTC/WHEP, ~0.3 s behind).
+# vsapp feeds the program in over local SRT (127.0.0.1:8890, path "program"); browsers read
+# http://host.local:8889/program/whep. Everything else is off. HLS for /watch is still vsapp's own.
+logLevel: info
+api: no
+metrics: no
+pprof: no
+playback: no
+rtsp: no
+rtmp: no
+hls: no
+moq: no
+srt: yes
+srtAddress: 127.0.0.1:8890
+webrtc: yes
+webrtcAddress: :8889
+webrtcAllowOrigins: ['*']
+webrtcLocalUDPAddress: :8189
+webrtcLocalTCPAddress: ''
+webrtcIPsFromInterfaces: yes
+# only the real network: offering 127.0.0.1 made the iPad's connection pick a dead route (no frames)
+webrtcIPsFromInterfacesList: [eth0, wlan0]
+webrtcICEServers2: []
+paths:
+  program:
+    source: publisher

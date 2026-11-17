@@ -20,6 +20,9 @@ object RigHub {
     /** Encoder produced a frame in the last 2 s. LIVE is only shown when this is true. */
     val videoFlowing = MutableStateFlow(false)
     @Volatile var recSince = 0L
+    /** Epoch ms of the last answer from host.local; the screen says "connected" for 10 s after it. */
+    @Volatile var lastContactMs = 0L
+    @Volatile var everConnected = false
     @Volatile var zoom = 1f
     @Volatile var uplink: Uplink? = null
     @Volatile var camera: RigCamera? = null

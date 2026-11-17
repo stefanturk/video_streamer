@@ -166,4 +166,35 @@ class UplinkProtocolTest {
     }
 
     @Test fun pollPathAsksTheServerToHoldTheAnswer() = assertEquals("/api/phone/poll?wait=4", pollPath(4))
+
+    // --- the Pi says record / don't record ---------------------------------------------------------
+    @Test fun recordStateIsParsedAndMissingMeansNoOpinion() {
+        assertEquals(true, parseReply("""{"record":true}""")!!.record)
+        assertEquals(false, parseReply("""{"record":false}""")!!.record)
+        assertNull(parseReply("""{"ok":true}""")!!.record)
+    }
+
+    @Test fun reportSaysThePhoneFollowsTheRecordState() =
+        assertTrue(JSONObject(report().toJson()).getBoolean("follows_record"))
+
+    @Test fun startsWhenThePiWantsRecordingAndRetriesAtMostEvery5s() {
+        assertEquals(RecordAction.Start, recordAction(true, recording = false, cameraOn = true, nowMs = 10_000, lastStartMs = 0))
+        assertEquals(RecordAction.None, recordAction(true, recording = false, cameraOn = true, nowMs = 10_000, lastStartMs = 7_000))
+        assertEquals(RecordAction.None, recordAction(true, recording = true, cameraOn = true, nowMs = 10_000, lastStartMs = 0))
+        assertEquals(RecordAction.Start, recordAction(true, recording = false, cameraOn = false, nowMs = 10_000, lastStartMs = 0))  // queued until bound
+    }
+
+    @Test fun stopsOnlyWhenThePiSaysSoNeverBecauseThePiIsGone() {
+        assertEquals(RecordAction.Stop, recordAction(false, recording = true, cameraOn = true, nowMs = 0, lastStartMs = 0))
+        assertEquals(RecordAction.None, recordAction(null, recording = true, cameraOn = true, nowMs = 0, lastStartMs = 0))
+        assertEquals(RecordAction.None, recordAction(false, recording = false, cameraOn = true, nowMs = 0, lastStartMs = 0))
+    }
+
+    @Test fun phoneScreenSaysWhatItIsDoingAndWhyNot() {
+        assertEquals("● RECORDING  3:05\nvideo.lan connected", phoneStatus(true, 185, connected = true, everConnected = true, notice = null))
+        assertEquals("Standing by\nvideo.lan connected: waiting for Start Show", phoneStatus(false, 0, true, true, null))
+        assertEquals("Standing by\nvideo.lan not found: is this phone on travel router wifi?", phoneStatus(false, 0, false, false, null))
+        assertEquals("● RECORDING  0:09\nvideo.lan lost: still recording", phoneStatus(true, 9, false, true, null))
+        assertEquals("Not recording: storage full\nvideo.lan connected", phoneStatus(false, 0, true, true, "storage full"))
+    }
 }

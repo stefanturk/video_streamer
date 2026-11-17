@@ -45,6 +45,7 @@ def main(argv=None):
     ap.add_argument("--hls-dir", default=None, help="where the web/iPad program segments go (default: RAM on the Pi)")
     ap.add_argument("--also-port", type=int, action="append", default=[], help="listen here too (80 on the Pi, for bare http://host.local)")
     ap.add_argument("--public-port", type=int, default=None, help="port people reach us on (80 behind nginx on the Pi)")
+    ap.add_argument("--webrtc-srt", default=None, help="MediaMTX SRT address for the iPad's WebRTC preview, e.g. srt://127.0.0.1:8890")
     ap.add_argument("--stream-cmd", default=None, help="command that reads MPEG-TS on stdin for stream-out")
     ap.add_argument("--ffmpeg-cmd", default="ffmpeg")
     ap.add_argument("--docker", action="store_true", help="Mac: run the SRT listeners in the videostreamer-receiver image")
@@ -72,7 +73,7 @@ def main(argv=None):
 
     hdmi_cmd = a.hdmi_cmd or (HDMI_PRESETS[a.hdmi] if a.hdmi else None)
     engine = Engine(ffmpeg_cmd=ffmpeg_cmd, hdmi_cmd=hdmi_cmd, stream_cmd=a.stream_cmd, sim_files=sim_files, srt_latency_ms=a.srt_latency,
-                    hls_dir=a.hls_dir or default_hls_dir())
+                    hls_dir=a.hls_dir or default_hls_dir(), webrtc_srt=a.webrtc_srt)
     engine.start()
     app = App(settings, engine, Registry(), audio, assets_dir=assets_dir, srt_base=a.srt_base if not a.sim else 9300)
     app.public_port = a.public_port or (80 if 80 in a.also_port else None)

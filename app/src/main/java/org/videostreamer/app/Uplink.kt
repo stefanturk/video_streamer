@@ -62,6 +62,8 @@ class Uplink(private val ctx: Context, private val host: UplinkHost, private val
     private var pollSupported = true
     private var lastDest: String? = null
     private var lastWant: Boolean? = null
+    private var lastRecStartMs = 0L
+    private var lastRecWant: Boolean? = null
 
     fun start() {
         if (running) return
@@ -90,6 +92,7 @@ class Uplink(private val ctx: Context, private val host: UplinkHost, private val
     private fun loop() {
         while (running) {
             val ok = try { tick() } catch (e: InterruptedException) { break } catch (e: Exception) { Log.w(TAG, "uplink: ${e.message}"); false }
+            if (ok) { RigHub.lastContactMs = System.currentTimeMillis(); RigHub.everConnected = true }
             // a long-poll that answered is immediately followed by the next one; errors and the old protocol wait a bit
             val pause = if (!ok) 2000L else if (pollSupported) 0L else 5000L
             if (pause > 0) try { Thread.sleep(pause) } catch (e: InterruptedException) { break }
@@ -104,15 +107,26 @@ class Uplink(private val ctx: Context, private val host: UplinkHost, private val
         val reply = raw?.let { parseReply(String(it)) } ?: return false
         snapEverySec = reply.snapshotEvery
         reply.size?.let { host.wantSize(it) }
+        val follows = reply.record != null          // a 0.17+ server says record as a state; its rec_* commands are only for old apps
         for (c in reply.commands) when (c.cmd) {
-            "rec_start" -> host.startRecording()
-            "rec_stop" -> host.stopRecording()
+            "rec_start" -> if (!follows) host.startRecording()
+            "rec_stop" -> if (!follows) host.stopRecording()
             "zoom" -> c.value?.let { host.setZoom(it.toFloat()) }
             "snapshot" -> snapNow = true
             "set_snapshot_every" -> c.seconds?.let { snapEverySec = it }
             "level" -> refGravity = gravity
             "keyframe" -> host.requestKeyframe()
             "purge" -> host.purge()
+        }
+        val now = System.currentTimeMillis()
+        val ra = recordAction(reply.record, host.recording(), host.cameraOn(), now, lastRecStartMs)
+        if (reply.record != lastRecWant || ra != RecordAction.None) {
+            Log.i(TAG, "host.local: record=${reply.record} recording=${host.recording()} -> $ra"); lastRecWant = reply.record
+        }
+        when (ra) {
+            RecordAction.Start -> { lastRecStartMs = now; host.startRecording() }
+            RecordAction.Stop -> host.stopRecording()
+            RecordAction.None -> {}
         }
         val a = streamAction(reply.stream, reply.streamTo, host.sending(), lastDest, host.cameraOn())
         if (reply.stream != lastWant || a != StreamAction.None) {
@@ -179,4 +193,4 @@ class Uplink(private val ctx: Context, private val host: UplinkHost, private val
     companion object { const val TAG = "VSUplink" }
 }
 
-object BuildConfigVersion { const val NAME = "0.16" }
+object BuildConfigVersion { const val NAME = "0.17" }

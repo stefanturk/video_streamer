@@ -68,3 +68,8 @@ Marked **built** (overnight), **next** (small, safe, worth doing), **needs you**
 - **Close the film link** - a switch "Open / Closed to new guests" (those already in carry on), simpler than a code for "enough guests now". **built (Q14)**
 - **Lower third on the program** - the performer's name over the picture. Needs a re-encode of the program, which the design avoids. **later**
 - **Operator PIN** - one PIN for the control room's dangerous buttons (purge, band, stop show). **needs you** (decision on how it should feel)
+
+## Round 6 (phase 3, 04:25)
+- **README refresh** - the README still described only the phone app and the switcher; it now covers the control room, the pages, the keys and the check tools. **built (Q15)**
+- **Per-route access log** (who opened the film link and when, no video) for a show's after-action review. **next**
+- **Phone app update nudge** - the control room tells you which phones run an older app version than the server expects. **next**

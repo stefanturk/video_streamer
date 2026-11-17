@@ -20,6 +20,30 @@ Design: `docs/superpowers/specs/`. Plan: `docs/superpowers/plans/`.
 
 Needs: Docker Desktop (8 GB+ memory), adb with the phone paired (Settings -> Developer options -> Wireless debugging -> Pair device with pairing code, then `adb pair ip:port code`).
 
+## host.local: the control room and the show (`vsapp/`)
+The app on the Pi (or the Mac) that receives every phone, cuts between them and serves the pages. Python standard library only.
+
+| Page | What it is |
+|---|---|
+| `http://host.local/` (Mac: `http://localhost:9200/`) | The control room (iPad): tiles, Start show, Auto / Smart / Manual, ready check, show report |
+| `http://host.local/watch` | The program in any browser (WebRTC about 0.5 s behind, HLS fallback) |
+| `https://host.local/film` | Guests film from a link (self-signed https; `/join` still redirects here). A QR code is on the Stream sheet |
+
+| Do this | Command |
+|---|---|
+| Run the whole thing on the Mac with real phones (SRT in Docker, MediaMTX, https film link) | `tools/mac_show.sh` |
+| Run it with fake phones, nothing else needed | `python3 -m vsapp --sim --port 9301` |
+| Pi tests | `python3 -m pytest -q vsapp` |
+| Phone app tests | `./build_android.sh test` |
+| 10-minute soak with 8 fake phones | `python3 tools/soak.py --minutes 10` |
+| Browser checks (headless Chrome, fake camera; need `tools/mac_show.sh` running) | `python3 tools/film_test.py`, `tools/coexist_test.py`, `tools/film_reconnect_test.py` |
+| Read-only look at the Pi before a deploy | `tools/pi_preflight.sh` |
+| Deploy to the Pi (restarts only video_streamer and video_mediamtx) | `tools/pi_install.sh`, steps in `docs/pi-deploy-0.20.md` |
+
+Keys in the control room: 1-9 cut to that camera, B back, L logo now, M / A / S manual / auto / smart.
+More: `docs/ideas.md` (what else would help), `docs/big-plans.md` (real domains, security and what each route exposes),
+`docs/overnight-0.20.md` (what 0.20 changed and how it was checked).
+
 ## Notes
 - The Docker image is `linux/amd64` (Google ships no linux-arm64 aapt2). Gradle cache lives in the `videostreamer-gradle` Docker volume.
 - Gradle comes from the image (pinned 8.10.2); no wrapper jar is committed.

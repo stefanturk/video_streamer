@@ -155,3 +155,6 @@ Rules unchanged (no Pi deploy/restart, no stage_lighting/router/mixer, never del
 - All Q items done again: next run = brainstorm round 5.
 - Run 34 (brainstorm round 5 + Q14): ideas in docs/ideas.md. Built "Film link: Open / Closed to new guests" (Stream sheet, /api/guests_open, saved): a closed link refuses NEW guest ids (reply closed:true, the film page says "Filming is closed for now. Ask the crew to open it, then reload") while guests already in carry on. Tests first (red -> green), 329 Pi tests green. Live: restarted the Mac show (new server code), closed the link, a headless guest got the closed message, link reopened afterwards.
 - [x] Q14. Close the film link
+- Run 35 (brainstorm round 6 + Q15): ideas added. README refreshed (it had nothing about vsapp): control room / watch / film pages, run and test commands, the browser check tools, keys, links to the docs. Docs only; commands cross-checked against files that exist.
+- [x] Q15. README refresh
+- [ ] Q16. Phone app update nudge: the ready check names phones whose app version is older than the one this server ships

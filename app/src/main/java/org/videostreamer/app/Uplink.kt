@@ -218,4 +218,4 @@ class Uplink(private val ctx: Context, private val host: UplinkHost, private val
     companion object { const val TAG = "VSUplink" }
 }
 
-object BuildConfigVersion { const val NAME = "0.19" }
+object BuildConfigVersion { const val NAME = "0.20" }

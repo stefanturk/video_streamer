@@ -1,8 +1,55 @@
 # Overnight 0.20 ledger
 Plan: /Users/the owner/.claude/plans/i-want-to-start-toasty-bentley.md (started 2026-11-16 23:00, hourly runs, 10 max)
 
-## Morning summary
-(written by the last run)
+## Morning summary (written 23:35 Nov 16 by the overnight run; all 11 items finished in about 40 minutes)
+
+**Shipped (all on main, 283 Pi tests + 46 UplinkProtocol Kotlin tests green):**
+1. Phones keep recording when host.local is lost (the 2-minute stop is gone; swipe-away still stops cleanly). b8a31f2
+2+3. Phone panel redesign: rounded dark panel, no "host.local connected" text, a big red card **only** when there is no
+   control room ("NO CONTROL ROOM / Switch this phone to travel router Wi-Fi"), a green **FEATURED** box above LIVE whenever
+   the camera is on the TVs (whoever put it there). 9e59e70 + 69bf01b
+4. Control room: a phone we cannot hear goes dark with NOT CONNECTED and one clear message (last seen N min ago); the stale
+   battery / tipped / heat alerts and "didn't start" are gone for it. 89b3c4f
+5. Charging: tile shows time to full, and a warning if it is plugged in but still draining. 55c1093
+6. Hold-to-zoom follows your finger (new /api/zoom/move). ad0c9ca
+7. A guest who closes the page leaves in about a second (no "didn't start"); a silent guest is dropped after 10 s. 4789521
+8. "Join" is now "Film" (/film; old /join links and QR codes redirect). 99c04c9
+9. One camera job per phone: a newer film tab takes over (the old tab says so); "camera busy" message; /watch pauses on a
+   phone that is filming; the server kicks a guest's old MediaMTX session so a second QR scan never fails. 994a0d6
+9b. Security: the guests' https door serves only the guest pages; guests cannot pose as real phones; per-address limits;
+    names sanitized; nosniff / no-referrer / CSP headers; fixed a latent reset race on refused POSTs. 2a0b1c7
+10. App version 0.20 (versionCode 20), HLS fallback re-checked, docs/big-plans.md (domains, threat table, to-dos).
+
+**Checked live (Mac show + both phones + headless Chrome):** 7a and 8a run APK 0.20 and report to the Mac show; 8a force-stop
+-> /state showed it offline with one alert, then recovered; two film tabs (tools/film_test.py): tab B took over in 1.2 s, A
+showed "moved", /watch paused, closing a tab removed the guest in 1 s, all under the real CSP; /watch falls back to HLS when
+MediaMTX is stopped (video kept advancing) and returns to WebRTC after.
+
+**NOT verified (needs your eyes / a lit phone):**
+- The new phone panel, the red warning card and the green FEATURED box: both phones are behind a secure lock screen, so I
+  could not screenshot them. Unlock one and look. (Pull the Mac show to see the red card.)
+- Hold-and-drag zoom on a real picture; the charging time on a phone that is really charging (neither was: see below).
+- The real Android app + Chrome /watch on one phone (the server rule is by IP and is unit tested).
+
+**Please check first thing:**
+- **Phones are nearly dead.** At 23:30 the 7a was ~10% and the 8a ~9%, neither charging (the 8a, on its wireless pad, is too
+  hot at 42 C to charge and is overheating). The app closes the recording cleanly at 2% battery, so the files should be
+  fine, but run tools/check_recording.sh on the newest file of each. The 7a also warned "storage full in ~26 min (10 GB)".
+- My installs (23:11 and 23:32) and one force-stop of the 8a restarted the app while it was recording, so each phone has a
+  few shorter files from tonight; the ones cut by those restarts may be unfinalized. I deleted nothing.
+- The Pi does not have 0.19c or 0.20 yet (deploy needs you awake; check port 443 is free first). Not touched: Pi,
+  stage_lighting, router, mixer.
+- Rotate the stage_lighting secrets (leaked in chat earlier).
+
+**Rulings I made:** FEATURED box = on the TVs, whoever put it there (you chose this); newest film tab wins (you chose this);
+watch+film always blocked (you chose this); guest silence limit 10 s; /join kept as a redirect; the watch block is by client
+IP (loopback never counts); the MediaMTX control API is on, bound to 127.0.0.1 only; gradlew does not exist, Kotlin tests run
+with ./build_android.sh test.
+
+**Next ideas:** operator PIN on the control room; show code for /film; real domains (docs/big-plans.md); item list in
+docs/next-steps.md.
+
+(Log timestamps below are approximate; everything ran between 23:00 and 23:40.)
 
 ## Items
 - [x] 1. Phone keeps recording when host.local is lost
@@ -15,7 +62,7 @@ Plan: /Users/the owner/.claude/plans/i-want-to-start-toasty-bentley.md (started 
 - [x] 8. join -> film (/join redirects)
 - [x] 9. One camera job per phone (newest film tab wins; watch blocked while filming)
 - [x] 9b. Security hardening (guest https serves only guest routes, limits, headers)
-- [ ] 10. Robustness sweep, version 0.20, docs/big-plans.md (steezysound.com/film + /watch, security), morning summary
+- [x] 10. Robustness sweep, version 0.20, docs/big-plans.md (steezysound.com/film + /watch, security), morning summary
 
 ## Log
 - Run 0 (23:10): item 3 server half done and pushed: poll/report reply now has on_air (+ cut wakes long-poll). Phone half (Kotlin parse, RigHub.onAir, green box) still to do. Cron changed to every 15 min; model switched Opus->Sonnet mid-run.
@@ -28,3 +75,4 @@ Plan: /Users/the owner/.claude/plans/i-want-to-start-toasty-bentley.md (started 
 - Run 7 (00:10): item 8 done. Guest page is now /film (ui/film.html, title "host.local film"); /join and /join.html redirect to it (https: 302 /film; http: 302 to https://host:port/film) so printed QR codes still work; net.join_urls, the iPad Stream sheet card ("Film with us - join the crew") and mac_show.sh text say film. /join/whip and /join/leave stay as internal routes. 273 Pi tests green. Live: restarted the Mac show (the old vsapp process had to be killed by pid because "Python -m vsapp" has a capital P; phones kept recording); https://localhost:9443/film = 200, /join and http /join redirect to /film.
 - Run 8 (00:3x): item 9 done. (a) film.html: BroadcastChannel("vs-film") (localStorage fallback): a new tab says hello 700 ms before asking for the camera, older tab releases camera + stops sending + shows "Filming moved to your other tab" (no leave beacon from it, they share the guest id); NotReadableError -> "Your camera is busy. Close the host.local app or your other camera tab". (b) server: WHIP kicks the guest's old MediaMTX session first (GET /v3/webrtcsessions/list + POST .../kick/<id>, localhost :9997, enabled in both mediamtx yml; best effort); fixed a latent race: WHIP/leave now read the body before refusing (unread body reset the answer; showed as a flaky test). (c) watch blocked while filming: App.note_client + filming_ip (a phone/guest reporting from that IP within 15 s; loopback never), /api/addresses has filming; watch.html pauses on filming or on a film tab's channel beat ("This phone is filming. Watching is paused"). 278 Pi tests green. LIVE (headless Chrome + fake camera, tools/film_test.py, Mac show): tab A films, tab B takes over in 1.1 s and A shows the moved message, guest stays 1 (renamed TabB), /watch in the same browser pauses, closing B removes the guest in 1 s. Not tested: the real Android app + Chrome /watch on one phone (needs the phone's browser; the server rule covers it by IP).
 - Run 9 (00:5x): item 9b done. The guests' https door now serves ONLY: /film (+/join redirect), /watch, /program/*, /vendor/hls.min.js + program.js, /api/addresses, /health; POSTs only report/poll/snapshot (guest ids with guest:true; a real-phone id gets 403), /join/whip, /join/leave. Everything else (/, /state, /source, /snapshot, every /api/* control route) is 404 there; bodies are read before any refusal. Per-address limits on the door (whip 10/min, snapshot 120/min, report+poll 240/min; 429 + Retry-After). Guest names stripped of < > & quotes and cut to 24. All responses: X-Content-Type-Options nosniff + Referrer-Policy no-referrer; /film and /watch also a CSP (self + inline, blob/data images, connect-src *, frame-ancestors self). 283 Pi tests green. Live: tools/film_test.py (headless Chrome, fake camera, real CSP) still passes. Note: the plain http :9200 side is still the open control room (LAN-only by design, as before); the threat table goes into docs/big-plans.md in item 10.
+- Run 10: item 10 done: versionName 0.20 / versionCode 20 (Uplink NAME 0.20), APK built and installed on 7a + 8a; HLS fallback verified in Chrome; docs/big-plans.md written; morning summary above.

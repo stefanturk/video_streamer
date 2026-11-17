@@ -63,3 +63,8 @@ Marked **built** (overnight), **next** (small, safe, worth doing), **needs you**
 - **Beep when a phone drops mid-show** - a short tone on the control room device (off by default, a switch). **built (Q13)**
 - **Copy the show report** - a Copy button on the report sheet (plain text). **built (Q12)**
 - **Per-camera "ready" tap** - each camera operator taps a button on their phone ("I'm set") and the ready bar waits for all of them. **later**
+
+## Round 5 (phase 3, 04:00)
+- **Close the film link** - a switch "Open / Closed to new guests" (those already in carry on), simpler than a code for "enough guests now". **built (Q14)**
+- **Lower third on the program** - the performer's name over the picture. Needs a re-encode of the program, which the design avoids. **later**
+- **Operator PIN** - one PIN for the control room's dangerous buttons (purge, band, stop show). **needs you** (decision on how it should feel)

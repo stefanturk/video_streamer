@@ -296,6 +296,8 @@ def make_handler(app):
                     app.set_test_tvs(bool(body["on"]))
                 elif path == "/api/set_minutes":
                     app.set_set_minutes(float(body["minutes"]))
+                elif path == "/api/guests_open":
+                    app.set_guests_open(bool(body["on"]))
                 elif path == "/api/film_code":
                     app.set_film_code(bool(body["on"]))
                 elif path == "/api/quiet_rotate":

@@ -33,7 +33,7 @@ GUEST_FORGET_S = 10.0  # a guest page silent this long is gone: its tile goes (a
 GUEST_READ = "rtsp://127.0.0.1:8554"   # where the engine reads a guest's camera (MediaMTX; path = the guest's id)
 
 DEFAULTS = {"show": False, "output": "hdmi", "control": "auto", "band": None, "interval": 6.0, "silence_s": 4.0, "snapshot_every": 30,
-            "size": "1080p", "angles": {}, "quiet_source": {}, "quiet_rotate": False, "film_code": "", "set_minutes": 60,
+            "size": "1080p", "angles": {}, "quiet_source": {}, "quiet_rotate": False, "film_code": "", "set_minutes": 60, "guests_open": True,
             "keep_recordings": True}    # False = delete each phone's finished files after Stop show. Deleting is never on the iPad:
                                         # the owner or Claude runs tools/purge_recordings.sh after checking the files saved
 
@@ -236,6 +236,8 @@ class App:
             aid = str(r["id"])
             a = self.s["angles"].get(aid)
             if a is None:
+                if not self.s.get("guests_open", True):
+                    return {"ok": False, "closed": True, "guest": True, "show": bool(self.s["show"]), "commands": []}
                 active = [g for g in self._guests() if self.registry.age(g) is not None and self.registry.age(g) <= CONTACT_S]
                 if len(active) >= GUEST_MAX:
                     return {"ok": False, "full": True, "guest": True, "show": bool(self.s["show"]), "commands": []}
@@ -664,6 +666,11 @@ class App:
             self._test_until = self.now() + TEST_PATTERN_S
             self._decide()
 
+    def set_guests_open(self, on: bool):
+        """Close the film link to new guests (those already in carry on) or open it again."""
+        with self.lock:
+            self.s["guests_open"] = bool(on); self._save(); self.changed.notify_all()
+
     def set_film_code(self, on: bool):
         """Film link: open (as before) or needs a code that the QR carries. Turning it on makes a fresh code every time."""
         with self.lock:
@@ -791,7 +798,7 @@ class App:
                     "engine": st, "on_air": st.get("current"), "on_air_name": self._name_of(st.get("current")),
                     "audio": {"online": bool(getattr(self.audio, "online", True)), "levels": levels, "no_signal": no_signal,
                               "silent": self.silence.silent},
-                    "alert_count": n_alerts, "server_time": self.now(), "interval": self.s["interval"], "size": self.s["size"], "auto_logo": self.director.auto_logo, "quiet_rotate": bool(self.s.get("quiet_rotate")), "film_code": self.s.get("film_code") or "", "rig": self.rig_health(), "test_tvs": bool(self._test_until), "ready": self.readiness(), "set_minutes": self.s["set_minutes"], "report": self.show_report(), "left_s": self._left_s(),
+                    "alert_count": n_alerts, "server_time": self.now(), "interval": self.s["interval"], "size": self.s["size"], "auto_logo": self.director.auto_logo, "quiet_rotate": bool(self.s.get("quiet_rotate")), "film_code": self.s.get("film_code") or "", "guests_open": bool(self.s.get("guests_open", True)), "rig": self.rig_health(), "test_tvs": bool(self._test_until), "ready": self.readiness(), "set_minutes": self.s["set_minutes"], "report": self.show_report(), "left_s": self._left_s(),
                     "airtime": {k: round(v, 1) for k, v in self._airtime.items()}, "keep_recordings": self.s["keep_recordings"], "webrtc": "webrtc" in (getattr(self.engine, "sinks", None) or {}),
                     "director": self.director.status(), "photo_every": self._photo_every({}), "smart_ok": self.picker is not None and bool(levels)}
 

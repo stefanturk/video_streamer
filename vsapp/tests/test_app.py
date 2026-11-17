@@ -939,6 +939,23 @@ class GuestTests(unittest.TestCase):
         self.assertTrue(r["on_air"]); self.assertGreaterEqual(r["air_s"], 3)
         self.assertEqual(0, self.app.report(guest("guest-other"), "1.2.3.4")["air_s"])
 
+    def test_closing_the_film_link_refuses_new_guests_but_keeps_the_ones_in(self):
+        self.app.report(guest("guest-aaaa"), "1.2.3.4")
+        self.assertTrue(self.app.state()["guests_open"])
+        self.app.set_guests_open(False)
+        self.assertFalse(self.app.state()["guests_open"])
+        r = self.app.report(guest("guest-bbbb"), "1.2.3.4")
+        self.assertFalse(r["ok"]); self.assertTrue(r["closed"])
+        self.assertNotIn("guest-bbbb", [a["id"] for a in self.app.state()["angles"]])
+        self.assertTrue(self.app.report(guest("guest-aaaa"), "1.2.3.4")["ok"])      # already in: carries on
+        self.app.set_guests_open(True)
+        self.assertTrue(self.app.report(guest("guest-bbbb"), "1.2.3.4")["ok"])
+
+    def test_guests_open_is_remembered(self):
+        self.app.set_guests_open(False)
+        app2 = App(self.path, self.eng, Registry(), self.audio, assets_dir=self.dir, now=lambda: 0)
+        self.assertFalse(app2.state()["guests_open"])
+
     def test_a_guest_waiting_for_a_turn_is_told_how_many_are_ahead(self):
         self.app.set_output("hdmi"); self.app.start_show()
         ids = ("guest-aaaa", "guest-bbbb", "guest-cccc")

@@ -118,6 +118,11 @@ class ServerTests(unittest.TestCase):
     def test_back_endpoint_is_refused_with_nothing_before(self):
         self.assertEqual(400, self.js("/api/back", {})[0])
 
+    def test_guests_open_endpoint(self):
+        self.assertEqual(200, self.js("/api/guests_open", {"on": False})[0])
+        self.assertFalse(self.js("/state")[1]["guests_open"])
+        self.assertEqual(200, self.js("/api/guests_open", {"on": True})[0])
+
     def test_set_length_endpoint(self):
         self.assertEqual(200, self.js("/api/set_minutes", {"minutes": 75})[0])
         self.assertEqual(75, self.js("/state")[1]["set_minutes"])

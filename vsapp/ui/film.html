@@ -221,6 +221,7 @@ function paint() {
   let label = "Feature me", why = "";
   if (moved && !stream) why = "<b>Filming moved to your other tab.</b> Tap below to film from this one instead.";
   else if (!stream) why = "Film the show with your phone. Press <b>★ Feature me</b> and your camera is on the big screen.";
+  else if (L.closed) why = "<b>Filming is closed for now.</b> Ask the crew to open it, then reload this page.";
   else if (L.error === "code") why = "<b>This film link needs a code.</b> Scan the QR code on the iPad again.";
   else if (L.lost) why = "<b>Lost host.local.</b> Check you're on the party Wi-Fi.";
   else if (L.full) why = "<b>The show is full</b> (4 guest cameras). Trying again…";

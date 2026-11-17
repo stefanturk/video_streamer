@@ -26,4 +26,12 @@ echo "== listening";    ss -ltnup 2>/dev/null | awk "NR>1{print \$1, \$5}" | sor
 echo "== services";     systemctl is-active stage_lighting nginx dnsmasq 2>/dev/null | paste -sd" " -
 echo "== network";      ip -br addr | grep -v "^lo"; iw dev 2>/dev/null | grep -E "Interface|ssid|channel"
 echo "== video_streamer"; ls -d ~/video_streamer 2>/dev/null || echo "not installed"
+echo "== 0.20 deploy needs (read-only)"
+for p in 443 9997 8889 8189 8890 8554; do
+  if ss -ltnu 2>/dev/null | awk "{print \$5}" | grep -q ":$p\$"; then echo "port $p: IN USE by: $(ss -ltnup 2>/dev/null | grep ":$p " | head -1 | sed "s/.*users:/users:/")"; else echo "port $p: free"; fi
+done
+echo "openssl: $(command -v openssl || echo MISSING)  (the self-signed certificate for /film needs it)"
+echo "mediamtx binary: $(ls ~/video_streamer/tools/mediamtx/bin/mediamtx 2>/dev/null || echo MISSING)"
+echo "services: video_streamer=$(systemctl is-active video_streamer 2>/dev/null) video_mediamtx=$(systemctl is-active video_mediamtx 2>/dev/null)"
+echo "installed vsapp has film page: $(ls ~/video_streamer/vsapp/ui/film.html 2>/dev/null || echo no)"
 '

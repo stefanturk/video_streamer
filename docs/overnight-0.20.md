@@ -149,5 +149,7 @@ Rules unchanged (no Pi deploy/restart, no stage_lighting/router/mixer, never del
 - Run 31 (brainstorm round 4 + Q11): ideas in docs/ideas.md (back button, beep on dropout, copy show report, per-camera ready tap). Built Back: App.back() ("last channel": the camera on air before this one, toggles on repeat, refused when nothing before or that camera has gone), /api/back, "Back" button and key B. A cut to or from the logo does not count. Tests first (red -> green), 326 Pi tests green; checked on a sim run: keys 1,2,3 then Back -> previous camera, key b -> back again.
 - [x] Q11. Back button
 - [x] Q12. Copy the show report (button on the report sheet)
-- [ ] Q13. Optional beep when a phone drops mid-show
+- [x] Q13. Optional beep when a phone drops mid-show
 - Run 32 (Q12): "Copy" on the show report sheet puts the report on the clipboard as plain text (length, cuts, airtime per camera with %, lowest battery); works on http (no clipboard API on the LAN) through a hidden-textarea fallback. UI only; checked in headless Chrome on a sim show (text printed, toast "Report copied"). 326 Pi tests green. Minor: "1 cuts" (no singular) in the text.
+- Run 33 (Q13): optional beep. Stream sheet "Alerts: Silent / Beep when a phone drops" (off by default, remembered on that device): a two-tone beep (WebAudio) when, during a show, a phone newly goes silent or a red alert appears (guests ignored; the first look after opening the page never beeps; no beep when nothing is new). Logic checked in headless Chrome with fake states (warn-only ignored, bad and contact counted, show-off ignored, only NEW troubles); the switch renders and stores. The actual sound was not heard. 326 Pi tests green.
+- All Q items done again: next run = brainstorm round 5.

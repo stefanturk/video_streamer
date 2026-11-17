@@ -212,12 +212,33 @@ function clockChip(){
   e.style.display = ""; e.textContent = t >= 0 ? m + " left" : "over by " + m;
   e.style.color = t < 0 ? "#ff8a8a" : t < 300 ? "#ffb27a" : "#9a9a9a";
 }
+// Optional beep (off by default, this device only): a short tone when a phone newly drops out or turns red during the show
+let beepOn = false; try { beepOn = localStorage.getItem("vs_beep") === "1"; } catch (e) {}
+let beepCtx = null, troubleSeen = null;
+function troubleSet(st){                       // "phoneId:kind" for every red alert of a connected-or-lost phone, only while the show runs
+  const out = new Set(); if (!st || !st.show) return out;
+  for (const a of st.angles || []) { if (a.guest || !a.phone) continue;
+    for (const x of a.phone.alerts || []) if (x.level === "bad" || x.kind === "contact") out.add(a.id + ":" + x.kind); }
+  return out;
+}
+function newTrouble(prev, now){ return prev ? [...now].filter(k => !prev.has(k)) : []; }
+function beepWatch(){
+  const now = troubleSet(S), fresh = newTrouble(troubleSeen, now); troubleSeen = now;
+  if (beepOn && fresh.length) beep();
+}
+function beep(){
+  try {
+    beepCtx = beepCtx || new (window.AudioContext || window.webkitAudioContext)();
+    for (const [i, f] of [[0, 880], [0.22, 660]]) { const o = beepCtx.createOscillator(), g = beepCtx.createGain(); o.frequency.value = f; o.connect(g); g.connect(beepCtx.destination);
+      const t = beepCtx.currentTime + i; g.gain.setValueAtTime(0.2, t); g.gain.exponentialRampToValueAtTime(0.001, t + 0.18); o.start(t); o.stop(t + 0.2); }
+  } catch (e) {}
+}
 function rigChip(){
   const w = S.rig && S.rig.warn || [], e = $("#srv");
   e.textContent = w.length ? "⚠ " + w[0] : "control room"; e.style.color = w.length ? "#ffb27a" : "";
 }
 function readyBanner(){
-  rigChip(); paintHide(); clockChip();
+  rigChip(); paintHide(); clockChip(); beepWatch();
   if (prevShow === true && S.show === false && S.report && S.report.seconds > 5) openReport();     // the show just stopped
   prevShow = S.show;
   const e = $("#ready"), r = S.ready;
@@ -482,6 +503,9 @@ async function openWatch(){
   showSheet(`<h2>Stream</h2><div class="hint">Point a phone camera at a code. TVs on the Pi's HDMI need nothing.</div>
     <div id="qrs" class="qrs"><div class="hint">…</div></div><div id="addrs"></div>
     <div id="roster"></div>
+    <label style="margin-top:14px">Alerts</label>
+    <div class="seg" id="beepsw" style="display:flex"><button data-v="0" class="${beepOn ? "" : "on"}">Silent</button><button data-v="1" class="${beepOn ? "on" : ""}">Beep when a phone drops</button></div>
+    <div class="hint">A short two-tone beep on this device when a phone goes silent or turns red during a show.</div>
     <label style="margin-top:14px">TVs</label>
     <div class="row"><button class="btn" id="testtv" ${S.show ? "disabled" : ""}>${S.test_tvs ? "Stop the test pattern" : "Test the TVs"}</button></div>
     <div class="hint">${S.show ? "Stop the show first: the test pattern replaces the program." : "Puts colour bars and a clock on every screen for up to a minute, to check cables, overscan and which screen is which."}</div>
@@ -489,6 +513,10 @@ async function openWatch(){
     <div class="seg" id="f_code" style="display:flex"><button data-v="0" class="${S.film_code ? "" : "on"}">Anyone with the link</button><button data-v="1" class="${S.film_code ? "on" : ""}">Needs the code</button></div>
     <div class="hint">${S.film_code ? "The code is in the QR link above. Turning it off and on again makes a new one." : "Anyone on this Wi-Fi who opens the film link can add a camera (up to 4)."}</div>
     <div class="row" style="margin-top:14px"><button class="btn" style="margin-left:auto" onclick="closeSheet()">Done</button></div>`);
+  $("#beepsw").onclick = e => { const b = e.target.closest("button"); if (!b) return; beepOn = b.dataset.v === "1";
+    try { localStorage.setItem("vs_beep", beepOn ? "1" : "0"); } catch (x) {}
+    if (beepOn) beep();                                  // the tap that turns it on also unlocks the browser's audio
+    $("#beepsw").querySelectorAll("button").forEach(x => x.classList.toggle("on", x === b)); };
   $("#testtv").onclick = () => api("/api/test_tvs", {on: !S.test_tvs}).then(() => setTimeout(openWatch, 300));
   // who is filming from a link right now, with a Block button each (a blocked guest stays on screen but is never put on air)
   const guests = (S.angles || []).filter(x => x.guest);

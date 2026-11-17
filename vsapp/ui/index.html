@@ -281,7 +281,8 @@ function renderTile(a, d){
   const off = !!(a.phone && a.phone.offline);
   el.classList.toggle("offline", off);
   el.classList.toggle("failed", !!a.failed && !off && !a.guest);       // "didn't start" says nothing about a phone we cannot hear, or a guest
-  $(".name", el).textContent = a.name;
+  const air = S.airtime && S.airtime[a.id];
+  $(".name", el).textContent = a.name + (air >= 1 ? " · on air " + Math.floor(air / 60) + ":" + String(Math.floor(air % 60)).padStart(2, "0") : "");
   const bad = [];
   if (a.featured) bad.push(`<span class="b feat">★ FEATURED</span>`);
   else if (a.on_air) bad.push(`<span class="b air">${d.held === a.id ? "HOLD" : "ON AIR"}</span>`);

@@ -244,6 +244,29 @@ class AppTests(unittest.TestCase):
         self.app.report(rep("b", feature=False), "1.2.3.4")
         self.assertEqual(self.eng.last("pick"), "a")
 
+    def _secs(self, n):
+        for _ in range(n):
+            self.t[0] += 1; self.app.report(rep("a"), "1.2.3.4"); self.app.report(rep("b"), "1.2.3.4"); self.app.tick()
+
+    def test_airtime_counts_the_seconds_each_camera_was_on_the_tvs(self):
+        self.live("a", "b"); self.app.set_control("manual")
+        self.app.pick("a"); self._secs(5)
+        self.app.pick("b"); self._secs(3)
+        air = self.app.state()["airtime"]
+        self.assertAlmostEqual(5, air["a"], delta=1.1); self.assertAlmostEqual(3, air["b"], delta=1.1)
+
+    def test_airtime_restarts_with_the_show_and_survives_stop_show_for_the_report(self):
+        self.live("a", "b"); self.app.set_control("manual"); self.app.pick("a"); self._secs(4)
+        self.app.stop_show(); self._secs(3)
+        self.assertGreater(self.app.state()["airtime"]["a"], 2)             # kept after Stop, for the show report
+        self.assertAlmostEqual(self.app.state()["airtime"]["a"], 4, delta=1.1)    # and not counting while stopped
+        self.app.start_show(); self.assertEqual({}, self.app.state()["airtime"])
+
+    def test_a_long_gap_between_ticks_is_not_counted_as_airtime(self):
+        self.live("a"); self.app.set_control("manual"); self.app.pick("a"); self._secs(2)
+        self.t[0] += 600; self.app.tick()                                   # the Pi was suspended / the Mac slept
+        self.assertLess(self.app.state()["airtime"]["a"], 5)
+
     def ready(self):
         return self.app.state()["ready"]
 

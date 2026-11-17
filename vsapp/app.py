@@ -77,6 +77,8 @@ class App:
         self._zoom_at = (0.5, 0.5)                # where the program view was held
         self.guest_read = GUEST_READ
         self._client_ip: Dict[str, str] = {}      # phone/guest id -> the address its reports came from
+        self._airtime: Dict[str, float] = {}      # seconds each camera has been on the TVs this show (kept after Stop for the report)
+        self._air_t = 0.0
         self._rot_id: Optional[str] = None        # quiet-screen rotation: the source on now (None = the chosen one)
         self._rot_at = 0.0
         self._guest_feat: Dict[str, float] = {}   # guest -> when its Feature me started (it lasts one interval)
@@ -473,6 +475,7 @@ class App:
     def start_show(self):
         with self.lock:
             self.s["show"] = True; self._save()
+            self._airtime = {}; self._air_t = 0.0
             self._leveled = set()
             for aid in self.s["angles"]:              # phones waiting in a long-poll get it now (others on their first report)
                 self.registry.queue(aid, {"cmd": "level"}); self._leveled.add(aid)
@@ -651,6 +654,11 @@ class App:
             self._silent = bool(silent and has_logo)
             self._smart_pick = None
             self._forget_guests()
+            t = self.now()
+            dt = t - self._air_t if self._air_t else 0.0
+            self._air_t = t
+            if self.s["show"] and self._picked and 0.0 < dt <= 5.0:     # a long gap (suspend, sleep) is not airtime
+                self._airtime[self._picked] = self._airtime.get(self._picked, 0.0) + dt
             if self.s["control"] == "smart" and self.picker and levels and not silent:
                 self._smart_pick = self.picker.update(levels, self.now())
             self._decide()
@@ -691,7 +699,8 @@ class App:
                     "engine": st, "on_air": st.get("current"), "on_air_name": self._name_of(st.get("current")),
                     "audio": {"online": bool(getattr(self.audio, "online", True)), "levels": levels, "no_signal": no_signal,
                               "silent": self.silence.silent},
-                    "alert_count": n_alerts, "server_time": self.now(), "interval": self.s["interval"], "size": self.s["size"], "auto_logo": self.director.auto_logo, "quiet_rotate": bool(self.s.get("quiet_rotate")), "film_code": self.s.get("film_code") or "", "ready": self.readiness(), "keep_recordings": self.s["keep_recordings"], "webrtc": "webrtc" in (getattr(self.engine, "sinks", None) or {}),
+                    "alert_count": n_alerts, "server_time": self.now(), "interval": self.s["interval"], "size": self.s["size"], "auto_logo": self.director.auto_logo, "quiet_rotate": bool(self.s.get("quiet_rotate")), "film_code": self.s.get("film_code") or "", "ready": self.readiness(),
+                    "airtime": {k: round(v, 1) for k, v in self._airtime.items()}, "keep_recordings": self.s["keep_recordings"], "webrtc": "webrtc" in (getattr(self.engine, "sinks", None) or {}),
                     "director": self.director.status(), "photo_every": self._photo_every({}), "smart_ok": self.picker is not None and bool(levels)}
 
     READY_BATTERY = 30      # % a phone not on a charger needs to start a show

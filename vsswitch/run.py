@@ -38,7 +38,7 @@ def listener_cmd(port, ffmpeg_cmd, latency_ms=300):
     return base + args, None, False
 
 
-def srt_reader(name, port, ffmpeg_cmd, q, stop, latency_ms=300):
+def srt_reader(name, port, ffmpeg_cmd, q, stop, latency_ms=300, tap=None):
     argv, cleanup, persistent = listener_cmd(port, ffmpeg_cmd, latency_ms)
     if cleanup:
         subprocess.run(cleanup, stdout=subprocess.DEVNULL, stderr=subprocess.DEVNULL)    # a leftover from a crash
@@ -58,6 +58,8 @@ def srt_reader(name, port, ffmpeg_cmd, q, stop, latency_ms=300):
             data = p.stdout.read1(188 * 64) if hasattr(p.stdout, "read1") else p.stdout.read(188 * 64)
             if not data:
                 break
+            if tap is not None:
+                tap(name, data)                  # the recorder gets every byte we receive, picked or not (it never blocks)
             for f in sp.feed(data):
                 q.put((name, f))
         p.kill(); p.wait()
@@ -76,7 +78,7 @@ def pull_cmd(url, ffmpeg_cmd="ffmpeg"):
         ["-i", url, "-map", "0:v:0", "-c", "copy", "-flush_packets", "1", "-f", "mpegts", "-"]
 
 
-def pull_reader(name, url, ffmpeg_cmd, q, stop, retry_s=1.0):
+def pull_reader(name, url, ffmpeg_cmd, q, stop, retry_s=1.0, tap=None):
     """Like srt_reader, for a source we connect to: ffmpeg exits while nobody publishes there, so try again every retry_s."""
     argv = pull_cmd(url, ffmpeg_cmd)
     cur = [None]
@@ -96,6 +98,8 @@ def pull_reader(name, url, ffmpeg_cmd, q, stop, retry_s=1.0):
                 data = p.stdout.read1(188 * 64) if hasattr(p.stdout, "read1") else p.stdout.read(188 * 64)
                 if not data:
                     break
+                if tap is not None:
+                    tap(name, data)
                 for f in sp.feed(data):
                     q.put((name, f))
         p.kill(); p.wait()

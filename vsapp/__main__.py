@@ -55,6 +55,9 @@ def main(argv=None):
     ap.add_argument("--stream-cmd", default=None, help="command that reads MPEG-TS on stdin for stream-out")
     ap.add_argument("--ffmpeg-cmd", default="ffmpeg")
     ap.add_argument("--docker", action="store_true", help="Mac: run the SRT listeners in the videostreamer-receiver image")
+    ap.add_argument("--record-dir", default=None, help="record everything the Pi receives here, one folder per show (a mounted drive, not the SD card)")
+    ap.add_argument("--record-floor-gb", type=float, default=20.0, help="stop recording below this much free space")
+    ap.add_argument("--record-allow-root", action="store_true", help="allow --record-dir on the root filesystem (a Pi that boots from its SSD)")
     ap.add_argument("--sim", action="store_true", help="fake phones + fake band for development")
     ap.add_argument("--sim-dir", default=os.path.join(HERE, "out", "sim"))
     ap.add_argument("--sim-phones", type=int, default=3, help="how many fake phones (1-8)")
@@ -78,7 +81,11 @@ def main(argv=None):
         audio = LightsAudio(a.lights); audio.start()
 
     hdmi_cmd = a.hdmi_cmd or (HDMI_PRESETS[a.hdmi] if a.hdmi else None)
-    engine = Engine(ffmpeg_cmd=ffmpeg_cmd, hdmi_cmd=hdmi_cmd, stream_cmd=a.stream_cmd, sim_files=sim_files, srt_latency_ms=a.srt_latency,
+    recorder = None
+    if a.record_dir:
+        from vsswitch.record import Recorder
+        recorder = Recorder(os.path.expanduser(a.record_dir), floor_bytes=int(a.record_floor_gb * 1e9), allow_root=a.record_allow_root)
+    engine = Engine(recorder=recorder, ffmpeg_cmd=ffmpeg_cmd, hdmi_cmd=hdmi_cmd, stream_cmd=a.stream_cmd, sim_files=sim_files, srt_latency_ms=a.srt_latency,
                     hls_dir=a.hls_dir or default_hls_dir(), webrtc_srt=a.webrtc_srt)
     engine.start()
     app = App(settings, engine, Registry(), audio, assets_dir=assets_dir, srt_base=a.srt_base if not a.sim else 9300)

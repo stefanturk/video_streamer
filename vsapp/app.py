@@ -105,6 +105,7 @@ class App:
                                    os.path.join(os.path.dirname(os.path.abspath(settings_path)), "copied.json"))
         self._told_collect: Dict[str, list] = {}  # last `collect` state each phone was given
         self._serving = False
+        self._pi_rec_why = ""
         if self.s.get("mac_url"):
             self.mac = MacLink(self.s["mac_url"], self.s.get("mac_key", ""), self.collector, now, self.log)
         self._cut_at = None                       # (angle, when asked, already sending?) until its picture lands
@@ -427,7 +428,21 @@ class App:
 
     def _want_stream(self, aid: str) -> bool:
         a = self.s["angles"].get(aid) or {}
-        return self._may_stream(aid, a) and self._decision is not None and aid in self._decision.streaming
+        if not self._may_stream(aid, a):
+            return False
+        return (self._decision is not None and aid in self._decision.streaming) or self._pi_is_the_copy(aid, a)
+
+    def _pi_is_the_copy(self, aid: str, a: dict) -> bool:
+        """A phone that is not recording its own 4K (no space, or it just joined) streams for the whole show so the Pi can record it:
+        that stream is then the only copy. Only while the Pi really is recording, since the stream costs the phone heat and battery."""
+        if a.get("guest") or not a.get("enabled", True) or not self._pi_recording():
+            return False
+        age = self.registry.age(aid)
+        return age is not None and age <= CONTACT_S and (self.registry.last_of(aid) or {}).get("recording") is False
+
+    def _pi_recording(self) -> bool:
+        rs = getattr(self.engine, "record_status", None)
+        return bool(rs and rs().get("recording"))
 
     def _may_stream(self, aid: str, a: dict) -> bool:
         return bool(self.s["show"]) and self.s["output"] != "neither"
@@ -563,6 +578,12 @@ class App:
             for aid in self.s["angles"]:              # phones waiting in a long-poll get it now (others on their first report)
                 self.registry.queue(aid, {"cmd": "level"}); self._leveled.add(aid)
             self.log("show", on=True)
+            self._pi_rec_why = ""
+            rs = getattr(self.engine, "record_start", None)
+            if rs is not None:
+                self._pi_rec_why = rs(time.strftime("%Y%m%d-%H%M%S", time.localtime(self.now()))) or ""
+                if self._pi_rec_why:
+                    self.log("pi_record_off", why=self._pi_rec_why)
             self._decide()
             self.changed.notify_all()                 # every phone hears record=true now, not at its next poll
 
@@ -574,6 +595,9 @@ class App:
                 self._show_t1 = self.now()
                 self._keep_show()
             self.log("show", on=False)
+            rstop = getattr(self.engine, "record_stop", None)
+            if rstop is not None:
+                rstop()
             for aid in self.s["angles"]:
                 self.registry.queue(aid, {"cmd": "rec_stop"})
             self._decide()
@@ -689,6 +713,12 @@ class App:
             return {"phones": phones, "unsafe_files": n_unsafe, "unsafe_gb": round(b_unsafe / 1e9, 1),
                     "mac": (self.mac.public() if self.mac and hasattr(self.mac, "public") else None), "pin_set": self.pin_is_set(),
                     "auto_collect": bool(self.s.get("auto_collect", True)), "show": bool(self.s["show"])}
+
+    def _pi_record_state(self) -> dict:
+        rs = getattr(self.engine, "record_status", None)
+        st = rs() if rs else {"recording": False}
+        why = self._pi_rec_why or (("stopped: " + st["stopped"]) if st.get("stopped") else "")
+        return {"on": bool(st.get("recording")), "why": why, "sources": st.get("sources", {})}
 
     def _storage_badge(self) -> dict:
         n, b = 0, 0
@@ -972,7 +1002,7 @@ class App:
                     "audio": {"online": bool(getattr(self.audio, "online", True)), "levels": levels, "no_signal": no_signal,
                               "silent": self.silence.silent},
                     "alert_count": n_alerts, "server_time": self.now(), "interval": self.s["interval"], "size": self.s["size"], "auto_logo": self.director.auto_logo, "quiet_rotate": bool(self.s.get("quiet_rotate")), "film_code": self.s.get("film_code") or "", "guests_open": bool(self.s.get("guests_open", True)), "rig": self.rig_health(), "test_tvs": bool(self._test_until), "ready": self.readiness(), "set_minutes": self.s["set_minutes"], "report": self.show_report(), "left_s": self._left_s(),
-                    "airtime": {k: round(v, 1) for k, v in self._airtime.items()}, "keep_recordings": self.s["keep_recordings"], "pin_set": self.pin_is_set(), "auto_collect": bool(self.s.get("auto_collect", True)), "storage": self._storage_badge(), "mac": (self.mac.public() if self.mac and hasattr(self.mac, "public") else None), "webrtc": "webrtc" in (getattr(self.engine, "sinks", None) or {}),
+                    "airtime": {k: round(v, 1) for k, v in self._airtime.items()}, "keep_recordings": self.s["keep_recordings"], "pin_set": self.pin_is_set(), "pi_record": self._pi_record_state(), "auto_collect": bool(self.s.get("auto_collect", True)), "storage": self._storage_badge(), "mac": (self.mac.public() if self.mac and hasattr(self.mac, "public") else None), "webrtc": "webrtc" in (getattr(self.engine, "sinks", None) or {}),
                     "director": self.director.status(), "photo_every": self._photo_every({}), "smart_ok": self.picker is not None and bool(levels)}
 
     def _left_s(self) -> Optional[float]:

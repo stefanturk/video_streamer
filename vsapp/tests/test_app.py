@@ -24,6 +24,10 @@ class FakeEngine:
     def status(self): return {"current": self.current, "live": [], "output": self.output}
     def set_streaming(self, names): self.calls.append(("streaming", set(names)))
     def last(self, kind): return [c for c in self.calls if c[0] == kind][-1][1]
+    rec_on = False; rec_why = ""
+    def record_start(self, show_id): self.calls.append(("record_start", show_id)); self.rec_on = not self.rec_why; return self.rec_why
+    def record_stop(self): self.calls.append(("record_stop",)); self.rec_on = False
+    def record_status(self): return {"recording": self.rec_on, "stopped": None, "sources": {}}
 
 
 class FakeAudio:
@@ -140,6 +144,33 @@ class AppTests(unittest.TestCase):
         self.app.collector.verified("a", 1, "VS_1.mp4", 5_000_000_000, "f" * 64)
         with self.assertRaises(ValueError): self.app.delete_files("a", [1, 2])
         self.assertEqual([], [c for c in self.app.report(rep("a", recording=False), "1.2.3.4")["commands"] if c["cmd"] == "delete"])
+
+    # --- storage step 7: the Pi records what it receives; phones that are not recording stream so the Pi can ------------------------
+    def test_the_show_starts_and_stops_the_pi_recording_and_the_state_says_why_not(self):
+        self.app.start_show()
+        self.assertEqual("record_start", self.eng.calls[[c[0] for c in self.eng.calls].index("record_start")][0])
+        self.assertTrue(self.app.state()["pi_record"]["on"])
+        self.app.stop_show(); self.assertIn(("record_stop",), self.eng.calls)
+        self.eng.rec_why = "no recording drive: the Pi is not recording"
+        self.app.start_show()
+        st = self.app.state()["pi_record"]; self.assertFalse(st["on"]); self.assertIn("no recording drive", st["why"])
+
+    def test_a_phone_that_is_not_recording_streams_so_the_pi_records_it_but_a_recording_one_does_not(self):
+        self.app.start_show()
+        self.app.report(rep("a", recording=True), "1.2.3.4"); self.app.report(rep("b", recording=False), "1.2.3.4")
+        self.app.set_control("manual"); self.app.pick("a")
+        ra = self.app.report(rep("a", recording=True), "1.2.3.4")["stream"]
+        rb = self.app.report(rep("b", recording=False, streaming=False), "1.2.3.4")["stream"]
+        self.assertTrue(rb)                                                          # not recording: the Pi is its only copy
+        self.assertTrue(ra)                                                          # on air, so it streams as always
+        self.app.report(rep("c", recording=True), "1.2.3.4")
+        self.assertFalse(self.app.report(rep("c", recording=True), "1.2.3.4")["stream"])      # recording and not picked: stays quiet
+
+    def test_without_a_pi_recording_a_non_recording_phone_is_not_asked_to_stream(self):
+        self.eng.rec_why = "no recording drive"
+        self.app.start_show(); self.app.set_control("manual")
+        self.app.report(rep("a", recording=True), "1.2.3.4"); self.app.pick("a")
+        self.assertFalse(self.app.report(rep("b", recording=False, streaming=False), "1.2.3.4")["stream"])
 
     # --- storage step 6: what the Files sheet and the Show over checklist show ------------------------------------------------
     def _view(self, pid="a"):

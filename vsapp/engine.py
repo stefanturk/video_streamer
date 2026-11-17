@@ -142,7 +142,7 @@ class Engine:
                  stream_cmd: Optional[str] = None, dead_after: float = 2.0, log: Callable = lambda *a: None,
                  sim_files: Optional[Dict[str, str]] = None, sim_start_delay: float = 0.4, srt_latency_ms: int = 120,
                  hls_dir: Optional[str] = None, hls_ffmpeg: str = "ffmpeg", webrtc_srt: Optional[str] = None,
-                 webrtc_ready: Optional[Callable[[], bool]] = None):
+                 webrtc_ready: Optional[Callable[[], bool]] = None, recorder=None):
         self.ffmpeg_cmd, self.log = ffmpeg_cmd, log
         self.sim_files = sim_files or {}            # dev: a phone angle that replays a .ts file instead of listening on SRT
         self.sim_start_delay = sim_start_delay      # dev: how long a sim phone takes to start sending once told
@@ -167,6 +167,18 @@ class Engine:
         self._running = threading.Event()
         self._main: Optional[threading.Thread] = None
         self.frames_in = 0
+        self.recorder = recorder                    # vsswitch.record.Recorder or None: every byte received from a phone or a guest is tapped to it
+
+    def record_start(self, show_id: str) -> str:
+        """Start recording what we receive for this show. "" = recording; otherwise the reason it is not."""
+        return self.recorder.start(show_id) if self.recorder else "no recording drive set (start vsapp with --record-dir)"
+
+    def record_stop(self):
+        if self.recorder:
+            self.recorder.stop()
+
+    def record_status(self) -> dict:
+        return self.recorder.status() if self.recorder else {"recording": False, "stopped": None, "sources": {}}
 
     # --- configuration ----------------------------------------------------------------------
     def define(self, name: str, kind: str, port: Optional[int] = None, path: Optional[str] = None):
@@ -285,9 +297,9 @@ class Engine:
         if src["kind"] == "clip" or name in self.sim_files:
             target, args = file_reader, (name, src["path"] or self.sim_files[name], _Gated(self.q, ev), ev)
         elif src["kind"] == "guest":
-            target, args = pull_reader, (name, src["path"], self.pull_ffmpeg, _Gated(self.q, ev), ev)
+            target, args = pull_reader, (name, src["path"], self.pull_ffmpeg, _Gated(self.q, ev), ev, 1.0, self.recorder.tap if self.recorder else None)
         else:
-            target, args = srt_reader, (name, src["port"], self.ffmpeg_cmd, _Gated(self.q, ev), ev, self.srt_latency_ms)
+            target, args = srt_reader, (name, src["port"], self.ffmpeg_cmd, _Gated(self.q, ev), ev, self.srt_latency_ms, self.recorder.tap if self.recorder else None)
         threading.Thread(target=target, args=args, daemon=True).start()
 
     def _stop_source(self, name: str):

@@ -5,6 +5,7 @@ import os
 import re
 import ssl
 import threading
+import time
 import urllib.parse
 from http.server import BaseHTTPRequestHandler, ThreadingHTTPServer
 
@@ -15,11 +16,38 @@ MAX_JSON = 64 * 1024
 MAX_JPEG = 400 * 1024
 MAX_SDP = 32 * 1024
 GUEST_ID = re.compile(r"guest-[a-z0-9]{4,16}")
+CSP = ("default-src 'self'; script-src 'self' 'unsafe-inline'; style-src 'self' 'unsafe-inline'; img-src 'self' data: blob:; "
+       "media-src 'self' blob: mediastream:; worker-src blob:; connect-src *; frame-ancestors 'self'; base-uri 'none'; form-action 'self'")
+# What the guests' https door serves: the guest pages and what they need, nothing of the control room.
+TLS_GET = {"/film", "/film.html", "/join", "/join.html", "/watch", "/watch.html", "/api/addresses", "/health", "/vendor/hls.min.js", "/vendor/program.js"}
+TLS_POST = {"/api/phone/report", "/api/phone/poll", "/api/phone/snapshot", "/join/whip", "/join/leave"}
 
 
 def make_handler(app):
+    hits: dict = {}
+    hits_lock = threading.Lock()
+
+    def limited(kind: str, ip: str, per_min: int) -> bool:
+        """True when this address already made `per_min` calls of this kind in the last minute (the guests' door only)."""
+        now = time.monotonic()
+        with hits_lock:
+            q = hits.setdefault((kind, ip), [])
+            while q and now - q[0] > 60:
+                q.pop(0)
+            if len(q) >= per_min:
+                return True
+            q.append(now)
+            if len(hits) > 2000:                      # a flood of addresses must not grow this forever
+                for k in [k for k, v in hits.items() if not v or now - v[-1] > 60]:
+                    hits.pop(k, None)
+        return False
+
     class Handler(BaseHTTPRequestHandler):
         protocol_version = "HTTP/1.1"
+        _csp = False
+
+        def _tls(self) -> bool:
+            return isinstance(self.connection, ssl.SSLSocket)
 
         def log_message(self, *a):
             pass
@@ -32,6 +60,10 @@ def make_handler(app):
             self.send_header("Content-Type", ctype)
             self.send_header("Content-Length", str(len(body)))
             self.send_header("Cache-Control", "no-store")
+            self.send_header("X-Content-Type-Options", "nosniff")
+            self.send_header("Referrer-Policy", "no-referrer")
+            if self._csp and ctype.startswith("text/html"):
+                self.send_header("Content-Security-Policy", CSP)
             for k, v in (extra or {}).items():
                 self.send_header(k, v)
             self.end_headers()
@@ -64,6 +96,9 @@ def make_handler(app):
             path = self.path.split("?")[0]
             if path == "/" and (self.headers.get("Host") or "").split(":")[0].lower() == "watch.lan":
                 path = "/watch"                     # http://watch.lan is the guests' page; host.local is the control room
+            if self._tls() and path not in TLS_GET and not re.fullmatch(r"/program/[\w\-]+\.(m3u8|ts)", path):
+                return self._send(404, {"error": "not found"})        # the guests' door: no control room, photos or settings
+            self._csp = path in ("/film", "/film.html", "/join", "/join.html", "/watch", "/watch.html")
             if path in ("/", "/index.html"):
                 with open(os.path.join(UI_DIR, "index.html"), "rb") as fh:
                     return self._send(200, fh.read(), "text/html; charset=utf-8")
@@ -144,16 +179,29 @@ def make_handler(app):
         def do_POST(self):
             path, _, query = self.path.partition("?")
             try:
+                if self._tls():
+                    ip = self.client_address[0]
+                    if path not in TLS_POST:
+                        self._body(MAX_JPEG)                                # read the body first: a refusal is not cut off by it
+                        return self._send(404, {"error": "not found"})
+                    per = {"/join/whip": getattr(app, "whip_per_min", 10), "/api/phone/snapshot": getattr(app, "snap_per_min", 120)}
+                    if limited(path, ip, per.get(path, getattr(app, "guest_per_min", 240))):
+                        self._body(MAX_JPEG)
+                        return self._send(429, {"error": "slow down"}, extra={"Retry-After": "10"})
                 if path == "/api/phone/report":
                     r = self._json()
                     if not r.get("id"):
                         raise ValueError("id required")
+                    if self._tls() and not (GUEST_ID.fullmatch(str(r["id"])) and r.get("guest") is True):
+                        return self._send(403, {"error": "guests only"})   # no posing as a real phone from the guests' door
                     app.note_client(str(r["id"]), self.client_address[0])
                     return self._send(200, app.report(r, self.connection.getsockname()[0]))
                 if path == "/api/phone/poll":
                     r = self._json()
                     if not r.get("id"):
                         raise ValueError("id required")
+                    if self._tls() and not (GUEST_ID.fullmatch(str(r["id"])) and r.get("guest") is True):
+                        return self._send(403, {"error": "guests only"})
                     app.note_client(str(r["id"]), self.client_address[0])
                     m = re.search(r"(?:^|&)wait=([\d.]+)", query)
                     return self._send(200, app.poll(r, self.connection.getsockname()[0], float(m.group(1)) if m else 4.0))
@@ -184,6 +232,8 @@ def make_handler(app):
                     if not m:
                         raise ValueError("id required")
                     data = self._body(MAX_JPEG)
+                    if self._tls() and not GUEST_ID.fullmatch(m.group(1)):
+                        return self._send(403, {"error": "guests only"})
                     if not data.startswith(b"\xff\xd8"):
                         raise ValueError("not a jpeg")
                     app.registry.set_snapshot(m.group(1), data)

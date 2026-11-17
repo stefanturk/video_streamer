@@ -302,6 +302,48 @@ class JoinServerTests(unittest.TestCase):
         self.app.report({"id": "guest-ab12", "guest": True}, "127.0.0.1")
         self.assertEqual(201, self.call("/join/whip?id=guest-ab12", b"v=0 offer", "application/sdp")[0])
 
+    # --- 0.20 hardening: the guests' https door opens onto the guest pages only ------------------------------------------------
+    def test_the_guest_door_has_no_control_room_behind_it(self):
+        self.app.report({"id": "a", "model": "Pixel 7a", "battery_pct": 50}, "127.0.0.1")
+        for path in ("/", "/state", "/source/logos/x.jpg", "/snapshot/a.jpg", "/api/band", "/index.html", "/nope"):
+            self.assertEqual((path, 404), (path, self.call(path)[0]))
+        for path in ("/api/purge", "/api/pick", "/api/cmd", "/api/band", "/api/show", "/api/zoom", "/api/release", "/api/keep"):
+            self.assertEqual((path, 404), (path, self.call(path, b"{}")[0]))
+        self.assertEqual(200, self.call("/film")[0]); self.assertEqual(200, self.call("/watch")[0])
+        self.assertEqual(200, self.call("/api/addresses")[0]); self.assertEqual(200, self.call("/health")[0])
+
+    def test_a_guest_cannot_pose_as_a_real_phone_through_the_guest_door(self):
+        for path in ("/api/phone/report", "/api/phone/poll?wait=0"):
+            code, _ = self.call(path, json.dumps({"id": "pixel-8a-3f9c", "model": "Pixel 8a"}).encode())
+            self.assertEqual((path, 403), (path, code))
+            code, _ = self.call(path, json.dumps({"id": "pixel-8a-3f9c", "guest": True}).encode())
+            self.assertEqual((path, 403), (path, code))
+        self.assertEqual(403, self.call("/api/phone/snapshot?id=pixel-8a-3f9c", b"\xff\xd8x", "image/jpeg")[0])
+        self.assertNotIn("pixel-8a-3f9c", [a["id"] for a in self.app.state()["angles"]])
+
+    def test_too_many_offers_from_one_address_are_slowed_down(self):
+        self.app.whip_per_min = 3
+        self.app.report({"id": "guest-ab12", "guest": True}, "127.0.0.1")
+        codes = [self.call("/join/whip?id=guest-ab12", b"v=0", "application/sdp")[0] for _ in range(6)]
+        self.assertEqual([201, 201, 201], codes[:3]); self.assertIn(429, codes[3:])
+
+    def test_guest_names_are_short_and_cannot_carry_markup(self):
+        self.call("/api/phone/poll?wait=0", json.dumps({"id": "guest-ab12", "guest": True,
+                  "model": "<img src=x onerror=alert(1)>" + "A" * 80}).encode())
+        name = [a["name"] for a in self.app.state()["angles"] if a["id"] == "guest-ab12"][0]
+        self.assertLessEqual(len(name), 24)
+        for ch in "<>&\"'":
+            self.assertNotIn(ch, name)
+
+    def test_pages_carry_basic_security_headers(self):
+        import urllib.request
+        for path in ("/film", "/watch", "/health"):
+            with urllib.request.urlopen(urllib.request.Request(self.base + path), timeout=5, context=self.ctx) as r:
+                self.assertEqual("nosniff", r.headers["X-Content-Type-Options"]); self.assertEqual("no-referrer", r.headers["Referrer-Policy"])
+                if path != "/health":
+                    csp = r.headers["Content-Security-Policy"]
+                    self.assertIn("default-src 'self'", csp); self.assertIn("frame-ancestors 'self'", csp)
+
     def test_a_guest_leaving_the_page_is_forgotten_over_https(self):
         self.app.report({"id": "guest-ab12", "guest": True}, "127.0.0.1")
         self.assertEqual(200, self.call("/join/leave?id=guest-ab12", b"")[0])

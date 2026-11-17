@@ -201,7 +201,7 @@ class App:
                 self.director.set_kept_out(self._kept_out())
                 self.log("guest", angle=aid, on=True)
             if r.get("model"):
-                a["name"] = str(r["model"])[:40]
+                a["name"] = "".join(c for c in str(r["model"]) if c not in "<>&\"'`\\")[:24].strip() or "Guest"   # shown in the control room
             self.registry.report(r)                   # status + tile photo age; guests get no commands
             f = bool(r.get("feature"))
             if f != self._feature_said.get(aid, False):

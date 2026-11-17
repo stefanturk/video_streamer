@@ -171,8 +171,23 @@ async function poll() {
   try { const r = await fetch("/state", {cache:"no-store"}); S = await r.json(); lastOK = Date.now(); render(); readyBanner(); } catch (e) {}
   $("#offline").style.display = Date.now() - lastOK > 4000 ? "block" : "none";
 }
+// After Stop show: a one-screen report (length, cuts, airtime per camera, lowest battery). Closes with Done.
+let prevShow = null;
+const fmtDur = t => Math.floor(t / 3600) ? Math.floor(t / 3600) + " h " + String(Math.floor(t % 3600 / 60)).padStart(2, "0") + " min" : Math.floor(t / 60) + ":" + String(Math.floor(t % 60)).padStart(2, "0");
+function openReport(){
+  const r = S.report; if (!r) return;
+  showSheet(`<h2>Show report</h2><div class="hint">${fmtDur(r.seconds)} long · ${r.cuts} cuts</div>
+    <label style="margin-top:10px">Airtime</label>
+    ${r.airtime.length ? r.airtime.map(x => `<div style="display:flex;align-items:center;gap:8px;margin:4px 0"><span style="width:38%;overflow:hidden;text-overflow:ellipsis;white-space:nowrap">${esc(x.name)}</span>
+      <span style="flex:1;background:#1b1b1b;border-radius:6px;height:12px"><i style="display:block;height:100%;width:${x.pct}%;background:#4aa3ff;border-radius:6px"></i></span><span style="width:70px;text-align:right">${fmtDur(x.seconds)}</span></div>`).join("") : `<div class="hint">nothing was on air</div>`}
+    <label style="margin-top:10px">Lowest battery</label>
+    ${r.lowest_battery.length ? r.lowest_battery.map(x => `<div style="display:flex;justify-content:space-between;margin:3px 0;color:${x.pct < 20 ? "#ffb27a" : "inherit"}"><span>${esc(x.name)}</span><span>${x.pct}%</span></div>`).join("") : `<div class="hint">no phones reported</div>`}
+    <div class="row" style="margin-top:14px"><button class="btn" style="margin-left:auto" onclick="closeSheet()">Done</button></div>`);
+}
 // Before the show starts: "ready" or what to fix first (a phone at 10% and not charging is the classic)
 function readyBanner(){
+  if (prevShow === true && S.show === false && S.report && S.report.seconds > 5) openReport();     // the show just stopped
+  prevShow = S.show;
   const e = $("#ready"), r = S.ready;
   if (!r || S.show) { e.style.display = "none"; e.className = "ready"; return; }
   e.className = "ready " + (r.ok ? "ok" : "no");

@@ -262,6 +262,20 @@ class AppTests(unittest.TestCase):
         self.assertAlmostEqual(self.app.state()["airtime"]["a"], 4, delta=1.1)    # and not counting while stopped
         self.app.start_show(); self.assertEqual({}, self.app.state()["airtime"])
 
+    def test_the_show_report_has_length_cuts_airtime_by_name_and_lowest_battery(self):
+        self.live("a", "b"); self.app.set_control("manual")
+        self.app.set_angle("a", {"name": "Horns"}); self.app.set_angle("b", {"name": "Wide"})
+        self.app.pick("a"); self._secs(4)
+        self.app.report(rep("b", battery_pct=31), "1.2.3.4"); self.app.pick("b"); self._secs(2)
+        self.app.report(rep("b", battery_pct=55), "1.2.3.4")
+        self.app.stop_show()
+        r = self.app.state()["report"]
+        self.assertFalse(r["running"]); self.assertGreaterEqual(r["seconds"], 5); self.assertLessEqual(r["seconds"], 8)
+        self.assertGreaterEqual(r["cuts"], 2)
+        self.assertEqual("Horns", r["airtime"][0]["name"])                              # most airtime first
+        self.assertEqual({"Horns", "Wide"}, {x["name"] for x in r["airtime"]})
+        self.assertEqual(31, [x for x in r["lowest_battery"] if x["name"] == "Wide"][0]["pct"])
+
     def test_a_long_gap_between_ticks_is_not_counted_as_airtime(self):
         self.live("a"); self.app.set_control("manual"); self.app.pick("a"); self._secs(2)
         self.t[0] += 600; self.app.tick()                                   # the Pi was suspended / the Mac slept
@@ -822,6 +836,17 @@ class GuestTests(unittest.TestCase):
         self.assertNotIn("guest-ab12", self.eng.defined)
         self.assertNotIn("guest-ab12", [x["id"] for x in self.app.state()["angles"]])
         self.assertTrue(self.app.report(guest("guest-new"), "1.2.3.4")["ok"])
+
+    def test_a_guest_waiting_for_a_turn_is_told_how_many_are_ahead(self):
+        self.app.set_output("hdmi"); self.app.start_show()
+        ids = ("guest-aaaa", "guest-bbbb", "guest-cccc")
+        for g in ids:
+            self.app.report(guest(g), "1.2.3.4")
+        replies = [self.app.report(guest(g, feature=True), "1.2.3.4") for g in ids]
+        self.assertEqual([0, 1, 2], [r["ahead"] for r in replies])
+        self.assertIsNone(self.app.report(guest("guest-dddd"), "1.2.3.4")["ahead"])      # not in line
+        self.app.report(guest("guest-aaaa", feature=False), "1.2.3.4")                  # the first lets go: everyone moves up
+        self.assertEqual([0, 1], [self.app.report(guest(g, feature=True), "1.2.3.4")["ahead"] for g in ids[1:]])
 
     def test_a_guest_whose_page_went_quiet_is_gone_in_ten_seconds(self):
         self.app.report(guest(), "1.2.3.4")

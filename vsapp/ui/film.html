@@ -227,7 +227,9 @@ function paint() {
   else if (!L.show) why = "<b>The show hasn't started yet.</b> Keep this page open.";
   else if (L.blocked) why = "The director has <b>turned your camera off</b> for now.";
   else if (sendState !== "on") why = "Connecting your camera…";
-  else if (L.featured) why = L.on_air ? "<b>You're on the big screen!</b> Hold steady." : "<b>Your turn is coming…</b> (taking turns with others)";
+  else if (L.featured) why = L.on_air ? "<b>You're on the big screen!</b> Hold steady."
+    : L.ahead > 0 ? "<b>You're in line:</b> " + L.ahead + " camera" + (L.ahead > 1 ? "s" : "") + " before yours. Stay on this page."
+    : "<b>You're next!</b> Hold steady.";
   else if (again > 0) why = "Nice shot! You can feature again in a moment.";
   else why = "Point at the stage, then press <b>★ Feature me</b> for " + Math.round(L.interval || 6) + " seconds on the big screen.";
   msg.innerHTML = why;

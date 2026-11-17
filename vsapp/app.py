@@ -79,6 +79,10 @@ class App:
         self._client_ip: Dict[str, str] = {}      # phone/guest id -> the address its reports came from
         self._airtime: Dict[str, float] = {}      # seconds each camera has been on the TVs this show (kept after Stop for the report)
         self._air_t = 0.0
+        self._show_t0: Optional[float] = None     # for the show report: when the show started / ended, cuts, lowest battery seen
+        self._show_t1: Optional[float] = None
+        self._cuts = 0
+        self._bat_min: Dict[str, int] = {}
         self._rot_id: Optional[str] = None        # quiet-screen rotation: the source on now (None = the chosen one)
         self._rot_at = 0.0
         self._guest_feat: Dict[str, float] = {}   # guest -> when its Feature me started (it lasts one interval)
@@ -147,6 +151,9 @@ class App:
             aid = str(r["id"])
             a = self._ensure_angle(aid, r.get("model"))
             cmds = self.registry.report(r)
+            b = r.get("battery_pct")
+            if self.s["show"] and isinstance(b, (int, float)) and not isinstance(b, bool):
+                self._bat_min[aid] = min(self._bat_min.get(aid, 101), int(b))      # lowest battery this show, for the report
             if "feature" in r:                        # 0.18+: the Feature me button; only a change counts, so a tap on the
                 f = bool(r["feature"])                # iPad that ended it is not undone by the phone's next report
                 if f != self._feature_said.get(aid, False):
@@ -232,7 +239,9 @@ class App:
     def _guest_reply(self, aid: str) -> dict:
         a, t = self.s["angles"][aid], self.now()
         feat = self._featured(aid)
+        line = self.director.featured()
         return {"ok": True, "guest": True, "show": bool(self.s["show"]), "featured": feat,
+                "ahead": line.index(aid) if aid in line else None,      # how many others pressed Feature me before this guest
                 "feature_left": round(max(0.0, self._guest_feat.get(aid, t) + self.s["interval"] - t), 1) if feat else 0,
                 "again_in": round(max(0.0, self._guest_wait.get(aid, 0.0) - t), 1), "interval": self.s["interval"],
                 "on_air": self.engine.status().get("current") == aid, "blocked": not a.get("enabled", True),
@@ -387,6 +396,8 @@ class App:
             self.engine.set_override(LOGO if d.logo else None)
         if d.target != self._picked:
             self._picked = d.target
+            if self.s["show"]:
+                self._cuts += 1
             self.engine.pick(d.target)
             if d.target:
                 self.log("cut", angle=d.target, held=bool(d.held))
@@ -476,6 +487,7 @@ class App:
         with self.lock:
             self.s["show"] = True; self._save()
             self._airtime = {}; self._air_t = 0.0
+            self._show_t0, self._show_t1, self._cuts, self._bat_min = self.now(), None, 0, {}
             self._leveled = set()
             for aid in self.s["angles"]:              # phones waiting in a long-poll get it now (others on their first report)
                 self.registry.queue(aid, {"cmd": "level"}); self._leveled.add(aid)
@@ -487,6 +499,8 @@ class App:
         """Explicit stop by the operator: tell every phone to stop recording, once."""
         with self.lock:
             self.s["show"] = False; self._save()
+            if self._show_t0 is not None and self._show_t1 is None:
+                self._show_t1 = self.now()
             self.log("show", on=False)
             for aid in self.s["angles"]:
                 self.registry.queue(aid, {"cmd": "rec_stop"})
@@ -699,9 +713,20 @@ class App:
                     "engine": st, "on_air": st.get("current"), "on_air_name": self._name_of(st.get("current")),
                     "audio": {"online": bool(getattr(self.audio, "online", True)), "levels": levels, "no_signal": no_signal,
                               "silent": self.silence.silent},
-                    "alert_count": n_alerts, "server_time": self.now(), "interval": self.s["interval"], "size": self.s["size"], "auto_logo": self.director.auto_logo, "quiet_rotate": bool(self.s.get("quiet_rotate")), "film_code": self.s.get("film_code") or "", "ready": self.readiness(),
+                    "alert_count": n_alerts, "server_time": self.now(), "interval": self.s["interval"], "size": self.s["size"], "auto_logo": self.director.auto_logo, "quiet_rotate": bool(self.s.get("quiet_rotate")), "film_code": self.s.get("film_code") or "", "ready": self.readiness(), "report": self.show_report(),
                     "airtime": {k: round(v, 1) for k, v in self._airtime.items()}, "keep_recordings": self.s["keep_recordings"], "webrtc": "webrtc" in (getattr(self.engine, "sinks", None) or {}),
                     "director": self.director.status(), "photo_every": self._photo_every({}), "smart_ok": self.picker is not None and bool(levels)}
+
+    def show_report(self) -> dict:
+        """Numbers for the end-of-show sheet: length, cuts, who got how much airtime, how low each phone's battery went."""
+        end = self._show_t1 if self._show_t1 is not None else self.now()
+        total = sum(self._airtime.values()) or 1.0
+        air = [{"name": self._name_of(k) or k, "seconds": round(v, 1), "pct": round(100 * v / total)}
+               for k, v in sorted(self._airtime.items(), key=lambda kv: -kv[1])]
+        low = [{"name": a["name"], "pct": self._bat_min[aid]} for aid, a in self.s["angles"].items()
+               if aid in self._bat_min and not a.get("guest")]
+        return {"running": bool(self.s["show"]), "seconds": round(end - self._show_t0, 1) if self._show_t0 is not None else 0.0,
+                "cuts": self._cuts, "airtime": air, "lowest_battery": sorted(low, key=lambda x: x["pct"])}
 
     READY_BATTERY = 30      # % a phone not on a charger needs to start a show
     READY_STORAGE_MIN = 60  # minutes of 4K a phone needs room for

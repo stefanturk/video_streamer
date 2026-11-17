@@ -17,7 +17,7 @@ from .maclink import MacLink
 from .brain import AutoDim, SilenceDetector, SmartPicker
 from .director import MODES as CONTROLS, Director
 from .engine import OUTPUTS
-from .registry import Registry
+from .registry import OFFLINE_S, Registry
 
 COMMANDS = ("rec_start", "rec_stop", "zoom", "snapshot", "set_snapshot_every", "level", "keyframe")
 TEST_PATTERN = "testpattern"   # engine source name of the test pattern clip ("Test the TVs")
@@ -40,7 +40,7 @@ GUEST_READ = "rtsp://127.0.0.1:8554"   # where the engine reads a guest's camera
 DEFAULTS = {"show": False, "output": "hdmi", "control": "auto", "band": None, "interval": 6.0, "silence_s": 4.0, "snapshot_every": 30,
             "size": "1080p", "angles": {}, "quiet_source": {}, "quiet_rotate": False, "film_code": "", "set_minutes": 60, "guests_open": True,
             "keep_recordings": True,    # kept for old settings files: Stop show never deletes anything any more
-            "pin_hash": "", "pin_salt": "", "mac_url": "", "mac_key": ""}   # the operator PIN (salted PBKDF2): deleting anything asks for it
+            "pin_hash": "", "pin_salt": "", "mac_url": "", "mac_key": "", "auto_collect": True}   # the operator PIN (salted PBKDF2): deleting anything asks for it
 PIN_RE = re.compile(r"\d{4,8}")
 PIN_FAILS, PIN_LOCK_S = 5, 60.0     # this many wrong PINs in a row and every guess waits a minute
 
@@ -203,6 +203,11 @@ class App:
                         "featured": False, "on_air": False}
             a = self._ensure_angle(aid, r.get("model"))
             cmds = self.registry.report(r)
+            if self.s.get("auto_collect", True) and not self.s["show"] and r.get("recording") is False:
+                try:
+                    self.collector.request(aid)       # between shows a phone that is not recording hands over what it has (when the Mac is there)
+                except ValueError:
+                    pass
             b = r.get("battery_pct")
             if self.s["show"] and isinstance(b, (int, float)) and not isinstance(b, bool):
                 self._bat_min[aid] = min(self._bat_min.get(aid, 101), int(b))      # lowest battery this show, for the report
@@ -642,6 +647,59 @@ class App:
                 self.changed.notify_all()
         threading.Thread(target=link.run, args=(wake,), daemon=True, name="mac-link").start()
 
+    def set_auto_collect(self, on: bool):
+        with self.lock:
+            self.s["auto_collect"] = bool(on); self._save(); self.changed.notify_all()
+
+    def _blocked_reason(self, aid: str, last: dict, age, unsafe: bool) -> str:
+        """Why this phone is not handing over its files right now, in words an operator can act on ('' = nothing in the way)."""
+        if not unsafe:
+            return ""
+        if age is None or age > OFFLINE_S:
+            return "not connected: open the app or fix its Wi-Fi"
+        v = _ver(last.get("app"))
+        if v is not None and v < (0, 21):
+            return f"app {last.get('app')} cannot hand over files: install 0.21"
+        if self.mac is None or not self.mac.ready():
+            return "Mac not connected: start the helper on the Mac (tools/mac_helper.sh start)"
+        if self.s["show"] and last.get("streaming"):
+            return "filming the show: files move after Stop show"
+        pct = last.get("battery_pct")
+        if isinstance(pct, (int, float)) and not last.get("charging") and pct < 25:
+            return f"battery {int(pct)}%: charge it"
+        if (last.get("thermal") or 0) >= 3:
+            return "too hot: let it cool down"
+        return ""
+
+    def files_view(self) -> dict:
+        """Everything the Files sheet and the Show over checklist need: per phone, each file with where it is, and what blocks it."""
+        with self.lock:
+            phones, n_unsafe, b_unsafe = [], 0, 0
+            for aid, a in sorted(self.s["angles"].items(), key=lambda kv: kv[1].get("order", 0)):
+                if a.get("guest"):
+                    continue
+                last, age = self.registry.last_of(aid) or {}, self.registry.age(aid)
+                files = [dict(f, state=self.collector.file_state(aid, f)) for f in self.registry.files_of(aid)]
+                bad = [f for f in files if f["state"] != "safe"]
+                n_unsafe += len(bad); b_unsafe += sum(f["size"] for f in bad)
+                phones.append({"id": aid, "name": a["name"], "online": age is not None and age <= OFFLINE_S, "files": files,
+                               "battery_pct": last.get("battery_pct"), "charging": bool(last.get("charging")), "free_gb": last.get("free_gb"),
+                               "recording": bool(last.get("recording")), "uploads": self.registry.view(aid, False)["uploads"] if last else [],
+                               "blocked": self._blocked_reason(aid, last, age, bool(bad))})
+            return {"phones": phones, "unsafe_files": n_unsafe, "unsafe_gb": round(b_unsafe / 1e9, 1),
+                    "mac": (self.mac.public() if self.mac and hasattr(self.mac, "public") else None), "pin_set": self.pin_is_set(),
+                    "auto_collect": bool(self.s.get("auto_collect", True)), "show": bool(self.s["show"])}
+
+    def _storage_badge(self) -> dict:
+        n, b = 0, 0
+        for aid, a in self.s["angles"].items():
+            if a.get("guest"):
+                continue
+            for f in self.registry.files_of(aid):
+                if not self.collector.is_verified(aid, f):
+                    n += 1; b += f["size"]
+        return {"unsafe_files": n, "unsafe_gb": round(b / 1e9, 1)}
+
     # --- collecting and deleting a phone's 4K files (storage step 3) ----------------------------
     def collect(self, pid: str, ids=None) -> dict:
         with self.lock:
@@ -914,7 +972,7 @@ class App:
                     "audio": {"online": bool(getattr(self.audio, "online", True)), "levels": levels, "no_signal": no_signal,
                               "silent": self.silence.silent},
                     "alert_count": n_alerts, "server_time": self.now(), "interval": self.s["interval"], "size": self.s["size"], "auto_logo": self.director.auto_logo, "quiet_rotate": bool(self.s.get("quiet_rotate")), "film_code": self.s.get("film_code") or "", "guests_open": bool(self.s.get("guests_open", True)), "rig": self.rig_health(), "test_tvs": bool(self._test_until), "ready": self.readiness(), "set_minutes": self.s["set_minutes"], "report": self.show_report(), "left_s": self._left_s(),
-                    "airtime": {k: round(v, 1) for k, v in self._airtime.items()}, "keep_recordings": self.s["keep_recordings"], "pin_set": self.pin_is_set(), "mac": (self.mac.public() if self.mac else None), "webrtc": "webrtc" in (getattr(self.engine, "sinks", None) or {}),
+                    "airtime": {k: round(v, 1) for k, v in self._airtime.items()}, "keep_recordings": self.s["keep_recordings"], "pin_set": self.pin_is_set(), "auto_collect": bool(self.s.get("auto_collect", True)), "storage": self._storage_badge(), "mac": (self.mac.public() if self.mac and hasattr(self.mac, "public") else None), "webrtc": "webrtc" in (getattr(self.engine, "sinks", None) or {}),
                     "director": self.director.status(), "photo_every": self._photo_every({}), "smart_ok": self.picker is not None and bool(levels)}
 
     def _left_s(self) -> Optional[float]:

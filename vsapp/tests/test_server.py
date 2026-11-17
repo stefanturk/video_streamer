@@ -79,6 +79,14 @@ class ServerTests(unittest.TestCase):
         self.assertEqual(429, codes[-1])
         self.assertEqual(429, self.js("/api/purge", {"pin": "4321"})[0])                # even the right one waits
 
+    def test_files_route_lists_phones_and_never_the_pin_or_key(self):
+        self.js("/api/phone/report", {"id": "a", "model": "Pixel", "files": [{"id": 1, "name": "VS_1.mp4", "size": 9, "t": 1}]})
+        self.app.pin_set("4321"); self.app.set_mac("http://192.168.68.5:9300", "secretkey")
+        code, body, _ = self.call("/api/files")
+        self.assertEqual(200, code); j = json.loads(body)
+        self.assertEqual("VS_1.mp4", j["phones"][0]["files"][0]["name"])
+        self.assertNotIn(b"secretkey", body); self.assertNotIn(b"4321", body)
+
     def test_collect_and_delete_routes(self):
         self.js("/api/phone/report", {"id": "a", "model": "Pixel", "files": [{"id": 1, "name": "VS_1.mp4", "size": 9, "t": 1}]})
         code, r = self.js("/api/collect", {"id": "a"}); self.assertEqual((200, [1]), (code, r["result"]["queued"]))
@@ -414,7 +422,7 @@ class JoinServerTests(unittest.TestCase):
         self.app.report({"id": "a", "model": "Pixel 7a", "battery_pct": 50}, "127.0.0.1")
         for path in ("/", "/state", "/source/logos/x.jpg", "/snapshot/a.jpg", "/api/band", "/api/shows", "/index.html", "/nope"):
             self.assertEqual((path, 404), (path, self.call(path)[0]))
-        for path in ("/api/purge", "/api/pick", "/api/cmd", "/api/band", "/api/show", "/api/zoom", "/api/release", "/api/keep", "/api/pin/set", "/api/pin/login", "/api/collect", "/api/delete", "/api/mac"):
+        for path in ("/api/purge", "/api/pick", "/api/cmd", "/api/band", "/api/show", "/api/zoom", "/api/release", "/api/keep", "/api/pin/set", "/api/pin/login", "/api/collect", "/api/delete", "/api/mac", "/api/files"):
             self.assertEqual((path, 404), (path, self.call(path, b"{}")[0]))
         self.assertEqual(200, self.call("/film")[0]); self.assertEqual(200, self.call("/watch")[0])
         self.assertEqual(200, self.call("/api/addresses")[0]); self.assertEqual(200, self.call("/health")[0])

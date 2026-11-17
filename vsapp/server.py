@@ -175,6 +175,8 @@ def make_handler(app):
                 with open(fp, "rb") as fh:
                     data = fh.read()
                 return self._send(200, data, "application/vnd.apple.mpegurl" if m.group(2) == "m3u8" else "video/mp2t")
+            if path == "/api/files":
+                return self._send(200, app.files_view())
             if path == "/api/shows":
                 return self._send(200, {"shows": app.past_shows()})
             if path == "/api/addresses":
@@ -328,6 +330,8 @@ def make_handler(app):
                     if ids is not None and (not isinstance(ids, list) or len(ids) > 200 or not all(isinstance(i, int) and not isinstance(i, bool) for i in ids)):
                         raise ValueError("bad ids")
                     return self._send(200, {"ok": True, "result": app.collect(str(body["id"]), ids), "state": app.state()})
+                elif path == "/api/auto_collect":
+                    app.set_auto_collect(bool(body["on"]))
                 elif path == "/api/mac":
                     app.set_mac(str(body.get("url", "")), str(body.get("key", "")))
                 elif path == "/api/collect/cancel":

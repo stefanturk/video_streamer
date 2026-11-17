@@ -83,6 +83,17 @@ class Collector:
         with self._lock:
             self._queue.pop(pid, None); self._active.pop(pid, None)
 
+    def file_state(self, pid: str, f: dict) -> str:
+        """safe (the Mac verified it) | copying | queued | pending (still being written) | todo (nothing asked yet)."""
+        with self._lock:
+            if self.is_verified(pid, f):
+                return "safe"
+            if f.get("pending"):
+                return "pending"
+            if (self._active.get(pid) or {}).get("id") == f["id"]:
+                return "copying"
+            return "queued" if f["id"] in self._queue.get(pid, []) else "todo"
+
     def waiting(self, pid: str) -> int:
         with self._lock:
             return len(self._queue.get(pid, [])) + (1 if pid in self._active else 0)

@@ -105,7 +105,7 @@ class AppTests(unittest.TestCase):
         return [{"id": i, "name": f"VS_{i}.mp4", "size": 5_000_000_000, "t": 1} for i in ids]
 
     def test_collect_rides_the_reply_as_state_until_the_mac_confirms(self):
-        self.app.mac = self._Mac()
+        self.app.mac = self._Mac(); self.app.set_auto_collect(False)
         self.app.report(rep("a", recording=False, files=self._files(1, 2)), "1.2.3.4")
         self.assertEqual([], self.app.report(rep("a", recording=False), "1.2.3.4")["collect"])
         self.app.collect("a")
@@ -117,7 +117,7 @@ class AppTests(unittest.TestCase):
 
     def test_a_new_collect_request_wakes_the_long_poll(self):
         import threading
-        self.app.mac = self._Mac()
+        self.app.mac = self._Mac(); self.app.set_auto_collect(False)
         self.app.report(rep("a", recording=False, files=self._files(1)), "1.2.3.4")
         out = []
         t = threading.Thread(target=lambda: out.append(self.app.poll(rep("a", recording=False, streaming=False, files=self._files(1)), "1.2.3.4", wait=5)))
@@ -140,6 +140,57 @@ class AppTests(unittest.TestCase):
         self.app.collector.verified("a", 1, "VS_1.mp4", 5_000_000_000, "f" * 64)
         with self.assertRaises(ValueError): self.app.delete_files("a", [1, 2])
         self.assertEqual([], [c for c in self.app.report(rep("a", recording=False), "1.2.3.4")["commands"] if c["cmd"] == "delete"])
+
+    # --- storage step 6: what the Files sheet and the Show over checklist show ------------------------------------------------
+    def _view(self, pid="a"):
+        return next(x for x in self.app.files_view()["phones"] if x["id"] == pid)
+
+    def test_files_view_says_where_each_file_is_and_why_a_phone_is_stuck(self):
+        self.app.set_auto_collect(False)
+        self.app.report(rep("a", recording=False, streaming=False, files=self._files(1, 2, 3)), "1.2.3.4")
+        v = self._view()
+        self.assertEqual(["todo"] * 3, [f["state"] for f in v["files"]])
+        self.assertIn("Mac", v["blocked"])                                                   # no helper known
+        self.app.mac = self._Mac()
+        self.app.collect("a")
+        v = self._view(); self.assertEqual("", v["blocked"])
+        self.assertEqual(["queued"] * 3, [f["state"] for f in v["files"]])
+        self.app.report(rep("a", recording=False, streaming=False, files=self._files(1, 2, 3)), "1.2.3.4")
+        self.assertEqual(["copying", "queued", "queued"], [f["state"] for f in sorted(self._view()["files"], key=lambda f: f["id"])])
+        self.app.collector.verified("a", 1, "VS_1.mp4", 5_000_000_000, "f" * 64)
+        self.assertEqual("safe", next(f for f in self._view()["files"] if f["id"] == 1)["state"])
+        self.assertEqual((2, 10.0), (self.app.files_view()["unsafe_files"], self.app.files_view()["unsafe_gb"]))
+
+    def test_blocked_reasons(self):
+        self.app.mac = self._Mac(); self.app.set_auto_collect(False)
+        self.app.report(rep("a", recording=False, streaming=False, battery_pct=12, charging=False, files=self._files(1)), "1.2.3.4")
+        self.assertIn("battery", self._view()["blocked"])
+        self.app.report(rep("a", recording=False, streaming=False, battery_pct=90, thermal=3, files=self._files(1)), "1.2.3.4")
+        self.assertIn("hot", self._view()["blocked"])
+        self.app.report(rep("a", recording=False, streaming=False, battery_pct=90, files=self._files(1), app="0.20"), "1.2.3.4")
+        self.assertIn("0.21", self._view()["blocked"])
+
+    def test_a_file_still_being_written_is_not_collectable_and_not_safe(self):
+        self.app.report(rep("a", recording=True, files=[{"id": 1, "name": "VS_1.mp4", "size": 9, "t": 1, "pending": True}]), "1.2.3.4")
+        self.assertEqual("pending", self._view()["files"][0]["state"])
+
+    def test_after_the_show_a_phone_that_stopped_recording_is_collected_by_itself(self):
+        self.app.mac = self._Mac()
+        self.app.start_show(); self.app.report(rep("a", recording=True, files=self._files(1)), "1.2.3.4")
+        self.assertEqual([], self.app.report(rep("a", recording=True, files=self._files(1)), "1.2.3.4")["collect"])    # never mid-show
+        self.app.stop_show()
+        self.assertEqual([], self.app.report(rep("a", recording=True, files=self._files(1)), "1.2.3.4")["collect"])    # still closing its file
+        got = self.app.report(rep("a", recording=False, streaming=False, files=self._files(1)), "1.2.3.4")["collect"]
+        self.assertEqual(1, len(got))
+
+    def test_auto_collect_can_be_switched_off(self):
+        self.app.mac = self._Mac(); self.app.set_auto_collect(False)
+        self.assertFalse(self.app.state()["auto_collect"])
+        self.assertEqual([], self.app.report(rep("a", recording=False, streaming=False, files=self._files(1)), "1.2.3.4")["collect"])
+
+    def test_state_carries_the_badge_numbers(self):
+        self.app.report(rep("a", recording=False, files=self._files(1, 2)), "1.2.3.4")
+        self.assertEqual(2, self.app.state()["storage"]["unsafe_files"])
 
     def test_mac_address_is_validated_saved_and_its_key_never_shown(self):
         self.assertIsNone(self.app.state()["mac"])

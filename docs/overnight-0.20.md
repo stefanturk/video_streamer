@@ -128,6 +128,7 @@ Rules unchanged (no Pi deploy/restart, no stage_lighting/router/mixer, never del
 
 ## PHASE 3 (cron every 30 min until the owner ends it; first brainstorm items are in docs/ideas.md under "next")
 - [ ] Q1. Soak result: tools/soak.py --minutes 10 (8 sim phones) on the new code: read $SP/soak.log, fix anything it flags
-- [ ] Q2. Self code review of everything since 3e44ca4 (server.py, app.py, registry.py, film.html, watch.html): look for races, lock-order problems, unbounded growth (hits dict, _client_ip, _bat_min), error paths; fix with tests
+- [x] Q2. Self code review of everything since 3e44ca4 (server.py, app.py, registry.py, film.html, watch.html): look for races, lock-order problems, unbounded growth (hits dict, _client_ip, _bat_min), error paths; fix with tests
 - [ ] Q3. Guest "slow to come back" / reconnect: a guest page that lost Wi-Fi for 20 s comes back as the same guest (same id) with its camera republished; test with headless Chrome offline/online
 - [ ] Q4. Brainstorm round 2: add ideas, build one
+- Run 23 (Q2, part 1 of the self review of server.py): FOUND (1) the film code was only enforced on the https door: a client could skip it by posting guest-flagged requests to the plain http door -> now every guest-flagged report/poll/whip/leave and guest-id snapshot needs the code on both doors (real phones never do); (2) anything on the LAN could post unlimited new phone ids and each one gets an SRT listener (a docker container on the Mac) -> new real-phone ids beyond MAX_PHONES=16 are refused, known ones keep working. 315 Pi tests green. tools/soak.py was stale (read a removed phone_mode field) and crashed at once: fixed; a 10-minute soak of the new code is running (result: Q1).

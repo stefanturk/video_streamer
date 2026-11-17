@@ -124,7 +124,7 @@ class Soak:
 
     def live_ids(self, st):
         return [x["id"] for x in st["angles"] if x["phone"] and not x["failed"] and x["enabled"] and (x["phone"].get("age") or 0) <= 10
-                and x["phone_mode"] == "record_stream"]
+                and st["show"]]
 
     def sample(self, st, last):
         n = len(st["engine"].get("streaming", []))

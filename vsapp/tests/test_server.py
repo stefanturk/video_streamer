@@ -92,6 +92,22 @@ class ServerTests(unittest.TestCase):
         self.js("/api/film_code", {"on": True}); c = self.js("/state")[1]["film_code"]
         self.assertEqual([f"https://host.local/film?code={c}"], self.js("/api/addresses")[1]["join"])
 
+    def test_the_film_code_cannot_be_dodged_by_using_the_plain_http_door(self):
+        self.js("/api/film_code", {"on": True}); c = self.js("/state")[1]["film_code"]
+        g = {"id": "guest-ab12", "guest": True, "model": "Ana"}
+        for path in ("/api/phone/report", "/api/phone/poll?wait=0"):
+            self.assertEqual(403, self.js(path, g)[0], path)
+            self.assertEqual(200, self.js(path, dict(g, code=c))[0], path)
+        # real phones are not guests and never need the code
+        self.assertEqual(200, self.js("/api/phone/report", {"id": "pixel-8a-3f9c", "model": "Pixel 8a", "battery_pct": 50})[0])
+
+    def test_a_flood_of_fake_phone_ids_cannot_create_unlimited_cameras(self):
+        for i in range(40):
+            self.js("/api/phone/report", {"id": f"fake-{i}", "model": "x"})
+        phones = [a for a in self.js("/state")[1]["angles"] if not a["guest"]]
+        self.assertLessEqual(len(phones), 16)
+        self.assertEqual(200, self.js("/api/phone/report", {"id": "fake-0", "model": "x"})[0])      # known phones keep working
+
     def test_set_length_endpoint(self):
         self.assertEqual(200, self.js("/api/set_minutes", {"minutes": 75})[0])
         self.assertEqual(75, self.js("/state")[1]["set_minutes"])

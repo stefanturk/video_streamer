@@ -24,6 +24,7 @@ VIEWER_S = 6.0         # ... i.e. fetched /state within this many seconds
 ZOOM_SCALE = 2.0       # hold on the program view: the stream zooms 2x on that spot ...
 ZOOM_RAMP_S = 4.0      # ... easing in over 4 s, and out over 4 s on let-go
 ZOOM_MOVE_RAMP_S = 0.3 # moving the finger while zoomed: the picture follows with a short ease
+MAX_PHONES = 16        # real phones (host.local app); a new id beyond this is refused, known ones keep working
 GUEST_MAX = 4          # guests (browsers on /join) filming at once: the Pi relays each one
 GUEST_FORGET_S = 10.0  # a guest page silent this long is gone: its tile goes (a live page polls every 4 s)
 GUEST_READ = "rtsp://127.0.0.1:8554"   # where the engine reads a guest's camera (MediaMTX; path = the guest's id)
@@ -149,6 +150,10 @@ class App:
             return self._guest_report(r)
         with self.lock:
             aid = str(r["id"])
+            if aid not in self.s["angles"] and sum(1 for x in self.s["angles"].values() if not x.get("guest")) >= MAX_PHONES:
+                # anything on the LAN can post a new id; each one would get an SRT listener, so there is a ceiling
+                return {"ok": False, "full": True, "stream": False, "record": False, "snapshot_every": 60, "commands": [],
+                        "featured": False, "on_air": False}
             a = self._ensure_angle(aid, r.get("model"))
             cmds = self.registry.report(r)
             b = r.get("battery_pct")

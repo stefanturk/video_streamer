@@ -215,7 +215,7 @@ def make_handler(app):
                         raise ValueError("id required")
                     if self._tls() and not (GUEST_ID.fullmatch(str(r["id"])) and r.get("guest") is True):
                         return self._send(403, {"error": "guests only"})   # no posing as a real phone from the guests' door
-                    if self._tls() and not app.film_code_ok(r.get("code")):
+                    if (self._tls() or r.get("guest") is True) and not app.film_code_ok(r.get("code")):
                         return self._send(403, {"error": "code"})
                     r.pop("code", None)
                     app.note_client(str(r["id"]), self.client_address[0])
@@ -226,7 +226,7 @@ def make_handler(app):
                         raise ValueError("id required")
                     if self._tls() and not (GUEST_ID.fullmatch(str(r["id"])) and r.get("guest") is True):
                         return self._send(403, {"error": "guests only"})
-                    if self._tls() and not app.film_code_ok(r.get("code")):
+                    if (self._tls() or r.get("guest") is True) and not app.film_code_ok(r.get("code")):
                         return self._send(403, {"error": "code"})
                     r.pop("code", None)
                     app.note_client(str(r["id"]), self.client_address[0])
@@ -237,7 +237,7 @@ def make_handler(app):
                     m = re.search(r"(?:^|&)id=([\w\-]+)", query)
                     if not m or not GUEST_ID.fullmatch(m.group(1)):
                         raise ValueError("bad guest id")
-                    if self._tls() and not app.film_code_ok(self._code(query)):
+                    if not app.film_code_ok(self._code(query)):
                         return self._send(403, {"error": "code"})
                     return self._send(200, {"ok": app.guest_leave(m.group(1))})
                 if path == "/join/whip":             # a guest's camera offer, passed on to MediaMTX (no second certificate there)
@@ -245,7 +245,7 @@ def make_handler(app):
                     m = re.search(r"(?:^|&)id=([\w\-]+)", query)
                     if not m or not GUEST_ID.fullmatch(m.group(1)):
                         raise ValueError("bad guest id")
-                    if self._tls() and not app.film_code_ok(self._code(query)):
+                    if not app.film_code_ok(self._code(query)):
                         return self._send(403, {"error": "code"})
                     if not app.guest_ok(m.group(1)):
                         return self._send(403, {"error": "not in the show"})
@@ -265,7 +265,7 @@ def make_handler(app):
                     data = self._body(MAX_JPEG)
                     if self._tls() and not GUEST_ID.fullmatch(m.group(1)):
                         return self._send(403, {"error": "guests only"})
-                    if self._tls() and not app.film_code_ok(self._code(query)):
+                    if (self._tls() or GUEST_ID.fullmatch(m.group(1))) and not app.film_code_ok(self._code(query)):
                         return self._send(403, {"error": "code"})
                     if not data.startswith(b"\xff\xd8"):
                         raise ValueError("not a jpeg")

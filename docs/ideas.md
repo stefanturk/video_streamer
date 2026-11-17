@@ -43,3 +43,11 @@ Marked **built** (overnight), **next** (small, safe, worth doing), **needs you**
 - **Real domains** (steezysound.com/film and /watch) - docs/big-plans.md. **needs you**
 - **iPhone/Safari guest test** - nobody has opened /film on an iPhone yet. **needs you** (an iPhone)
 - **Pi deploy of 0.19c/0.20** - docs/pi-deploy-0.20.md. **needs you**
+
+## Round 2 (added in phase 3)
+- **Keyboard shortcuts** for a laptop-run show: 1-9 cut to that camera, L logo now, M/A/S manual/auto/smart; ignored while a sheet is open
+  or you are typing. **built (Q4)**
+- **Test pattern to the TVs** - color bars + a "LEFT/RIGHT" label out of HDMI so you can check cabling and overscan before doors. **next**
+- **Guest roster** on the Stream sheet - who is in the show, a Block button each, without hunting for tiles. **next**
+- **Auto-lower stream quality when a phone gets hot** (1080p -> 720p) instead of pausing the stream. **later**
+- **Camera order** - drag tiles into the order the keys 1-9 use. **later**

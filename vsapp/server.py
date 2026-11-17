@@ -137,6 +137,12 @@ def make_handler(app):
                         raise ValueError("id required")
                     m = re.search(r"(?:^|&)wait=([\d.]+)", query)
                     return self._send(200, app.poll(r, self.connection.getsockname()[0], float(m.group(1)) if m else 4.0))
+                if path == "/join/leave":            # sendBeacon from a closing guest page
+                    m = re.search(r"(?:^|&)id=([\w\-]+)", query)
+                    if not m or not GUEST_ID.fullmatch(m.group(1)):
+                        raise ValueError("bad guest id")
+                    self._body(MAX_JSON)
+                    return self._send(200, {"ok": app.guest_leave(m.group(1))})
                 if path == "/join/whip":             # a guest's camera offer, passed on to MediaMTX (no second certificate there)
                     m = re.search(r"(?:^|&)id=([\w\-]+)", query)
                     if not m or not GUEST_ID.fullmatch(m.group(1)):

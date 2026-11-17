@@ -128,6 +128,10 @@ async function publish() {
   }
 }
 
+// --- closing the page takes this guest off the control room straight away (no "didn't start" tile left behind) ---
+function leave() { try { navigator.sendBeacon("/join/leave?id=" + encodeURIComponent(id), new Blob([""], {type: "text/plain"})); } catch (e) {} }
+addEventListener("pagehide", leave);
+
 // --- talk to the show: long-poll like the phones ---
 function kick() { if (ctl) ctl.abort(); }
 async function loop() {

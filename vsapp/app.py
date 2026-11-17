@@ -23,7 +23,7 @@ ZOOM_SCALE = 2.0       # hold on the program view: the stream zooms 2x on that s
 ZOOM_RAMP_S = 4.0      # ... easing in over 4 s, and out over 4 s on let-go
 ZOOM_MOVE_RAMP_S = 0.3 # moving the finger while zoomed: the picture follows with a short ease
 GUEST_MAX = 4          # guests (browsers on /join) filming at once: the Pi relays each one
-GUEST_FORGET_S = 60.0  # a guest page silent this long is gone: its tile goes
+GUEST_FORGET_S = 10.0  # a guest page silent this long is gone: its tile goes (a live page polls every 4 s)
 GUEST_READ = "rtsp://127.0.0.1:8554"   # where the engine reads a guest's camera (MediaMTX; path = the guest's id)
 
 DEFAULTS = {"show": False, "output": "hdmi", "control": "auto", "band": None, "interval": 6.0, "silence_s": 4.0, "snapshot_every": 30,
@@ -219,18 +219,31 @@ class App:
                 self._guest_wait[aid] = t + n
                 self.log("feature", angle=aid, on=False)
 
+    def _drop_guest(self, aid: str):
+        del self.s["angles"][aid]
+        self.engine.undefine(aid)
+        self.registry.forget(aid)
+        for d in (self._guest_feat, self._guest_wait, self._feature_said, self._told, self._told_every, self._told_rec,
+                  self._told_feat):
+            d.pop(aid, None)
+        self.director.feature(aid, False)
+        self.director.set_kept_out(self._kept_out())
+        self.log("guest", angle=aid, on=False)
+        self._decide()                                # if it was on air the scene moves on now
+
     def _forget_guests(self):
         for aid in self._guests():
             if (self.registry.age(aid) or 0.0) > GUEST_FORGET_S:
-                del self.s["angles"][aid]
-                self.engine.undefine(aid)
-                self.registry.forget(aid)
-                for d in (self._guest_feat, self._guest_wait, self._feature_said, self._told, self._told_every, self._told_rec,
-                          self._told_feat):
-                    d.pop(aid, None)
-                self.director.feature(aid, False)
-                self.director.set_kept_out(self._kept_out())
-                self.log("guest", angle=aid, on=False)
+                self._drop_guest(aid)
+
+    def guest_leave(self, aid: str) -> bool:
+        """The guest closed their page (sendBeacon): their tile and any Feature me go now. Only ever a guest, never a phone."""
+        with self.lock:
+            if not (self.s["angles"].get(aid) or {}).get("guest"):
+                return False
+            self._drop_guest(aid)
+            self.changed.notify_all()
+            return True
 
     def _want_record(self, a: dict) -> bool:
         """The Pi's wish, sent as a state in every reply: record whenever the show is on, every phone, even one kept out of the

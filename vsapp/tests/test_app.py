@@ -737,6 +737,27 @@ class GuestTests(unittest.TestCase):
         self.assertNotIn("guest-ab12", [x["id"] for x in self.app.state()["angles"]])
         self.assertTrue(self.app.report(guest("guest-new"), "1.2.3.4")["ok"])
 
+    def test_a_guest_whose_page_went_quiet_is_gone_in_ten_seconds(self):
+        self.app.report(guest(), "1.2.3.4")
+        self.later(8)
+        self.assertIn("guest-ab12", [x["id"] for x in self.app.state()["angles"]])
+        self.later(4)
+        self.assertNotIn("guest-ab12", [x["id"] for x in self.app.state()["angles"]])
+
+    def test_a_guest_who_closes_the_page_goes_at_once_with_their_feature(self):
+        self.app.set_output("hdmi"); self.app.start_show()
+        self.app.report(guest(feature=True), "1.2.3.4")
+        self.assertEqual("guest-ab12", self.eng.last("pick"))
+        self.assertTrue(self.app.guest_leave("guest-ab12"))
+        self.assertNotIn("guest-ab12", self.eng.defined)
+        self.assertNotIn("guest-ab12", [x["id"] for x in self.app.state()["angles"]])
+
+    def test_leave_cannot_remove_a_real_phone(self):
+        self.app.report(rep("pixel-8a-3f9c"), "1.2.3.4")
+        self.assertFalse(self.app.guest_leave("pixel-8a-3f9c"))
+        self.assertFalse(self.app.guest_leave("guest-nobody"))
+        self.assertIn("pixel-8a-3f9c", [x["id"] for x in self.app.state()["angles"]])
+
     def test_the_tap_still_puts_a_guest_on_air(self):
         self.app.report(guest(), "1.2.3.4")
         self.app.pick("guest-ab12")

@@ -265,6 +265,12 @@ class JoinServerTests(unittest.TestCase):
         self.assertEqual((201, b"v=0 answer"), (code, body))
         self.assertEqual(("/guest-ab12/whip", "application/sdp", b"v=0 offer"), (self.seen["path"], self.seen["ctype"], self.seen["body"]))
 
+    def test_a_guest_leaving_the_page_is_forgotten_over_https(self):
+        self.app.report({"id": "guest-ab12", "guest": True}, "127.0.0.1")
+        self.assertEqual(200, self.call("/join/leave?id=guest-ab12", b"")[0])
+        self.assertNotIn("guest-ab12", [a["id"] for a in self.app.state()["angles"]])
+        self.assertEqual(400, self.call("/join/leave?id=pixel-8a-3f9c", b"")[0])      # only guest ids
+
     def test_whip_refuses_unknown_guests_and_odd_ids(self):
         self.assertEqual(403, self.call("/join/whip?id=guest-nobody", b"v=0", "application/sdp")[0])
         self.assertEqual(400, self.call("/join/whip?id=program", b"v=0", "application/sdp")[0])

@@ -454,7 +454,7 @@ function updateSheetLive(force){
   for (const b of lens.children) {
     const z = +b.dataset.z;
     b.classList.toggle("on", at != null && Math.abs(at - z) < 0.05);
-    b.style.display = (p.zoom_min == null || (z >= p.zoom_min - 1e-3 && z <= p.zoom_max + 1e-3)) ? "" : "none";
+    b.style.display = (p.zoom_min == null || (z >= p.zoom_min - 0.1 && z <= p.zoom_max + 0.1)) ? "" : "none";
   }
   for (const b of $("#s_every").children) b.classList.toggle("on", +b.dataset.v === a.snapshot_every);
   $("#s_enable").textContent = a.enabled ? "Keep out of the Stream" : "Put back in the Stream";

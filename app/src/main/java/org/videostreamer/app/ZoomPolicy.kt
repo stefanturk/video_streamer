@@ -8,7 +8,10 @@ object ZoomPolicy {
 
     fun clamp(ratio: Float, min: Float, max: Float): Float = ratio.coerceIn(min, max)
 
-    fun availablePresets(min: Float, max: Float): List<Float> = PRESETS.filter { it in min..max }
+    /** Cameras stop just short of a step (the Pixel ultrawide is 0.53): a step that close is shown and goes to the limit. */
+    const val STEP_SLACK = 0.1f
+
+    fun availablePresets(min: Float, max: Float): List<Float> = PRESETS.filter { it >= min - STEP_SLACK && it <= max + STEP_SLACK }
 
     /** The step to light up for the camera's actual ratio (CameraX reports e.g. 1.998 for 2), or null between steps. */
     fun litPreset(actual: Float?): Float? = actual?.let { a -> PRESETS.firstOrNull { abs(it - a) < 0.05f } }

@@ -33,6 +33,7 @@ class CropRenderer(private val out: Surface, private val w: Int, private val h: 
     private var st: SurfaceTexture? = null
     @Volatile private var released = false
     private val m = FloatArray(16)
+    private var loggedMatrix = false
     private val quad = ByteBuffer.allocateDirect(8 * 4).order(ByteOrder.nativeOrder()).asFloatBuffer()
         .apply { put(floatArrayOf(0f, 0f, 1f, 0f, 0f, 1f, 1f, 1f)); position(0) }
 
@@ -86,6 +87,7 @@ class CropRenderer(private val out: Surface, private val w: Int, private val h: 
         if (released) return
         try {
             s.updateTexImage(); s.getTransformMatrix(m)
+            if (!loggedMatrix) { loggedMatrix = true; Log.i(TAG, "camera transform (ignored): ${m.joinToString(",") { "%.2f".format(it) }}") }
             val win = animator.windowAt(SystemClock.uptimeMillis())
             GLES20.glViewport(0, 0, w, h)
             GLES20.glUseProgram(prog)
@@ -143,6 +145,8 @@ class CropRenderer(private val out: Surface, private val w: Int, private val h: 
         const val TAG = "VS"
         private const val EGL_RECORDABLE_ANDROID = 0x3142
         // aPos is a corner of the picture (0,0 = top left). uWin = crop window (left, top, size) in the same units.
+        // The buffer is sampled as-is, NOT through the SurfaceTexture matrix: the encoder input surface always ignored the
+        // camera's transform, and on the Pixel 8a that matrix carries a 90-degree turn (the stream came out sideways and squashed).
         private const val VS = """
 attribute vec2 aPos;
 uniform mat4 uTex;
@@ -151,7 +155,7 @@ varying highp vec2 vTex;
 void main() {
   gl_Position = vec4(aPos.x * 2.0 - 1.0, 1.0 - aPos.y * 2.0, 0.0, 1.0);
   vec2 uv = uWin.xy + aPos * uWin.z;
-  vTex = (uTex * vec4(uv.x, 1.0 - uv.y, 0.0, 1.0)).xy;
+  vTex = uv;
 }"""
         private const val FS = """#extension GL_OES_EGL_image_external : require
 precision highp float;

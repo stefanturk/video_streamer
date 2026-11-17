@@ -26,4 +26,10 @@ class ZoomPolicyTest {
         assertEquals(listOf(0.5f, 1f, 2f, 3f), ZoomPolicy.availablePresets(0.5f, 8f))
         assertEquals(listOf(1f, 2f), ZoomPolicy.availablePresets(1f, 2.5f))
     }
+
+    @Test fun halfShownWhenUltrawideStopsJustShortOfHalf() {
+        // the Pixel 7a and 8a report 0.53 as their widest: that IS the ultrawide, so 0.5x stays and goes to 0.53
+        assertEquals(listOf(0.5f, 1f, 2f, 3f), ZoomPolicy.availablePresets(0.5305f, 8f))
+        assertEquals(0.5305f, ZoomPolicy.clamp(0.5f, 0.5305f, 8f), 0.0001f)
+    }
 }

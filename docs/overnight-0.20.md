@@ -157,4 +157,6 @@ Rules unchanged (no Pi deploy/restart, no stage_lighting/router/mixer, never del
 - [x] Q14. Close the film link
 - Run 35 (brainstorm round 6 + Q15): ideas added. README refreshed (it had nothing about vsapp): control room / watch / film pages, run and test commands, the browser check tools, keys, links to the docs. Docs only; commands cross-checked against files that exist.
 - [x] Q15. README refresh
-- [ ] Q16. Phone app update nudge: the ready check names phones whose app version is older than the one this server ships
+- [x] Q16. Phone app update nudge: the ready check names phones whose app version is older than the one this server ships
+- Run 36 (Q16): app version nudge. App.APP_VERSION = "0.20" (bump it with the APK); the ready check adds "Horns: app 0.19 is older than 0.20 (update it)" for any phone reporting an older app (letter suffixes like 0.18a compare as 0.18; non-versions like "sim" and newer apps are ignored). Test first (red -> green); 330 Pi tests green. Reminder: both real phones still run 0.20 from earlier tonight, the newest APK (dist, 23:56) adds the plug-me-in / dim / tally features but keeps the version string 0.20.
+- All Q items done: next run = brainstorm round 7.

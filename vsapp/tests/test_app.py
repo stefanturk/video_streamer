@@ -396,6 +396,19 @@ class AppTests(unittest.TestCase):
         self.t[0] += 30
         self.assertIn("Horns: not connected", self.ready()["problems"])
 
+    def test_ready_check_names_phones_running_an_older_app(self):
+        self.app.report(rep("a", app="0.19"), "1.2.3.4"); self.app.set_angle("a", {"name": "Horns"})
+        self.app.report(rep("b", app="0.20"), "1.2.3.4"); self.app.set_angle("b", {"name": "Wide"})
+        self.app.report(rep("c", app="sim"), "1.2.3.4"); self.app.set_angle("c", {"name": "Fake"})          # not a version: ignored
+        self.app.report(rep("d", app="0.18a"), "1.2.3.4"); self.app.set_angle("d", {"name": "Old"})          # letter suffixes still compare
+        self.app.report(rep("e", app="0.21"), "1.2.3.4"); self.app.set_angle("e", {"name": "New"})           # newer is fine
+        p = self.ready()["problems"]
+        self.assertIn("Horns: app 0.19 is older than 0.20 (update it)", p)
+        self.assertIn("Old: app 0.18a is older than 0.20 (update it)", p)
+        text = " | ".join(p)
+        for fine in ("Wide: app", "Fake: app", "New: app"):
+            self.assertNotIn(fine, text)
+
     def test_ready_check_wants_a_phone_and_a_band(self):
         self.assertIn("no phones connected yet", self.ready()["problems"]); self.assertIn("no band chosen", self.ready()["problems"])
 

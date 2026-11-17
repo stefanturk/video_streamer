@@ -3,6 +3,7 @@ into 'show the logo' / 'show the loud angle'. HTTP lives in server.py; this file
 import hmac
 import json
 import os
+import re
 import secrets
 import subprocess
 import threading
@@ -27,6 +28,7 @@ VIEWER_S = 6.0         # ... i.e. fetched /state within this many seconds
 ZOOM_SCALE = 2.0       # hold on the program view: the stream zooms 2x on that spot ...
 ZOOM_RAMP_S = 4.0      # ... easing in over 4 s, and out over 4 s on let-go
 ZOOM_MOVE_RAMP_S = 0.3 # moving the finger while zoomed: the picture follows with a short ease
+APP_VERSION = "0.20"   # the phone app this server ships (dist/videostreamer-debug.apk); older ones are named in the ready check
 MAX_PHONES = 16        # real phones (host.local app); a new id beyond this is refused, known ones keep working
 GUEST_MAX = 4          # guests (browsers on /join) filming at once: the Pi relays each one
 GUEST_FORGET_S = 10.0  # a guest page silent this long is gone: its tile goes (a live page polls every 4 s)
@@ -47,6 +49,12 @@ def _read_rig() -> dict:
     except (OSError, ValueError):
         pass
     return {"load": os.getloadavg()[0], "cpus": os.cpu_count() or 1, "temp_c": temp}
+
+
+def _ver(text) -> Optional[tuple]:
+    """"0.18a" -> (0, 18); None for anything that is not a version ("sim")."""
+    m = re.match(r"^(\d+)\.(\d+)", str(text or ""))
+    return (int(m.group(1)), int(m.group(2))) if m else None
 
 
 def _unit(v) -> float:
@@ -865,6 +873,9 @@ class App:
                 problems.append(f"{n}: weak Wi-Fi")
             if v.get("tilt_deg") is not None and abs(v["tilt_deg"]) > 25:
                 problems.append(f"{n}: tipped over")
+            pv, mine = _ver(v.get("app")), _ver(APP_VERSION)
+            if pv and mine and pv < mine:
+                problems.append(f"{n}: app {v['app']} is older than {APP_VERSION} (update it)")
         if not self.s["band"]:
             problems.append("no band chosen")
         return {"ok": not problems, "problems": problems}

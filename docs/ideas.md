@@ -72,4 +72,4 @@ Marked **built** (overnight), **next** (small, safe, worth doing), **needs you**
 ## Round 6 (phase 3, 04:25)
 - **README refresh** - the README still described only the phone app and the switcher; it now covers the control room, the pages, the keys and the check tools. **built (Q15)**
 - **Per-route access log** (who opened the film link and when, no video) for a show's after-action review. **next**
-- **Phone app update nudge** - the control room tells you which phones run an older app version than the server expects. **next**
+- **Phone app update nudge** - the ready check names phones running an older app than the server ships. **built (Q16)**

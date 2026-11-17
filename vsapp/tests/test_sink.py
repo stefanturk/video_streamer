@@ -51,6 +51,13 @@ class WebrtcTests(unittest.TestCase):
         self.assertIn("-c copy", c); self.assertIn("-f mpegts", c)
         self.assertIn("srt://127.0.0.1:8890?streamid=publish:program", c)
 
+    def test_webrtc_cmd_over_local_udp_for_the_mac(self):
+        # the Mac's Homebrew ffmpeg has no libsrt: MediaMTX takes the program as UDP MPEG-TS there instead
+        c = webrtc_cmd("udp://127.0.0.1:8891", "program")
+        self.assertIn("-c copy", c); self.assertIn("-f mpegts", c)
+        self.assertIn("udp://127.0.0.1:8891?pkt_size=1316", c)
+        self.assertNotIn("streamid", c)
+
     def test_engine_has_a_webrtc_sink_only_when_asked_and_only_feeds_a_running_mediamtx(self):
         self.assertNotIn("webrtc", Engine().sinks)
         e = Engine(webrtc_srt="srt://127.0.0.1:8890")

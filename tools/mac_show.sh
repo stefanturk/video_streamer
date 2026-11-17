@@ -1,28 +1,52 @@
 #!/bin/bash
-# Run host.local on this Mac for a real test with phones (no Pi needed):
-#   - phones stream SRT to this Mac on ports 9100+ (OBS keeps 9000/9001)
-#   - the program plays full screen in mpv on screen $SCREEN (1 = the TV/monitor on HDMI, 0 = the laptop screen)
-#   - the iPad opens http://<this Mac>:9200, TV browsers open http://<this Mac>:9200/watch
-# Usage: tools/mac_show.sh            (SCREEN=0 tools/mac_show.sh to use the laptop screen; NOHDMI=1 for web only)
+# Run host.local on this Mac for a test with phones only (no Pi, no iPad), on any Wi-Fi (e.g. HomeNet):
+#   - phones stream SRT to this Mac on ports 9100+ (Docker ffmpeg; OBS keeps 9000/9001)
+#   - the control room opens at http://localhost:9200 on this Mac, /watch at http://localhost:9200/watch
+#   - MediaMTX (MAC=1 tools/fetch_mediamtx.sh) gives the near-live WebRTC program view; without it the page falls back to HLS
+#   - every phone adb can see is pointed at this Mac and its app started
+# Usage: tools/mac_show.sh                 (HDMI=1 SCREEN=1 tools/mac_show.sh also plays the program full screen in mpv)
 #        LIGHTS=http://host.local/state tools/mac_show.sh   to use stage_lighting's mixer levels (silence logo, Smart)
 set -euo pipefail
 cd "$(dirname "$0")/.."
 SCREEN=${SCREEN:-1}
 IP=$(ipconfig getifaddr en0 2>/dev/null || ipconfig getifaddr en1 2>/dev/null || echo 127.0.0.1)
+SERVER="http://$IP:9200"
 mkdir -p out/mac
-MPV="mpv --no-terminal --really-quiet --profile=low-latency --untimed --no-cache --demuxer-lavf-o=fflags=+nobuffer --fs --fs-screen=$SCREEN --keep-open=no -"
+
+# the phones: save this Mac as their server and (re)start the app; a phone not on adb gets it typed in (long-press the status)
+if command -v adb >/dev/null; then
+  for d in $(adb devices | awk 'NR>1 && $2=="device" {print $1}'); do
+    adb -s "$d" shell am start -n org.videostreamer.app/.MainActivity --es server "$SERVER" >/dev/null 2>&1 \
+      && echo "  phone $d -> $SERVER" || echo "  phone $d: could not start the app"
+  done
+fi
+
+PIDS=()
+cleanup() { for p in "${PIDS[@]:-}"; do [ -n "$p" ] && kill "$p" 2>/dev/null || true; done; }
+trap cleanup EXIT
+caffeinate -dimsu -w $$ & PIDS+=($!)        # no sleep (screen or Wi-Fi) while the show runs
+WEBRTC=()
+if [ -x tools/mediamtx/bin-mac/mediamtx ]; then
+  tools/mediamtx/bin-mac/mediamtx tools/mediamtx/mediamtx-mac.yml > out/mac/mediamtx.log 2>&1 & PIDS+=($!)
+  WEBRTC=(--webrtc-srt udp://127.0.0.1:8891)
+else
+  echo "  (no MediaMTX: run MAC=1 tools/fetch_mediamtx.sh for the near-live program view)"
+fi
+
 cat <<MSG
 
   host.local on this Mac
   ---------------------
-  iPad control room : http://$IP:9200
-  TV browsers       : http://$IP:9200/watch
-  Phones            : adb shell am start -n org.videostreamer.app/.MainActivity --es server http://$IP:9200
-                      (or long-press the status text on the phone and type http://$IP:9200)
+  Control room : http://localhost:9200        (other devices: $SERVER)
+  Watch        : http://localhost:9200/watch
+  Phones       : adb shell am start -n org.videostreamer.app/.MainActivity --es server $SERVER
+                 (or long-press the status text on the phone and type $SERVER)
 
 MSG
 LIGHTS=${LIGHTS:-http://127.0.0.1:9000/state}
-if [ -n "${NOHDMI:-}" ]; then
-  exec python3 -m vsapp --docker --port 9200 --srt-base 9100 --settings out/mac/settings.json --assets assets --lights "$LIGHTS"
+ARGS=(--docker --port 9200 --srt-base 9100 --settings out/mac/settings.json --assets assets --lights "$LIGHTS" ${WEBRTC[@]+"${WEBRTC[@]}"})
+if [ -n "${HDMI:-}" ]; then
+  MPV="mpv --no-terminal --really-quiet --profile=low-latency --untimed --no-cache --demuxer-lavf-o=fflags=+nobuffer --fs --fs-screen=$SCREEN --keep-open=no -"
+  ARGS+=(--hdmi-cmd "$MPV")
 fi
-exec python3 -m vsapp --docker --port 9200 --srt-base 9100 --settings out/mac/settings.json --assets assets --lights "$LIGHTS" --hdmi-cmd "$MPV"
+python3 -m vsapp "${ARGS[@]}"

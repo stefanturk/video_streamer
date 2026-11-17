@@ -1,0 +1,24 @@
+# MediaMTX on the Mac (tools/mac_show.sh): the control room's near-live program view and /watch over WebRTC (WHEP).
+# vsapp sends the program as UDP MPEG-TS to 127.0.0.1:8891 (Homebrew ffmpeg has no SRT); browsers read
+# http://<this Mac>:8889/program/whep. Same as the Pi's mediamtx.yml otherwise.
+logLevel: info
+api: no
+metrics: no
+pprof: no
+playback: no
+rtsp: no
+rtmp: no
+hls: no
+moq: no
+srt: no
+webrtc: yes
+webrtcAddress: :8889
+webrtcAllowOrigins: ['*']
+webrtcLocalUDPAddress: :8189
+webrtcLocalTCPAddress: ''
+webrtcIPsFromInterfaces: yes
+webrtcIPsFromInterfacesList: [en0]
+webrtcICEServers2: []
+paths:
+  program:
+    source: udp+mpegts://127.0.0.1:8891

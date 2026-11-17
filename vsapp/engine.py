@@ -110,7 +110,10 @@ def hls_cmd(hls_dir: str, ffmpeg: str = "ffmpeg") -> str:
 def webrtc_cmd(srt_base: str, path: str = "program", ffmpeg: str = "ffmpeg") -> str:
     """Program TS on stdin -> MediaMTX over local SRT (no re-encode). MediaMTX serves it as WebRTC (WHEP) for the iPad's
     near-live preview (~0.3 s, vs 2-3 s for HLS)."""
-    url = shlex.quote(f"{srt_base.rstrip('/')}?streamid=publish:{path}&pkt_size=1316&latency=20000")
+    if srt_base.startswith("udp://"):            # the Mac: no libsrt in Homebrew ffmpeg, MediaMTX listens for UDP MPEG-TS
+        url = shlex.quote(f"{srt_base.rstrip('/')}?pkt_size=1316")
+    else:
+        url = shlex.quote(f"{srt_base.rstrip('/')}?streamid=publish:{path}&pkt_size=1316&latency=20000")
     return f"{ffmpeg} -hide_banner -nostdin -loglevel error -fflags +genpts -f mpegts -i - -c copy -f mpegts {url}"
 
 

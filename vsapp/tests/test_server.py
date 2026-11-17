@@ -403,7 +403,7 @@ class JoinServerTests(unittest.TestCase):
         self.app.report({"id": "a", "model": "Pixel 7a", "battery_pct": 50}, "127.0.0.1")
         for path in ("/", "/state", "/source/logos/x.jpg", "/snapshot/a.jpg", "/api/band", "/api/shows", "/index.html", "/nope"):
             self.assertEqual((path, 404), (path, self.call(path)[0]))
-        for path in ("/api/purge", "/api/pick", "/api/cmd", "/api/band", "/api/show", "/api/zoom", "/api/release", "/api/keep", "/api/pin/set", "/api/pin/login", "/api/collect", "/api/delete"):
+        for path in ("/api/purge", "/api/pick", "/api/cmd", "/api/band", "/api/show", "/api/zoom", "/api/release", "/api/keep", "/api/pin/set", "/api/pin/login", "/api/collect", "/api/delete", "/api/mac"):
             self.assertEqual((path, 404), (path, self.call(path, b"{}")[0]))
         self.assertEqual(200, self.call("/film")[0]); self.assertEqual(200, self.call("/watch")[0])
         self.assertEqual(200, self.call("/api/addresses")[0]); self.assertEqual(200, self.call("/health")[0])

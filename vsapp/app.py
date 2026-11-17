@@ -13,6 +13,7 @@ from typing import Callable, Dict, List, Optional
 
 from . import assets as assets_mod
 from .collect import Collector
+from .maclink import MacLink
 from .brain import AutoDim, SilenceDetector, SmartPicker
 from .director import MODES as CONTROLS, Director
 from .engine import OUTPUTS
@@ -39,7 +40,7 @@ GUEST_READ = "rtsp://127.0.0.1:8554"   # where the engine reads a guest's camera
 DEFAULTS = {"show": False, "output": "hdmi", "control": "auto", "band": None, "interval": 6.0, "silence_s": 4.0, "snapshot_every": 30,
             "size": "1080p", "angles": {}, "quiet_source": {}, "quiet_rotate": False, "film_code": "", "set_minutes": 60, "guests_open": True,
             "keep_recordings": True,    # kept for old settings files: Stop show never deletes anything any more
-            "pin_hash": "", "pin_salt": ""}   # the operator PIN (salted PBKDF2): deleting anything asks for it
+            "pin_hash": "", "pin_salt": "", "mac_url": "", "mac_key": ""}   # the operator PIN (salted PBKDF2): deleting anything asks for it
 PIN_RE = re.compile(r"\d{4,8}")
 PIN_FAILS, PIN_LOCK_S = 5, 60.0     # this many wrong PINs in a row and every guess waits a minute
 
@@ -103,6 +104,9 @@ class App:
         self.collector = Collector(self.registry, now, self.log, lambda: self.mac,
                                    os.path.join(os.path.dirname(os.path.abspath(settings_path)), "copied.json"))
         self._told_collect: Dict[str, list] = {}  # last `collect` state each phone was given
+        self._serving = False
+        if self.s.get("mac_url"):
+            self.mac = MacLink(self.s["mac_url"], self.s.get("mac_key", ""), self.collector, now, self.log)
         self._cut_at = None                       # (angle, when asked, already sending?) until its picture lands
         self._leveled: set = set()                # phones told "your angle now is level" this show
         self._zoom_at = (0.5, 0.5)                # where the program view was held
@@ -616,6 +620,28 @@ class App:
     def token_ok(self, tok) -> bool:
         return self.pin_is_set() and isinstance(tok, str) and hmac.compare_digest(tok, self.pin_token())
 
+    # --- the Mac helper (storage step 4): the Pi polls it, so the iPad only has to be told where it is once ----------------------
+    def set_mac(self, url: str, key: str = ""):
+        url = str(url or "").strip().rstrip("/")
+        if url and not re.fullmatch(r"https?://[A-Za-z0-9.\-]{1,100}(:\d{1,5})?", url):
+            raise ValueError("the Mac address looks like http://192.168.68.5:9300")
+        with self.lock:
+            if self.mac is not None:
+                self.mac.stop()
+            self.s["mac_url"], self.s["mac_key"] = url, str(key or self.s.get("mac_key", ""))[:64] if url else ""
+            self._save()
+            self.mac = MacLink(url, self.s["mac_key"], self.collector, self.now, self.log) if url else None
+            if self.mac and self._serving:
+                self._start_mac_thread()
+            self.changed.notify_all()
+
+    def _start_mac_thread(self):
+        link = self.mac
+        def wake():
+            with self.lock:
+                self.changed.notify_all()
+        threading.Thread(target=link.run, args=(wake,), daemon=True, name="mac-link").start()
+
     # --- collecting and deleting a phone's 4K files (storage step 3) ----------------------------
     def collect(self, pid: str, ids=None) -> dict:
         with self.lock:
@@ -849,6 +875,9 @@ class App:
             self._decide()
 
     def run_forever(self, stop: threading.Event):
+        self._serving = True
+        if self.mac is not None:
+            self._start_mac_thread()
         while not stop.is_set():
             try:
                 self.tick()
@@ -885,7 +914,7 @@ class App:
                     "audio": {"online": bool(getattr(self.audio, "online", True)), "levels": levels, "no_signal": no_signal,
                               "silent": self.silence.silent},
                     "alert_count": n_alerts, "server_time": self.now(), "interval": self.s["interval"], "size": self.s["size"], "auto_logo": self.director.auto_logo, "quiet_rotate": bool(self.s.get("quiet_rotate")), "film_code": self.s.get("film_code") or "", "guests_open": bool(self.s.get("guests_open", True)), "rig": self.rig_health(), "test_tvs": bool(self._test_until), "ready": self.readiness(), "set_minutes": self.s["set_minutes"], "report": self.show_report(), "left_s": self._left_s(),
-                    "airtime": {k: round(v, 1) for k, v in self._airtime.items()}, "keep_recordings": self.s["keep_recordings"], "pin_set": self.pin_is_set(), "webrtc": "webrtc" in (getattr(self.engine, "sinks", None) or {}),
+                    "airtime": {k: round(v, 1) for k, v in self._airtime.items()}, "keep_recordings": self.s["keep_recordings"], "pin_set": self.pin_is_set(), "mac": (self.mac.public() if self.mac else None), "webrtc": "webrtc" in (getattr(self.engine, "sinks", None) or {}),
                     "director": self.director.status(), "photo_every": self._photo_every({}), "smart_ok": self.picker is not None and bool(levels)}
 
     def _left_s(self) -> Optional[float]:

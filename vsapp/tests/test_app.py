@@ -3,6 +3,7 @@ import os
 import tempfile
 import threading
 import time
+import json
 import unittest
 
 from vsapp.app import App
@@ -139,6 +140,18 @@ class AppTests(unittest.TestCase):
         self.app.collector.verified("a", 1, "VS_1.mp4", 5_000_000_000, "f" * 64)
         with self.assertRaises(ValueError): self.app.delete_files("a", [1, 2])
         self.assertEqual([], [c for c in self.app.report(rep("a", recording=False), "1.2.3.4")["commands"] if c["cmd"] == "delete"])
+
+    def test_mac_address_is_validated_saved_and_its_key_never_shown(self):
+        self.assertIsNone(self.app.state()["mac"])
+        for bad in ("ftp://x", "http://", "javascript:alert(1)", "http://a b", "http://x/../y", "192.168.1.1"):
+            with self.assertRaises(ValueError): self.app.set_mac(bad, "k")
+        self.app.set_mac("http://192.168.68.5:9300/", "secretkey")
+        self.assertEqual("http://192.168.68.5:9300", self.app.state()["mac"]["url"])
+        self.assertNotIn("secretkey", json.dumps(self.app.state()))
+        again = App(self.app.path, FakeEngine(), Registry(), FakeAudio(), assets_dir=self.app.assets_dir)
+        self.assertEqual("http://192.168.68.5:9300", again.state()["mac"]["url"])
+        self.app.set_mac("")                                                       # forget the Mac
+        self.assertIsNone(self.app.state()["mac"])
 
     def test_pin_rules(self):
         self.assertFalse(self.app.state()["pin_set"])

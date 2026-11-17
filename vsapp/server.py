@@ -324,6 +324,8 @@ def make_handler(app):
                     if ids is not None and (not isinstance(ids, list) or len(ids) > 200 or not all(isinstance(i, int) and not isinstance(i, bool) for i in ids)):
                         raise ValueError("bad ids")
                     return self._send(200, {"ok": True, "result": app.collect(str(body["id"]), ids), "state": app.state()})
+                elif path == "/api/mac":
+                    app.set_mac(str(body.get("url", "")), str(body.get("key", "")))
                 elif path == "/api/collect/cancel":
                     app.collector.cancel(str(body["id"]))
                 elif path == "/api/delete":

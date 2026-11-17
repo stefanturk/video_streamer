@@ -1,0 +1,151 @@
+import hashlib
+import http.client
+import json
+import os
+import sys
+import tempfile
+import unittest
+
+sys.path.insert(0, os.path.join(os.path.dirname(__file__), ".."))
+import mac_helper as mh
+
+TOKEN = "tok_" + "a" * 20
+DATA = bytes(range(256)) * 4096            # 1 MiB of known bytes
+
+
+class HelperTests(unittest.TestCase):
+    def setUp(self):
+        self.root = tempfile.mkdtemp()
+        self.start()
+
+    def start(self, floor_gb=0.0):
+        if getattr(self, "srv", None):
+            self.srv.shutdown()
+        self.h = mh.Helper(os.path.join(self.root, "dest"), os.path.join(self.root, "state"), floor_gb=floor_gb)
+        self.srv = mh.serve(self.h, 0, "127.0.0.1"); self.port = self.srv.server_address[1]
+        self.addCleanup(self.srv.shutdown)
+
+    def req(self, method, path, body=None, headers=None):
+        c = http.client.HTTPConnection("127.0.0.1", self.port, timeout=10)
+        try:
+            c.request(method, path, body, headers or {})
+            r = c.getresponse(); data = r.read()
+            return r.status, data, r
+        finally:
+            c.close()
+
+    def pi(self, method, path, obj=None):
+        return self.req(method, path, None if obj is None else json.dumps(obj).encode(), {"X-Helper-Key": self.h.key, "Content-Type": "application/json"})
+
+    def announce(self, token=TOKEN, pid="pixel-7a", name="VS_1.mp4", data=DATA, fid=7):
+        return self.pi("POST", "/announce", {"token": token, "pid": pid, "id": fid, "name": name, "size": len(data)})[0]
+
+    def put(self, data, offset, token=TOKEN, sha=None):
+        hdr = {"X-Sha256": sha} if sha else {}
+        return self.req("PUT", f"/put/{token}?offset={offset}", data, hdr)
+
+    def test_only_the_pi_with_the_key_can_ask_or_announce(self):
+        self.assertEqual(404, self.req("GET", "/status")[0])
+        self.assertEqual(404, self.req("POST", "/announce", b"{}")[0])
+        self.assertEqual(200, self.pi("GET", "/status")[0])
+        self.assertEqual(404, self.req("GET", "/status", None, {"X-Helper-Key": "nope"})[0])
+
+    def test_an_unannounced_token_gets_nothing(self):
+        self.assertEqual(404, self.put(DATA, 0)[0])
+        self.assertEqual(404, self.req("HEAD", f"/put/{TOKEN}")[0])
+
+    def test_whole_file_in_pieces_lands_verified_in_the_phones_folder(self):
+        self.assertEqual(200, self.announce())
+        sha = hashlib.sha256(DATA).hexdigest()
+        c, _, r = self.put(DATA[:300000], 0); self.assertEqual((200, "300000"), (c, r.getheader("X-Received")))
+        c, _, r = self.put(DATA[300000:], 300000, sha=sha); self.assertEqual(200, c)
+        out = os.path.join(self.root, "dest", "pixel-7a", "VS_1.mp4")
+        self.assertEqual(DATA, open(out, "rb").read())
+        st = json.loads(self.pi("GET", "/status")[1])
+        v = st["verified"][0]
+        self.assertEqual((7, "VS_1.mp4", len(DATA), sha, TOKEN), (v["id"], v["name"], v["size"], v["sha"], v["token"]))
+        self.assertEqual(410, self.put(DATA, 0)[0])                                  # single use
+        self.pi("POST", "/ack", {"tokens": [TOKEN]})
+        self.assertEqual([], json.loads(self.pi("GET", "/status")[1])["verified"])
+
+    def test_resume_after_the_helper_is_killed_and_restarted(self):
+        self.announce()
+        self.put(DATA[:500000], 0)
+        self.start()                                                                   # a brand new process on the same state folder
+        c, _, r = self.req("HEAD", f"/put/{TOKEN}")
+        self.assertEqual((200, "500000"), (c, r.getheader("X-Received")))
+        c, _, _ = self.put(DATA[500000:], 500000, sha=hashlib.sha256(DATA).hexdigest()); self.assertEqual(200, c)
+        self.assertEqual(DATA, open(os.path.join(self.root, "dest", "pixel-7a", "VS_1.mp4"), "rb").read())
+
+    def test_a_retried_piece_restarts_at_its_stated_offset_and_a_gap_is_refused(self):
+        self.announce()
+        self.put(DATA[:400000], 0)
+        c, _, r = self.put(DATA[200000:500000], 200000); self.assertEqual((200, "500000"), (c, r.getheader("X-Received")))   # overlap: rewritten
+        c, _, r = self.put(DATA[700000:], 700000); self.assertEqual((409, "500000"), (c, r.getheader("X-Received")))        # gap
+        self.assertEqual(200, self.put(DATA[500000:], 500000, sha=hashlib.sha256(DATA).hexdigest())[0])
+
+    def test_wrong_hash_is_thrown_away_and_the_phone_starts_over(self):
+        self.announce()
+        c, _, _ = self.put(DATA, 0, sha="0" * 64)
+        self.assertEqual(422, c)
+        self.assertEqual("0", self.req("HEAD", f"/put/{TOKEN}")[2].getheader("X-Received"))
+        self.assertFalse(os.path.exists(os.path.join(self.root, "dest", "pixel-7a", "VS_1.mp4")))
+        self.assertEqual([], json.loads(self.pi("GET", "/status")[1])["verified"])        # never counted as copied
+
+    def test_no_room_means_507_and_nothing_reserved(self):
+        self.start(floor_gb=10 ** 9)                                                   # an impossible free-space floor
+        self.assertEqual(507, self.announce())
+        self.assertEqual(404, self.put(DATA, 0)[0])
+
+    def test_reservations_count_against_the_floor(self):
+        free = self.h.free()
+        self.h.floor = free - 1500000                                                  # room for about 1.4 pieces of DATA
+        self.assertEqual(200, self.announce("tok_" + "b" * 20, data=DATA))
+        self.assertEqual(507, self.announce("tok_" + "c" * 20, data=DATA))             # the first one's space is spoken for
+
+    def test_a_taken_name_never_gets_overwritten(self):
+        other = b"different" * 1000
+        for tok, data in (("tok_" + "d" * 20, DATA), ("tok_" + "e" * 20, other)):
+            self.announce(tok, data=data); self.put(data, 0, tok, sha=hashlib.sha256(data).hexdigest())
+        folder = os.path.join(self.root, "dest", "pixel-7a")
+        self.assertEqual(["VS_1.mp4", "VS_1_2.mp4"], sorted(os.listdir(folder)))
+        self.assertEqual(DATA, open(os.path.join(folder, "VS_1.mp4"), "rb").read())
+
+    def test_the_same_file_again_is_not_stored_twice(self):
+        for tok in ("tok_" + "f" * 20, "tok_" + "g" * 20):
+            self.announce(tok); self.assertEqual(200, self.put(DATA, 0, tok, sha=hashlib.sha256(DATA).hexdigest())[0])
+        self.assertEqual(["VS_1.mp4"], os.listdir(os.path.join(self.root, "dest", "pixel-7a")))
+        self.assertEqual(2, len(json.loads(self.pi("GET", "/status")[1])["verified"]))      # both still count as copied
+
+    def test_hostile_names_stay_inside_the_destination(self):
+        self.announce(name="../../../etc/evil.mp4", pid="../x")
+        self.put(DATA, 0, sha=hashlib.sha256(DATA).hexdigest())
+        found = [os.path.join(d, f) for d, _, fs in os.walk(self.root) for f in fs if f == "evil.mp4"]
+        self.assertEqual(1, len(found)); self.assertTrue(found[0].startswith(os.path.join(self.root, "dest")))
+
+    def test_oversize_and_bad_ranges_are_refused(self):
+        self.announce()
+        self.assertEqual(400, self.put(DATA + b"x", 0)[0])                             # longer than announced
+        self.assertEqual(400, self.req("PUT", f"/put/{TOKEN}?offset=-1", b"x")[0])
+        self.assertEqual(400, self.req("PUT", f"/put/{TOKEN}?offset=abc", b"x")[0])
+        self.assertEqual(404, self.req("PUT", "/put/../../etc", b"x")[0])
+
+    def test_junk_announcements_are_refused(self):
+        for obj in ({"token": "short"}, {"token": TOKEN, "pid": "a", "id": "x", "name": "n", "size": 5}, {"token": TOKEN, "pid": "a", "id": 1, "name": "n", "size": -5},
+                    {"token": TOKEN, "pid": "a", "id": 1, "name": "n", "size": "big"}):
+            self.assertEqual(400, self.pi("POST", "/announce", obj)[0], obj)
+
+    def test_an_interrupted_piece_leaves_the_part_and_a_resume_continues(self):
+        self.announce()
+        import socket
+        s = socket.create_connection(("127.0.0.1", self.port))
+        s.sendall(f"PUT /put/{TOKEN}?offset=0 HTTP/1.1\r\nHost: x\r\nContent-Length: {len(DATA)}\r\n\r\n".encode() + DATA[:1000]); s.close()   # phone drops mid-piece
+        import time; time.sleep(0.3)
+        got = int(self.req("HEAD", f"/put/{TOKEN}")[2].getheader("X-Received"))
+        self.assertLessEqual(got, 1000)
+        self.assertEqual(200, self.put(DATA[got:], got, sha=hashlib.sha256(DATA).hexdigest())[0])
+        self.assertEqual(DATA, open(os.path.join(self.root, "dest", "pixel-7a", "VS_1.mp4"), "rb").read())
+
+
+if __name__ == "__main__":
+    unittest.main()

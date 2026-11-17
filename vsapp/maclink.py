@@ -1,0 +1,72 @@
+"""The Pi's link to the Mac helper (storage step 4). The Mac can't be asked to call in, and the Pi can't be called, so the Pi polls the
+Mac: GET /status tells it what the Mac has verified, POST /announce readies a file for a phone, POST /ack clears what it has noted."""
+import json
+import threading
+import urllib.error
+import urllib.request
+from typing import Callable, Optional
+
+FRESH_S = 20.0           # the helper counts as ready while its last answer is this young
+
+
+class MacLink:
+    def __init__(self, base: str, key: str, collector, now: Callable[[], float], log: Callable = lambda *a, **k: None, timeout: float = 4.0):
+        self.base, self.key, self.collector, self.now, self.log, self.timeout = base.rstrip("/"), key, collector, now, log, timeout
+        self.info: Optional[dict] = None
+        self.ok_at = -1e9
+        self.fails = 0
+        self._stop = threading.Event()
+
+    def _call(self, method: str, path: str, obj=None):
+        req = urllib.request.Request(self.base + path, data=None if obj is None else json.dumps(obj).encode(), method=method,
+                                     headers={"X-Helper-Key": self.key, "Content-Type": "application/json"})
+        with urllib.request.urlopen(req, timeout=self.timeout) as r:
+            return r.status, json.loads(r.read() or b"{}")
+
+    def ready(self) -> bool:
+        return self.info is not None and self.now() - self.ok_at <= FRESH_S
+
+    def announce(self, pid: str, f: dict, token: str) -> bool:
+        try:
+            code, _ = self._call("POST", "/announce", {"token": token, "pid": pid, "id": f["id"], "name": f["name"], "size": f["size"]})
+            return code == 200
+        except (urllib.error.URLError, OSError, ValueError):
+            return False                                  # 507 (no room) lands here too: the file simply waits
+
+    def poll_once(self) -> bool:
+        """Ask the helper how it is, take its verified files into the collector, tell it we noted them. False if it can't be reached."""
+        try:
+            _, st = self._call("GET", "/status")
+        except (urllib.error.URLError, OSError, ValueError):
+            self.fails += 1
+            return False
+        self.info, self.ok_at, self.fails = st, self.now(), 0
+        done = []
+        for v in st.get("verified", []):
+            try:
+                self.collector.verified(str(v["pid"]), int(v["id"]), str(v["name"]), int(v["size"]), str(v["sha"]), str(v.get("dest", "")))
+                done.append(v["token"])
+            except (KeyError, TypeError, ValueError):
+                continue
+        if done:
+            try:
+                self._call("POST", "/ack", {"tokens": done})
+            except (urllib.error.URLError, OSError, ValueError):
+                pass                                      # noted already; the helper offers them again and that is harmless
+        return True
+
+    def public(self) -> dict:
+        i = self.info or {}
+        return {"url": self.base, "ready": self.ready(), "free_gb": i.get("free_gb"), "busy": bool(i.get("busy")),
+                "active": i.get("active", []), "dest": i.get("dest")}
+
+    def run(self, on_change: Callable = lambda: None):
+        """Poll every 3 s while it answers, backing off to a minute while the Mac is away (lid shut, other Wi-Fi)."""
+        while not self._stop.is_set():
+            before = self.ok_at
+            self.poll_once()
+            on_change()
+            self._stop.wait(3.0 if self.fails == 0 else min(60.0, 3.0 * 2 ** min(self.fails, 5)))
+
+    def stop(self):
+        self._stop.set()

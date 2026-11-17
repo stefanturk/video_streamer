@@ -77,10 +77,13 @@ def alerts_for(r: dict, age: float, want_stream: bool, phone_mode: str = "record
         # plugged in but the camera draws more than the charger gives: it will still run flat, just slower
         add("battery", "bad" if pct < 10 else "warn", f"charging but still draining ({pct}%): use a stronger charger")
     th, temp = r.get("thermal") or 0, r.get("temp_c")
-    if th >= 3:
-        add("heat", "bad", "overheating")
+    hint = ": move it off the charger" if r.get("charging") else ""
+    if th >= 4:
+        add("heat", "bad", "too hot: recording stops to protect the phone" + hint)
+    elif th >= 3:
+        add("heat", "bad", "overheating: stream paused (still recording)" + hint)
     elif th >= 2 or (temp is not None and temp >= 40):
-        add("heat", "warn", f"hot ({temp:.0f} C)" if temp is not None else "hot")
+        add("heat", "warn", (f"hot ({temp:.0f} C)" if temp is not None else "hot") + hint)
     free, sm = r.get("free_gb"), r.get("storage_minutes_left")
     gb = f" ({free:.0f} GB)" if free is not None else ""
     if sm is not None and sm < WARN_MIN:

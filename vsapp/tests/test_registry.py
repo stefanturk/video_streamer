@@ -60,6 +60,14 @@ class AlertTests(unittest.TestCase):
         self.assertEqual(kinds(alerts_for(report(stream_ok=False), 1, True)), {"stream": "warn"})
         self.assertEqual(alerts_for(report(streaming=False, stream_ok=False), 1, False), [])  # not wanted: fine
 
+    def test_heat_says_what_the_phone_is_doing_about_it(self):
+        sev = alerts_for(report(thermal=3), 1, True)[0]; crit = alerts_for(report(thermal=4), 1, True)[0]
+        self.assertEqual("bad", sev["level"]); self.assertIn("stream paused", sev["text"]); self.assertIn("still recording", sev["text"])
+        self.assertEqual("bad", crit["level"]); self.assertIn("recording stops", crit["text"])
+        hot_charging = alerts_for(report(thermal=2, temp_c=43.0, charging=True), 1, True)[0]
+        self.assertIn("charger", hot_charging["text"])                     # a wireless pad makes a recording phone hotter
+        self.assertNotIn("charger", alerts_for(report(thermal=2, temp_c=43.0, charging=False), 1, True)[0]["text"])
+
     def test_a_phone_we_cannot_hear_has_one_alert_and_no_stale_ones(self):
         stale = report(battery_pct=8, minutes_left=10, tilt_deg=80, thermal=3, wifi_rssi=-90, free_gb=0.5, recording=False)
         al = alerts_for(stale, 20, True)

@@ -114,6 +114,25 @@ button{font:inherit;color:inherit;border:0;background:none;cursor:pointer}
 .qr svg{display:block;width:100%;height:100%}
 .qrurl{font:600 15px ui-monospace,Menlo,monospace;margin:10px 0 4px;word-break:break-all;-webkit-user-select:all;user-select:all}
 .addr{font:700 20px ui-monospace,Menlo,monospace;padding:10px 12px;background:var(--panel2);border-radius:10px;margin-top:8px;-webkit-user-select:all;user-select:all}
+/* ── files / show over ── */
+.fbadge{display:none;margin-left:7px;min-width:20px;padding:1px 6px;border-radius:10px;background:var(--warn);color:#000;font-size:11px;font-weight:900;letter-spacing:0}
+.fbadge.on{display:inline-block}
+.macbox{display:flex;align-items:center;gap:10px;padding:11px 12px;border-radius:12px;background:var(--panel2);border:1px solid var(--line);margin:8px 0}
+.macbox .dot{width:10px;height:10px;border-radius:50%;background:#666;flex:0 0 auto}
+.macbox.ok .dot{background:var(--ok)}.macbox.bad .dot{background:var(--bad)}
+.fcard{background:var(--panel2);border:1px solid var(--line);border-radius:12px;padding:11px 12px;margin:10px 0}
+.fcard.safe{border-color:#1f5a35}
+.fhead{display:flex;align-items:center;gap:8px}
+.fhead b{flex:1;font-size:15px;overflow:hidden;text-overflow:ellipsis;white-space:nowrap}
+.fsum{font-size:12px;color:var(--dim)}
+.fwhy{margin-top:7px;padding:7px 9px;border-radius:8px;background:rgba(224,192,68,.12);color:var(--warn);font-size:12.5px;font-weight:700;line-height:1.35}
+.frow{display:flex;align-items:center;gap:8px;padding:5px 0;border-top:1px solid #222;font-size:12.5px}
+.frow:first-of-type{border-top:0}
+.frow .fn{flex:1;overflow:hidden;text-overflow:ellipsis;white-space:nowrap;font-variant-numeric:tabular-nums}
+.fchip{font-size:10.5px;font-weight:800;padding:3px 8px;border-radius:6px;background:#2a2a2a;color:#ccc;white-space:nowrap}
+.fchip.safe{background:rgba(68,224,122,.16);color:var(--ok)}.fchip.copying{background:rgba(74,140,255,.2);color:#8db8ff}.fchip.todo,.fchip.pending{background:rgba(224,192,68,.14);color:var(--warn)}
+.pinin{width:100%;background:var(--panel2);border:1px solid var(--line);border-radius:10px;color:var(--text);padding:13px;font-size:26px;letter-spacing:8px;text-align:center}
+.bigok{font-size:15px;color:var(--ok);font-weight:800}
 .toast{position:fixed;left:50%;bottom:22px;transform:translateX(-50%);background:#222;border:1px solid #333;padding:10px 16px;border-radius:10px;font-weight:700;display:none;z-index:20}
 </style>
 </head>
@@ -131,6 +150,7 @@ button{font:inherit;color:inherit;border:0;background:none;cursor:pointer}
   <button class="btn" id="hidebtn" title="Tuck away phones that are not connected">Hide offline</button>
   <button class="btn" id="backbtn" title="Back to the camera that was on before (key B)">Back</button>
   <button class="btn" id="panicbtn" title="Logo on the TVs now. Stays until you tap a camera.">Logo now</button>
+  <button class="btn" id="filesbtn" title="Video files on the phones, and the Mac they go to">Files<span class="fbadge" id="filesbadge"></span></button>
   <button class="btn" id="watchbtn">Stream</button>
 </div>
 
@@ -243,8 +263,8 @@ function fixBtn(kind){
   return kind === "band" ? ` <button class="fixbtn fixband">Choose</button>` : kind === "install" ? ` <button class="fixbtn fixinstall">How</button>` : "";
 }
 function readyBanner(){
-  rigChip(); paintHide(); clockChip(); beepWatch();
-  if (prevShow === true && S.show === false && S.report && S.report.seconds > 5) openReport();     // the show just stopped
+  rigChip(); paintHide(); clockChip(); beepWatch(); paintFilesBadge();
+  if (prevShow === true && S.show === false && S.report && S.report.seconds > 5) openShowOver();     // the show just stopped: files first, the report one tap away
   prevShow = S.show;
   const e = $("#ready"), r = S.ready;
   if (!r || S.show) { e.style.display = "none"; e.className = "ready"; return; }
@@ -501,7 +521,7 @@ function render(){
 
 // ── sheets
 function showSheet(html){ $("#sheet").innerHTML = html; $("#scrim").classList.add("on"); $("#sheet").classList.add("on"); $("#scrim").onclick = closeSheet; }
-function closeSheet(){ sheetId = null; $("#scrim").classList.remove("on"); $("#sheet").classList.remove("on"); }
+function closeSheet(){ sheetId = null; filesMode = null; $("#scrim").classList.remove("on"); $("#sheet").classList.remove("on"); }
 
 // a QR code people scan with their phone camera (dark on white, with the quiet margin scanners need)
 function qrSvg(url){
@@ -552,6 +572,121 @@ async function openWatch(){
       + qrCard("Watch", "Any browser on this Wi-Fi (a TV's browser, a laptop or phone plugged into a TV). Full screen, reconnects by itself.", r.watch[0]);
     $("#addrs").innerHTML = `<div class="hint" style="margin-top:12px">Other addresses</div>` + join.concat(r.watch).slice(1).filter(u => u !== r.watch[0]).map(u => `<div class="addr">${esc(u)}</div>`).join("");
   } catch (e) { $("#qrs").innerHTML = `<div class="hint">could not list addresses</div>`; }
+}
+// ── Files (storage) sheet and the Show over checklist. One renderer, two modes. The data comes from /api/files and refreshes while open.
+let filesMode = null, filesKey = "";
+const gb = n => n >= 1e9 ? (n / 1e9).toFixed(n >= 1e10 ? 0 : 1) + " GB" : Math.max(1, Math.round(n / 1e6)) + " MB";
+async function post(path, body){
+  const r = await fetch(path, {method: "POST", headers: {"Content-Type": "application/json"}, body: JSON.stringify(body || {})});
+  return {ok: r.ok, status: r.status, j: await r.json().catch(() => ({}))};
+}
+function paintFilesBadge(){
+  const n = S && S.storage ? S.storage.unsafe_files : 0, b = $("#filesbadge");
+  b.textContent = n; b.classList.toggle("on", n > 0);
+  $("#filesbtn").title = n ? n + " video files (" + S.storage.unsafe_gb + " GB) are not on the Mac yet" : "Video files on the phones, and the Mac they go to";
+}
+function fileChip(f, up){
+  if (f.state === "copying") { const pct = up && up.size ? Math.round(100 * up.sent / up.size) : 0; return `<span class="fchip copying">Copying ${pct}%</span>`; }
+  return `<span class="fchip ${f.state}">${{safe: "Safe on Mac", queued: "Waiting", pending: "Writing…", todo: "On phone only"}[f.state] || f.state}</span>`;
+}
+function filesHtml(j, mode){
+  const macOk = j.mac && j.mac.ready;
+  const mac = macOk
+    ? `<div class="macbox ok"><span class="dot"></span><div style="flex:1"><b>Mac ready</b><div class="fsum">${j.mac.free_gb != null ? j.mac.free_gb + " GB free" : ""}${j.mac.busy ? " · receiving" : ""}</div></div><button class="btn" id="macchange">Change</button></div>`
+    : `<div class="macbox bad"><span class="dot"></span><div style="flex:1"><b>${j.mac ? "Mac not answering" : "No Mac connected"}</b><div class="fsum">Files stay safe on the phones until the Mac is there.</div></div></div>
+       <div id="macform"><label>Connect the Mac</label><div class="hint" style="margin:0 0 8px">On the Mac run <b>tools/mac_helper.sh start</b>, then type the address and key it prints.</div>
+       <input type="text" id="macurl" placeholder="http://192.168.68.5:9300" value="${esc(j.mac ? j.mac.url : "")}" autocapitalize="off" autocorrect="off" spellcheck="false">
+       <input type="text" id="mackey" placeholder="key" style="margin-top:8px" autocapitalize="off" autocorrect="off" spellcheck="false">
+       <div class="row" style="margin-top:8px"><button class="btn go" id="macgo">Connect</button></div></div>`;
+  const phones = j.phones.map(p => {
+    const bad = p.files.filter(f => f.state !== "safe"), safe = p.files.filter(f => f.state === "safe");
+    const up = (p.uploads || [])[0];
+    const sum = !p.files.length ? "no video files" : bad.length ? bad.length + " not on the Mac (" + gb(bad.reduce((a, f) => a + f.size, 0)) + ")" : "all " + p.files.length + " safe on the Mac";
+    const todo = p.files.filter(f => f.state === "todo");
+    const rows = mode === "over" && !bad.length ? "" : p.files.map(f => `<div class="frow"><span class="fn">${esc(f.name)}</span><span class="fsum">${gb(f.size)}</span>${fileChip(f, up && up.id === f.id ? up : null)}</div>`).join("");
+    return `<div class="fcard ${bad.length || !p.files.length ? "" : "safe"}"><div class="fhead"><b>${esc(p.name)}</b><span class="fsum">${p.online ? (p.battery_pct != null ? (p.charging ? "⚡" : "") + p.battery_pct + "%" : "") : "not connected"}</span></div>
+      <div class="fsum" style="margin-top:3px">${sum}${p.free_gb != null && p.online ? " · " + Math.round(p.free_gb) + " GB free on the phone" : ""}</div>
+      ${p.blocked ? `<div class="fwhy">${esc(p.blocked)}</div>` : ""}
+      ${rows}
+      ${mode === "files" ? `<div class="row" style="margin-top:9px">${todo.length ? `<button class="btn go" data-collect="${esc(p.id)}">Collect ${todo.length}</button>` : ""}${safe.length && p.online ? `<button class="btn" data-free="${esc(p.id)}" data-n="${safe.length}" data-b="${safe.reduce((a, f) => a + f.size, 0)}">Free space: ${gb(safe.reduce((a, f) => a + f.size, 0))}</button>` : ""}</div>` : ""}</div>`;
+  }).join("") || `<div class="hint">No phones yet.</div>`;
+  const allSafe = j.unsafe_files === 0;
+  const head = mode === "over"
+    ? `<h2>Show over</h2><div class="${allSafe ? "bigok" : "fsum"}">${allSafe ? "✓ Every video file is safe on the Mac" : j.unsafe_files + " video file" + (j.unsafe_files === 1 ? "" : "s") + " (" + j.unsafe_gb + " GB) not on the Mac yet"}</div>`
+    : `<h2>Files</h2><div class="fsum">${allSafe ? "Everything is safe on the Mac." : j.unsafe_files + " not on the Mac yet (" + j.unsafe_gb + " GB)"}</div>`;
+  const foot = mode === "over"
+    ? `<div class="row" style="margin-top:14px">${!allSafe && macOk ? `<button class="btn go" id="collectall">Collect all</button>` : ""}<button class="btn" id="seereport">Show report</button><button class="btn" id="seefiles">Files</button><button class="btn" style="margin-left:auto" onclick="closeSheet()">Done</button></div>`
+    : `<label style="margin-top:14px">Between shows</label><div class="seg" id="autoc" style="display:flex"><button data-v="1" class="${j.auto_collect ? "on" : ""}">Collect by itself</button><button data-v="0" class="${j.auto_collect ? "" : "on"}">Only when I tap</button></div>
+       <div class="hint">Phones that are not recording hand their videos to the Mac as soon as it is there. Nothing is ever deleted without your PIN.</div>
+       <div class="row" style="margin-top:14px">${!allSafe && macOk ? `<button class="btn go" id="collectall">Collect all</button>` : ""}${j.pin_set ? `<button class="btn" id="lockpin" title="Forget the PIN on this iPad">Lock</button>` : ""}<button class="btn" style="margin-left:auto" onclick="closeSheet()">Done</button></div>`;
+  return head + mac + phones + foot;
+}
+function wireFiles(j, mode){
+  const sh = $("#sheet");
+  const mg = $("#macgo"); if (mg) mg.onclick = async () => { const r = await post("/api/mac", {url: $("#macurl").value.trim(), key: $("#mackey").value.trim()}); toast(r.ok ? "Connecting…" : (r.j.error || "error")); if (r.ok) setTimeout(refreshFiles, 1500); };
+  const mc = $("#macchange"); if (mc) mc.onclick = async () => { await post("/api/mac", {url: ""}); refreshFiles(true); };
+  const ca = $("#collectall"); if (ca) ca.onclick = async () => { for (const p of j.phones) if (p.files.some(f => f.state === "todo")) await post("/api/collect", {id: p.id}); toast("Collecting"); refreshFiles(true); };
+  const rp = $("#seereport"); if (rp) rp.onclick = () => { filesMode = null; openReport(); };
+  const sf = $("#seefiles"); if (sf) sf.onclick = () => openFiles();
+  const lp = $("#lockpin"); if (lp) lp.onclick = async () => { await post("/api/pin/lock"); toast("Locked: the PIN is needed again"); };
+  const ac = $("#autoc"); if (ac) ac.onclick = async e => { const b = e.target.closest("button"); if (b) { await post("/api/auto_collect", {on: b.dataset.v === "1"}); refreshFiles(true); } };
+  sh.onclick = e => {
+    const c = e.target.closest("button[data-collect]"); if (c) { post("/api/collect", {id: c.dataset.collect}).then(() => { toast("Collecting"); refreshFiles(true); }); return; }
+    const f = e.target.closest("button[data-free]"); if (f) confirmFree(j, f.dataset.free);
+  };
+}
+async function refreshFiles(force){
+  if (!filesMode) return;
+  let j; try { j = await (await fetch("/api/files", {cache: "no-store"})).json(); } catch (e) { return; }
+  if (!filesMode || filesMode === "busy") return;
+  const key = JSON.stringify(j) + filesMode;
+  if (!force && key === filesKey) return;
+  const active = document.activeElement;                              // do not rebuild the sheet under someone who is typing the Mac address
+  if (!force && active && active.tagName === "INPUT") return;
+  filesKey = key; const mode = filesMode;
+  $("#sheet").innerHTML = filesHtml(j, mode); wireFiles(j, mode);
+}
+function openFiles(){ filesMode = "files"; filesKey = ""; showSheet(`<div class="hint">…</div>`); refreshFiles(true); }
+function openShowOver(){ filesMode = "over"; filesKey = ""; showSheet(`<div class="hint">…</div>`); refreshFiles(true); }
+$("#filesbtn").onclick = openFiles;
+setInterval(() => { if (filesMode && $("#sheet").classList.contains("on")) refreshFiles(); }, 2000);
+
+// deleting: "Are you sure?" with the size and where the other copy is, then the PIN (chosen once, then remembered by a cookie on this iPad)
+function confirmFree(j, pid){
+  const p = j.phones.find(x => x.id === pid); if (!p) return;
+  const safe = p.files.filter(f => f.state === "safe");
+  filesMode = "busy";
+  showSheet(`<h2>Free space on ${esc(p.name)}?</h2><div style="font-size:15px;line-height:1.45;margin-top:8px">Delete <b>${safe.length} video file${safe.length === 1 ? "" : "s"}</b> (${gb(safe.reduce((a, f) => a + f.size, 0))}) from this phone.<br>Each one is <b>safe on the Mac</b>, checked file by file.</div>
+    <div class="row" style="margin-top:16px"><button class="btn" id="fno">Keep them</button><button class="btn go" style="margin-left:auto" id="fyes">Delete from phone</button></div>`);
+  $("#fno").onclick = () => openFiles();
+  $("#fyes").onclick = async () => { const r = await deleteWithPin({id: pid, ids: safe.map(f => f.id)}); if (r) toast("Deleting: the phone does it when it next checks in"); openFiles(); };
+}
+function askPin(title, hint){
+  return new Promise(res => {
+    filesMode = "busy";
+    showSheet(`<h2>${esc(title)}</h2><div class="hint" style="margin:0 0 12px">${hint}</div><input class="pinin" id="pinin" type="password" inputmode="numeric" maxlength="8" autocomplete="off">
+      <div class="row" style="margin-top:14px"><button class="btn" id="pcancel">Cancel</button><button class="btn go" style="margin-left:auto" id="pok">OK</button></div>`);
+    setTimeout(() => { const i = $("#pinin"); if (i) i.focus(); }, 50);
+    $("#pcancel").onclick = () => res(null);
+    $("#pok").onclick = () => res($("#pinin").value);
+  });
+}
+async function deleteWithPin(body){
+  let r = await post("/api/delete", body);
+  for (let tries = 0; tries < 3 && !r.ok; tries++) {
+    if (r.j.error === "pin_locked" || r.status === 429) { toast("Too many wrong PINs: wait a minute"); return false; }
+    if (r.j.error === "pin_needed" && r.j.pin_set === false) {
+      const a = await askPin("Choose a PIN", "4 to 8 digits. Deleting videos will ask for it once on this iPad. You can lock it again from Files.");
+      if (a === null) return false;
+      const s = await post("/api/pin/set", {pin: a}); if (!s.ok) { toast(s.j.error || "PIN must be 4 to 8 digits"); continue; }
+    } else if (r.j.error === "pin_needed" || r.j.error === "pin_wrong") {
+      const a = await askPin(r.j.error === "pin_wrong" ? "Wrong PIN, try again" : "Enter your PIN", "Asked once, then this iPad remembers it.");
+      if (a === null) return false;
+      await post("/api/pin/login", {pin: a});
+    } else { toast(r.j.error || "could not delete"); return false; }
+    r = await post("/api/delete", body);
+  }
+  return r.ok;
 }
 function openBands(){
   showSheet(`<h2>Band</h2><div class="hint">Its logos and videos become tiles. The one you tap last also plays whenever the band is quiet and between shows.</div>

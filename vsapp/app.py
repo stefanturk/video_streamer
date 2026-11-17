@@ -66,6 +66,7 @@ class App:
         self._leveled: set = set()                # phones told "your angle now is level" this show
         self._zoom_at = (0.5, 0.5)                # where the program view was held
         self.guest_read = GUEST_READ
+        self._client_ip: Dict[str, str] = {}      # phone/guest id -> the address its reports came from
         self._guest_feat: Dict[str, float] = {}   # guest -> when its Feature me started (it lasts one interval)
         self._guest_wait: Dict[str, float] = {}   # guest -> when it may press Feature me again
         self.reload_assets()
@@ -164,6 +165,22 @@ class App:
     def _guests(self) -> List[str]:
         return [aid for aid, a in self.s["angles"].items() if a.get("guest")]
 
+    def note_client(self, aid: str, ip: str):
+        """Where a phone's (or guest's) reports come from: a phone that is filming does not also watch (it costs the camera)."""
+        with self.lock:
+            self._client_ip[aid] = str(ip)
+
+    def filming_ip(self, ip: str) -> bool:
+        """Is this address a phone that is in the show right now (host.local app open, or a film page)? /watch refuses it."""
+        if not ip or ip.startswith("127.") or ip == "::1":
+            return False
+        with self.lock:
+            for aid, cip in self._client_ip.items():
+                age = self.registry.age(aid)
+                if cip == ip and aid in self.s["angles"] and age is not None and age <= CONTACT_S:
+                    return True
+        return False
+
     def guest_ok(self, aid: str) -> bool:
         """May this guest publish its camera (it has a place in the show)?"""
         with self.lock:
@@ -226,6 +243,7 @@ class App:
         for d in (self._guest_feat, self._guest_wait, self._feature_said, self._told, self._told_every, self._told_rec,
                   self._told_feat):
             d.pop(aid, None)
+        self._client_ip.pop(aid, None)
         self.director.feature(aid, False)
         self.director.set_kept_out(self._kept_out())
         self.log("guest", angle=aid, on=False)

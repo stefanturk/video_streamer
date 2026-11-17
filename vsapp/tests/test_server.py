@@ -64,6 +64,13 @@ class ServerTests(unittest.TestCase):
         self.assertEqual(r["stream_to"], "127.0.0.1:9000")
         self.assertEqual(r["commands"], [{"cmd": "zoom", "value": 2.0}])
 
+    def test_addresses_say_whether_this_client_is_a_filming_phone(self):
+        self.assertIs(False, self.js("/api/addresses")[1]["filming"])
+        self.js("/api/phone/report", {"id": "a", "model": "Pixel 7a", "battery_pct": 50})     # from loopback: never counts
+        self.assertIs(False, self.js("/api/addresses")[1]["filming"])
+        self.app.note_client("a", "127.0.0.2"); self.app.note_client("b", "10.1.2.3")
+        self.assertTrue(self.app.filming_ip("127.0.0.2") is False)
+
     def test_zoom_endpoints_crop_the_on_air_phone_and_refuse_without_one(self):
         self.assertEqual(400, self.js("/api/zoom", {"x": 0.5, "y": 0.5})[0])
         self.js("/api/output", {"mode": "hdmi"}); self.js("/api/show", {"on": True})
@@ -226,7 +233,17 @@ class JoinServerTests(unittest.TestCase):
 
         class Up(BaseHTTPRequestHandler):                    # stands in for MediaMTX's WHIP endpoint
             def log_message(self, *a): pass
+            def do_GET(self):                                 # MediaMTX's control API: who is publishing what
+                seen.setdefault("api", []).append(("GET", self.path))
+                out = json.dumps({"items": [{"id": "sess-1", "path": "guest-ab12", "state": "publish"},
+                                            {"id": "sess-2", "path": "program", "state": "read"},
+                                            {"id": "sess-3", "path": "guest-other", "state": "publish"}]}).encode()
+                self.send_response(200); self.send_header("Content-Type", "application/json")
+                self.send_header("Content-Length", str(len(out))); self.end_headers(); self.wfile.write(out)
             def do_POST(self):
+                if "/kick/" in self.path:
+                    seen.setdefault("api", []).append(("POST", self.path))
+                    self.send_response(200); self.send_header("Content-Length", "0"); self.end_headers(); return
                 seen["path"], seen["ctype"] = self.path, self.headers.get("Content-Type")
                 seen["body"] = self.rfile.read(int(self.headers["Content-Length"]))
                 out = b"v=0 answer"
@@ -236,7 +253,7 @@ class JoinServerTests(unittest.TestCase):
         self.up = ThreadingHTTPServer(("127.0.0.1", 0), Up)
         import threading; threading.Thread(target=self.up.serve_forever, daemon=True).start()
         self.addCleanup(self.up.shutdown)
-        self.app.whip_base = f"http://127.0.0.1:{self.up.server_address[1]}"
+        self.app.whip_base = self.app.mtx_api = f"http://127.0.0.1:{self.up.server_address[1]}"
         cert, key = ensure_cert(self.dir, ["127.0.0.1"])
         self.srv = serve_tls(self.app, 0, cert, key, host="127.0.0.1")
         self.addCleanup(self.srv.shutdown)
@@ -272,6 +289,18 @@ class JoinServerTests(unittest.TestCase):
         code, body = self.call("/join/whip?id=guest-ab12", b"v=0 offer", "application/sdp")
         self.assertEqual((201, b"v=0 answer"), (code, body))
         self.assertEqual(("/guest-ab12/whip", "application/sdp", b"v=0 offer"), (self.seen["path"], self.seen["ctype"], self.seen["body"]))
+
+    def test_a_new_tab_takes_over_the_guests_publish_by_kicking_the_old_session(self):
+        self.app.report({"id": "guest-ab12", "guest": True}, "127.0.0.1")
+        self.assertEqual(201, self.call("/join/whip?id=guest-ab12", b"v=0 offer", "application/sdp")[0])
+        posts = [a for a in self.seen["api"] if a[0] == "POST"]
+        self.assertEqual([("POST", "/v3/webrtcsessions/kick/sess-1")], posts)         # only this guest's publisher
+        self.assertEqual("/guest-ab12/whip", self.seen["path"])                       # then the new offer goes through
+
+    def test_whip_still_goes_through_when_the_control_api_is_not_there(self):
+        self.app.mtx_api = "http://127.0.0.1:9"                                       # nothing listens
+        self.app.report({"id": "guest-ab12", "guest": True}, "127.0.0.1")
+        self.assertEqual(201, self.call("/join/whip?id=guest-ab12", b"v=0 offer", "application/sdp")[0])
 
     def test_a_guest_leaving_the_page_is_forgotten_over_https(self):
         self.app.report({"id": "guest-ab12", "guest": True}, "127.0.0.1")

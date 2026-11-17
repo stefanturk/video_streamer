@@ -73,6 +73,28 @@ const nameBox = $("#name"); nameBox.value = store("vs_guest_name") || "";
 nameBox.addEventListener("input", () => { store("vs_guest_name", nameBox.value.trim()); kick(); });
 
 let stream = null, facing = "environment", pc = null, sender = null, sendState = "off";
+// One camera job per phone: the newest film tab wins. Tabs talk over a BroadcastChannel (localStorage events as a fallback); a new
+// tab says "hello" before it asks for the camera, and an older tab lets go of it, stops sending and says where filming went.
+const tabId = Math.random().toString(36).slice(2);
+let bc = null; try { bc = new BroadcastChannel("vs-film"); } catch (e) {}
+function say(t) { const m = {t, tab: tabId, at: Date.now()}; if (bc) bc.postMessage(m); else store("vs_film_msg", JSON.stringify(m)); }
+function heard(m) { if (m && m.tab !== tabId && m.t === "hello" && stream) takenOver(); }
+if (bc) bc.onmessage = e => heard(e.data);
+addEventListener("storage", e => { if (e.key === "vs_film_msg" && e.newValue) { try { heard(JSON.parse(e.newValue)); } catch (_) {} } });
+let moved = false, looping = false, beat = null;
+function release() {
+  clearInterval(beat);
+  if (stream) stream.getTracks().forEach(t => t.stop());
+  stream = null; v.srcObject = null;
+  if (pc) { try { pc.close(); } catch (e) {} pc = null; }
+  sender = null; sendState = "off";
+}
+function takenOver() {
+  moved = true; kick(); release();
+  $("#start").textContent = "Film from this tab instead"; $("#start").style.display = "block";
+  $("#flip").style.display = "none"; feat.style.display = "none"; paint();
+}
+
 let want = false, seq = 0, last = null, ctl = null, snapTimer = null, lastSnapEvery = -1, wakeLock = null;
 const landscape = () => innerWidth > innerHeight;
 
@@ -86,9 +108,14 @@ async function camera() {
 
 $("#start").onclick = async () => {
   if (!window.isSecureContext || !navigator.mediaDevices) { msg.innerHTML = "This page needs <b>https</b>. Open the link from the QR code again."; return; }
+  moved = false; say("hello");                           // any other film tab on this phone lets go of the camera first
+  await new Promise(r => setTimeout(r, 700));
   try { await camera(); } catch (e) {
-    msg.innerHTML = "<b>No camera.</b> Allow the camera for this page (the aA or ⓘ next to the address), then try again."; return;
+    msg.innerHTML = e && (e.name === "NotReadableError" || e.name === "AbortError" || e.name === "TrackStartError")
+      ? "<b>Your camera is busy.</b> Close the host.local app or your other camera tab, then try again."
+      : "<b>No camera.</b> Allow the camera for this page (the aA or ⓘ next to the address), then try again."; return;
   }
+  clearInterval(beat); beat = setInterval(() => say("filming"), 3000);    // /watch in another tab of this phone pauses while this beats
   $("#start").style.display = "none"; $("#flip").style.display = "block"; feat.style.display = "block";
   try { wakeLock = await navigator.wakeLock.request("screen"); } catch (e) {}
   loop();                                                // join the show once filming: an idle page takes no place
@@ -129,13 +156,14 @@ async function publish() {
 }
 
 // --- closing the page takes this guest off the control room straight away (no "didn't start" tile left behind) ---
-function leave() { try { navigator.sendBeacon("/join/leave?id=" + encodeURIComponent(id), new Blob([""], {type: "text/plain"})); } catch (e) {} }
+function leave() { if (moved) return; try { navigator.sendBeacon("/join/leave?id=" + encodeURIComponent(id), new Blob([""], {type: "text/plain"})); } catch (e) {} }
 addEventListener("pagehide", leave);
 
 // --- talk to the show: long-poll like the phones ---
 function kick() { if (ctl) ctl.abort(); }
 async function loop() {
-  for (;;) {
+  if (looping) return; looping = true;
+  for (; !moved;) {
     const mySeq = seq; ctl = new AbortController();
     const body = {id, guest: true, model: nameBox.value.trim() || "Guest", feature: want, streaming: sendState === "on",
                   landscape: landscape(), camera: !!stream};
@@ -152,6 +180,7 @@ async function loop() {
       if (e.name !== "AbortError") { last = last && Object.assign({}, last, {lost: true}); paint(); await new Promise(r => setTimeout(r, 2000)); }
     }
   }
+  looping = false;
 }
 
 feat.onclick = () => {
@@ -188,7 +217,8 @@ function paint() {
   pill.textContent = !stream ? "not filming" : L.on_air ? "● on air" : sendState === "on" ? "camera ready" : "connecting…";
   const again = Math.ceil((againAt - now) / 1000), left = Math.max(0, (leftAt - now) / 1000);
   let label = "Feature me", why = "";
-  if (!stream) why = "Film the show with your phone. Press <b>★ Feature me</b> and your camera is on the big screen.";
+  if (moved && !stream) why = "<b>Filming moved to your other tab.</b> Tap below to film from this one instead.";
+  else if (!stream) why = "Film the show with your phone. Press <b>★ Feature me</b> and your camera is on the big screen.";
   else if (L.lost) why = "<b>Lost host.local.</b> Check you're on the party Wi-Fi.";
   else if (L.full) why = "<b>The show is full</b> (4 guest cameras). Trying again…";
   else if (!L.show) why = "<b>The show hasn't started yet.</b> Keep this page open.";

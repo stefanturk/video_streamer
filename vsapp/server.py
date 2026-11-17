@@ -103,7 +103,8 @@ def make_handler(app):
                 port = self.server.server_address[1]
                 return self._send(200, {"watch": net.watch_urls(getattr(app, "public_port", None) or port, net.local_ips()),
                                         "join": list(getattr(app, "join_urls", None) or []),   # set once the https guest page runs
-                                        "webrtc": "webrtc" in (getattr(app.engine, "sinks", None) or {})})
+                                        "webrtc": "webrtc" in (getattr(app.engine, "sinks", None) or {}),
+                                        "filming": app.filming_ip(self.client_address[0])})   # this client is a phone in the show
             m = re.fullmatch(r"/source/(logos|loops)/([\w \-][\w .\-]*)\.jpg", urllib.parse.unquote(path))
             if m or path.startswith("/source/"):
                 fp = os.path.join(app.assets_dir, app.s["band"] or "", m.group(1), m.group(2) + ".jpg") if m and app.s["band"] else None
@@ -124,6 +125,21 @@ def make_handler(app):
                 return self._send(200, {"ok": True})
             self._send(404, {"error": "not found"})
 
+        def _kick_old_publisher(self, gid):
+            """A newer tab (or a reconnect) of the same guest publishes: drop the old session first, or MediaMTX refuses the new one
+            ("someone is already publishing"). Best effort: no control API just means the old session times out by itself."""
+            base = urllib.parse.urlsplit(getattr(app, "mtx_api", None) or "http://127.0.0.1:9997")
+            try:
+                c = http.client.HTTPConnection(base.hostname, base.port or 80, timeout=1.5)
+                c.request("GET", "/v3/webrtcsessions/list"); r = c.getresponse()
+                items = json.loads(r.read() or b"{}").get("items", []) if r.status == 200 else []
+                for it in items:
+                    if it.get("path") == gid and it.get("state") == "publish" and re.fullmatch(r"[\w\-]+", str(it.get("id", ""))):
+                        c.request("POST", f"/v3/webrtcsessions/kick/{it['id']}"); c.getresponse().read()
+                c.close()
+            except (OSError, ValueError, http.client.HTTPException):
+                pass
+
         # --- POST
         def do_POST(self):
             path, _, query = self.path.partition("?")
@@ -132,26 +148,29 @@ def make_handler(app):
                     r = self._json()
                     if not r.get("id"):
                         raise ValueError("id required")
+                    app.note_client(str(r["id"]), self.client_address[0])
                     return self._send(200, app.report(r, self.connection.getsockname()[0]))
                 if path == "/api/phone/poll":
                     r = self._json()
                     if not r.get("id"):
                         raise ValueError("id required")
+                    app.note_client(str(r["id"]), self.client_address[0])
                     m = re.search(r"(?:^|&)wait=([\d.]+)", query)
                     return self._send(200, app.poll(r, self.connection.getsockname()[0], float(m.group(1)) if m else 4.0))
                 if path == "/join/leave":            # sendBeacon from a closing guest page
+                    self._body(MAX_JSON)             # read the body before any refusal: an unread body makes the close reset the answer
                     m = re.search(r"(?:^|&)id=([\w\-]+)", query)
                     if not m or not GUEST_ID.fullmatch(m.group(1)):
                         raise ValueError("bad guest id")
-                    self._body(MAX_JSON)
                     return self._send(200, {"ok": app.guest_leave(m.group(1))})
                 if path == "/join/whip":             # a guest's camera offer, passed on to MediaMTX (no second certificate there)
+                    offer = self._body(MAX_SDP)      # read first, so a refusal below is not cut off by the unread body
                     m = re.search(r"(?:^|&)id=([\w\-]+)", query)
                     if not m or not GUEST_ID.fullmatch(m.group(1)):
                         raise ValueError("bad guest id")
                     if not app.guest_ok(m.group(1)):
                         return self._send(403, {"error": "not in the show"})
-                    offer = self._body(MAX_SDP)
+                    self._kick_old_publisher(m.group(1))
                     base = urllib.parse.urlsplit(getattr(app, "whip_base", None) or "http://127.0.0.1:8889")
                     try:
                         c = http.client.HTTPConnection(base.hostname, base.port or 80, timeout=10)

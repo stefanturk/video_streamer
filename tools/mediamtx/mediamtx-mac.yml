@@ -2,7 +2,9 @@
 # vsapp sends the program as UDP MPEG-TS to 127.0.0.1:8891 (Homebrew ffmpeg has no SRT); browsers read
 # http://<this Mac>:8889/program/whep. Same as the Pi's mediamtx.yml otherwise.
 logLevel: info
-api: no
+# control API, this machine only: vsapp kicks a guest's old session when a newer tab takes over
+api: yes
+apiAddress: 127.0.0.1:9997
 metrics: no
 pprof: no
 playback: no

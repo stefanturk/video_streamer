@@ -45,7 +45,23 @@ function full() {
   (el.requestFullscreen || el.webkitRequestFullscreen || (() => v.webkitEnterFullscreen && v.webkitEnterFullscreen())).call(el);
 }
 document.addEventListener("touchstart", () => { document.body.classList.add("touched"); setTimeout(() => document.body.classList.remove("touched"), 3000); });
-program.start();
+// A phone that is filming does not also watch: it costs the camera. Paused while this client is a phone in the show (the host.local
+// app open, or a film page), and while a film tab of this same browser beats on the channel.
+let paused = false, filmTabAt = 0;
+function setPaused(on, why) {
+  if (on && !paused) { paused = true; program.stop(); show(why); }
+  else if (on) show(why);
+  else if (!on && paused) { paused = false; show("waiting for the show…"); program.start(); }
+}
+async function filming() { try { const r = await fetch("/api/addresses", {cache: "no-store"}); return r.ok && !!(await r.json()).filming; } catch (e) { return false; } }
+try { const bc = new BroadcastChannel("vs-film"); bc.onmessage = e => { if (e.data && e.data.t === "filming") filmTabAt = Date.now(); }; } catch (e) {}
+const WHY = "This phone is filming.<br>Watching is paused: it would slow the camera.";
+async function check() {
+  const tab = Date.now() - filmTabAt < 8000;
+  setPaused(tab || await filming(), WHY);
+}
+check().then(() => { if (!paused) program.start(); });
+setInterval(check, 4000);
 </script>
 </body>
 </html>

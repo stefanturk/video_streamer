@@ -2,7 +2,9 @@
 # vsapp feeds the program in over local SRT (127.0.0.1:8890, path "program"); browsers read
 # http://host.local:8889/program/whep. Everything else is off. HLS for /watch is still vsapp's own.
 logLevel: info
-api: no
+# control API, this machine only: vsapp kicks a guest's old session when a newer tab takes over
+api: yes
+apiAddress: 127.0.0.1:9997
 metrics: no
 pprof: no
 playback: no

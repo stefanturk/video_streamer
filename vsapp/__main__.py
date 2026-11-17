@@ -51,6 +51,7 @@ def main(argv=None):
     ap.add_argument("--tls-port", type=int, default=0, help="https port for guests' /join page (443 on the Pi, 9443 on the Mac; 0 = off)")
     ap.add_argument("--guest-read", default="rtsp://127.0.0.1:8554", help="where MediaMTX serves a guest's camera")
     ap.add_argument("--whip", default="http://127.0.0.1:8889", help="MediaMTX's WebRTC address (guests publish there)")
+    ap.add_argument("--mtx-api", default="http://127.0.0.1:9997", help="MediaMTX's control API (a new film tab kicks the old one)")
     ap.add_argument("--stream-cmd", default=None, help="command that reads MPEG-TS on stdin for stream-out")
     ap.add_argument("--ffmpeg-cmd", default="ffmpeg")
     ap.add_argument("--docker", action="store_true", help="Mac: run the SRT listeners in the videostreamer-receiver image")
@@ -82,7 +83,7 @@ def main(argv=None):
     engine.start()
     app = App(settings, engine, Registry(), audio, assets_dir=assets_dir, srt_base=a.srt_base if not a.sim else 9300)
     app.public_port = a.public_port or (80 if 80 in a.also_port else None)
-    app.guest_read, app.whip_base = a.guest_read, a.whip
+    app.guest_read, app.whip_base, app.mtx_api = a.guest_read, a.whip, a.mtx_api
     srv = serve(app, a.port)
     extra = [serve(app, p) for p in a.also_port]
     if a.tls_port:

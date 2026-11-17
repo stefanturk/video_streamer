@@ -744,6 +744,21 @@ class GuestTests(unittest.TestCase):
         self.later(4)
         self.assertNotIn("guest-ab12", [x["id"] for x in self.app.state()["angles"]])
 
+    def test_a_phone_that_is_filming_cannot_also_watch(self):
+        self.app.report(guest(), "1.2.3.4"); self.app.note_client("guest-ab12", "192.168.68.77")
+        self.assertTrue(self.app.filming_ip("192.168.68.77"))             # the same phone asking for /watch
+        self.assertFalse(self.app.filming_ip("192.168.68.78"))            # someone else
+        self.assertFalse(self.app.filming_ip("127.0.0.1")); self.assertFalse(self.app.filming_ip(""))
+        self.later(8); self.assertTrue(self.app.filming_ip("192.168.68.77"))
+        self.later(20)                                                    # the guest is gone: it can watch again
+        self.assertFalse(self.app.filming_ip("192.168.68.77"))
+
+    def test_the_video_lan_app_on_a_phone_blocks_watching_there_too(self):
+        self.app.report(rep("pixel-8a-3f9c"), "1.2.3.4"); self.app.note_client("pixel-8a-3f9c", "192.168.68.59")
+        self.assertTrue(self.app.filming_ip("192.168.68.59"))
+        self.t[0] += 30                                                   # app closed: silent past the contact limit
+        self.assertFalse(self.app.filming_ip("192.168.68.59"))
+
     def test_a_guest_who_closes_the_page_goes_at_once_with_their_feature(self):
         self.app.set_output("hdmi"); self.app.start_show()
         self.app.report(guest(feature=True), "1.2.3.4")

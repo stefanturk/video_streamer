@@ -15,6 +15,7 @@ UI_DIR = os.path.join(os.path.dirname(__file__), "ui")
 MAX_JSON = 64 * 1024
 MAX_JPEG = 400 * 1024
 MAX_SDP = 32 * 1024
+READ_TIMEOUT_S = 60       # a client that stalls mid-request is dropped; a phone's long-poll is answered long before this
 GUEST_ID = re.compile(r"guest-[a-z0-9]{4,16}")
 CSP = ("default-src 'self'; script-src 'self' 'unsafe-inline'; style-src 'self' 'unsafe-inline'; img-src 'self' data: blob:; "
        "media-src 'self' blob: mediastream:; worker-src blob:; connect-src *; frame-ancestors 'self'; base-uri 'none'; form-action 'self'")
@@ -44,6 +45,7 @@ def make_handler(app):
 
     class Handler(BaseHTTPRequestHandler):
         protocol_version = "HTTP/1.1"
+        timeout = READ_TIMEOUT_S
         _csp = False
 
         @staticmethod
@@ -76,13 +78,26 @@ def make_handler(app):
 
         def _body(self, limit):
             n = int(self.headers.get("Content-Length") or 0)
+            if n < 0:
+                self.close_connection = True
+                raise ValueError("bad length")
             if n > limit:
-                left = min(n, 4 * limit)            # drain so the client sees our answer instead of a broken pipe
-                while left > 0:
-                    chunk = self.rfile.read(min(65536, left))
-                    if not chunk:
-                        break
-                    left -= len(chunk)
+                if n <= 4 * limit:                  # drain so an honest client sees our answer instead of a broken pipe
+                    self.connection.settimeout(2)   # ...but a client that lied about the length does not hold the thread
+                    left = n
+                    try:
+                        while left > 0:
+                            chunk = self.rfile.read(min(65536, left))
+                            if not chunk:
+                                break
+                            left -= len(chunk)
+                    except OSError:
+                        pass
+                    finally:
+                        try:
+                            self.connection.settimeout(READ_TIMEOUT_S)
+                        except OSError:
+                            pass
                 self.close_connection = True
                 raise ValueError("body too large")
             return self.rfile.read(n)
@@ -90,7 +105,7 @@ def make_handler(app):
         def _json(self):
             try:
                 obj = json.loads(self._body(MAX_JSON) or b"{}")
-            except ValueError:
+            except (ValueError, RecursionError):
                 raise ValueError("bad json")
             if not isinstance(obj, dict):
                 raise ValueError("bad json")
@@ -327,8 +342,15 @@ def serve_tls(app, port: int, certfile: str, keyfile: str, host: str = "0.0.0.0"
     return srv
 
 
+class _QuietServer(ThreadingHTTPServer):
+    """A phone walking off the Wi-Fi mid-request is normal life: no traceback for it."""
+    daemon_threads = True
+
+    def handle_error(self, request, client_address):
+        pass
+
+
 def serve(app, port: int = 9200, host: str = "0.0.0.0") -> ThreadingHTTPServer:
-    srv = ThreadingHTTPServer((host, port), make_handler(app))
-    srv.daemon_threads = True
+    srv = _QuietServer((host, port), make_handler(app))
     threading.Thread(target=srv.serve_forever, daemon=True).start()
     return srv

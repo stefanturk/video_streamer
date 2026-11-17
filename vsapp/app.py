@@ -34,6 +34,14 @@ DEFAULTS = {"show": False, "output": "hdmi", "control": "auto", "band": None, "i
                                         # the owner or Claude runs tools/purge_recordings.sh after checking the files saved
 
 
+def _unit(v) -> float:
+    """A position 0-1 in the picture; NaN, infinity and non-numbers are refused (they would reach the phone as a crop)."""
+    f = float(v)
+    if f != f or f in (float("inf"), float("-inf")):
+        raise ValueError("not a position")
+    return min(1.0, max(0.0, f))
+
+
 class App:
     def __init__(self, settings_path: str, engine, registry: Registry, audio, assets_dir: str = "assets",
                  now: Callable[[], float] = time.time, srt_base: int = 9000, log_path: Optional[str] = None):
@@ -436,7 +444,7 @@ class App:
             aid = self.director.zoom_on()
             if aid is None:
                 raise ValueError("no camera on air to zoom")
-            self._zoom_at = (min(1.0, max(0.0, float(x))), min(1.0, max(0.0, float(y))))
+            self._zoom_at = _unit(x), _unit(y)
             self._zoom_held = True
             self._crop(aid, ZOOM_SCALE, ZOOM_RAMP_S)
             self.log("zoom", angle=aid, x=self._zoom_at[0], y=self._zoom_at[1])
@@ -449,7 +457,7 @@ class App:
             aid = self.director.zoomed
             if aid is None or not getattr(self, "_zoom_held", False):
                 return
-            self._zoom_at = (min(1.0, max(0.0, float(x))), min(1.0, max(0.0, float(y))))
+            self._zoom_at = _unit(x), _unit(y)
             self._crop(aid, ZOOM_SCALE, ZOOM_MOVE_RAMP_S)
 
     def zoom_off(self):

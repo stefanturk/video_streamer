@@ -15,6 +15,33 @@ def _ago(age: float) -> str:
     return f"last seen {int(age)} s ago" if age < 120 else f"last seen {int(age // 60)} min ago"
 
 
+_NUMS = ("battery_pct", "minutes_left", "temp_c", "free_gb", "storage_minutes_left", "wifi_rssi", "wifi_mbps", "tilt_deg", "zoom",
+         "zoom_min", "zoom_max", "rec_seconds", "charge_rate")
+_BOOLS = ("recording", "streaming", "stream_ok", "charging", "feature", "follows_record", "guest", "landscape", "camera")
+_STRS = ("model", "app", "orientation", "error", "stream_size")
+
+
+def clean_report(r: dict) -> dict:
+    """A phone's (or anyone's) report with every known field forced to its type: a wrong type becomes missing, never an
+    exception later in /state. Unknown fields are dropped. Anything on the LAN can post here, so nothing is trusted."""
+    out = {"id": str(r.get("id", ""))[:64]}
+    for k in _NUMS:
+        v = r.get(k)
+        if isinstance(v, (int, float)) and not isinstance(v, bool) and v == v and abs(v) != float("inf"):
+            out[k] = v
+        elif k in r:
+            out[k] = None
+    th = r.get("thermal")
+    out["thermal"] = int(th) if isinstance(th, (int, float)) and not isinstance(th, bool) and th == th and abs(th) != float("inf") else 0
+    for k in _BOOLS:
+        if k in r:
+            out[k] = r[k] if isinstance(r[k], bool) else None
+    for k in _STRS:
+        if k in r:
+            out[k] = None if r[k] is None else str(r[k])[:80]
+    return out
+
+
 def minutes_to_full(pct, charging, rate_pct_per_h) -> Optional[int]:
     """How long until 100 %, from how fast it is filling now. None when not charging, no rate yet, or not filling."""
     if not charging or pct is None or rate_pct_per_h is None:
@@ -92,6 +119,7 @@ class Registry:
 
     def report(self, r: dict) -> List[dict]:
         """Store a phone's status; returns (and clears) the commands waiting for it."""
+        r = clean_report(r)
         pid = str(r["id"])
         with self._lock:
             self._last[pid] = dict(r)

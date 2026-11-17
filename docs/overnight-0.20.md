@@ -141,6 +141,8 @@ Rules unchanged (no Pi deploy/restart, no stage_lighting/router/mixer, never del
 - [x] Q7. Rig health chip
 - [x] Q8. Hide offline tiles toggle
 - [x] Q9. Guest thank-you after their turn
-- [ ] Q10. Show countdown from the set length
+- [x] Q10. Show countdown from the set length
 - Run 28 (Q8): "Hide offline" button in the top bar (appears only when some phone is silent or not heard from yet; remembered per device in localStorage; the label says how many are hidden, e.g. "Show offline (2)"). UI only. Checked live in headless Chrome against the Mac show whose two real phones are dead: 4 tiles -> 2 hidden -> still hidden after reload -> 4 again. Pi suite 321 green.
 - Run 29 (Q9): guest thank-you. The guest reply carries air_s (seconds this guest has been on the big screen this show, from the airtime counter); after their turn the film page says "Thanks! You were on the big screen for N seconds. You can go again in a moment." Test written first (red) then green; 322 Pi tests green. Page text not eyeballed in a browser (a small string change in an existing branch).
+- Run 30 (Q10): show countdown. /state left_s (set length minus time since Start show; negative = over; null between shows); the control room shows "9:54 left" next to the Hide/Logo buttons, amber in the last 5 minutes, "over by 3:00" in red. Test first (red) then green; 323 Pi tests green; checked on a sim run (set 10 min -> "9:54 left").
+- All Q items done. Next runs: brainstorm round 4 (add 3 ideas, build one) until the owner ends the cron.

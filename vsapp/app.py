@@ -777,9 +777,15 @@ class App:
                     "engine": st, "on_air": st.get("current"), "on_air_name": self._name_of(st.get("current")),
                     "audio": {"online": bool(getattr(self.audio, "online", True)), "levels": levels, "no_signal": no_signal,
                               "silent": self.silence.silent},
-                    "alert_count": n_alerts, "server_time": self.now(), "interval": self.s["interval"], "size": self.s["size"], "auto_logo": self.director.auto_logo, "quiet_rotate": bool(self.s.get("quiet_rotate")), "film_code": self.s.get("film_code") or "", "rig": self.rig_health(), "test_tvs": bool(self._test_until), "ready": self.readiness(), "set_minutes": self.s["set_minutes"], "report": self.show_report(),
+                    "alert_count": n_alerts, "server_time": self.now(), "interval": self.s["interval"], "size": self.s["size"], "auto_logo": self.director.auto_logo, "quiet_rotate": bool(self.s.get("quiet_rotate")), "film_code": self.s.get("film_code") or "", "rig": self.rig_health(), "test_tvs": bool(self._test_until), "ready": self.readiness(), "set_minutes": self.s["set_minutes"], "report": self.show_report(), "left_s": self._left_s(),
                     "airtime": {k: round(v, 1) for k, v in self._airtime.items()}, "keep_recordings": self.s["keep_recordings"], "webrtc": "webrtc" in (getattr(self.engine, "sinks", None) or {}),
                     "director": self.director.status(), "photo_every": self._photo_every({}), "smart_ok": self.picker is not None and bool(levels)}
+
+    def _left_s(self) -> Optional[float]:
+        """Seconds left of the set (negative = over time) while the show runs; None between shows."""
+        if not self.s["show"] or self._show_t0 is None:
+            return None
+        return round(self.s["set_minutes"] * 60 - (self.now() - self._show_t0), 1)
 
     def show_report(self) -> dict:
         """Numbers for the end-of-show sheet: length, cuts, who got how much airtime, how low each phone's battery went."""

@@ -56,4 +56,4 @@ Marked **built** (overnight), **next** (small, safe, worth doing), **needs you**
 - **Rig health chip** - the Pi (which also runs the lights) shows "hot" or "busy" under the brand before it drops frames. **built (Q7)**
 - **Hide offline tiles** - a toggle that tucks away phones that are not connected. **built (Q8)**
 - **Thank-you screen for guests** - after their turn the page shows how many seconds they were on the big screen. **built (Q9)**
-- **Show countdown** - with the set length, a "12 min left" clock in the top bar and a gentle chip at 5 min. **next**
+- **Show countdown** - "12 min left" clock in the top bar, amber at 5 min, red when over. **built (Q10)**

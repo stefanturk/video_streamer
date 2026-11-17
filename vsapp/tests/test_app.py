@@ -248,6 +248,14 @@ class AppTests(unittest.TestCase):
         for _ in range(n):
             self.t[0] += 1; self.app.report(rep("a"), "1.2.3.4"); self.app.report(rep("b"), "1.2.3.4"); self.app.tick()
 
+    def test_the_countdown_runs_from_the_set_length_and_goes_negative_when_over(self):
+        self.assertIsNone(self.app.state()["left_s"])                         # no show: no clock
+        self.app.set_set_minutes(10); self.live("a"); self._secs(30)
+        self.assertAlmostEqual(600 - 30, self.app.state()["left_s"], delta=2)
+        self.t[0] += 600; self.app.tick()
+        self.assertLess(self.app.state()["left_s"], 0)                        # over time: the clock says by how much
+        self.app.stop_show(); self.assertIsNone(self.app.state()["left_s"])
+
     def test_airtime_counts_the_seconds_each_camera_was_on_the_tvs(self):
         self.live("a", "b"); self.app.set_control("manual")
         self.app.pick("a"); self._secs(5)

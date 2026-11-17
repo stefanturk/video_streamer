@@ -127,6 +127,7 @@ button{font:inherit;color:inherit;border:0;background:none;cursor:pointer}
   <div class="seg" id="ctl"><button data-v="manual">Manual</button><button data-v="auto">Auto</button><button data-v="smart" id="smartbtn">Smart</button></div>
   <div class="every" id="every"><button data-d="-1" aria-label="faster">−</button><b id="everytxt">every 6 s</b><button data-d="1" aria-label="slower">+</button></div>
   <div class="spacer"></div>
+  <b id="clock" style="display:none;font-size:15px;margin-right:6px"></b>
   <button class="btn" id="hidebtn" title="Tuck away phones that are not connected">Hide offline</button>
   <button class="btn" id="panicbtn" title="Logo on the TVs now. Stays until you tap a camera.">Logo now</button>
   <button class="btn" id="watchbtn">Stream</button>
@@ -188,12 +189,20 @@ function openReport(){
     <div class="row" style="margin-top:14px"><button class="btn" style="margin-left:auto" onclick="closeSheet()">Done</button></div>`);
 }
 // Before the show starts: "ready" or what to fix first (a phone at 10% and not charging is the classic)
+// The set clock next to the name while the show runs: "42:10 left", amber in the last 5 minutes, "over by 3:00" after
+function clockChip(){
+  const e = $("#clock"), t = S.left_s;
+  if (t == null) { e.style.display = "none"; return; }
+  const a = Math.abs(Math.round(t)), m = Math.floor(a / 60) + ":" + String(a % 60).padStart(2, "0");
+  e.style.display = ""; e.textContent = t >= 0 ? m + " left" : "over by " + m;
+  e.style.color = t < 0 ? "#ff8a8a" : t < 300 ? "#ffb27a" : "#9a9a9a";
+}
 function rigChip(){
   const w = S.rig && S.rig.warn || [], e = $("#srv");
   e.textContent = w.length ? "⚠ " + w[0] : "control room"; e.style.color = w.length ? "#ffb27a" : "";
 }
 function readyBanner(){
-  rigChip(); paintHide();
+  rigChip(); paintHide(); clockChip();
   if (prevShow === true && S.show === false && S.report && S.report.seconds > 5) openReport();     // the show just stopped
   prevShow = S.show;
   const e = $("#ready"), r = S.ready;

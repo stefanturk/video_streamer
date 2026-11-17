@@ -160,3 +160,7 @@ Rules unchanged (no Pi deploy/restart, no stage_lighting/router/mixer, never del
 - [x] Q16. Phone app update nudge: the ready check names phones whose app version is older than the one this server ships
 - Run 36 (Q16): app version nudge. App.APP_VERSION = "0.20" (bump it with the APK); the ready check adds "Horns: app 0.19 is older than 0.20 (update it)" for any phone reporting an older app (letter suffixes like 0.18a compare as 0.18; non-versions like "sim" and newer apps are ignored). Test first (red -> green); 330 Pi tests green. Reminder: both real phones still run 0.20 from earlier tonight, the newest APK (dist, 23:56) adds the plug-me-in / dim / tally features but keeps the version string 0.20.
 - All Q items done: next run = brainstorm round 7.
+- Run 37 (brainstorm round 7 + Q17): the show report now lists the guests of the show by name with their on-air seconds, remembered after they close the page (App._guest_names, reset at Start show), and airtime shows their name instead of "guest-xxxx"; the sheet and the Copy text have a Guests section; "1 cut" singular on the sheet. Test first (red -> green), 331 Pi tests green; the sheet and copy text rendered in headless Chrome with a fake report (no JS errors). Live server not restarted for this (the Mac show runs the 04:00 code; restart it to see guests in a real report).
+- [x] Q17. Guests in the show report
+- [ ] Q18. Past shows: keep the last 10 reports in a JSON file next to settings, "Past shows" list on the report/Stream sheet
+- [ ] Q19. Phone model tag on tiles

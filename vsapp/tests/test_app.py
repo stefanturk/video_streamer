@@ -969,6 +969,20 @@ class GuestTests(unittest.TestCase):
         app2 = App(self.path, self.eng, Registry(), self.audio, assets_dir=self.dir, now=lambda: 0)
         self.assertFalse(app2.state()["guests_open"])
 
+    def test_the_show_report_remembers_guests_by_name_after_they_leave(self):
+        self.app.set_output("hdmi"); self.app.start_show()
+        self.app.report(guest("guest-aaaa", model="Ana", feature=True), "1.2.3.4")
+        for _ in range(4):
+            self.t[0] += 1; self.app.report(guest("guest-aaaa", model="Ana", feature=True), "1.2.3.4"); self.app.tick()
+        self.app.report(guest("guest-bbbb", model="Bo"), "1.2.3.4")
+        self.app.guest_leave("guest-aaaa"); self.app.guest_leave("guest-bbbb")               # both closed their pages
+        r = self.app.state()["report"]
+        self.assertEqual(["Ana", "Bo"], [g["name"] for g in r["guests"]])                    # most airtime first, then the rest
+        self.assertGreaterEqual(r["guests"][0]["seconds"], 3); self.assertEqual(0, r["guests"][1]["seconds"])
+        self.assertIn("Ana", [x["name"] for x in r["airtime"]])                              # a name, never "guest-aaaa"
+        self.assertNotIn("guest-aaaa", [x["name"] for x in r["airtime"]])
+        self.app.start_show(); self.assertEqual([], self.app.state()["report"]["guests"])    # a new show starts a new list
+
     def test_a_guest_waiting_for_a_turn_is_told_how_many_are_ahead(self):
         self.app.set_output("hdmi"); self.app.start_show()
         ids = ("guest-aaaa", "guest-bbbb", "guest-cccc")

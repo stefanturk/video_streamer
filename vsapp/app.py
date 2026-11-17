@@ -105,6 +105,8 @@ class App:
         self._show_t0: Optional[float] = None     # for the show report: when the show started / ended, cuts, lowest battery seen
         self._show_t1: Optional[float] = None
         self._cuts = 0
+        self._guest_names: Dict[str, str] = {}    # guests seen this show: id -> name (they leave; the report keeps them)
+        self._guest_names: Dict[str, str] = {}    # guests seen this show by id -> name (they leave; the report keeps them)
         self._bat_min: Dict[str, int] = {}
         self.read_rig = _read_rig
         self._prev_cam: Optional[str] = None      # the camera on air before the current one (for Back)
@@ -257,6 +259,8 @@ class App:
                 self.log("guest", angle=aid, on=True)
             if r.get("model"):
                 a["name"] = "".join(c for c in str(r["model"]) if c not in "<>&\"'`\\")[:24].strip() or "Guest"   # shown in the control room
+            if self.s["show"]:
+                self._guest_names[aid] = a["name"]
             self.registry.report(r)                   # status + tile photo age; guests get no commands
             f = bool(r.get("feature"))
             if f != self._feature_said.get(aid, False):
@@ -532,6 +536,7 @@ class App:
             self.s["show"] = True; self._save()
             self._airtime = {}; self._air_t = 0.0
             self._show_t0, self._show_t1, self._cuts, self._bat_min = self.now(), None, 0, {}
+            self._guest_names = {g: self.s["angles"][g]["name"] for g in self._guests()}
             self._leveled = set()
             for aid in self.s["angles"]:              # phones waiting in a long-poll get it now (others on their first report)
                 self.registry.queue(aid, {"cmd": "level"}); self._leveled.add(aid)
@@ -820,11 +825,13 @@ class App:
         """Numbers for the end-of-show sheet: length, cuts, who got how much airtime, how low each phone's battery went."""
         end = self._show_t1 if self._show_t1 is not None else self.now()
         total = sum(self._airtime.values()) or 1.0
-        air = [{"name": self._name_of(k) or k, "seconds": round(v, 1), "pct": round(100 * v / total)}
+        air = [{"name": self._guest_names.get(k) or self._name_of(k) or k, "seconds": round(v, 1), "pct": round(100 * v / total)}
                for k, v in sorted(self._airtime.items(), key=lambda kv: -kv[1])]
         low = [{"name": a["name"], "pct": self._bat_min[aid]} for aid, a in self.s["angles"].items()
                if aid in self._bat_min and not a.get("guest")]
         return {"running": bool(self.s["show"]), "seconds": round(end - self._show_t0, 1) if self._show_t0 is not None else 0.0,
+                "guests": sorted(({"name": nm, "seconds": round(self._airtime.get(g, 0.0), 1)} for g, nm in self._guest_names.items()),
+                                 key=lambda x: -x["seconds"]),
                 "cuts": self._cuts, "airtime": air, "lowest_battery": sorted(low, key=lambda x: x["pct"])}
 
     RIG_HOT_C = 75.0

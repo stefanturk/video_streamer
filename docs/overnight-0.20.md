@@ -123,5 +123,11 @@ Rules unchanged (no Pi deploy/restart, no stage_lighting/router/mixer, never del
 - Added P13-P15 from a second brainstorm pass (see ideas.md): P13 panic Logo button; P14 set-length-aware ready check; P15 final wrap-up.
 - [x] P13. A dedicated big "LOGO" panic button in the top bar (logo now; stays until a camera is tapped)
 - [x] P14. Set length: iPad stepper "Set: 60 min"; ready check flags phones whose battery estimate will not last the set
-- [ ] P15. Final wrap-up: ledger Morning summary updated for phase 2, memory file, delete the cron
+- [x] P15. Wrap-up: phase 2 summary written; cron replaced by the PHASE 3 cron below (the owner will end it)
 - Run 22 (P13+P14): (P13) a "Logo now" button in the control room's top bar (same as tapping the Logo tile: logo on the TVs until you tap a camera). (P14) set length: "Set [-] 60 min [+]" in the ready bar (saved, 10-600); the ready check now also flags phones off the charger whose battery estimate will not last the set, and storage shorter than the set. 313 Pi tests green; screenshot checked on a sim instance.
+
+## PHASE 3 (cron every 30 min until the owner ends it; first brainstorm items are in docs/ideas.md under "next")
+- [ ] Q1. Soak result: tools/soak.py --minutes 10 (8 sim phones) on the new code: read $SP/soak.log, fix anything it flags
+- [ ] Q2. Self code review of everything since 3e44ca4 (server.py, app.py, registry.py, film.html, watch.html): look for races, lock-order problems, unbounded growth (hits dict, _client_ip, _bat_min), error paths; fix with tests
+- [ ] Q3. Guest "slow to come back" / reconnect: a guest page that lost Wi-Fi for 20 s comes back as the same guest (same id) with its camera republished; test with headless Chrome offline/online
+- [ ] Q4. Brainstorm round 2: add ideas, build one

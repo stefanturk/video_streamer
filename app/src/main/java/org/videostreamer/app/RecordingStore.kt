@@ -7,7 +7,7 @@ import android.provider.MediaStore
 import android.util.Log
 
 /** One of our recordings as MediaStore sees it. */
-data class SavedFile(val name: String, val pending: Boolean, val sizeBytes: Long, val durationMs: Long, val id: Long = 0)
+data class SavedFile(val name: String, val pending: Boolean, val sizeBytes: Long, val durationMs: Long, val id: Long = 0, val modifiedS: Long = 0)
 
 /**
  * Prototype clean-up: host.local sends `purge` after a show; every finished recording of ours is deleted, but only one that is
@@ -20,7 +20,7 @@ object RecordingStore {
     fun list(ctx: Context): List<SavedFile> {
         val out = mutableListOf<SavedFile>()
         val cols = arrayOf(MediaStore.Video.Media._ID, MediaStore.Video.Media.DISPLAY_NAME, MediaStore.Video.Media.IS_PENDING,
-            MediaStore.Video.Media.SIZE, MediaStore.Video.Media.DURATION)
+            MediaStore.Video.Media.SIZE, MediaStore.Video.Media.DURATION, MediaStore.Video.Media.DATE_ADDED)
         val q = android.os.Bundle().apply {
             putString(android.content.ContentResolver.QUERY_ARG_SQL_SELECTION, "${MediaStore.Video.Media.RELATIVE_PATH} LIKE ?")
             putStringArray(android.content.ContentResolver.QUERY_ARG_SQL_SELECTION_ARGS, arrayOf("DCIM/VideoStreamer%"))
@@ -28,7 +28,7 @@ object RecordingStore {
         }
         try {
             ctx.contentResolver.query(MediaStore.Video.Media.EXTERNAL_CONTENT_URI, cols, q, null)?.use { c ->
-                while (c.moveToNext()) out += SavedFile(c.getString(1) ?: "", c.getInt(2) == 1, c.getLong(3), c.getLong(4), c.getLong(0))
+                while (c.moveToNext()) out += SavedFile(c.getString(1) ?: "", c.getInt(2) == 1, c.getLong(3), c.getLong(4), c.getLong(0), c.getLong(5))
             }
         } catch (e: Exception) { Log.w("VS", "list recordings: ${e.message}") }
         return out
@@ -43,6 +43,32 @@ object RecordingStore {
             } catch (e: Exception) { Log.w("VS", "purge ${f.name}: ${e.message}") }
         }
         Log.i("VS", "purge: deleted $n recordings")
+        return n
+    }
+
+    /**
+     * Deletes ONE file the iPad named, after every guard in [deleteVerdict] (re-listed fresh, matched by _ID plus name plus size so a
+     * MediaStore rename or a reused id never deletes the wrong file). Returns null when deleted, else why not.
+     */
+    fun deleteOne(ctx: Context, id: Long, name: String, size: Long, current: String?, copiedSha: String?, force: Boolean): String? {
+        val f = list(ctx).firstOrNull { it.id == id }
+        val why = deleteVerdict(f, name, size, current, copiedSha, force)
+        if (why != null) { Log.w("VS", "delete $name refused: $why"); return why }
+        return try {
+            if (ctx.contentResolver.delete(ContentUris.withAppendedId(MediaStore.Video.Media.EXTERNAL_CONTENT_URI, id), null, null) > 0) null else "not deleted"
+        } catch (e: Exception) { Log.w("VS", "delete $name: ${e.message}"); e.message ?: "error" }
+    }
+
+    /** A crash or a killed app leaves IS_PENDING=1 rows that Android deletes after about a week: finish them so they stay (the Mac repairs them). */
+    fun finishOrphans(ctx: Context, current: String?): Int {
+        var n = 0
+        for (f in orphanedPending(list(ctx), current)) {
+            try {
+                val v = android.content.ContentValues().apply { put(MediaStore.Video.Media.IS_PENDING, 0) }
+                n += ctx.contentResolver.update(ContentUris.withAppendedId(MediaStore.Video.Media.EXTERNAL_CONTENT_URI, f.id), v, null, null)
+            } catch (e: Exception) { Log.w("VS", "finish ${f.name}: ${e.message}") }
+        }
+        if (n > 0) Log.i("VS", "finished $n unfinished recordings")
         return n
     }
 }

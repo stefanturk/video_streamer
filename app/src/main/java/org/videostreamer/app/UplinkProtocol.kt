@@ -20,6 +20,8 @@ data class StatusReport(
     val feature: Boolean = false,
     /** While on the charger: % per hour the battery is really gaining (negative = still draining). null = not charging / no history yet. */
     val chargeRate: Double? = null,
+    /** Our 4K files (newest 200) and what is uploading now. */
+    val files: List<FileInfo> = emptyList(), val uploads: List<UploadInfo> = emptyList(),
 ) {
     fun toJson(): String = JSONObject().apply {
         put("id", id); put("model", model); put("app", app)
@@ -32,12 +34,18 @@ data class StatusReport(
         put("error", error ?: JSONObject.NULL); put("stream_size", streamSize ?: JSONObject.NULL)
         put("zoom_min", zoomMin?.toDouble() ?: JSONObject.NULL); put("zoom_max", zoomMax?.toDouble() ?: JSONObject.NULL)
         put("follows_record", true); put("feature", feature); put("charge_rate", chargeRate ?: JSONObject.NULL)
+        put("files", JSONArray(files.map { f -> JSONObject().apply {
+            put("id", f.id); put("name", f.name); put("size", f.size); put("t", f.t); if (f.sha != null) put("sha", f.sha); if (f.pending) put("pending", true) } }))
+        put("uploads", JSONArray(uploads.map { u -> JSONObject().apply {
+            put("id", u.id); put("name", u.name); put("sent", u.sent); put("size", u.size); put("state", u.state) } }))
     }.toString()
 }
 
 data class UplinkCommand(val cmd: String, val value: Double? = null, val seconds: Int? = null,
                          /** crop: zoom centre (0-1 of the picture), zoom factor, and how long to ease there. */
-                         val x: Double? = null, val y: Double? = null, val scale: Double? = null, val rampS: Double? = null)
+                         val x: Double? = null, val y: Double? = null, val scale: Double? = null, val rampS: Double? = null,
+                         /** delete: which file (strings, like every one-shot field): MediaStore id, name, size, and "1" when the iPad forced it. */
+                         val id: String? = null, val name: String? = null, val size: String? = null, val force: String? = null)
 
 data class UplinkReply(
     val streamTo: String?, val stream: Boolean, val snapshotEvery: Int, val commands: List<UplinkCommand>,
@@ -51,6 +59,8 @@ data class UplinkReply(
     val featured: Boolean? = null,
     /** This camera is on the TVs right now, whoever put it there (Auto, Smart, an iPad tap, Feature me). null = old server. */
     val onAir: Boolean? = null,
+    /** The files the Pi wants uploaded now, as state (one at a time). null = old server: do nothing. */
+    val collect: List<CollectItem>? = null,
 )
 
 const val FEATURE_GRACE_MS = 3_000L
@@ -74,7 +84,8 @@ fun parseReply(body: String): UplinkReply? = try {
             cmds.optJSONObject(i)?.let { c ->
                 fun d(k: String) = if (c.has(k) && !c.isNull(k)) c.optDouble(k) else null
                 UplinkCommand(c.optString("cmd"), d("value"), if (c.has("seconds")) c.optInt("seconds") else null,
-                    d("x"), d("y"), d("scale"), d("ramp_s"))
+                    d("x"), d("y"), d("scale"), d("ramp_s"), c.optString("id").ifEmpty { null }, c.optString("name").ifEmpty { null },
+                    c.optString("size").ifEmpty { null }, c.optString("force").ifEmpty { null })
             }
         },
         size = if (j.isNull("size")) null else j.optString("size").ifEmpty { null },
@@ -82,6 +93,7 @@ fun parseReply(body: String): UplinkReply? = try {
         record = if (j.has("record") && !j.isNull("record")) j.optBoolean("record") else null,
         featured = if (j.has("featured") && !j.isNull("featured")) j.optBoolean("featured") else null,
         onAir = if (j.has("on_air") && !j.isNull("on_air")) j.optBoolean("on_air") else null,
+        collect = j.optJSONArray("collect")?.let { arr -> (0 until arr.length()).mapNotNull { parseCollectItem(arr.optJSONObject(it)) } },
     )
 } catch (e: Exception) { null }
 

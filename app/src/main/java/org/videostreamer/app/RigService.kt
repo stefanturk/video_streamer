@@ -77,8 +77,10 @@ class RigService : LifecycleService() {
             override fun stopRecording() { main.post { recorder?.stop() } }
             override fun setZoom(z: Float) { main.post { applyZoom(z) } }
             override fun snapshot() = snapshots.jpeg()
+            override fun currentRecording(): String? = recorder?.currentName
             override fun purge() { Thread({ RecordingStore.purge(this@RigService, recorder?.currentName) }, "purge").start() }
         }
+        Thread({ RecordingStore.finishOrphans(this@RigService, recorder?.currentName) }, "finish-orphans").also { it.isDaemon = true }.start()
         uplink = Uplink(this, host) { getSharedPreferences("vs", MODE_PRIVATE).getString("server", DEFAULT_SERVER) ?: DEFAULT_SERVER }.also { it.start() }
         RigHub.uplink = uplink
     }

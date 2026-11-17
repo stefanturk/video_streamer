@@ -43,6 +43,8 @@ interface UplinkHost {
     fun snapshot(): ByteArray?
     /** Delete our finished recordings (prototype clean-up). Runs off the uplink thread. */
     fun purge()
+    /** Name of the file being written now, or null. */
+    fun currentRecording(): String?
 }
 
 /**
@@ -68,6 +70,33 @@ class Uplink(private val ctx: Context, private val host: UplinkHost, private val
     private var lastRecStartMs = 0L
     private var lastRecWant: Boolean? = null
     @Volatile private var featurePressedAt = 0L
+    private val store: KeyValueStore = PrefsStore(ctx)
+    private val offload = OffloadManager(ctx, store, gate = { uploadGate() })
+    @Volatile private var filesCache: List<SavedFile> = emptyList()
+    private var filesAtMs = 0L
+    @Volatile private var lastPct = 100
+    @Volatile private var lastCharging = false
+    @Volatile private var lastThermal = 0
+
+    private fun uploadGate() = uploadAllowed(lastPct, lastCharging, lastThermal, host.sending())
+
+    /** Our files, re-read from MediaStore at most every 10 s (a report goes out every few seconds). */
+    private fun files(): List<SavedFile> {
+        val now = System.currentTimeMillis()
+        if (now - filesAtMs > 10_000) { filesCache = RecordingStore.list(ctx); filesAtMs = now }
+        return filesCache
+    }
+
+    /** The iPad asked us to delete one file. Off the uplink thread; every guard is in [deleteVerdict]. */
+    private fun deleteFile(c: UplinkCommand) {
+        val id = c.id?.toLongOrNull(); val size = c.size?.toLongOrNull(); val name = c.name
+        if (id == null || size == null || name == null) return
+        Thread({
+            val f = RecordingStore.list(ctx).firstOrNull { it.id == id }
+            val why = RecordingStore.deleteOne(ctx, id, name, size, host.currentRecording(), f?.let { offload.copiedSha(it) }, c.force == "1")
+            Log.i(TAG, "delete $name: ${why ?: "deleted"}"); filesAtMs = 0
+        }, "delete").also { it.isDaemon = true }.start()
+    }
 
     /** The Feature me button: toggle, and tell host.local now rather than at the end of the current long-poll. */
     fun pressFeature() {
@@ -94,6 +123,7 @@ class Uplink(private val ctx: Context, private val host: UplinkHost, private val
         ctx.getSystemService(SensorManager::class.java).unregisterListener(this)
         thread?.interrupt(); thread = null
         snapThread?.interrupt(); snapThread = null
+        offload.stop()
     }
 
     override fun onSensorChanged(e: SensorEvent) {
@@ -142,7 +172,9 @@ class Uplink(private val ctx: Context, private val host: UplinkHost, private val
             "level" -> refGravity = gravity
             "keyframe" -> host.requestKeyframe()
             "purge" -> host.purge()
+            "delete" -> deleteFile(c)
         }
+        reply.collect?.let { offload.offer(it, host.currentRecording()) }
         val now = System.currentTimeMillis()
         val ra = recordAction(reply.record, host.recording(), host.cameraOn(), now, lastRecStartMs)
         if (reply.record != lastRecWant || ra != RecordAction.None) {
@@ -185,10 +217,13 @@ class Uplink(private val ctx: Context, private val host: UplinkHost, private val
         val pct = bm.getIntProperty(BatteryManager.BATTERY_PROPERTY_CAPACITY)
         val charging = bm.isCharging
         trend.add(System.currentTimeMillis(), pct, charging)
+        lastPct = pct; lastCharging = charging
         val bat = ctx.registerReceiver(null, IntentFilter(Intent.ACTION_BATTERY_CHANGED))
         val temp = bat?.getIntExtra(BatteryManager.EXTRA_TEMPERATURE, Int.MIN_VALUE)?.takeIf { it != Int.MIN_VALUE }?.let { it / 10.0 }
         val free = StatFs(Environment.getExternalStorageDirectory().path).availableBytes
         @Suppress("DEPRECATION") val wi = ctx.applicationContext.getSystemService(WifiManager::class.java)?.connectionInfo
+        lastThermal = ctx.getSystemService(PowerManager::class.java).currentThermalStatus
+        val cur = host.currentRecording()
         val g = gravity
         val tilt = if (g != null) tiltDegrees(refGravity, g)?.toInt() else null
         return StatusReport(
@@ -198,6 +233,7 @@ class Uplink(private val ctx: Context, private val host: UplinkHost, private val
             host.recording(), host.recSeconds(), host.sending(), host.streamOk(), host.zoom(), tilt, "landscape", host.notice(),
             host.streamSize(), host.zoomRange()?.start, host.zoomRange()?.endInclusive, RigHub.featured.value,
             if (charging) trend.chargeRatePerHour() else null,
+            reportableFiles(files(), cur) { f -> store.get("sha|" + fileKey(f.id, f.name, f.sizeBytes)) }, offload.uploads(),
         )
     }
 
@@ -218,4 +254,4 @@ class Uplink(private val ctx: Context, private val host: UplinkHost, private val
     companion object { const val TAG = "VSUplink" }
 }
 
-object BuildConfigVersion { const val NAME = "0.20" }
+object BuildConfigVersion { const val NAME = "0.21" }

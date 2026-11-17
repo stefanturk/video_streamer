@@ -1,0 +1,90 @@
+// The program player shared by the control room (index.html) and /watch (watch.html), so the two can't drift apart.
+// WebRTC first (WHEP from MediaMTX on :8889, ~0.3-0.5 s behind); HLS (/program/index.m3u8, 2-3 s) when there is no
+// MediaMTX or WebRTC fails 3 times in a row (WebRTC is tried again 30 s later). Keeps trying forever: a page left open
+// before the show starts picks the program up by itself, and a stalled picture (6 s without moving) starts over.
+//   const p = ProgramPlayer(videoEl, {webrtc: () => bool | Promise<bool>, status: text => {}});  p.start(); p.stop();
+// status(text) says what to show over the picture ("waiting for the show…", "connecting…"); status(null) = it's playing.
+(function () {
+  const HLS_SRC = "/program/index.m3u8";
+
+  window.ProgramPlayer = function (v, opts) {
+    const status = opts.status || (() => {});
+    let hls = null, pc = null, retry = null, wanted = false, fails = 0, gen = 0;
+    const self = {mode: null};
+
+    function teardown() {
+      if (hls) { hls.destroy(); hls = null; }
+      if (pc) { const p = pc; pc = null; try { p.close(); } catch (e) {} }
+      v.srcObject = null; self.mode = null;
+    }
+    function again(ms) { clearTimeout(retry); retry = setTimeout(start, ms); }
+
+    async function whep(my) {
+      const p = new RTCPeerConnection(); pc = p;
+      p.addTransceiver("video", {direction: "recvonly"});
+      p.ontrack = e => { v.srcObject = e.streams[0] || new MediaStream([e.track]); v.play().catch(() => {}); };
+      p.onconnectionstatechange = () => {
+        if (pc !== p) return;
+        if (["failed", "disconnected", "closed"].includes(p.connectionState)) { fails++; status("reconnecting…"); again(1500); }
+        if (p.connectionState === "connected") fails = 0;
+      };
+      await p.setLocalDescription(await p.createOffer());
+      // gather every candidate before the POST, so there are no PATCH requests (MediaMTX on a LAN: well under 800 ms)
+      await new Promise(ok => { if (p.iceGatheringState === "complete") return ok(); p.onicegatheringstatechange = () => p.iceGatheringState === "complete" && ok(); setTimeout(ok, 800); });
+      const r = await fetch(`http://${location.hostname}:8889/program/whep`, {method: "POST", headers: {"Content-Type": "application/sdp"}, body: p.localDescription.sdp});
+      if (!r.ok) { const e = new Error("whep " + r.status); e.status = r.status; throw e; }
+      const sdp = await r.text();
+      if (my !== gen) return;
+      await p.setRemoteDescription({type: "answer", sdp});
+      self.mode = "webrtc";
+    }
+
+    async function hlsReady() {
+      try { const r = await fetch(HLS_SRC, {cache: "no-store"}); return r.ok && (await r.text()).includes(".ts"); } catch (e) { return false; }
+    }
+
+    async function start() {
+      clearTimeout(retry);
+      const my = ++gen;
+      teardown();
+      if (!wanted) return;
+      let rtc = false;
+      try { rtc = !!(await opts.webrtc()); } catch (e) {}
+      if (my !== gen) return;
+      if (rtc && window.RTCPeerConnection && fails < 3) {
+        status("connecting…");
+        try { await whep(my); return; }
+        catch (e) {
+          if (my !== gen) return;
+          teardown();
+          if (e.status !== 404) fails++;          // 404: MediaMTX is up but the show isn't on yet; not WebRTC's fault
+        }
+      }
+      if (!(await hlsReady())) { if (my === gen) { status("waiting for the show…"); again(2000); } return; }
+      if (my !== gen) return;
+      if (fails >= 3) setTimeout(() => { fails = 0; }, 30000);      // try WebRTC again on the next restart after 30 s
+      status("connecting…");
+      if (window.Hls && Hls.isSupported()) {
+        hls = new Hls({liveSyncDurationCount: 2, liveMaxLatencyDurationCount: 5, maxLiveSyncPlaybackRate: 1.15,
+                       backBufferLength: 10, lowLatencyMode: false, manifestLoadingMaxRetry: 2});
+        hls.on(Hls.Events.ERROR, (e, d) => { if (d.fatal) { status("reconnecting…"); again(1500); } });
+        hls.loadSource(HLS_SRC); hls.attachMedia(v);
+      } else { v.src = HLS_SRC; }
+      self.mode = "hls";
+      v.play().catch(() => {});
+    }
+
+    v.addEventListener("playing", () => status(null));
+    v.addEventListener("waiting", () => { if (wanted) status("buffering…"); });
+    let last = 0, still = 0;
+    setInterval(() => {
+      if (!wanted || !self.mode) { still = 0; return; }   // nothing loaded yet: start() is already retrying
+      if (v.paused && !v.ended && (v.srcObject || v.src)) v.play().catch(() => {});
+      if (v.currentTime === last) { if (++still >= 6) { still = 0; start(); } } else { still = 0; last = v.currentTime; }
+    }, 1000);
+
+    self.start = () => { wanted = true; return start(); };
+    self.stop = () => { wanted = false; gen++; clearTimeout(retry); teardown(); v.removeAttribute("src"); v.load(); };
+    return self;
+  };
+})();

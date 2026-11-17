@@ -152,14 +152,25 @@ class ServerTests(unittest.TestCase):
 
     def test_watch_page_and_vendored_player_are_served(self):
         code, body, h = self.call("/watch")
-        self.assertEqual(code, 200); self.assertIn(b"/program/index.m3u8", body)
+        self.assertEqual(code, 200); self.assertIn(b"/vendor/program.js", body)
         code, body, h = self.call("/vendor/hls.min.js")
         self.assertEqual(code, 200); self.assertIn("javascript", h["Content-Type"]); self.assertGreater(len(body), 100000)
+
+    def test_shared_program_player_is_served_and_used_by_both_pages(self):
+        code, body, h = self.call("/vendor/program.js")
+        self.assertEqual(code, 200); self.assertIn("javascript", h["Content-Type"])
+        self.assertIn(b"/program/whep", body); self.assertIn(b"/program/index.m3u8", body)
+        self.assertIn(b"/vendor/program.js", self.call("/")[1])
 
     def test_addresses_list_watch_urls(self):
         code, r = self.js("/api/addresses")
         self.assertEqual(code, 200)
         self.assertTrue(any(u.endswith("/watch") for u in r["watch"]))
+        self.assertFalse(r["webrtc"])
+
+    def test_addresses_say_webrtc_when_the_engine_feeds_mediamtx(self):
+        self.eng.sinks = {"webrtc": object()}
+        self.assertTrue(self.js("/api/addresses")[1]["webrtc"])
 
     def test_path_traversal_is_not_possible_for_snapshots(self):
         self.assertEqual(self.call("/snapshot/../../etc/passwd.jpg")[0], 404)

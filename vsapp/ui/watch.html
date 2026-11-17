@@ -21,55 +21,31 @@
 <div id="msg">host.local<small>waiting for the show…</small></div>
 <button id="fs" onclick="full()">Full screen</button>
 <script src="/vendor/hls.min.js"></script>
+<script src="/vendor/program.js"></script>
 <script>
-// Plays the program (the same picture as the HDMI out) from /program/index.m3u8, and keeps trying forever: a TV left on this
-// page before the show starts picks the program up by itself. hls.js where it works (incl. iPadOS 17+), else native HLS.
-const SRC = "/program/index.m3u8";
+// Plays the program (the same picture as the HDMI out) with the control room's player (vendor/program.js): WebRTC
+// (~0.5 s behind) when host.local runs MediaMTX, else HLS. Keeps trying forever: a TV left on this page picks the show up.
 const v = document.getElementById("v"), msg = document.getElementById("msg");
-const embedded = new URLSearchParams(location.search).has("embed");   // the iPad control room's program view
+const embedded = new URLSearchParams(location.search).has("embed");
 if (embedded) document.getElementById("fs").style.display = "none";
-let hls = null, retry = null;
 
-function show(text) { msg.innerHTML = "host.local<small>" + text + "</small>"; msg.style.opacity = 1; }
-function playing() { msg.style.opacity = 0; }
-
-function again(ms) { clearTimeout(retry); retry = setTimeout(start, ms || 2000); }
-
-async function available() {
-  try { const r = await fetch(SRC, { cache: "no-store" }); return r.ok && (await r.text()).includes(".ts"); } catch (e) { return false; }
+function show(text) {
+  if (text === null) { msg.style.opacity = 0; return; }
+  msg.innerHTML = "host.local<small>" + text + "</small>"; msg.style.opacity = 1;
 }
-
-async function start() {
-  if (hls) { hls.destroy(); hls = null; }
-  if (!(await available())) { show("waiting for the show…"); return again(2000); }
-  show("connecting…");
-  if (window.Hls && Hls.isSupported()) {
-    hls = new Hls({ liveSyncDurationCount: 2, liveMaxLatencyDurationCount: 5, maxLiveSyncPlaybackRate: 1.15,
-                    backBufferLength: 10, lowLatencyMode: false, manifestLoadingMaxRetry: 2 });
-    hls.on(Hls.Events.ERROR, (e, d) => { if (d.fatal) { show("reconnecting…"); again(1500); } });
-    hls.loadSource(SRC); hls.attachMedia(v);
-  } else {
-    v.src = SRC;
-  }
-  v.play().catch(() => {});
+// this page has no /state: /api/addresses says whether MediaMTX is fed (asked again on every (re)connect)
+async function webrtc() {
+  try { const r = await fetch("/api/addresses", {cache: "no-store"}); return r.ok && !!(await r.json()).webrtc; } catch (e) { return false; }
 }
-
-v.addEventListener("playing", playing);
-v.addEventListener("waiting", () => show("buffering…"));
-v.addEventListener("error", () => { show("reconnecting…"); again(1500); });
-// a stalled live stream (the Pi restarted, Wi-Fi blip): if time stops moving for 6 s, start over
-let lastT = 0, still = 0;
-setInterval(() => {
-  if (v.paused && !v.ended) v.play().catch(() => {});
-  if (v.currentTime === lastT) { if (++still >= 6) { still = 0; start(); } } else { still = 0; lastT = v.currentTime; }
-}, 1000);
+const program = ProgramPlayer(v, {webrtc, status: show});
+v.addEventListener("error", () => { show("reconnecting…"); setTimeout(program.start, 1500); });
 
 function full() {
   const el = document.documentElement;
   (el.requestFullscreen || el.webkitRequestFullscreen || (() => v.webkitEnterFullscreen && v.webkitEnterFullscreen())).call(el);
 }
 document.addEventListener("touchstart", () => { document.body.classList.add("touched"); setTimeout(() => document.body.classList.remove("touched"), 3000); });
-start();
+program.start();
 </script>
 </body>
 </html>

@@ -72,6 +72,9 @@ def make_handler(app):
             if path == "/vendor/hls.min.js":
                 with open(os.path.join(UI_DIR, "vendor", "hls.min.js"), "rb") as fh:
                     return self._send(200, fh.read(), "application/javascript", {"Cache-Control": "max-age=86400"})
+            if path == "/vendor/program.js":            # the program player shared by the control room and /watch (ours: changes with releases)
+                with open(os.path.join(UI_DIR, "vendor", "program.js"), "rb") as fh:
+                    return self._send(200, fh.read(), "application/javascript", {"Cache-Control": "no-cache"})
             m = re.fullmatch(r"/program/([\w\-]+\.(m3u8|ts))", path)
             if m or path.startswith("/program/"):
                 d = getattr(app.engine, "hls_dir", None)
@@ -83,7 +86,8 @@ def make_handler(app):
                 return self._send(200, data, "application/vnd.apple.mpegurl" if m.group(2) == "m3u8" else "video/mp2t")
             if path == "/api/addresses":
                 port = self.server.server_address[1]
-                return self._send(200, {"watch": net.watch_urls(getattr(app, "public_port", None) or port, net.local_ips())})
+                return self._send(200, {"watch": net.watch_urls(getattr(app, "public_port", None) or port, net.local_ips()),
+                                        "webrtc": "webrtc" in (getattr(app.engine, "sinks", None) or {})})
             m = re.fullmatch(r"/source/(logos|loops)/([\w \-][\w .\-]*)\.jpg", urllib.parse.unquote(path))
             if m or path.startswith("/source/"):
                 fp = os.path.join(app.assets_dir, app.s["band"] or "", m.group(1), m.group(2) + ".jpg") if m and app.s["band"] else None

@@ -60,6 +60,19 @@ class AlertTests(unittest.TestCase):
         self.assertEqual(kinds(alerts_for(report(stream_ok=False), 1, True)), {"stream": "warn"})
         self.assertEqual(alerts_for(report(streaming=False, stream_ok=False), 1, False), [])  # not wanted: fine
 
+    def test_a_phone_we_cannot_hear_has_one_alert_and_no_stale_ones(self):
+        stale = report(battery_pct=8, minutes_left=10, tilt_deg=80, thermal=3, wifi_rssi=-90, free_gb=0.5, recording=False)
+        al = alerts_for(stale, 20, True)
+        self.assertEqual(kinds(al), {"contact": "warn"})                  # no battery / tipped / heat / wifi: all of it is old news
+        self.assertIn("not connected", al[0]["text"])
+        self.assertEqual(kinds(alerts_for(stale, 90, True)), {"contact": "bad"})
+
+    def test_view_marks_a_silent_phone_offline(self):
+        t = [100.0]; reg = Registry(now=lambda: t[0])
+        reg.report(report()); self.assertFalse(reg.view("p1", False)["offline"])
+        t[0] += 20; v = reg.view("p1", False)
+        self.assertTrue(v["offline"]); self.assertEqual(v["alerts"][0]["kind"], "contact")
+
     def test_no_contact(self):
         self.assertEqual(kinds(alerts_for(report(), 20, True)), {"contact": "warn"})
         self.assertEqual(kinds(alerts_for(report(), 60, True)), {"contact": "bad"})

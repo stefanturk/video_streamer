@@ -8,6 +8,11 @@ MAX_QUEUED = 20
 
 WARN_MIN = 90          # minutes of battery or storage left before a phone gets an amber alert
 BAD_MIN = 30           # ... and a red one
+OFFLINE_S = 15         # silent this long = not connected: the tile blanks and only the contact alert is left
+
+
+def _ago(age: float) -> str:
+    return f"last seen {int(age)} s ago" if age < 120 else f"last seen {int(age // 60)} min ago"
 
 
 def alerts_for(r: dict, age: float, want_stream: bool, phone_mode: str = "record_stream") -> List[dict]:
@@ -17,8 +22,11 @@ def alerts_for(r: dict, age: float, want_stream: bool, phone_mode: str = "record
     def add(kind, level, text):
         out.append({"kind": kind, "level": level, "text": text})
 
-    if age > 15:
-        add("contact", "bad" if age > 45 else "warn", f"no contact for {int(age)} s")
+    if age > OFFLINE_S:
+        # We cannot know anything current about a phone we cannot hear: its last battery, tilt or storage are stale, so say
+        # only that it is not connected and what fixes that.
+        add("contact", "bad" if age > 45 else "warn", f"not connected ({_ago(age)}): open the app or fix its Wi-Fi")
+        return out
     # Battery and storage warn only when they would run out within WARN_MIN (the owner: longer than that is nominal).
     pct, charging, ml = r.get("battery_pct"), r.get("charging"), r.get("minutes_left")
     if pct is not None and not charging:
@@ -115,6 +123,7 @@ class Registry:
             snap = self._snap.get(pid)
             v = dict(r)
         v["age"] = age
+        v["offline"] = age > OFFLINE_S
         v["snapshot_age"] = (self.now() - snap[1]) if snap else None
         v["alerts"] = alerts_for(r, age, want_stream, phone_mode)
         return v

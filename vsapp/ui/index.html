@@ -78,6 +78,8 @@ button{font:inherit;color:inherit;border:0;background:none;cursor:pointer}
 .tile.next{border-color:var(--next)}
 .tile.press{border-color:#fff;box-shadow:0 0 0 3px #fff,0 0 18px 5px rgba(255,255,255,.75)}
 .tile.off{opacity:.45}
+.tile.offline .shot img{display:none}.tile.offline .shot{background:#0b0b0b}.tile.offline .none{display:none!important}
+.tile.offline .shot::before{content:"NOT CONNECTED";position:absolute;inset:0;display:flex;align-items:center;justify-content:center;color:#c9a0a0;font-size:13px;font-weight:800;letter-spacing:2px}
 .tile.failed .shot::after{content:"didn't start";position:absolute;inset:auto 0 0 0;background:rgba(90,10,14,.85);color:#fff;font-size:11px;font-weight:800;text-align:center;padding:3px;letter-spacing:1px;text-transform:uppercase}
 .ring{position:absolute;right:8px;bottom:8px;width:22px;height:22px;border-radius:50%;border:3px solid rgba(255,255,255,.25);border-top-color:#fff;display:none;animation:spin .8s linear infinite}
 .tile.press .ring{display:block}
@@ -257,7 +259,9 @@ function renderTile(a, d){
   el.classList.toggle("air", !!a.on_air);
   el.classList.toggle("next", d.next === a.id && !a.on_air);
   el.classList.toggle("off", !a.enabled);
-  el.classList.toggle("failed", !!a.failed);
+  const off = !!(a.phone && a.phone.offline);
+  el.classList.toggle("offline", off);
+  el.classList.toggle("failed", !!a.failed && !off && !a.guest);       // "didn't start" says nothing about a phone we cannot hear, or a guest
   $(".name", el).textContent = a.name;
   const bad = [];
   if (a.featured) bad.push(`<span class="b feat">★ FEATURED</span>`);
@@ -268,13 +272,14 @@ function renderTile(a, d){
   if (a.guest) bad.push(`<span class="b guest">GUEST</span>`);
   if (!a.enabled) bad.push(`<span class="b">${a.guest ? "BLOCKED" : "OUT OF STREAM"}</span>`);
   $(".badges", el).innerHTML = bad.join("");
-  if (p && p.snapshot_age != null) {
+  if (p && p.snapshot_age != null && !off) {
     const ts = Math.round(S.server_time - p.snapshot_age);
     if (t.snapTs !== ts) { t.snapTs = ts; t.img.src = "/snapshot/" + encodeURIComponent(a.id) + ".jpg?t=" + ts; t.img.hidden = false; $(".none", el).style.display = "none"; }
   }
   const b = $(".bat", el);
   if (!p) { b.textContent = ""; $(".warns", el).innerHTML = `<span class="chip">waiting for this phone</span>`; return; }
   if (a.guest) { b.textContent = "phone browser"; b.className = "bat"; $(".warns", el).innerHTML = p.streaming ? "" : `<span class="chip">camera connecting…</span>`; return; }
+  if (off) { b.textContent = "—"; b.className = "bat"; $(".warns", el).innerHTML = p.alerts.map(x => `<span class="chip ${x.level}">${esc(x.text)}</span>`).join(""); return; }
   const left = fmtMin(p.minutes_left);
   b.textContent = (p.charging ? "⚡" : "") + p.battery_pct + "%" + (left && !p.charging ? " · " + left : "");
   b.className = "bat " + (p.charging ? "ok" : p.battery_pct < 10 ? "bad" : p.battery_pct < 20 ? "warn" : "");

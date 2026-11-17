@@ -14,11 +14,14 @@
   #fs { position: fixed; right: 14px; bottom: 14px; padding: 8px 12px; border-radius: 8px; border: 1px solid #222; background: #0d0d0d; color: #777;
         font: 13px -apple-system, system-ui, sans-serif; opacity: 0; transition: opacity .3s; }
   body:hover #fs, body.touched #fs { opacity: 1; }
+  #anyway { position: fixed; left: 50%; top: 62%; transform: translateX(-50%); padding: 10px 16px; border-radius: 10px; border: 1px solid #333;
+            background: #151515; color: #bbb; font: 600 15px -apple-system, system-ui, sans-serif; display: none; }
 </style>
 </head>
 <body>
 <video id="v" autoplay muted playsinline></video>
 <div id="msg">host.local<small>waiting for the show…</small></div>
+<button id="anyway">Watch anyway</button>
 <button id="fs" onclick="full()">Full screen</button>
 <script src="/vendor/hls.min.js"></script>
 <script src="/vendor/program.js"></script>
@@ -48,7 +51,12 @@ document.addEventListener("touchstart", () => { document.body.classList.add("tou
 // A phone that is filming does not also watch: it costs the camera. Paused while this client is a phone in the show (the host.local
 // app open, or a film page), and while a film tab of this same browser beats on the channel.
 let paused = false, filmTabAt = 0;
+let anyway = false; try { anyway = sessionStorage.getItem("vs_watch_anyway") === "1"; } catch (e) {}
+const anywayBtn = document.getElementById("anyway");
+anywayBtn.onclick = () => { anyway = true; try { sessionStorage.setItem("vs_watch_anyway", "1"); } catch (e) {} check(); };
 function setPaused(on, why) {
+  if (anyway) on = false;                                  // the viewer chose to watch while filming
+  anywayBtn.style.display = on ? "block" : "none";
   if (on && !paused) { paused = true; program.stop(); show(why); }
   else if (on) show(why);
   else if (!on && paused) { paused = false; show("waiting for the show…"); program.start(); }

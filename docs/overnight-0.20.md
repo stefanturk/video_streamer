@@ -79,10 +79,11 @@ docs/next-steps.md.
 
 ## PHASE 2 (the owner, 23:40: "I DO want to be able to use the control room and do anything else like view or film. Keep going, don't stop till everything on our list is done! Then brainstorm more things before ending the cron later")
 Rules unchanged (no Pi deploy/restart, no stage_lighting/router/mixer, never delete phone videos, --user 0, TDD, commit+push each item).
-- [ ] P1. The control room is never blocked by viewing or filming: tests + a live Chrome check (control room tab + film tab + watch tab in one browser); the /watch "filming" pause gets a "Watch anyway" button (the owner wants to be able to do both)
+- [x] P1. The control room is never blocked by viewing or filming: tests + a live Chrome check (control room tab + film tab + watch tab in one browser); the /watch "filming" pause gets a "Watch anyway" button (the owner wants to be able to do both)
 - [ ] P2. Rotating several quiet sources (open check from 0.19): read Director/app, test, fix
 - [ ] P3. Optional film code: iPad switch "Film link: open / needs a code"; code in the QR; checked on report/poll/whip/snapshot (default open, as today)
 - [ ] P4. Robustness: server fuzz/abuse tests (bad JSON, huge headers, slow clients, odd paths) must never crash or hang the show; fix what they find
 - [ ] P5. Read-only Pi preflight for the 0.19c/0.20 deploy (tools/pi_preflight.sh: port 443/9997/8889/8189 free, openssl present, mediamtx present) and a written deploy checklist; DO NOT deploy
 - [ ] P6. Control room polish found while testing (tile states for guests, charging, offline), 8a heat alert wording
 - [ ] P7. BRAINSTORM: write docs/ideas.md (what else would make this better for live shows), pick the safe ones, add them below as P8+ and build them; then final summary
+- Run 11 (P1): the control room is never gated by filming/viewing (only the /watch page checks "filming"; /, /state, /api/* never do). /watch now has a "Watch anyway" button on its paused message (remembered per tab). tools/coexist_test.py (headless Chrome, one browser: control room + film + watch tabs): film camera ready, /watch paused with the button, button -> video plays 1920 wide, control room offline banner stays hidden. Note: the channel pause only works when /watch and /film share an origin (https); across http/https the server's by-IP rule is what pauses a phone's /watch. 283 Pi tests green.

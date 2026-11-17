@@ -264,6 +264,7 @@ class App:
         feat = self._featured(aid)
         line = self.director.featured()
         return {"ok": True, "guest": True, "show": bool(self.s["show"]), "featured": feat,
+                "air_s": int(self._airtime.get(aid, 0.0)),               # seconds on the big screen this show: the thank-you
                 "ahead": line.index(aid) if aid in line else None,      # how many others pressed Feature me before this guest
                 "feature_left": round(max(0.0, self._guest_feat.get(aid, t) + self.s["interval"] - t), 1) if feat else 0,
                 "again_in": round(max(0.0, self._guest_wait.get(aid, 0.0) - t), 1), "interval": self.s["interval"],

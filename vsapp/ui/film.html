@@ -230,7 +230,7 @@ function paint() {
   else if (L.featured) why = L.on_air ? "<b>You're on the big screen!</b> Hold steady."
     : L.ahead > 0 ? "<b>You're in line:</b> " + L.ahead + " camera" + (L.ahead > 1 ? "s" : "") + " before yours. Stay on this page."
     : "<b>You're next!</b> Hold steady.";
-  else if (again > 0) why = "Nice shot! You can feature again in a moment.";
+  else if (again > 0) why = L.air_s > 0 ? "<b>Thanks!</b> You were on the big screen for " + L.air_s + " second" + (L.air_s === 1 ? "" : "s") + ". You can go again in a moment." : "Nice shot! You can feature again in a moment.";
   else why = "Point at the stage, then press <b>★ Feature me</b> for " + Math.round(L.interval || 6) + " seconds on the big screen.";
   msg.innerHTML = why;
   const off = !stream || !L.ok || !L.show || L.blocked || L.lost || sendState !== "on" || turn || (!L.featured && again > 0);

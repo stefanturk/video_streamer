@@ -140,6 +140,7 @@ Rules unchanged (no Pi deploy/restart, no stage_lighting/router/mixer, never del
 - Run 27 (Q7, brainstorm round 3): ideas added to docs/ideas.md (rig health, hide offline tiles, guest thank-you, show countdown). Built rig health: App.rig_health() reads load average and (Pi) /sys thermal temperature; /state rig{load,temp_c,warn}; the control room's brand line turns into "warning: the Pi is hot (78 C)" / "the machine is busy" (>=75 C, or load >= 1.5 per core). Mac has no sensor so no temperature there. 321 Pi tests green.
 - [x] Q7. Rig health chip
 - [x] Q8. Hide offline tiles toggle
-- [ ] Q9. Guest thank-you after their turn
+- [x] Q9. Guest thank-you after their turn
 - [ ] Q10. Show countdown from the set length
 - Run 28 (Q8): "Hide offline" button in the top bar (appears only when some phone is silent or not heard from yet; remembered per device in localStorage; the label says how many are hidden, e.g. "Show offline (2)"). UI only. Checked live in headless Chrome against the Mac show whose two real phones are dead: 4 tiles -> 2 hidden -> still hidden after reload -> 4 again. Pi suite 321 green.
+- Run 29 (Q9): guest thank-you. The guest reply carries air_s (seconds this guest has been on the big screen this show, from the airtime counter); after their turn the film page says "Thanks! You were on the big screen for N seconds. You can go again in a moment." Test written first (red) then green; 322 Pi tests green. Page text not eyeballed in a browser (a small string change in an existing branch).

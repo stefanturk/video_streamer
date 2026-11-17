@@ -904,6 +904,16 @@ class GuestTests(unittest.TestCase):
         self.assertNotIn("guest-ab12", [x["id"] for x in self.app.state()["angles"]])
         self.assertTrue(self.app.report(guest("guest-new"), "1.2.3.4")["ok"])
 
+    def test_a_guest_is_told_how_long_they_were_on_the_big_screen(self):
+        self.app.set_output("hdmi"); self.app.start_show()
+        self.assertEqual(0, self.app.report(guest(), "1.2.3.4")["air_s"])
+        self.app.report(guest(feature=True), "1.2.3.4")
+        for _ in range(4):
+            self.t[0] += 1; self.app.report(guest(feature=True), "1.2.3.4"); self.app.tick()
+        r = self.app.report(guest(feature=True), "1.2.3.4")
+        self.assertTrue(r["on_air"]); self.assertGreaterEqual(r["air_s"], 3)
+        self.assertEqual(0, self.app.report(guest("guest-other"), "1.2.3.4")["air_s"])
+
     def test_a_guest_waiting_for_a_turn_is_told_how_many_are_ahead(self):
         self.app.set_output("hdmi"); self.app.start_show()
         ids = ("guest-aaaa", "guest-bbbb", "guest-cccc")

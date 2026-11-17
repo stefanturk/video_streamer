@@ -187,7 +187,12 @@ function openReport(){
     <div class="row" style="margin-top:14px"><button class="btn" style="margin-left:auto" onclick="closeSheet()">Done</button></div>`);
 }
 // Before the show starts: "ready" or what to fix first (a phone at 10% and not charging is the classic)
+function rigChip(){
+  const w = S.rig && S.rig.warn || [], e = $("#srv");
+  e.textContent = w.length ? "⚠ " + w[0] : "control room"; e.style.color = w.length ? "#ffb27a" : "";
+}
 function readyBanner(){
+  rigChip();
   if (prevShow === true && S.show === false && S.report && S.report.seconds > 5) openReport();     // the show just stopped
   prevShow = S.show;
   const e = $("#ready"), r = S.ready;

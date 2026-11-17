@@ -38,6 +38,17 @@ DEFAULTS = {"show": False, "output": "hdmi", "control": "auto", "band": None, "i
                                         # the owner or Claude runs tools/purge_recordings.sh after checking the files saved
 
 
+def _read_rig() -> dict:
+    """Load and (on a Pi) the CPU temperature of the machine running host.local."""
+    temp = None
+    try:
+        with open("/sys/class/thermal/thermal_zone0/temp") as fh:
+            temp = int(fh.read().strip()) / 1000.0
+    except (OSError, ValueError):
+        pass
+    return {"load": os.getloadavg()[0], "cpus": os.cpu_count() or 1, "temp_c": temp}
+
+
 def _unit(v) -> float:
     """A position 0-1 in the picture; NaN, infinity and non-numbers are refused (they would reach the phone as a crop)."""
     f = float(v)
@@ -87,6 +98,7 @@ class App:
         self._show_t1: Optional[float] = None
         self._cuts = 0
         self._bat_min: Dict[str, int] = {}
+        self.read_rig = _read_rig
         self._test_was_on = False
         self._test_until = 0.0                    # test pattern on the TVs until then (0 = off)
         self.make_test_clip = self._ffmpeg_test_clip
@@ -764,7 +776,7 @@ class App:
                     "engine": st, "on_air": st.get("current"), "on_air_name": self._name_of(st.get("current")),
                     "audio": {"online": bool(getattr(self.audio, "online", True)), "levels": levels, "no_signal": no_signal,
                               "silent": self.silence.silent},
-                    "alert_count": n_alerts, "server_time": self.now(), "interval": self.s["interval"], "size": self.s["size"], "auto_logo": self.director.auto_logo, "quiet_rotate": bool(self.s.get("quiet_rotate")), "film_code": self.s.get("film_code") or "", "test_tvs": bool(self._test_until), "ready": self.readiness(), "set_minutes": self.s["set_minutes"], "report": self.show_report(),
+                    "alert_count": n_alerts, "server_time": self.now(), "interval": self.s["interval"], "size": self.s["size"], "auto_logo": self.director.auto_logo, "quiet_rotate": bool(self.s.get("quiet_rotate")), "film_code": self.s.get("film_code") or "", "rig": self.rig_health(), "test_tvs": bool(self._test_until), "ready": self.readiness(), "set_minutes": self.s["set_minutes"], "report": self.show_report(),
                     "airtime": {k: round(v, 1) for k, v in self._airtime.items()}, "keep_recordings": self.s["keep_recordings"], "webrtc": "webrtc" in (getattr(self.engine, "sinks", None) or {}),
                     "director": self.director.status(), "photo_every": self._photo_every({}), "smart_ok": self.picker is not None and bool(levels)}
 
@@ -778,6 +790,23 @@ class App:
                if aid in self._bat_min and not a.get("guest")]
         return {"running": bool(self.s["show"]), "seconds": round(end - self._show_t0, 1) if self._show_t0 is not None else 0.0,
                 "cuts": self._cuts, "airtime": air, "lowest_battery": sorted(low, key=lambda x: x["pct"])}
+
+    RIG_HOT_C = 75.0
+    RIG_BUSY = 1.5          # one-minute load per CPU
+
+    def rig_health(self) -> dict:
+        """The machine itself (the Pi also runs the lights): hot or swamped is worth a chip before it becomes a dropped frame."""
+        try:
+            r = self.read_rig()
+        except Exception:
+            return {"load": None, "temp_c": None, "warn": []}
+        warn: List[str] = []
+        t, load, n = r.get("temp_c"), r.get("load"), r.get("cpus") or 1
+        if t is not None and t >= self.RIG_HOT_C:
+            warn.append(f"the Pi is hot ({t:.0f} C)")
+        if load is not None and load / n >= self.RIG_BUSY:
+            warn.append(f"the machine is busy (load {load:.1f} on {n} cores)")
+        return {"load": None if load is None else round(load, 2), "temp_c": None if t is None else round(t, 1), "warn": warn}
 
     READY_BATTERY = 30      # % a phone not on a charger needs to start a show
     READY_STORAGE_MIN = 60  # minutes of 4K a phone needs room for

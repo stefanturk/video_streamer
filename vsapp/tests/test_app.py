@@ -314,6 +314,20 @@ class AppTests(unittest.TestCase):
             self.app.set_test_tvs(True)
         self.assertFalse(self.app.state()["test_tvs"])
 
+    def test_rig_health_warns_when_the_machine_is_hot_or_swamped(self):
+        self.app.read_rig = lambda: {"load": 0.3, "cpus": 4, "temp_c": 52.0}
+        self.assertEqual([], self.app.state()["rig"]["warn"])
+        self.app.read_rig = lambda: {"load": 0.3, "cpus": 4, "temp_c": 78.0}
+        self.assertIn("hot", self.app.state()["rig"]["warn"][0])
+        self.app.read_rig = lambda: {"load": 7.5, "cpus": 4, "temp_c": None}
+        self.assertIn("busy", self.app.state()["rig"]["warn"][0])
+        self.assertIsNone(self.app.state()["rig"]["temp_c"])                         # a Mac has no sensor: no temperature, no warning
+
+    def test_rig_health_survives_a_broken_reader(self):
+        def boom(): raise OSError("no /proc")
+        self.app.read_rig = boom
+        self.assertEqual([], self.app.state()["rig"]["warn"])
+
     def ready(self):
         return self.app.state()["ready"]
 

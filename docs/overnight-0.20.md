@@ -137,3 +137,8 @@ Rules unchanged (no Pi deploy/restart, no stage_lighting/router/mixer, never del
 - [x] Q6. Guest roster on the Stream sheet with Block buttons
 - Run 25 (Q6): guest roster on the Stream sheet ("Filming from a link now (1/4)" with a Block/Allow button each; a blocked guest stays visible but is never put on air). Live on the Mac show with a headless guest: Block -> enabled false, label flips to "blocked / Allow".
 - Run 26 (Q5): "Test the TVs" (Stream sheet): colour bars + clock clip (made once with ffmpeg into the state dir) on every screen for up to 60 s, only between shows (refused while the show is on), ends by itself and when the show starts; the program view says "test pattern on the TVs". 319 Pi tests green; checked on a sim instance (on air = testpattern, screenshot shows the pattern). Not run on the real HDMI.
+- Run 27 (Q7, brainstorm round 3): ideas added to docs/ideas.md (rig health, hide offline tiles, guest thank-you, show countdown). Built rig health: App.rig_health() reads load average and (Pi) /sys thermal temperature; /state rig{load,temp_c,warn}; the control room's brand line turns into "warning: the Pi is hot (78 C)" / "the machine is busy" (>=75 C, or load >= 1.5 per core). Mac has no sensor so no temperature there. 321 Pi tests green.
+- [x] Q7. Rig health chip
+- [ ] Q8. Hide offline tiles toggle
+- [ ] Q9. Guest thank-you after their turn
+- [ ] Q10. Show countdown from the set length

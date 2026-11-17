@@ -105,6 +105,7 @@ class App:
                                    os.path.join(os.path.dirname(os.path.abspath(settings_path)), "copied.json"))
         self._told_collect: Dict[str, list] = {}  # last `collect` state each phone was given
         self._serving = False
+        self.uploads = None                       # vsapp.uploads.GuestUploads once a recording folder is set (guests' "send a video")
         self._pi_rec_why = ""
         self._rec_policy: Dict[str, tuple] = {}   # aid -> (record 4K?, why not) for the current show
         if self.s.get("mac_url"):

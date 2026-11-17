@@ -20,8 +20,8 @@ GUEST_ID = re.compile(r"guest-[a-z0-9]{4,16}")
 CSP = ("default-src 'self'; script-src 'self' 'unsafe-inline'; style-src 'self' 'unsafe-inline'; img-src 'self' data: blob:; "
        "media-src 'self' blob: mediastream:; worker-src blob:; connect-src *; frame-ancestors 'self'; base-uri 'none'; form-action 'self'")
 # What the guests' https door serves: the guest pages and what they need, nothing of the control room.
-TLS_GET = {"/film", "/film.html", "/join", "/join.html", "/watch", "/watch.html", "/api/addresses", "/health", "/vendor/hls.min.js", "/vendor/program.js"}
-TLS_POST = {"/api/phone/report", "/api/phone/poll", "/api/phone/snapshot", "/join/whip", "/join/leave"}
+TLS_GET = {"/film", "/film.html", "/join", "/join.html", "/watch", "/watch.html", "/api/addresses", "/health", "/vendor/hls.min.js", "/vendor/program.js", "/film/upload/status", "/film/send", "/film/send.html"}
+TLS_POST = {"/api/phone/report", "/api/phone/poll", "/api/phone/snapshot", "/join/whip", "/join/leave", "/film/upload/start", "/film/upload/chunk"}
 
 
 def make_handler(app):
@@ -73,6 +73,44 @@ def make_handler(app):
             else:
                 self._send(403, {"error": "pin_wrong" if body.get("pin") else "pin_needed", "pin_set": True})
             return True
+
+        def _upload(self, path: str, query: str):
+            """A guest sends a video they already have. Streams straight to disk in pieces: the 64 KB body cap of the other routes
+            does not apply, so every limit lives in GuestUploads (size, quota, space, at most two at once) and the film code is checked first."""
+            q = urllib.parse.parse_qs(query)
+            up = getattr(app, "uploads", None)
+            ip = self.client_address[0]
+
+            def refuse_busy():
+                self.close_connection = True
+                return self._send(429, {"error": "slow down"}, extra={"Retry-After": "10"})
+
+            if not self._tls() and limited("upload", ip, 600):           # the https door is limited already; the plain one gets a ceiling too
+                return refuse_busy()
+
+            def refuse(code, obj):
+                self.close_connection = True                      # the body is not read: do not wait for it
+                return self._send(code, obj)
+            if path == "/film/upload/start":
+                b = self._json()
+                if not app.film_code_ok(b.get("code")):
+                    return self._send(403, {"error": "code"})
+                if up is None:
+                    return self._send(503, {"error": "uploads are off: no recording drive is set on the Pi"})
+                code, obj = up.start(ip, str(b.get("name", ""))[:200], b.get("size"))
+                return self._send(code, obj)
+            if not app.film_code_ok((q.get("code") or [None])[0]):
+                return refuse(403, {"error": "code"})
+            if up is None:
+                return refuse(503, {"error": "uploads are off: no recording drive is set on the Pi"})
+            try:
+                off, n = int((q.get("offset") or ["x"])[0]), int(self.headers.get("Content-Length") or "x")
+            except ValueError:
+                return refuse(400, {"error": "bad offset or length"})
+            code, obj = up.chunk((q.get("token") or [""])[0], ip, off, self.rfile, n)
+            if code != 200:
+                self.close_connection = True                      # an unread or half-read body would confuse the next request
+            return self._send(code, obj)
 
         def _tls(self) -> bool:
             return isinstance(self.connection, ssl.SSLSocket)
@@ -139,7 +177,7 @@ def make_handler(app):
                 path = "/watch"                     # http://watch.lan is the guests' page; host.local is the control room
             if self._tls() and path not in TLS_GET and not re.fullmatch(r"/program/[\w\-]+\.(m3u8|ts)", path):
                 return self._send(404, {"error": "not found"})        # the guests' door: no control room, photos or settings
-            self._csp = path in ("/film", "/film.html", "/join", "/join.html", "/watch", "/watch.html")
+            self._csp = path in ("/film", "/film.html", "/join", "/join.html", "/watch", "/watch.html", "/film/send", "/film/send.html")
             if path in ("/", "/index.html"):
                 with open(os.path.join(UI_DIR, "index.html"), "rb") as fh:
                     return self._send(200, fh.read(), "text/html; charset=utf-8")
@@ -156,6 +194,9 @@ def make_handler(app):
                 if path.startswith("/join"):                  # the old name: links and QR codes printed before 0.20 keep working
                     return self._send(302, b"", "text/plain", {"Location": "/film"})
                 with open(os.path.join(UI_DIR, "film.html"), "rb") as fh:
+                    return self._send(200, fh.read(), "text/html; charset=utf-8")
+            if path in ("/film/send", "/film/send.html"):             # guests send a video they already have (no camera, so plain http works too)
+                with open(os.path.join(UI_DIR, "send.html"), "rb") as fh:
                     return self._send(200, fh.read(), "text/html; charset=utf-8")
             if path in ("/watch", "/watch.html"):
                 with open(os.path.join(UI_DIR, "watch.html"), "rb") as fh:
@@ -175,6 +216,15 @@ def make_handler(app):
                 with open(fp, "rb") as fh:
                     data = fh.read()
                 return self._send(200, data, "application/vnd.apple.mpegurl" if m.group(2) == "m3u8" else "video/mp2t")
+            if path == "/film/upload/status":
+                q = urllib.parse.parse_qs(self.path.partition("?")[2])
+                if not app.film_code_ok((q.get("code") or [None])[0]):
+                    return self._send(403, {"error": "code"})
+                up = getattr(app, "uploads", None)
+                if up is None:
+                    return self._send(503, {"error": "uploads are off: no recording drive is set on the Pi"})
+                code, obj = up.status((q.get("token") or [""])[0], self.client_address[0])
+                return self._send(code, obj)
             if path == "/api/files":
                 return self._send(200, app.files_view())
             if path == "/api/shows":
@@ -234,6 +284,8 @@ def make_handler(app):
                     if limited(path, ip, per.get(path, getattr(app, "guest_per_min", 240))):
                         self._body(MAX_JPEG)
                         return self._send(429, {"error": "slow down"}, extra={"Retry-After": "10"})
+                if path in ("/film/upload/start", "/film/upload/chunk"):
+                    return self._upload(path, query)
                 if path == "/api/phone/report":
                     r = self._json()
                     if not r.get("id"):

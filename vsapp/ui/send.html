@@ -1,0 +1,85 @@
+<!doctype html>
+<html lang="en">
+<head>
+<meta charset="utf-8">
+<meta name="viewport" content="width=device-width, initial-scale=1, viewport-fit=cover">
+<title>host.local send</title>
+<style>
+  :root { --bg:#000; --fg:#eee; --dim:#888; --line:#222; --acc:#f5c400; --ok:#44e07a; --bad:#ff6b6b; --font:-apple-system, system-ui, sans-serif; }
+  * { box-sizing: border-box; }
+  html, body { margin: 0; min-height: 100%; background: var(--bg); color: var(--fg); font: 16px var(--font); }
+  body { padding: max(18px, env(safe-area-inset-top)) 18px 28px; max-width: 520px; margin: 0 auto; }
+  h1 { font-size: 24px; margin: 6px 0 4px; }
+  p { color: var(--dim); line-height: 1.45; margin: 6px 0 16px; }
+  .pick { display: block; width: 100%; padding: 22px 16px; border: 2px dashed #444; border-radius: 16px; text-align: center; font-weight: 700; font-size: 18px; color: var(--fg); background: #0d0d0d; }
+  input[type=file] { display: none; }
+  .go { width: 100%; margin-top: 14px; padding: 16px; border-radius: 14px; border: 0; background: var(--acc); color: #000; font: 700 19px var(--font); }
+  .go:disabled { background: #2a2a2a; color: #777; }
+  .bar { height: 12px; border-radius: 6px; background: #1c1c1c; overflow: hidden; margin-top: 16px; display: none; }
+  .bar i { display: block; height: 100%; width: 0; background: var(--acc); transition: width .3s; }
+  #st { margin-top: 12px; min-height: 3em; line-height: 1.45; }
+  #st.ok { color: var(--ok); font-weight: 700; } #st.bad { color: var(--bad); }
+  a { color: var(--dim); }
+</style>
+</head>
+<body>
+<h1>Send your video</h1>
+<p>Filmed the show on your phone earlier? Send the video to the crew here. Keep this page open until it says it arrived. If your signal drops it carries on where it stopped.</p>
+<label class="pick" id="pick" for="file">Choose a video</label>
+<input type="file" id="file" accept="video/*">
+<button class="go" id="go" disabled>Send</button>
+<div class="bar" id="bar"><i id="fill"></i></div>
+<div id="st"></div>
+<p style="margin-top:22px"><a id="back" href="/film">Back to filming</a></p>
+<script>
+"use strict";
+const $ = s => document.querySelector(s);
+const code = new URLSearchParams(location.search).get("code") || "", cq = code ? "&code=" + encodeURIComponent(code) : "";
+$("#back").href = "/film" + (code ? "?code=" + encodeURIComponent(code) : "");
+let file = null, busy = false;
+const say = (t, cls) => { const e = $("#st"); e.textContent = t; e.className = cls || ""; };
+const mb = n => (n / 1e6 < 10 ? (n / 1e6).toFixed(1) : Math.round(n / 1e6)) + " MB";
+const keyOf = f => "vs_up_" + [f.name, f.size, f.lastModified].join("|");
+const sleep = ms => new Promise(r => setTimeout(r, ms));
+function store(k, v){ try { v == null ? localStorage.removeItem(k) : localStorage.setItem(k, v); } catch (e) {} }
+function load(k){ try { return localStorage.getItem(k); } catch (e) { return null; } }
+$("#file").onchange = e => { file = e.target.files[0] || null; $("#go").disabled = !file;
+  $("#pick").textContent = file ? file.name + "  ·  " + mb(file.size) : "Choose a video"; say(""); };
+async function jpost(url, body){ const r = await fetch(url, {method: "POST", headers: {"Content-Type": "application/json"}, body: JSON.stringify(body)}); return {status: r.status, j: await r.json().catch(() => ({}))}; }
+function finished(state, k){
+  $("#fill").style.width = "100%"; store(k, null);
+  say(state === "stored" ? "Got it. Thank you!" : state === "duplicate" ? "We already have this video. Thank you!" : "That does not look like a video, so we did not keep it.", state === "not a video" ? "bad" : "ok");
+}
+async function send(){
+  if (busy || !file) return; busy = true; $("#go").disabled = true; $("#bar").style.display = "block";
+  const k = keyOf(file); let token = load(k), got = 0;
+  try {
+    if (token) { const r = await fetch("/film/upload/status?token=" + encodeURIComponent(token) + cq); if (r.ok) { const sj = await r.json(); got = sj.received; if (sj.state && sj.state !== "partial") return finished(sj.state, k); } else token = null; }
+    if (!token) {
+      const s = await jpost("/film/upload/start", {name: file.name, size: file.size, code});
+      if (s.status !== 201) { say(s.j.error || "The Pi can't take this video right now.", "bad"); return; }
+      token = s.j.token; store(k, token); got = 0;
+    }
+    const CH = 8 << 20; let fails = 0;
+    while (got < file.size) {
+      const end = Math.min(file.size, got + CH);
+      say("Sending… " + Math.round(100 * got / file.size) + "%  (" + mb(got) + " of " + mb(file.size) + ")");
+      $("#fill").style.width = (100 * got / file.size) + "%";
+      let r;
+      try { r = await fetch("/film/upload/chunk?token=" + encodeURIComponent(token) + "&offset=" + got + cq, {method: "POST", body: file.slice(got, end)}); }
+      catch (e) { if (++fails > 40) { say("Lost the connection. Open this page again and choose the same video: it carries on.", "bad"); return; }
+        say("Waiting for signal…"); await sleep(Math.min(8000, 1000 * fails)); continue; }
+      const j = await r.json().catch(() => ({}));
+      if ((r.status === 409 || r.status === 408) && typeof j.received === "number") { got = j.received; await sleep(1000); continue; }
+      if (r.status === 404) { store(k, null); say("The Pi forgot this upload. Press Send to start again.", "bad"); return; }
+      if (!r.ok) { say(j.error || "The Pi refused a piece.", "bad"); return; }
+      fails = 0;
+      if (j.state === "partial") got = j.received;
+      else return finished(j.state, k);
+    }
+  } finally { busy = false; $("#go").disabled = !file; }
+}
+$("#go").onclick = send;
+</script>
+</body>
+</html>

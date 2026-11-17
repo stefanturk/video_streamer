@@ -89,6 +89,13 @@ def main(argv=None):
                     hls_dir=a.hls_dir or default_hls_dir(), webrtc_srt=a.webrtc_srt)
     engine.start()
     app = App(settings, engine, Registry(), audio, assets_dir=assets_dir, srt_base=a.srt_base if not a.sim else 9300)
+    if a.record_dir:
+        from vsapp.uploads import GuestUploads
+        from vsswitch.record import mount_ok as _mount_ok
+        app.uploads = GuestUploads(os.path.expanduser(a.record_dir), floor_bytes=int(a.record_floor_gb * 1e9),
+                                   mount_ok=lambda p: _mount_ok(p, a.record_allow_root), log=lambda *x: app.log("guest_upload", info=" ".join(str(i) for i in x)))
+    if app.uploads:
+        app.uploads.sweep()                    # stray .part files left by a restart
     app.public_port = a.public_port or (80 if 80 in a.also_port else None)
     app.guest_read, app.whip_base, app.mtx_api = a.guest_read, a.whip, a.mtx_api
     srv = serve(app, a.port)

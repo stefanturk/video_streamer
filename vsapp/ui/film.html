@@ -51,6 +51,7 @@
   <div class="msg" id="msg">Film the show with your phone. Press <b>★ Feature me</b> and your camera is on the big screen.</div>
   <input id="name" maxlength="40" placeholder="Your name" autocomplete="nickname">
   <button class="start" id="start">Start my camera</button>
+  <a id="sendlink" href="/film/send" style="color:var(--dim);text-align:center;font-size:14px">Already filmed the show? Send your video</a>
   <button class="feat" id="feat" disabled>
     <svg viewBox="0 0 100 100"><circle id="ring" cx="50" cy="50" r="47"/></svg>
     <span class="star">★</span><span id="featlabel">Feature me</span>
@@ -71,6 +72,7 @@ if (!id || !/^guest-[a-z0-9]{4,16}$/.test(id)) {
 }
 // A show can need a code (the QR link carries ?code=...): sent with every call so strangers' pages are refused
 const code = new URLSearchParams(location.search).get("code") || "", cq = code ? "&code=" + encodeURIComponent(code) : "";
+if (code) document.getElementById("sendlink").href = "/film/send?code=" + encodeURIComponent(code);
 const nameBox = $("#name"); nameBox.value = store("vs_guest_name") || "";
 nameBox.addEventListener("input", () => { store("vs_guest_name", nameBox.value.trim()); kick(); });
 

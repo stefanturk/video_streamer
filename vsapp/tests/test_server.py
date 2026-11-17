@@ -79,6 +79,44 @@ class ServerTests(unittest.TestCase):
         self.assertEqual(429, codes[-1])
         self.assertEqual(429, self.js("/api/purge", {"pin": "4321"})[0])                # even the right one waits
 
+    # --- storage 9a: guests send a video they already have ---------------------------------------------------------------------------
+    def _uploads(self, **kw):
+        from vsapp.uploads import GuestUploads
+        root = os.path.join(self.dir, "rec"); os.makedirs(root, exist_ok=True)
+        self.app.uploads = GuestUploads(root, floor_bytes=0, max_file=10 ** 6, mount_ok=lambda p: True, is_video=lambda p: True, **kw)
+
+    def test_uploads_say_plainly_when_there_is_no_drive(self):
+        code, r = self.js("/film/upload/start", {"name": "a.mp4", "size": 10})
+        self.assertEqual(503, code); self.assertIn("drive", r["error"])
+
+    def test_a_video_goes_up_in_pieces_over_http_and_the_resume_point_is_askable(self):
+        self._uploads()
+        data = bytes(range(256)) * 400
+        code, r = self.js("/film/upload/start", {"name": "a.mov", "size": len(data)}); self.assertEqual(201, code)
+        tok = r["token"]
+        code, body, _ = self.call(f"/film/upload/chunk?token={tok}&offset=0", raw=data[:50000])
+        self.assertEqual((200, 50000), (code, json.loads(body)["received"]))
+        self.assertEqual(50000, self.js(f"/film/upload/status?token={tok}")[1]["received"])
+        code, out = self.js(f"/film/upload/chunk?token={tok}&offset=50000", raw=data[50000:]); self.assertEqual((200, "stored"), (code, out["state"]))
+
+    def test_the_send_page_is_served_and_the_film_page_links_to_it(self):
+        code, body, h = self.call("/film/send"); self.assertEqual(200, code); self.assertIn(b"Send your video", body)
+        self.assertIn("default-src", h.get("Content-Security-Policy", ""))
+        self.assertIn(b"/film/send", self.call("/film.html")[1] if False else open(os.path.join(os.path.dirname(__file__), "..", "ui", "film.html"), "rb").read())
+
+    def test_upload_refusals(self):
+        self._uploads()
+        self.assertEqual(413, self.js("/film/upload/start", {"name": "a.mp4", "size": 10 ** 9})[0])
+        self.assertEqual(404, self.js("/film/upload/chunk?token=nope&offset=0", raw=b"x")[0])
+        self.assertEqual(400, self.js("/film/upload/chunk?token=nope&offset=zz", raw=b"x")[0])
+        self.assertEqual(404, self.js("/film/upload/status?token=../../etc")[0])
+
+    def test_the_film_code_guards_uploads_when_it_is_on(self):
+        self._uploads(); self.app.set_film_code(True); code = self.app.s["film_code"]
+        self.assertEqual(403, self.js("/film/upload/start", {"name": "a.mp4", "size": 10})[0])
+        self.assertEqual(201, self.js("/film/upload/start", {"name": "a.mp4", "size": 10, "code": code})[0])
+        self.assertEqual(403, self.js("/film/upload/status?token=x")[0])
+
     def test_files_route_lists_phones_and_never_the_pin_or_key(self):
         self.js("/api/phone/report", {"id": "a", "model": "Pixel", "files": [{"id": 1, "name": "VS_1.mp4", "size": 9, "t": 1}]})
         self.app.pin_set("4321"); self.app.set_mac("http://192.168.68.5:9300", "secretkey")
@@ -422,10 +460,17 @@ class JoinServerTests(unittest.TestCase):
         self.app.report({"id": "a", "model": "Pixel 7a", "battery_pct": 50}, "127.0.0.1")
         for path in ("/", "/state", "/source/logos/x.jpg", "/snapshot/a.jpg", "/api/band", "/api/shows", "/index.html", "/nope"):
             self.assertEqual((path, 404), (path, self.call(path)[0]))
-        for path in ("/api/purge", "/api/pick", "/api/cmd", "/api/band", "/api/show", "/api/zoom", "/api/release", "/api/keep", "/api/pin/set", "/api/pin/login", "/api/collect", "/api/delete", "/api/mac", "/api/files"):
+        for path in ("/api/purge", "/api/pick", "/api/cmd", "/api/band", "/api/show", "/api/zoom", "/api/release", "/api/keep", "/api/pin/set", "/api/pin/login", "/api/collect", "/api/delete", "/api/mac", "/api/files", "/api/auto_collect"):
             self.assertEqual((path, 404), (path, self.call(path, b"{}")[0]))
         self.assertEqual(200, self.call("/film")[0]); self.assertEqual(200, self.call("/watch")[0])
         self.assertEqual(200, self.call("/api/addresses")[0]); self.assertEqual(200, self.call("/health")[0])
+
+    def test_the_guest_door_carries_exactly_the_upload_routes_and_no_more(self):
+        self.assertEqual(200, self.call("/film/send")[0])
+        self.assertEqual(404, self.call("/film/upload/chunk_all", b"x")[0])
+        code, body = self.call("/film/upload/start", json.dumps({"name": "a.mp4", "size": 10}).encode())
+        self.assertEqual(503, code); self.assertIn(b"drive", body)                              # reachable, and honest about being off
+        self.assertEqual(404, self.call("/api/purge", b"{}")[0])
 
     def test_a_guest_cannot_pose_as_a_real_phone_through_the_guest_door(self):
         for path in ("/api/phone/report", "/api/phone/poll?wait=0"):

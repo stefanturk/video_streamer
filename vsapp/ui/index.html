@@ -193,8 +193,8 @@ function copyText(t){
     let ok = false; try { ok = document.execCommand("copy"); } catch (e) {} a.remove(); return ok; };      // http on the LAN has no clipboard API
   return (navigator.clipboard && window.isSecureContext ? navigator.clipboard.writeText(t).then(() => true, fallback) : Promise.resolve(fallback()));
 }
-function openReport(){
-  const r = S.report; if (!r) return;
+function openReport(r){
+  r = r || S.report; if (!r) return;
   showSheet(`<h2>Show report</h2><div class="hint">${fmtDur(r.seconds)} long · ${r.cuts} ${r.cuts === 1 ? "cut" : "cuts"}</div>
     <label style="margin-top:10px">Airtime</label>
     ${r.airtime.length ? r.airtime.map(x => `<div style="display:flex;align-items:center;gap:8px;margin:4px 0"><span style="width:38%;overflow:hidden;text-overflow:ellipsis;white-space:nowrap">${esc(x.name)}</span>
@@ -508,6 +508,7 @@ async function openWatch(){
     <label style="margin-top:14px">Alerts</label>
     <div class="seg" id="beepsw" style="display:flex"><button data-v="0" class="${beepOn ? "" : "on"}">Silent</button><button data-v="1" class="${beepOn ? "on" : ""}">Beep when a phone drops</button></div>
     <div class="hint">A short two-tone beep on this device when a phone goes silent or turns red during a show.</div>
+    <div id="pastshows"></div>
     <label style="margin-top:14px">TVs</label>
     <div class="row"><button class="btn" id="testtv" ${S.show ? "disabled" : ""}>${S.test_tvs ? "Stop the test pattern" : "Test the TVs"}</button></div>
     <div class="hint">${S.show ? "Stop the show first: the test pattern replaces the program." : "Puts colour bars and a clock on every screen for up to a minute, to check cables, overscan and which screen is which."}</div>
@@ -521,6 +522,12 @@ async function openWatch(){
     try { localStorage.setItem("vs_beep", beepOn ? "1" : "0"); } catch (x) {}
     if (beepOn) beep();                                  // the tap that turns it on also unlocks the browser's audio
     $("#beepsw").querySelectorAll("button").forEach(x => x.classList.toggle("on", x === b)); };
+  fetch("/api/shows", {cache: "no-store"}).then(r => r.json()).then(j => {
+    const list = j.shows || []; if (!list.length) return;
+    $("#pastshows").innerHTML = `<label style="margin-top:14px">Past shows</label>` + list.map((x, i) =>
+      `<div style="display:flex;justify-content:space-between;align-items:center;margin:4px 0"><span>${esc(new Date(x.ended_at * 1000).toLocaleString([], {weekday: "short", hour: "numeric", minute: "2-digit"}))} · ${fmtDur(x.report.seconds)}</span><button class="btn" data-i="${i}">Report</button></div>`).join("");
+    $("#pastshows").onclick = e => { const b = e.target.closest("button[data-i]"); if (b) openReport(list[+b.dataset.i].report); };
+  }).catch(() => {});
   $("#testtv").onclick = () => api("/api/test_tvs", {on: !S.test_tvs}).then(() => setTimeout(openWatch, 300));
   // who is filming from a link right now, with a Block button each (a blocked guest stays on screen but is never put on air)
   const guests = (S.angles || []).filter(x => x.guest);

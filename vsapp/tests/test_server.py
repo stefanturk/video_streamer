@@ -123,6 +123,9 @@ class ServerTests(unittest.TestCase):
         self.assertFalse(self.js("/state")[1]["guests_open"])
         self.assertEqual(200, self.js("/api/guests_open", {"on": True})[0])
 
+    def test_past_shows_endpoint(self):
+        self.assertEqual({"shows": []}, self.js("/api/shows")[1])
+
     def test_set_length_endpoint(self):
         self.assertEqual(200, self.js("/api/set_minutes", {"minutes": 75})[0])
         self.assertEqual(75, self.js("/state")[1]["set_minutes"])
@@ -351,7 +354,7 @@ class JoinServerTests(unittest.TestCase):
     # --- 0.20 hardening: the guests' https door opens onto the guest pages only ------------------------------------------------
     def test_the_guest_door_has_no_control_room_behind_it(self):
         self.app.report({"id": "a", "model": "Pixel 7a", "battery_pct": 50}, "127.0.0.1")
-        for path in ("/", "/state", "/source/logos/x.jpg", "/snapshot/a.jpg", "/api/band", "/index.html", "/nope"):
+        for path in ("/", "/state", "/source/logos/x.jpg", "/snapshot/a.jpg", "/api/band", "/api/shows", "/index.html", "/nope"):
             self.assertEqual((path, 404), (path, self.call(path)[0]))
         for path in ("/api/purge", "/api/pick", "/api/cmd", "/api/band", "/api/show", "/api/zoom", "/api/release", "/api/keep"):
             self.assertEqual((path, 404), (path, self.call(path, b"{}")[0]))

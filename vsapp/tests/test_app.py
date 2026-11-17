@@ -265,6 +265,32 @@ class AppTests(unittest.TestCase):
             self.app.back()
         self.assertEqual("b", self.eng.last("pick"))
 
+    def _short_show(self, name="Horns"):
+        self.live("a"); self.app.set_angle("a", {"name": name}); self.app.set_control("manual"); self.app.pick("a"); self._secs(3)
+        self.app.stop_show()
+
+    def test_every_finished_show_is_kept_and_only_the_last_ten(self):
+        self.app.wall = lambda: 1_700_000_000.0 + self.t[0]
+        self.assertEqual([], self.app.past_shows())
+        for i in range(12):
+            self._short_show(f"Cam{i}")
+        shows = self.app.past_shows()
+        self.assertEqual(10, len(shows))
+        self.assertEqual("Cam11", shows[0]["report"]["airtime"][0]["name"])           # newest first
+        self.assertEqual("Cam2", shows[-1]["report"]["airtime"][0]["name"])           # the two oldest fell off
+        self.assertGreater(shows[0]["ended_at"], shows[1]["ended_at"])
+
+    def test_past_shows_survive_a_restart_and_a_broken_file_is_ignored(self):
+        self._short_show()
+        app2 = App(self.path, self.eng, Registry(), self.audio, assets_dir=self.dir, now=lambda: 0)
+        self.assertEqual(1, len(app2.past_shows()))
+        open(os.path.join(os.path.dirname(self.path), "shows.json"), "w").write("{not json")
+        self.assertEqual([], app2.past_shows())
+
+    def test_stopping_with_nothing_on_air_for_a_moment_is_not_a_show_worth_keeping(self):
+        self.live("a"); self.app.stop_show()                                          # started and stopped at once
+        self.assertEqual([], self.app.past_shows())
+
     def test_the_countdown_runs_from_the_set_length_and_goes_negative_when_over(self):
         self.assertIsNone(self.app.state()["left_s"])                         # no show: no clock
         self.app.set_set_minutes(10); self.live("a"); self._secs(30)

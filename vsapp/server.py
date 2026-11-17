@@ -154,6 +154,8 @@ def make_handler(app):
                 with open(fp, "rb") as fh:
                     data = fh.read()
                 return self._send(200, data, "application/vnd.apple.mpegurl" if m.group(2) == "m3u8" else "video/mp2t")
+            if path == "/api/shows":
+                return self._send(200, {"shows": app.past_shows()})
             if path == "/api/addresses":
                 port = self.server.server_address[1]
                 code = app.s.get("film_code") or ""

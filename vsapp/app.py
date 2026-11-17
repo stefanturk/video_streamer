@@ -105,6 +105,7 @@ class App:
         self._show_t0: Optional[float] = None     # for the show report: when the show started / ended, cuts, lowest battery seen
         self._show_t1: Optional[float] = None
         self._cuts = 0
+        self.wall = time.time                     # wall clock for "when did this show end" (injectable for tests)
         self._guest_names: Dict[str, str] = {}    # guests seen this show: id -> name (they leave; the report keeps them)
         self._guest_names: Dict[str, str] = {}    # guests seen this show by id -> name (they leave; the report keeps them)
         self._bat_min: Dict[str, int] = {}
@@ -550,6 +551,7 @@ class App:
             self.s["show"] = False; self._save()
             if self._show_t0 is not None and self._show_t1 is None:
                 self._show_t1 = self.now()
+                self._keep_show()
             self.log("show", on=False)
             for aid in self.s["angles"]:
                 self.registry.queue(aid, {"cmd": "rec_stop"})
@@ -820,6 +822,34 @@ class App:
         if not self.s["show"] or self._show_t0 is None:
             return None
         return round(self.s["set_minutes"] * 60 - (self.now() - self._show_t0), 1)
+
+    SHOWS_KEPT = 10
+
+    def _shows_path(self) -> str:
+        return os.path.join(os.path.dirname(os.path.abspath(self.path)), "shows.json")
+
+    def past_shows(self) -> List[dict]:
+        """The last shows' reports, newest first ({ended_at, report}); a missing or broken file is just no history."""
+        try:
+            with open(self._shows_path()) as fh:
+                data = json.load(fh)
+            return [x for x in data if isinstance(x, dict) and "report" in x][:self.SHOWS_KEPT] if isinstance(data, list) else []
+        except (OSError, ValueError):
+            return []
+
+    def _keep_show(self):
+        """Called when a show is stopped: keep its report (only if something went on air), newest first, the last ten."""
+        rep = self.show_report()
+        if not rep["airtime"] or not sum(x["seconds"] for x in rep["airtime"]):
+            return
+        shows = [{"ended_at": round(self.wall(), 1), "report": rep}] + self.past_shows()
+        tmp = self._shows_path() + ".tmp"
+        try:
+            with open(tmp, "w") as fh:
+                json.dump(shows[:self.SHOWS_KEPT], fh)
+            os.replace(tmp, self._shows_path())
+        except OSError:
+            pass                                       # history is a nicety: never let it break stopping a show
 
     def show_report(self) -> dict:
         """Numbers for the end-of-show sheet: length, cuts, who got how much airtime, how low each phone's battery went."""

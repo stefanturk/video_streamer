@@ -392,6 +392,8 @@ def make_handler(app):
                     app.set_auto_collect(bool(body["on"]))
                 elif path == "/api/mac":
                     app.set_mac(str(body.get("url", "")), str(body.get("key", "")))
+                elif path == "/api/target":
+                    app.use_target(str(body.get("id", "")))
                 elif path == "/api/collect/cancel":
                     app.collector.cancel(str(body["id"]))
                 elif path == "/api/delete":

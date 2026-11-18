@@ -1,6 +1,9 @@
 """Collecting 4K files off phones (storage step 3). The Pi is the brain: it picks which file each phone uploads next (one per phone,
 two phones at once at most), hands the phone its url + single-use token as reply STATE (so a lost reply costs nothing), remembers
 which files the Mac verified (SHA-256), and is the only judge of what a phone may delete. The phone just obeys."""
+import base64
+import hashlib
+import hmac
 import json
 import os
 import secrets
@@ -22,6 +25,7 @@ class Collector:
         self._queue: Dict[str, List[int]] = {}        # pid -> file ids still to copy, in order
         self._active: Dict[str, dict] = {}            # pid -> the entry its reply carries now
         self._copied: Dict[str, dict] = self._load()
+        self._secret = self._load_secret()
 
     # --- what is already safe on the Mac -------------------------------------------------------
     def _load(self) -> dict:
@@ -31,6 +35,29 @@ class Collector:
             return d if isinstance(d, dict) else {}
         except (OSError, ValueError, TypeError):
             return {}
+
+    def _load_secret(self) -> bytes:
+        """A secret kept beside the copy record: tokens are derived from it, so a restarted Pi hands a phone the SAME token for the same file
+        and the helper resumes its part file instead of starting from zero. Not guessable from a file's name."""
+        p = (self.path + ".secret") if self.path else None
+        try:
+            if p:
+                return bytes.fromhex(open(p).read().strip())
+        except (OSError, ValueError):
+            pass
+        sec = secrets.token_bytes(32)
+        if p:
+            try:
+                with open(p, "w") as fh:
+                    fh.write(sec.hex())
+                os.chmod(p, 0o600)
+            except OSError:
+                pass
+        return sec
+
+    def _token(self, pid: str, x: dict, link) -> str:
+        msg = f"{getattr(link, 'base', '')}|{_key(pid, x)}".encode()
+        return base64.urlsafe_b64encode(hmac.new(self._secret, msg, hashlib.sha256).digest()[:18]).decode()
 
     def _save(self):
         if not self.path:
@@ -83,6 +110,12 @@ class Collector:
         with self._lock:
             self._queue.pop(pid, None); self._active.pop(pid, None)
 
+    def reset_active(self):
+        """The destination changed: every running upload is dropped (the phones are told to stop) but each queue stays, and the next reply
+        announces the file to whichever helper is active now."""
+        with self._lock:
+            self._active.clear()
+
     def file_state(self, pid: str, f: dict) -> str:
         """safe (the Mac verified it) | copying | queued | pending (still being written) | todo (nothing asked yet)."""
         with self._lock:
@@ -99,14 +132,15 @@ class Collector:
             return len(self._queue.get(pid, [])) + (1 if pid in self._active else 0)
 
     # --- what a phone's reply carries ------------------------------------------------------------
-    def state_for(self, pid: str, in_show: bool) -> List[dict]:
-        """`collect` for this phone's reply: [] or one {id,name,size,url,token}. Same entry every time until it is verified."""
+    def state_for(self, pid: str, in_show: bool, host: str = "") -> List[dict]:
+        """`collect` for this phone's reply: [] or one {id,name,size,url,token}. Same entry every time until it is verified. `host` is the
+        address the phone reached the Pi on, used when the helper runs on the Pi itself."""
         with self._lock:
             link = self.mac()
             if not (self._queue.get(pid) or pid in self._active) or link is None or not link.ready():
                 return []
-            if in_show and (self.registry.last_of(pid) or {}).get("streaming"):
-                return []                                                    # a phone busy streaming for a show never uploads
+            if in_show:
+                return []                                                    # nothing uploads during a show (the Wi-Fi is for the streams); it resumes after
             if pid not in self._active:
                 if len(self._active) >= MAX_ACTIVE:
                     return []
@@ -117,11 +151,11 @@ class Collector:
                 if not q:
                     return []
                 x = files[q[0]]
-                token = secrets.token_urlsafe(18)
+                token = self._token(pid, x, link)
                 if not link.announce(pid, x, token):
                     return []
-                self._active[pid] = {"id": x["id"], "name": x["name"], "size": x["size"],
-                                     "url": f"{link.base.rstrip('/')}/put/{token}", "token": token}
+                base = (link.url_for(host) if hasattr(link, "url_for") else link.base).rstrip("/")
+                self._active[pid] = {"id": x["id"], "name": x["name"], "size": x["size"], "url": f"{base}/put/{token}", "token": token}
             return [dict(self._active[pid])]
 
     # --- deleting ------------------------------------------------------------------------------
@@ -136,5 +170,5 @@ class Collector:
         if f.get("pending"):
             raise ValueError("still being written")
         if not force and not self.is_verified(pid, f):
-            raise ValueError("not copied to the Mac yet")
+            raise ValueError("not copied yet")
         return f

@@ -147,5 +147,122 @@ class HelperTests(unittest.TestCase):
         self.assertEqual(DATA, open(os.path.join(self.root, "dest", "pixel-7a", "VS_1.mp4"), "rb").read())
 
 
+class HardeningTests(unittest.TestCase):
+    """The helper now runs on the Pi next to a USB drive that may be missing: it must never write on the SD card instead, never lose a
+    verified file's receipt, and never be fooled by junk."""
+
+    def setUp(self):
+        self.root = tempfile.mkdtemp()
+        self.mounted = True
+        self.t = [1000.0]
+        self.start()
+
+    def start(self, floor_gb=0.0):
+        if getattr(self, "srv", None):
+            self.srv.shutdown()
+        self.dest = os.path.join(self.root, "drive", "video_streamer")
+        self.h = mh.Helper(self.dest, os.path.join(self.root, "state"), floor_gb=floor_gb, require_mount=True,
+                           mount_ok=lambda p: self.mounted, now=lambda: self.t[0], label="Test drive")
+        self.srv = mh.serve(self.h, 0, "127.0.0.1"); self.port = self.srv.server_address[1]
+        self.addCleanup(self.srv.shutdown)
+
+    req = HelperTests.req
+    pi = HelperTests.pi
+    announce = HelperTests.announce
+    put = HelperTests.put
+
+    def ann(self, token=TOKEN, **extra):
+        return self.pi("POST", "/announce", dict({"token": token, "pid": "pixel-7a", "id": 7, "name": "VS_1.mp4", "size": len(DATA)}, **extra))[0]
+
+    def test_parts_live_on_the_destination_drive_so_the_final_move_never_crosses_filesystems(self):
+        self.assertEqual(200, self.announce()); self.put(DATA[:1000], 0)
+        part = self.h.part_path(TOKEN)
+        self.assertTrue(part.startswith(self.dest + os.sep), part)
+        self.assertEqual(1000, os.path.getsize(part))
+        self.assertFalse(os.path.exists(os.path.join(self.root, "state", "parts")))
+
+    def test_an_unmounted_destination_refuses_everything_and_creates_nothing(self):
+        self.mounted = False
+        self.assertEqual(503, self.announce())
+        st = json.loads(self.pi("GET", "/status")[1])
+        self.assertFalse(st["ready"]); self.assertFalse(st["mounted"]); self.assertEqual("Test drive", st["label"])
+        self.assertEqual(404, self.req("HEAD", f"/put/{TOKEN}")[0])                  # never announced: nothing to resume
+        self.assertEqual(404, self.put(DATA, 0)[0])
+        self.assertFalse(os.path.exists(self.dest)); self.assertFalse(os.path.exists(os.path.dirname(self.dest)))
+
+    def test_a_drive_that_appears_later_makes_the_helper_ready(self):
+        self.mounted = False
+        self.assertEqual(503, self.announce())
+        self.mounted = True
+        self.assertEqual(200, self.announce())
+        self.assertTrue(json.loads(self.pi("GET", "/status")[1])["ready"])
+
+    def test_unmounted_at_the_last_piece_keeps_the_part_and_resumes_after_the_drive_is_back(self):
+        sha = hashlib.sha256(DATA).hexdigest()
+        self.announce(); self.assertEqual(200, self.put(DATA[:500000], 0)[0])
+        self.mounted = False
+        self.assertEqual(503, self.put(DATA[500000:], 500000, sha=sha)[0])
+        self.assertFalse(os.path.exists(os.path.join(self.root, "state", "dest")))
+        self.mounted = True
+        c, _, r = self.req("HEAD", f"/put/{TOKEN}"); self.assertEqual((200, "500000"), (c, r.getheader("X-Received")))
+        self.assertEqual(200, self.put(DATA[500000:], 500000, sha=sha)[0])
+        self.assertEqual(DATA, open(os.path.join(self.dest, "pixel-7a", "VS_1.mp4"), "rb").read())
+
+    def test_a_phone_asking_while_the_drive_is_away_hears_503_not_a_restart_from_zero(self):
+        self.announce(); self.put(DATA[:1000], 0)
+        self.mounted = False
+        self.assertEqual(503, self.req("HEAD", f"/put/{TOKEN}")[0])
+
+    def test_after_the_pi_acks_the_phone_can_still_ask_and_hear_verified(self):
+        sha = hashlib.sha256(DATA).hexdigest()
+        self.announce(); self.put(DATA, 0, sha=sha)
+        self.pi("POST", "/ack", {"tokens": [TOKEN]})
+        c, _, r = self.req("HEAD", f"/put/{TOKEN}")
+        self.assertEqual((200, "verified"), (c, r.getheader("X-State")))
+        self.assertEqual(410, self.put(DATA, 0)[0])
+        self.assertEqual(200, self.announce())                                        # the Pi asking again after its own restart is harmless
+        self.start()                                                                   # and a restarted helper still remembers
+        self.assertEqual("verified", self.req("HEAD", f"/put/{TOKEN}")[2].getheader("X-State"))
+
+    def test_the_hash_is_built_while_receiving_so_the_last_piece_does_not_reread_the_file(self):
+        sha = hashlib.sha256(DATA).hexdigest()
+        self.announce(); self.put(DATA[:400000], 0)
+        orig = mh.Helper._sha_of
+        mh.Helper._sha_of = staticmethod(lambda path: (_ for _ in ()).throw(AssertionError("re-read the whole file")))
+        self.addCleanup(setattr, mh.Helper, "_sha_of", orig)
+        self.assertEqual(200, self.put(DATA[400000:], 400000, sha=sha)[0])
+
+    def test_the_hash_is_still_right_after_a_restart_mid_file_and_a_wrong_one_is_thrown_away(self):
+        self.announce(); self.put(DATA[:400000], 0)
+        self.start()
+        self.assertEqual(422, self.put(DATA[400000:], 400000, sha="0" * 64)[0])
+        self.assertFalse(os.path.exists(self.h.part_path(TOKEN)))
+        self.announce(); self.put(DATA[:400000], 0); self.start()
+        self.assertEqual(200, self.put(DATA[400000:], 400000, sha=hashlib.sha256(DATA).hexdigest())[0])
+
+    def test_a_reservation_nobody_is_using_expires_and_its_part_is_deleted(self):
+        self.announce(); self.put(DATA[:1000], 0)
+        part = self.h.part_path(TOKEN)
+        self.t[0] += 8 * 86400
+        self.assertEqual(200, self.announce(token="tok_" + "b" * 20, name="VS_2.mp4"))      # any call reaps the stale one
+        self.assertFalse(os.path.exists(part))
+        self.assertEqual(404, self.req("HEAD", f"/put/{TOKEN}")[0])
+
+    def test_an_announced_sha_must_match_the_file_that_arrives(self):
+        junk = bytes(reversed(DATA))
+        self.assertEqual(200, self.ann(sha=hashlib.sha256(DATA).hexdigest()))
+        self.assertEqual(422, self.put(junk, 0, sha=hashlib.sha256(junk).hexdigest())[0])     # honest hash of the WRONG bytes
+        self.assertFalse(os.path.exists(self.h.part_path(TOKEN)))                              # the junk is gone, nothing verified
+        self.assertEqual("open", self.req("HEAD", f"/put/{TOKEN}")[2].getheader("X-State"))
+        self.assertEqual(200, self.ann(sha=hashlib.sha256(DATA).hexdigest()))
+        self.assertEqual(200, self.put(DATA, 0, sha=hashlib.sha256(DATA).hexdigest())[0])
+
+    def test_an_announced_address_is_the_only_one_that_may_send(self):
+        self.assertEqual(200, self.ann(ip="10.9.9.9"))
+        self.assertEqual(403, self.put(DATA, 0)[0])
+        self.assertEqual(200, self.ann(token="tok_" + "c" * 20, ip="127.0.0.1"))
+        self.assertEqual(200, self.put(DATA[:1000], 0, token="tok_" + "c" * 20)[0])
+
+
 if __name__ == "__main__":
     unittest.main()

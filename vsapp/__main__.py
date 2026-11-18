@@ -58,6 +58,9 @@ def main(argv=None):
     ap.add_argument("--record-dir", default=None, help="record everything the Pi receives here, one folder per show (a mounted drive, not the SD card)")
     ap.add_argument("--record-floor-gb", type=float, default=20.0, help="stop recording below this much free space")
     ap.add_argument("--record-allow-root", action="store_true", help="allow --record-dir on the root filesystem (a Pi that boots from its SSD)")
+    ap.add_argument("--store", action="append", default=[], metavar="ID=URL,KEYFILE",
+                    help="a storage helper on this Pi where phones send their 4K, e.g. pi=http://127.0.0.1:9300,/home/stefan/.video_streamer_helper/key "
+                         "(repeatable; the first is the default destination)")
     ap.add_argument("--sim", action="store_true", help="fake phones + fake band for development")
     ap.add_argument("--sim-dir", default=os.path.join(HERE, "out", "sim"))
     ap.add_argument("--sim-phones", type=int, default=3, help="how many fake phones (1-8)")
@@ -94,6 +97,14 @@ def main(argv=None):
         from vsswitch.record import mount_ok as _mount_ok
         app.uploads = GuestUploads(os.path.expanduser(a.record_dir), floor_bytes=int(a.record_floor_gb * 1e9),
                                    mount_ok=lambda p: _mount_ok(p, a.record_allow_root), log=lambda *x: app.log("guest_upload", info=" ".join(str(i) for i in x)))
+    for spec in a.store:
+        tid, _, rest = spec.partition("=")
+        url, _, keyfile = rest.partition(",")
+        try:
+            key = open(os.path.expanduser(keyfile)).read().strip() if keyfile else ""
+        except OSError:
+            key = ""                           # the helper has not made its key yet: the link just stays "not answering" until a restart
+        app.add_store(tid.strip(), url.strip(), key)
     if app.uploads:
         app.uploads.sweep()                    # stray .part files left by a restart
     app.public_port = a.public_port or (80 if 80 in a.also_port else None)

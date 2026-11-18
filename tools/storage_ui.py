@@ -53,19 +53,19 @@ def main():
             pg = b.new_page(viewport={"width": 1180, "height": 820}); pg.goto(f"http://127.0.0.1:{P_SRV}/"); time.sleep(2)
             badge = pg.inner_text("#filesbadge"); print("badge:", badge); assert badge == "2", badge
             pg.click("#filesbtn"); time.sleep(1)
-            txt = pg.inner_text("#sheet"); assert "No Mac connected" in txt and "Waiting" in txt and "Mac not connected" in txt, txt
+            txt = pg.inner_text("#sheet"); assert "No destination yet" in txt and "Waiting" in txt and "no destination" in txt, txt
             pg.screenshot(path=f"{SHOTS}/1-no-mac.png")
             pg.fill("#macurl", f"http://127.0.0.1:{P_HELP}"); pg.fill("#mackey", key); pg.click("#macgo")
-            wait(lambda: "Mac ready" in pg.inner_text("#sheet"), 15, "Mac ready")
+            wait(lambda: "ready" in pg.inner_text("#sheet"), 15, "Mac ready")
             # auto-collect is on and the phone is not recording: it starts by itself
             wait(lambda: "Copying" in pg.inner_text("#sheet"), 20, "copying chip")
             pg.screenshot(path=f"{SHOTS}/2-copying.png")
-            wait(lambda: "all 2 safe on the Mac" in pg.inner_text("#sheet"), 60, "all safe")
+            wait(lambda: "all 2 safe" in pg.inner_text("#sheet"), 60, "all safe")
             pg.screenshot(path=f"{SHOTS}/3-safe.png")
             assert pg.inner_text("#filesbadge") == "" or not pg.is_visible("#filesbadge"), "badge should be gone"
             # free space: confirm, choose a PIN, delete
             pg.click("button[data-free]"); time.sleep(0.5)
-            assert "safe on the Mac" in pg.inner_text("#sheet"); pg.screenshot(path=f"{SHOTS}/4-confirm.png")
+            assert "checked file by file" in pg.inner_text("#sheet"); pg.screenshot(path=f"{SHOTS}/4-confirm.png")
             pg.click("#fyes"); time.sleep(0.8)
             assert "Choose a PIN" in pg.inner_text("#sheet"), pg.inner_text("#sheet"); pg.screenshot(path=f"{SHOTS}/5-pin.png")
             pg.fill("#pinin", "4321"); pg.click("#pok")

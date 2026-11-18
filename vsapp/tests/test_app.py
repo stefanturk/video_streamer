@@ -175,6 +175,62 @@ class AppTests(unittest.TestCase):
     def test_when_the_show_is_off_no_phone_is_told_to_record(self):
         self.assertFalse(self.app.report(rep("a", recording=False), "1.2.3.4")["record"])
 
+    # --- 0.24: any helper on the network can be the destination; the Pi's drive is the default --------------------------------
+    class _Target:
+        def __init__(self, base, label="", kind="", ready=True, free=100.0):
+            self.base, self._label, self._kind, self._ready, self.free, self.told = base, label, kind, ready, free, []
+        label = property(lambda s: s._label); kind = property(lambda s: s._kind)
+        def ready(self): return self._ready
+        def url_for(self, host=""):
+            from vsapp.maclink import MacLink
+            return MacLink.url_for(self, host)
+        def reachable(self): return True
+        def stop(self): pass
+        def announce(self, pid, f, token): self.told.append(pid); return True
+        def public(self): return {"url": self.base, "ready": self._ready, "reachable": True, "free_gb": self.free, "busy": False, "active": [], "dest": "", "label": self._label, "kind": self._kind}
+
+    def _two_targets(self):
+        pi = self._Target("http://127.0.0.1:9300", "Pi 2TB drive", "pi-drive"); mac = self._Target("http://192.168.68.5:9300", "Mac", "mac")
+        self.app.targets["pi"], self.app.targets["mac"] = pi, mac
+        self.app.use_target("pi")
+        return pi, mac
+
+    def test_the_first_configured_target_is_the_default_and_state_lists_them_all(self):
+        pi, mac = self._two_targets()
+        tl = {t["id"]: t for t in self.app.state()["targets"]}
+        self.assertEqual({"pi", "mac"}, set(tl)); self.assertTrue(tl["pi"]["active"]); self.assertFalse(tl["mac"]["active"])
+        self.assertEqual(("Pi 2TB drive", "pi-drive", True), (tl["pi"]["name"], tl["pi"]["kind"], tl["pi"]["ready"]))
+        self.assertEqual("pi", self.app.state()["target"])
+
+    def test_the_pi_sd_card_target_carries_a_warning(self):
+        self.app.targets["sd"] = self._Target("http://127.0.0.1:9301", "Pi SD card", "pi-sd")
+        self.assertIn("tests only", [t for t in self.app.state()["targets"] if t["id"] == "sd"][0]["warn"])
+
+    def test_switching_target_sends_files_to_the_new_helper_and_resets_the_running_upload(self):
+        pi, mac = self._two_targets(); self.app.set_auto_collect(False)
+        self.app.report(rep("a", recording=False, streaming=False, files=self._files(1, 2)), "1.2.3.4"); self.app.collect("a")
+        r1 = self.app.report(rep("a", recording=False, streaming=False, files=self._files(1, 2)), "1.2.3.4")["collect"]
+        self.assertTrue(r1[0]["url"].startswith("http://1.2.3.4:9300/"))                    # the Pi's own helper: reached on the Pi's address
+        self.app.use_target("mac")
+        r2 = self.app.report(rep("a", recording=False, streaming=False, files=self._files(1, 2)), "1.2.3.4")["collect"]
+        self.assertTrue(r2[0]["url"].startswith("http://192.168.68.5:9300/"))
+        self.assertEqual(1, len(mac.told)); self.assertEqual("mac", self.app.state()["target"])
+
+    def test_the_chosen_target_survives_a_restart_and_an_unknown_one_is_refused(self):
+        self._two_targets(); self.app.use_target("mac")
+        with self.assertRaises(ValueError): self.app.use_target("nope")
+        again = App(self.path, FakeEngine(), Registry(now=lambda: self.t[0]), FakeAudio(), assets_dir=self.dir, now=lambda: self.t[0], srt_base=9000)
+        again.targets["pi"] = self._Target("http://127.0.0.1:9300", "Pi", "pi-drive"); again.targets["mac"] = self._Target("http://192.168.68.5:9300", "Mac", "mac")
+        again.pick_target()
+        self.assertEqual("mac", again.state()["target"])
+
+    def test_no_ready_target_leaves_the_files_on_the_phone_with_a_plain_reason(self):
+        self.app.set_auto_collect(False)
+        self.app.targets["pi"] = self._Target("http://127.0.0.1:9300", "Pi 2TB drive", "pi-drive", ready=False); self.app.use_target("pi")
+        self.app.report(rep("a", recording=False, streaming=False, files=self._files(1)), "1.2.3.4")
+        self.assertEqual([], self.app.report(rep("a", recording=False, streaming=False, files=self._files(1)), "1.2.3.4")["collect"])
+        self.assertIn("not ready", self._view()["blocked"])
+
     # --- storage step 6: what the Files sheet and the Show over checklist show ------------------------------------------------
     def _view(self, pid="a"):
         return next(x for x in self.app.files_view()["phones"] if x["id"] == pid)

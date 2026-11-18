@@ -44,7 +44,7 @@ GUEST_READ = "rtsp://127.0.0.1:8554"   # where the engine reads a guest's camera
 DEFAULTS = {"show": False, "output": "hdmi", "control": "auto", "band": None, "interval": 6.0, "silence_s": 4.0, "snapshot_every": 30,
             "size": "1080p", "angles": {}, "quiet_source": {}, "quiet_rotate": False, "film_code": "", "set_minutes": 60, "guests_open": True,
             "keep_recordings": True,    # kept for old settings files: Stop show never deletes anything any more
-            "pin_hash": "", "pin_salt": "", "mac_url": "", "mac_key": "", "auto_collect": True}   # the operator PIN (salted PBKDF2): deleting anything asks for it
+            "pin_hash": "", "pin_salt": "", "mac_url": "", "mac_key": "", "auto_collect": True, "target": ""}   # the operator PIN (salted PBKDF2): deleting anything asks for it
 PIN_RE = re.compile(r"\d{4,8}")
 PIN_FAILS, PIN_LOCK_S = 5, 60.0     # this many wrong PINs in a row and every guess waits a minute
 
@@ -104,7 +104,8 @@ class App:
         self._last_audio = ([], None)
         self._last_start: Dict[str, float] = {}
         self._pin_bad, self._pin_locked_until = 0, 0.0
-        self.mac = None                           # the link to the Mac helper (storage step 4); None = no Mac known
+        self.mac = None                           # the ACTIVE storage helper's link (name kept from when it was only a Mac); None = nowhere to send
+        self.targets: Dict[str, object] = {}      # id -> link, every helper we know: "pi" (the 2TB), "pi-sd", "mac"...
         self.collector = Collector(self.registry, now, self.log, lambda: self.mac,
                                    os.path.join(os.path.dirname(os.path.abspath(settings_path)), "copied.json"))
         self._told_collect: Dict[str, list] = {}  # last `collect` state each phone was given
@@ -112,7 +113,8 @@ class App:
         self.uploads = None                       # vsapp.uploads.GuestUploads once a recording folder is set (guests' "send a video")
         self._pi_rec_why = ""
         if self.s.get("mac_url"):
-            self.mac = MacLink(self.s["mac_url"], self.s.get("mac_key", ""), self.collector, now, self.log)
+            self.targets["mac"] = MacLink(self.s["mac_url"], self.s.get("mac_key", ""), self.collector, now, self.log)
+        self.pick_target()
         self._cut_at = None                       # (angle, when asked, already sending?) until its picture lands
         self._booted: Dict[str, str] = {}         # guests taken off the show (why), until they tap Start again
         self._giving_up: Dict[str, dict] = {}     # per guest: when it first looked hidden / dark / idle, to time the boot
@@ -399,7 +401,7 @@ class App:
                 "srt_latency_ms": int(getattr(self.engine, "srt_latency_ms", 120)),
                 "snapshot_every": self._photo_every(a), "commands": cmds, "featured": self._featured(aid),
                 "on_air": self._picked == aid,
-                "collect": self.collector.state_for(aid, bool(self.s["show"]))}           # on the TVs now, whoever put it there: the phone shows FEATURED
+                "collect": self.collector.state_for(aid, bool(self.s["show"]), server_ip)}           # on the TVs now, whoever put it there: the phone shows FEATURED
 
     def _featured(self, aid: str) -> bool:
         return aid in self.director.featured()
@@ -675,25 +677,67 @@ class App:
 
     # --- the Mac helper (storage step 4): the Pi polls it, so the iPad only has to be told where it is once ----------------------
     def set_mac(self, url: str, key: str = ""):
+        """Add (or, with no url, remove) the Mac as a destination. It is only ever the active one if chosen, or if nothing else is there."""
         url = str(url or "").strip().rstrip("/")
         if url and not re.fullmatch(r"https?://[A-Za-z0-9.\-]{1,100}(:\d{1,5})?", url):
             raise ValueError("the Mac address looks like http://192.168.68.5:9300")
         with self.lock:
-            if self.mac is not None:
-                self.mac.stop()
+            old = self.targets.pop("mac", None)
+            if old is not None:
+                old.stop()
             self.s["mac_url"], self.s["mac_key"] = url, str(key or self.s.get("mac_key", ""))[:64] if url else ""
+            if url:
+                link = MacLink(url, self.s["mac_key"], self.collector, self.now, self.log)
+                self.targets["mac"] = link
+                if self._serving:
+                    self._start_link_thread(link)
             self._save()
-            self.mac = MacLink(url, self.s["mac_key"], self.collector, self.now, self.log) if url else None
-            if self.mac and self._serving:
-                self._start_mac_thread()
+            self.pick_target(); self.changed.notify_all()
+
+    def add_store(self, tid: str, url: str, key: str):
+        """A helper that runs on this Pi (the 2TB drive, the SD card): configured at start-up, not saved to settings."""
+        link = MacLink(url, key, self.collector, self.now, self.log)
+        with self.lock:
+            self.targets[tid] = link
+            if self._serving:
+                self._start_link_thread(link)
+            self.pick_target()
+
+    def pick_target(self):
+        """The active destination: the saved choice if it is still there, else the first Pi helper, else the Mac, else none."""
+        with self.lock:
+            want = self.s.get("target", "")
+            pick = want if want in self.targets else next((t for t in self.targets if t != "mac"), "mac" if "mac" in self.targets else "")
+            link = self.targets.get(pick)
+            if link is not self.mac:
+                self.mac = link
+                self.collector.reset_active()
+
+    def use_target(self, tid: str):
+        with self.lock:
+            if tid not in self.targets:
+                raise ValueError("unknown destination")
+            self.s["target"] = tid; self._save()
+            self.pick_target()
+            self.log("target", id=tid)
             self.changed.notify_all()
 
-    def _start_mac_thread(self):
-        link = self.mac
+    def targets_view(self) -> list:
+        out = []
+        for tid, link in self.targets.items():
+            pub = link.public() if hasattr(link, "public") else {}
+            kind = getattr(link, "kind", "") or ""
+            out.append({"id": tid, "name": getattr(link, "label", "") or ("Mac" if tid == "mac" else tid), "kind": kind,
+                        "ready": bool(pub.get("ready")), "reachable": bool(pub.get("reachable", pub.get("ready"))), "free_gb": pub.get("free_gb"),
+                        "busy": bool(pub.get("busy")), "active": link is self.mac,
+                        "warn": "SD card: short tests only" if kind == "pi-sd" else ""})
+        return out
+
+    def _start_link_thread(self, link):
         def wake():
             with self.lock:
                 self.changed.notify_all()
-        threading.Thread(target=link.run, args=(wake,), daemon=True, name="mac-link").start()
+        threading.Thread(target=link.run, args=(wake,), daemon=True, name="store-link").start()
 
     def set_auto_collect(self, on: bool):
         with self.lock:
@@ -708,10 +752,12 @@ class App:
         v = _ver(last.get("app"))
         if v is not None and v < (0, 21):
             return f"app {last.get('app')} cannot hand over files: install 0.21"
-        if self.mac is None or not self.mac.ready():
-            return "Mac not connected: start the helper on the Mac (tools/mac_helper.sh start)"
-        if self.s["show"] and last.get("streaming"):
-            return "filming the show: files move after Stop show"
+        if self.mac is None:
+            return "no destination: plug in the Pi's drive, or start the helper on a Mac (tools/mac_helper.sh start)"
+        if not self.mac.ready():
+            return f"{getattr(self.mac, 'label', '') or 'the destination'} is not ready: plug in the drive or start the helper"
+        if self.s["show"]:
+            return "a show is on: files move after Stop show"
         if (last.get("thermal") or 0) >= 3:
             return "too hot: let it cool down"
         return ""
@@ -733,6 +779,7 @@ class App:
                                "blocked": self._blocked_reason(aid, last, age, bool(bad))})
             return {"phones": phones, "unsafe_files": n_unsafe, "unsafe_gb": round(b_unsafe / 1e9, 1),
                     "mac": (self.mac.public() if self.mac and hasattr(self.mac, "public") else None), "pin_set": self.pin_is_set(),
+                    "targets": self.targets_view(),
                     "auto_collect": bool(self.s.get("auto_collect", True)), "show": bool(self.s["show"]),
                     "pi_record": self._pi_record_state()}
 
@@ -986,8 +1033,8 @@ class App:
 
     def run_forever(self, stop: threading.Event):
         self._serving = True
-        if self.mac is not None:
-            self._start_mac_thread()
+        for link in list(self.targets.values()):
+            self._start_link_thread(link)
         while not stop.is_set():
             try:
                 self.tick()
@@ -1024,7 +1071,7 @@ class App:
                     "audio": {"online": bool(getattr(self.audio, "online", True)), "levels": levels, "no_signal": no_signal,
                               "silent": self.silence.silent},
                     "alert_count": n_alerts, "server_time": self.now(), "interval": self.s["interval"], "size": self.s["size"], "auto_logo": self.director.auto_logo, "quiet_rotate": bool(self.s.get("quiet_rotate")), "film_code": self.s.get("film_code") or "", "guests_open": bool(self.s.get("guests_open", True)), "rig": self.rig_health(), "test_tvs": bool(self._test_until), "ready": self.readiness(), "set_minutes": self.s["set_minutes"], "report": self.show_report(), "left_s": self._left_s(),
-                    "airtime": {k: round(v, 1) for k, v in self._airtime.items()}, "keep_recordings": self.s["keep_recordings"], "pin_set": self.pin_is_set(), "pi_record": self._pi_record_state(), "auto_collect": bool(self.s.get("auto_collect", True)), "storage": self._storage_badge(), "mac": (self.mac.public() if self.mac and hasattr(self.mac, "public") else None), "webrtc": "webrtc" in (getattr(self.engine, "sinks", None) or {}),
+                    "airtime": {k: round(v, 1) for k, v in self._airtime.items()}, "keep_recordings": self.s["keep_recordings"], "pin_set": self.pin_is_set(), "pi_record": self._pi_record_state(), "auto_collect": bool(self.s.get("auto_collect", True)), "storage": self._storage_badge(), "mac": (self.mac.public() if self.mac and hasattr(self.mac, "public") else None), "targets": self.targets_view(), "target": self.s.get("target") if self.s.get("target") in self.targets else next((k for k, v in self.targets.items() if v is self.mac), ""), "webrtc": "webrtc" in (getattr(self.engine, "sinks", None) or {}),
                     "director": self.director.status(), "photo_every": self._photo_every({}), "smart_ok": self.picker is not None and bool(levels)}
 
     def _left_s(self) -> Optional[float]:

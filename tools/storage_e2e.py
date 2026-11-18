@@ -63,9 +63,9 @@ def main():
         wait(lambda: (state().get("mac") or {}).get("ready"), 20, "the Pi to see the Mac helper")
         wait(lambda: any(a["id"] == "fake-store" and a["phone"] and a["phone"].get("files_n") for a in state()["angles"]), 20, "the phone's file list")
         print("collect:", post("/api/collect", {"id": "fake-store"})[1]["result"])
-        wait(lambda: any(f.endswith(".part") and os.path.getsize(os.path.join(f"{tmp}/state/parts", f)) > 0 for f in os.listdir(f"{tmp}/state/parts")), 30, "first pieces")
+        wait(lambda: any(f.endswith(".part") and os.path.getsize(os.path.join(f"{tmp}/dest/.parts", f)) > 0 for f in os.listdir(f"{tmp}/dest/.parts")), 30, "first pieces")
         ph.send_signal(signal.SIGKILL); ph.wait()                                 # the phone dies mid-file
-        part = [os.path.getsize(os.path.join(f"{tmp}/state/parts", f)) for f in os.listdir(f"{tmp}/state/parts")]
+        part = [os.path.getsize(os.path.join(f"{tmp}/dest/.parts", f)) for f in os.listdir(f"{tmp}/dest/.parts")]
         print("killed the phone with", part, "bytes on the Mac")
         assert part and part[0] < len(data), "the file should not have been finished yet"
         phone(["--chunk-mb", "8"], f"{tmp}/phone2.out")                           # back, faster; resumes

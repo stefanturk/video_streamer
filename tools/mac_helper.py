@@ -24,8 +24,34 @@ from http.server import BaseHTTPRequestHandler, ThreadingHTTPServer
 from urllib.parse import parse_qs, urlparse
 
 CHUNK = 1 << 20
+EXPIRE_S = 7 * 86400          # an announced upload nobody has touched for a week lets go of its reserved space and its part file
+DONE_KEEP_S = 90 * 86400      # a phone may ask "was it received?" long after the Pi has acknowledged it
+_RAMFS = {"tmpfs", "ramfs", "devtmpfs"}
 MAX_PUT = 256 << 20           # one PUT carries at most this much (the phone sends 16-64 MB pieces)
 SAFE = re.compile(r"[^A-Za-z0-9._-]")
+
+
+def mount_ok(path: str, allow_root: bool = False) -> bool:
+    """Is `path` on a real disk of its own? Not missing, not RAM, and not the root filesystem unless allow_root (same rule as
+    vsswitch.record.mount_ok; copied so this file still runs alone on a Mac or a friend's computer)."""
+    if not os.path.isdir(path):
+        return False
+    mp = os.path.realpath(path)
+    while not os.path.ismount(mp):
+        mp = os.path.dirname(mp)
+    if mp == "/" and not allow_root:
+        return False
+    try:
+        best = ("", "")
+        for line in open("/proc/mounts"):
+            dev, where, fs = line.split()[:3]
+            if where == mp and len(where) >= len(best[0]):
+                best = (where, fs)
+        if best[1] in _RAMFS:
+            return False
+    except OSError:
+        pass
+    return True
 
 
 def safe_name(s: str, fallback: str = "file") -> str:
@@ -34,14 +60,23 @@ def safe_name(s: str, fallback: str = "file") -> str:
 
 
 class Helper:
-    def __init__(self, dest: str, state_dir: str, floor_gb: float = 20.0, key: str = ""):
+    def __init__(self, dest: str, state_dir: str, floor_gb: float = 20.0, key: str = "", require_mount: bool = False,
+                 allow_root: bool = False, mount_ok=None, now=time.time, label: str = "", kind: str = ""):
+        """`require_mount`: the destination must be a real disk of its own (a USB drive), checked on every call, and nothing is ever
+        created under a mount point that is not there (an unmounted drive must not fill the SD card)."""
         self.dest, self.state_dir, self.floor = dest, state_dir, floor_gb * 1e9
-        os.makedirs(dest, exist_ok=True); os.makedirs(os.path.join(state_dir, "parts"), exist_ok=True)
+        self.require_mount, self.now, self.label, self.kind = require_mount, now, label, kind
+        self._mount_ok = mount_ok or (lambda p: globals()["mount_ok"](p, allow_root))
+        os.makedirs(state_dir, exist_ok=True)
+        if not require_mount:
+            os.makedirs(dest, exist_ok=True)
         self.key = key or self._key()
         self.lock = threading.RLock()
         self.locks = {}                       # token -> writer lock
-        self.announced = self._load("announced.json")    # token -> {pid,id,name,size}
+        self.hashers = {}                     # token -> [bytes hashed, hashlib object]: the file's SHA-256 is built while it arrives
+        self.announced = self._load("announced.json")    # token -> {pid,id,name,size,t,seen,sha,ip}
         self.verified = self._load("verified.json")      # token -> {pid,id,name,size,sha,dest,probe,t}  (until the Pi acks it)
+        self.done = self._load("done.json")              # token -> {size,sha,t}: kept after the ack so the phone can still hear "verified"
         self.busy_until = 0.0
         self.log_path = os.path.join(state_dir, "helper.log")
 
@@ -65,7 +100,7 @@ class Helper:
             return {}
 
     def _save(self):
-        for name, d in (("announced.json", self.announced), ("verified.json", self.verified)):
+        for name, d in (("announced.json", self.announced), ("verified.json", self.verified), ("done.json", self.done)):
             p = os.path.join(self.state_dir, name)
             with open(p + ".tmp", "w") as fh:
                 json.dump(d, fh)
@@ -79,15 +114,51 @@ class Helper:
             pass
 
     # --- space ----------------------------------------------------------------------------------
+    def ready(self) -> bool:
+        """Is the destination there and usable? Creates it (and only it) once the disk it belongs on is mounted."""
+        if not self.require_mount:
+            return True
+        probe = self.dest
+        while probe and not os.path.isdir(probe) and os.path.dirname(probe) != probe:
+            probe = os.path.dirname(probe)
+        if not self._mount_ok(probe):
+            return False
+        try:
+            os.makedirs(self.dest, exist_ok=True)
+        except OSError:
+            return False
+        return True
+
     def free(self) -> int:
-        return shutil.disk_usage(self.dest).free
+        try:
+            return shutil.disk_usage(self.dest).free
+        except OSError:
+            return 0
+
+    def reap(self):
+        """Let go of uploads nobody has touched for a week (their reserved space and part file) and of old receipts."""
+        with self.lock:
+            t0, gone = self.now(), []
+            for t, a in list(self.announced.items()):
+                if t0 - max(a.get("t", t0), a.get("seen", 0)) > EXPIRE_S:
+                    gone.append(t); self.announced.pop(t, None); self.hashers.pop(t, None)
+                    try:
+                        os.remove(self.part_path(t))
+                    except OSError:
+                        pass
+                    self.log("expired", a.get("pid"), a.get("name"))
+            for t, d in list(self.done.items()):
+                if t0 - d.get("t", t0) > DONE_KEEP_S:
+                    self.done.pop(t, None); gone.append(t)
+            if gone:
+                self._save()
 
     def reserved(self) -> int:
         with self.lock:
             return sum(max(0, a["size"] - self.part_size(t)) for t, a in self.announced.items())
 
     def part_path(self, token: str) -> str:
-        return os.path.join(self.state_dir, "parts", safe_name(token) + ".part")
+        return os.path.join(self.dest, ".parts", safe_name(token) + ".part")      # on the destination drive: the final rename stays on one disk
 
     def part_size(self, token: str) -> int:
         try:
@@ -98,22 +169,34 @@ class Helper:
     # --- the Pi's calls ---------------------------------------------------------------------------
     def status(self) -> dict:
         with self.lock:
-            return {"ok": True, "free_gb": round(self.free() / 1e9, 1), "floor_gb": round(self.floor / 1e9, 1), "dest": self.dest,
+            self.reap()
+            ok = self.ready()
+            return {"ok": True, "ready": ok, "mounted": ok, "label": self.label, "kind": self.kind,
+                    "free_gb": round(self.free() / 1e9, 1) if ok else 0, "floor_gb": round(self.floor / 1e9, 1), "dest": self.dest,
                     "busy": time.time() < self.busy_until,
                     "active": [{"pid": a["pid"], "name": a["name"], "got": self.part_size(t), "size": a["size"]} for t, a in self.announced.items()],
                     "verified": [dict(v, token=t) for t, v in self.verified.items()]}
 
-    def announce(self, token: str, pid: str, fid: int, name: str, size: int) -> int:
-        """The Pi says: this phone will send this file under this token. 200 ok, 507 no room, 400 junk."""
+    def announce(self, token: str, pid: str, fid: int, name: str, size: int, sha: str = "", ip: str = "") -> int:
+        """The Pi says: this phone will send this file under this token. 200 ok, 503 drive not there, 507 no room, 400 junk.
+        `sha` (the file's SHA-256 as the phone reported it) and `ip` (the phone's address) are optional; when given they are enforced,
+        so a stranger who got hold of a token cannot slip in a different file."""
         if not re.fullmatch(r"[\w\-]{16,64}", token) or not isinstance(size, int) or size <= 0 or not isinstance(fid, int):
             return 400
+        sha = str(sha or "").lower()
+        if sha and not re.fullmatch(r"[0-9a-f]{64}", sha):
+            return 400
         with self.lock:
-            if token in self.announced or token in self.verified:
+            self.reap()
+            if token in self.announced or token in self.verified or token in self.done:
                 return 200                                                   # the Pi asking again is harmless
+            if not self.ready():
+                return 503
             if self.free() - self.reserved() - size < self.floor:
                 self.log("refused (no room)", pid, name, size)
                 return 507
-            self.announced[token] = {"pid": safe_name(pid, "phone"), "id": fid, "name": safe_name(name, "video.mp4"), "size": size}
+            self.announced[token] = {"pid": safe_name(pid, "phone"), "id": fid, "name": safe_name(name, "video.mp4"), "size": size,
+                                     "t": self.now(), "sha": sha, "ip": str(ip or "")[:64]}
             self._save()
             self.log("announced", pid, name, size)
             return 200
@@ -129,16 +212,44 @@ class Helper:
         with self.lock:
             return self.locks.setdefault(token, threading.Lock())
 
+    def hash_into(self, token: str, offset: int, data: bytes):
+        """Keep the running SHA-256 in step with what has been written (in order). Dropped if the pieces ever come out of step."""
+        st = self.hashers.get(token)
+        if st is None or st[0] != offset:
+            return
+        st[1].update(data); st[0] += len(data)
+
+    def hasher_at(self, token: str, offset: int):
+        """The running hash for bytes [0, offset) of this part: reused if we have it, otherwise rebuilt from the part (after a restart)."""
+        st = self.hashers.get(token)
+        if st is not None and st[0] == offset:
+            return st
+        h, left = hashlib.sha256(), offset
+        try:
+            with open(self.part_path(token), "rb") as fh:
+                while left > 0:
+                    blk = fh.read(min(CHUNK, left))
+                    if not blk:
+                        break
+                    h.update(blk); left -= len(blk)
+        except OSError:
+            pass
+        st = self.hashers[token] = [offset - left, h]
+        return st
+
     def finish(self, token: str, claimed_sha: str):
-        """All bytes are in: check the SHA-256, then move the file into place. Returns (code, message)."""
+        """All bytes are in: check the SHA-256 (already built while the pieces arrived), then move the file into place. Returns (code, message)."""
         a = self.announced[token]
         part = self.part_path(token)
-        h = hashlib.sha256()
-        with open(part, "rb") as fh:
-            for blk in iter(lambda: fh.read(CHUNK), b""):
-                h.update(blk)
-        sha = h.hexdigest()
-        if claimed_sha and sha != claimed_sha.lower():
+        if not self.ready():
+            return 503, "drive not available"                                # the part stays; the phone asks again later
+        st = self.hashers.get(token)
+        if st is not None and st[0] == a["size"]:
+            sha = st[1].hexdigest()
+        else:
+            sha = self._sha_of(part)
+        self.hashers.pop(token, None)
+        if (claimed_sha and sha != claimed_sha.lower()) or (a.get("sha") and sha != a["sha"]):
             os.remove(part)                                                  # the phone starts this file again from zero
             self.log("hash mismatch", a["pid"], a["name"])
             return 422, "sha mismatch"
@@ -146,14 +257,15 @@ class Helper:
         final, n = os.path.join(folder, a["name"]), 1
         stem, ext = os.path.splitext(a["name"])
         while os.path.exists(final):
-            if self._sha_of(final) == sha:                                   # already here, identical: no second copy
+            if os.path.getsize(final) == a["size"] and self._sha_of(final) == sha:      # already here, identical: no second copy
                 os.remove(part); break
             n += 1; final = os.path.join(folder, f"{stem}_{n}{ext}")
         else:
             os.rename(part, final)
         probe = self.probe(final)
         with self.lock:
-            self.verified[token] = {"pid": a["pid"], "id": a["id"], "name": a["name"], "size": a["size"], "sha": sha, "dest": final, "probe": probe, "t": time.time()}
+            self.verified[token] = {"pid": a["pid"], "id": a["id"], "name": a["name"], "size": a["size"], "sha": sha, "dest": final, "probe": probe, "t": self.now()}
+            self.done[token] = {"size": a["size"], "sha": sha, "t": self.now()}
             self.announced.pop(token, None); self._save()
         self.log("verified", a["pid"], a["name"], sha[:12], probe)
         return 200, "verified"
@@ -235,7 +347,8 @@ def make_handler(helper: Helper):
             try:
                 b = self._json()
                 if path == "/announce":
-                    code = helper.announce(str(b.get("token", "")), str(b.get("pid", "")), b.get("id"), str(b.get("name", "")), b.get("size"))
+                    code = helper.announce(str(b.get("token", "")), str(b.get("pid", "")), b.get("id"), str(b.get("name", "")), b.get("size"),
+                                           str(b.get("sha") or ""), str(b.get("ip") or ""))
                     return self._send(code, {"ok": code == 200})
                 helper.ack([t for t in b.get("tokens", []) if isinstance(t, str)][:200])
                 return self._send(200, {"ok": True})
@@ -244,10 +357,13 @@ def make_handler(helper: Helper):
 
         def do_HEAD(self):
             t = self._token()
-            if t and t in helper.verified:
-                return self._send(200, None, {"X-Received": helper.verified[t]["size"], "X-State": "verified"})
+            if t and (t in helper.verified or t in helper.done):
+                size = (helper.verified.get(t) or helper.done.get(t))["size"]
+                return self._send(200, None, {"X-Received": size, "X-State": "verified"})
             if not t or t not in helper.announced:
                 return self._send(404)
+            if not helper.ready():
+                return self._send(503)                                         # the drive is away: wait, do not restart from zero
             return self._send(200, None, {"X-Received": helper.part_size(t), "X-Size": helper.announced[t]["size"], "X-State": "open"})
 
         def do_PUT(self):
@@ -255,10 +371,15 @@ def make_handler(helper: Helper):
             q = parse_qs(urlparse(self.path).query)
             if not t:
                 return self._refuse(404, {"error": "not found"})
-            if t in helper.verified:
+            if t in helper.verified or t in helper.done:
                 return self._refuse(410, {"error": "already received"})
             if t not in helper.announced:
                 return self._refuse(404, {"error": "unknown token"})
+            if not helper.ready():
+                return self._refuse(503, {"error": "drive not available"})
+            want_ip = helper.announced[t].get("ip")
+            if want_ip and self.client_address[0] != want_ip:
+                return self._refuse(403, {"error": "not the phone this file was announced for"})
             try:
                 offset, n = int(q.get("offset", ["0"])[0]), int(self.headers.get("Content-Length") or -1)
             except ValueError:
@@ -274,22 +395,29 @@ def make_handler(helper: Helper):
                 if offset > have:
                     return self._refuse(409, {"error": "gap"}, {"X-Received": have})
                 helper.busy_until = time.time() + 30
-                with open(helper.part_path(t), "r+b" if have else "wb") as fh:
-                    fh.truncate(offset); fh.seek(offset)                     # a retry of the same piece starts where it stated
-                    left = n
-                    while left > 0:
-                        blk = self.rfile.read(min(CHUNK, left))
-                        if not blk:
-                            break
-                        fh.write(blk); left -= len(blk)
-                    fh.flush(); os.fsync(fh.fileno())
+                os.makedirs(os.path.dirname(helper.part_path(t)), exist_ok=True)
+                helper.hasher_at(t, offset)                                  # rebuilt from the part if we were restarted
+                try:
+                    with open(helper.part_path(t), "r+b" if have else "wb") as fh:
+                        fh.truncate(offset); fh.seek(offset)                     # a retry of the same piece starts where it stated
+                        left, at = n, offset
+                        while left > 0:
+                            blk = self.rfile.read(min(CHUNK, left))
+                            if not blk:
+                                break
+                            fh.write(blk); helper.hash_into(t, at, blk); at += len(blk); left -= len(blk)
+                        fh.flush(); os.fsync(fh.fileno())
+                except BaseException:
+                    helper.hashers.pop(t, None)                              # out of step: rebuilt next time
+                    raise
+                a["seen"] = helper.now()
                 if left:
                     self.close_connection = True
                     return self._send(400, {"error": "short body"}, {"X-Received": helper.part_size(t)})
                 got = helper.part_size(t)
                 if got == a["size"]:
                     code, msg = helper.finish(t, self.headers.get("X-Sha256", ""))
-                    return self._send(code, {"state": msg}, {"X-Received": got if code == 200 else 0})
+                    return self._send(code, {"state": msg}, {"X-Received": got if code in (200, 503) else 0})
                 return self._send(200, {"state": "partial"}, {"X-Received": got})
             finally:
                 lock.release()
@@ -309,8 +437,12 @@ def main(argv=None):
     ap.add_argument("--state", default=os.path.expanduser("~/.video_streamer_helper"))
     ap.add_argument("--port", type=int, default=9300)
     ap.add_argument("--floor-gb", type=float, default=20.0, help="never fill the disk below this much free space")
+    ap.add_argument("--require-mount", action="store_true", help="--dest must be a real mounted disk (a USB drive); nothing is written while it is away")
+    ap.add_argument("--allow-root", action="store_true", help="with --require-mount: allow the root filesystem (the SD card: short tests only)")
+    ap.add_argument("--label", default="", help="the name the iPad shows, e.g. 'Pi 2TB drive'")
+    ap.add_argument("--kind", default="", help="pi-drive | pi-sd | mac | other (the iPad adds a warning for pi-sd)")
     a = ap.parse_args(argv)
-    h = Helper(a.dest, a.state, a.floor_gb)
+    h = Helper(a.dest, a.state, a.floor_gb, require_mount=a.require_mount, allow_root=a.allow_root, label=a.label, kind=a.kind)
     srv = serve(h, a.port)
     print(f"mac_helper on port {srv.server_address[1]}  dest={a.dest}\n  key: {h.key}", flush=True)
     try:

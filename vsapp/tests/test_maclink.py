@@ -60,6 +60,27 @@ class MacLinkTests(unittest.TestCase):
         self.h.floor = 0
         self.assertEqual(1, len(self.c.state_for("a", False)))
 
+    def test_a_helper_whose_drive_is_away_is_reachable_but_not_ready(self):
+        h2 = mh.Helper(os.path.join(self.root, "nodrive", "d"), os.path.join(self.root, "s2"), floor_gb=0, require_mount=True,
+                       mount_ok=lambda p: False, label="Pi 2TB drive", kind="pi-drive")
+        srv = mh.serve(h2, 0, "127.0.0.1"); self.addCleanup(srv.shutdown)
+        link = MacLink(f"http://127.0.0.1:{srv.server_address[1]}", h2.key, self.c, time.time)
+        self.assertTrue(link.poll_once()); self.assertFalse(link.ready())
+        pub = link.public(); self.assertEqual(("Pi 2TB drive", "pi-drive", False), (pub["label"], pub["kind"], pub["ready"]))
+
+    def test_url_for_swaps_a_loopback_helper_for_the_address_the_phone_used(self):
+        self.assertEqual("http://10.1.2.3:%d" % self.port, self.link.url_for("10.1.2.3"))
+        far = MacLink("http://192.168.68.5:9300", "k", self.c, time.time)
+        self.assertEqual("http://192.168.68.5:9300", far.url_for("10.1.2.3"))       # a real address stays as typed
+        self.assertEqual(f"http://127.0.0.1:{self.port}", self.link.url_for(""))
+
+    def test_the_announce_carries_the_phones_hash(self):
+        self.link.poll_once(); sha = hashlib.sha256(DATA).hexdigest()
+        self.reg.report({"id": "a", "model": "Pixel", "streaming": False, "files": [{"id": 4, "name": "VS_4.mp4", "size": len(DATA), "t": 1, "sha": sha}]})
+        self.c.request("a", [4]); e = self.c.state_for("a", False)[0]
+        self.assertEqual(422, self.phone_put(e["url"], bytes(reversed(DATA)), hashlib.sha256(bytes(reversed(DATA))).hexdigest()))   # the wrong bytes
+        self.assertEqual(200, self.phone_put(e["url"], DATA, sha))
+
 
 if __name__ == "__main__":
     unittest.main()

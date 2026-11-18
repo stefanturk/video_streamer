@@ -1,6 +1,7 @@
 """The Pi's link to the Mac helper (storage step 4). The Mac can't be asked to call in, and the Pi can't be called, so the Pi polls the
 Mac: GET /status tells it what the Mac has verified, POST /announce readies a file for a phone, POST /ack clears what it has noted."""
 import json
+import re
 import threading
 import urllib.error
 import urllib.request
@@ -23,12 +24,30 @@ class MacLink:
         with urllib.request.urlopen(req, timeout=self.timeout) as r:
             return r.status, json.loads(r.read() or b"{}")
 
-    def ready(self) -> bool:
+    @property
+    def label(self) -> str:
+        return str((self.info or {}).get("label") or "")
+
+    @property
+    def kind(self) -> str:
+        return str((self.info or {}).get("kind") or "")
+
+    def reachable(self) -> bool:
         return self.info is not None and self.now() - self.ok_at <= FRESH_S
+
+    def ready(self) -> bool:
+        """Answering AND able to take files (a helper whose drive is unplugged answers but is not ready)."""
+        return self.reachable() and bool(self.info.get("ready", True))
+
+    def url_for(self, host: str = "") -> str:
+        """The address a phone should upload to. A helper running on the Pi is polled on 127.0.0.1, which a phone cannot reach: use the
+        address the phone itself reached the Pi on."""
+        m = re.fullmatch(r"(https?://)(127\.0\.0\.1|localhost)(:\d+)?", self.base)
+        return f"{m.group(1)}{host}{m.group(3) or ''}" if (m and host) else self.base
 
     def announce(self, pid: str, f: dict, token: str) -> bool:
         try:
-            code, _ = self._call("POST", "/announce", {"token": token, "pid": pid, "id": f["id"], "name": f["name"], "size": f["size"]})
+            code, _ = self._call("POST", "/announce", {"token": token, "pid": pid, "id": f["id"], "name": f["name"], "size": f["size"], "sha": f.get("sha") or ""})
             return code == 200
         except (urllib.error.URLError, OSError, ValueError):
             return False                                  # 507 (no room) lands here too: the file simply waits
@@ -57,8 +76,8 @@ class MacLink:
 
     def public(self) -> dict:
         i = self.info or {}
-        return {"url": self.base, "ready": self.ready(), "free_gb": i.get("free_gb"), "busy": bool(i.get("busy")),
-                "active": i.get("active", []), "dest": i.get("dest")}
+        return {"url": self.base, "ready": self.ready(), "reachable": self.reachable(), "free_gb": i.get("free_gb"), "busy": bool(i.get("busy")),
+                "active": i.get("active", []), "dest": i.get("dest"), "label": self.label, "kind": self.kind}
 
     def run(self, on_change: Callable = lambda: None):
         """Poll every 3 s while it answers, backing off to a minute while the Mac is away (lid shut, other Wi-Fi)."""

@@ -17,7 +17,10 @@ class FakeMac:
         return self.up
 
     def announce(self, pid, f, token):
-        self.told.append((pid, f["id"], token)); return self.up
+        self.told.append((pid, f["id"], token, f.get("sha"))); return self.up
+
+    def url_for(self, host):
+        return self.base if not host else self.base.replace("192.168.68.5", host)
 
 
 def f(i, size=7_000_000_000, **kw):
@@ -36,8 +39,8 @@ class CollectorTests(unittest.TestCase):
     def phone(self, pid, files, **kw):
         self.reg.report({"id": pid, "model": "Pixel", "files": files, "streaming": False, **kw})
 
-    def state(self, pid):
-        return self.c.state_for(pid, self.show)
+    def state(self, pid, host=""):
+        return self.c.state_for(pid, self.show, host)
 
     def test_requesting_hands_the_phone_one_file_with_a_token_and_url(self):
         self.phone("a", [f(1), f(2)])
@@ -75,11 +78,40 @@ class CollectorTests(unittest.TestCase):
         self.mac.up = True
         self.assertEqual(1, len(self.state("a")))
 
-    def test_a_phone_streaming_in_a_show_is_not_asked_to_upload(self):
-        self.phone("a", [f(1)], streaming=True); self.c.request("a"); self.show = True
-        self.assertEqual([], self.state("a"))
+    def test_no_upload_runs_during_a_show_and_it_resumes_after(self):
+        self.phone("a", [f(1)], streaming=False); self.c.request("a")
+        first = self.state("a")
+        self.assertEqual(1, len(first))
+        self.show = True
+        self.assertEqual([], self.state("a"))                               # a show is on: the phone is told to stop sending (and keeps its place)
         self.show = False
-        self.assertEqual(1, len(self.state("a")))
+        self.assertEqual(first, self.state("a"))
+
+    def test_the_token_is_the_same_after_the_pi_restarts_so_the_helper_resumes_the_part(self):
+        self.phone("a", [f(1)]); self.c.request("a")
+        tok = self.state("a")[0]["token"]
+        again = Collector(self.reg, lambda: self.t[0], lambda *a, **k: None, lambda: self.mac, self.path)    # same files, a new process
+        again.request("a")
+        self.assertEqual(tok, again.state_for("a", False)[0]["token"])
+        other = Collector(self.reg, lambda: self.t[0], lambda *a, **k: None, lambda: self.mac, os.path.join(tempfile.mkdtemp(), "copied.json"))
+        other.request("a")
+        self.assertNotEqual(tok, other.state_for("a", False)[0]["token"])   # but not guessable from the file's name
+
+    def test_the_url_uses_the_address_the_phone_reached_us_on(self):
+        self.mac.base = "http://192.168.68.5:9300"; self.phone("a", [f(1)]); self.c.request("a")
+        self.assertTrue(self.state("a", "10.1.2.3")[0]["url"].startswith("http://10.1.2.3:9300/put/"))
+
+    def test_the_phones_reported_hash_goes_to_the_helper(self):
+        self.phone("a", [f(1, sha="c" * 64)]); self.c.request("a"); self.state("a")
+        self.assertEqual("c" * 64, self.mac.told[0][3])
+
+    def test_switching_destination_drops_the_running_upload_but_keeps_the_queue(self):
+        self.phone("a", [f(1), f(2)]); self.c.request("a")
+        old = self.state("a")[0]
+        self.c.reset_active()
+        st = self.state("a")
+        self.assertEqual(1, len(st)); self.assertEqual(old["id"], st[0]["id"])
+        self.assertEqual(2, len(self.mac.told))                             # announced again to whichever helper is active now
 
     def test_pending_and_unknown_and_junk_requests_are_skipped(self):
         self.phone("a", [f(1, pending=True), f(2)])

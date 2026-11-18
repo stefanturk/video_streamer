@@ -99,10 +99,10 @@ class ServerTests(unittest.TestCase):
         self.assertEqual(50000, self.js(f"/film/upload/status?token={tok}")[1]["received"])
         code, out = self.js(f"/film/upload/chunk?token={tok}&offset=50000", raw=data[50000:]); self.assertEqual((200, "stored"), (code, out["state"]))
 
-    def test_the_send_page_is_served_and_the_film_page_links_to_it(self):
+    def test_the_send_page_is_served_but_the_film_page_does_not_advertise_it(self):
         code, body, h = self.call("/film/send"); self.assertEqual(200, code); self.assertIn(b"Send your video", body)
         self.assertIn("default-src", h.get("Content-Security-Policy", ""))
-        self.assertIn(b"/film/send", self.call("/film.html")[1] if False else open(os.path.join(os.path.dirname(__file__), "..", "ui", "film.html"), "rb").read())
+        self.assertNotIn(b"/film/send", open(os.path.join(os.path.dirname(__file__), "..", "ui", "film.html"), "rb").read())   # a crew hands out the link
 
     def test_upload_refusals(self):
         self._uploads()
@@ -331,6 +331,12 @@ class ServerTests(unittest.TestCase):
         self.assertIn("/vendor/filmcam.js", TLS_GET)                 # the https door is what guests use
         page = open(os.path.join(os.path.dirname(__file__), "..", "ui", "film.html"), "rb").read()      # /film is https-only
         self.assertIn(b"/vendor/filmcam.js", page)
+
+    def test_the_film_page_reports_when_it_is_hidden_dark_or_still_and_lets_go_when_booted(self):
+        page = open(os.path.join(os.path.dirname(__file__), "..", "ui", "film.html"), "r").read()
+        for needle in ("hidden: document.visibilityState", "dark: darkNow", "fresh: fresh", "moving:", "last.booted", "Join again"):
+            self.assertIn(needle, page)
+        self.assertNotIn("recorded", page.lower().split("booted && !stream")[1].split("\n")[0])    # the guest is never told about the recording
 
     def test_shared_program_player_is_served_and_used_by_both_pages(self):
         code, body, h = self.call("/vendor/program.js")

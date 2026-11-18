@@ -1372,6 +1372,62 @@ class GuestTests(unittest.TestCase):
         self.assertNotIn("guest-ab12", self.eng.defined)
         self.assertNotIn("guest-ab12", [x["id"] for x in self.app.state()["angles"]])
 
+    # --- a guest who has given up (pocket, locked screen, phone put down) is taken off the show ---------------------------------
+    def poll(self, **kw):
+        return self.app.report(guest(**kw), "1.2.3.4")
+
+    def gone(self):
+        return "guest-ab12" not in [a["id"] for a in self.app.state()["angles"]]
+
+    def test_a_hidden_page_is_taken_off_after_twenty_seconds(self):
+        self.poll(); self.assertFalse(self.gone())
+        for _ in range(4):
+            self.t[0] += 4; self.poll(hidden=True)
+        self.assertFalse(self.gone())                                  # 12 s hidden: still might be a notification
+        self.t[0] += 8; r = self.poll(hidden=True)
+        self.assertTrue(self.gone()); self.assertTrue(r["booted"]); self.assertFalse(r["ok"])
+
+    def test_coming_back_in_time_resets_the_clock(self):
+        for _ in range(4):
+            self.t[0] += 4; self.poll(hidden=True)
+        self.t[0] += 4; self.poll(hidden=False)
+        for _ in range(4):
+            self.t[0] += 4; self.poll(hidden=True)
+        self.assertFalse(self.gone())
+
+    def test_a_dark_picture_is_a_pocket_and_is_taken_off_after_twenty_seconds(self):
+        self.poll(); self.t[0] += 3; self.poll(dark=True); self.t[0] += 19; self.assertFalse(self.poll(dark=True).get("booted"))
+        self.t[0] += 2; self.assertTrue(self.poll(dark=True)["booted"]); self.assertTrue(self.gone())
+
+    def test_a_phone_that_stays_still_and_is_never_used_is_taken_off_after_five_minutes(self):
+        self.poll(moving=False)
+        self.t[0] += 290; self.poll(moving=False); self.assertFalse(self.gone())
+        self.t[0] += 15; self.assertTrue(self.poll(moving=False)["booted"])
+
+    def test_a_still_phone_that_is_featured_or_on_air_is_not_idle(self):
+        self.poll(moving=False)
+        self.t[0] += 200; self.poll(moving=False, feature=True)        # asked to be featured: someone is filming on purpose
+        self.t[0] += 200; self.poll(moving=False, feature=True); self.assertFalse(self.gone())
+
+    def test_a_phone_that_moves_is_never_idle_and_one_with_no_motion_sensor_is_left_alone(self):
+        self.poll(moving=True); self.t[0] += 400; self.poll(moving=True); self.assertFalse(self.gone())
+        self.t[0] += 400; self.poll(); self.assertFalse(self.gone())      # no sensor: nothing to judge by
+
+    def test_a_booted_guest_stays_off_until_it_taps_start_again(self):
+        self.poll(); self.t[0] += 25; self.poll(dark=True); self.t[0] += 25; self.assertTrue(self.poll(dark=True)["booted"])
+        self.t[0] += 5; r = self.poll(); self.assertTrue(r["booted"]); self.assertTrue(self.gone())     # a late poll does not bring it back
+        self.t[0] += 5; r = self.poll(fresh=True); self.assertTrue(r["ok"]); self.assertFalse(self.gone())   # Start tapped: a new clip
+        self.t[0] += 5; self.assertFalse(self.poll(dark=False).get("booted"))
+
+    def test_the_boot_is_in_the_log_and_leaves_no_message_about_recording(self):
+        self.poll(); self.t[0] += 3; self.poll(dark=True); self.t[0] += 25; r = self.poll(dark=True)
+        self.assertNotIn("record", " ".join(str(v) for v in r.values()).lower())
+
+    def test_a_booted_guest_on_air_hands_the_show_on(self):
+        self.poll(feature=True); self.poll(feature=True)
+        self.t[0] += 3; self.poll(feature=True, dark=True); self.t[0] += 25; self.poll(feature=True, dark=True)
+        self.assertTrue(self.gone()); self.assertNotEqual("guest-ab12", self.app.engine.status().get("current"))
+
     def test_leave_cannot_remove_a_real_phone(self):
         self.app.report(rep("pixel-8a-3f9c"), "1.2.3.4")
         self.assertFalse(self.app.guest_leave("pixel-8a-3f9c"))

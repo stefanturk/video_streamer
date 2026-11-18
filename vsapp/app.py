@@ -35,6 +35,9 @@ APP_VERSION = "0.21"   # the phone app this server ships (dist/videostreamer-deb
 MAX_PHONES = 16        # real phones (host.local app); a new id beyond this is refused, known ones keep working
 GUEST_COMMANDS = ("zoom", "crop", "keyframe", "level")     # all a browser can do; never purge, delete or record
 GUEST_MAX = 4          # guests (browsers on /join) filming at once: the Pi relays each one
+GUEST_HIDDEN_S = 20.0  # a guest page hidden (locked screen, another app) this long is taken off: its camera is dead anyway
+GUEST_DARK_S = 20.0    # ...or a picture this dark this long (a pocket, face down on a table)
+GUEST_IDLE_S = 300.0   # ...or a phone lying still this long that nobody featured or put on air (put down, forgotten)
 GUEST_FORGET_S = 10.0  # a guest page silent this long is gone: its tile goes (a live page polls every 4 s)
 GUEST_READ = "rtsp://127.0.0.1:8554"   # where the engine reads a guest's camera (MediaMTX; path = the guest's id)
 
@@ -112,6 +115,8 @@ class App:
         if self.s.get("mac_url"):
             self.mac = MacLink(self.s["mac_url"], self.s.get("mac_key", ""), self.collector, now, self.log)
         self._cut_at = None                       # (angle, when asked, already sending?) until its picture lands
+        self._booted: Dict[str, str] = {}         # guests taken off the show (why), until they tap Start again
+        self._giving_up: Dict[str, dict] = {}     # per guest: when it first looked hidden / dark / idle, to time the boot
         self._leveled: set = set()                # phones told "your angle now is level" this show
         self._zoom_at = (0.5, 0.5)                # where the program view was held
         self.guest_read = GUEST_READ
@@ -268,6 +273,10 @@ class App:
     def _guest_report(self, r: dict) -> dict:
         with self.lock:
             aid = str(r["id"])
+            if r.get("fresh"):
+                self._booted.pop(aid, None)               # they tapped Start again: a new clip, a new place
+            elif aid in self._booted:
+                return {"ok": False, "booted": True, "guest": True, "show": bool(self.s["show"]), "commands": []}
             a = self.s["angles"].get(aid)
             if a is None:
                 if not self.s.get("guests_open", True):
@@ -298,8 +307,27 @@ class App:
                     self.director.feature(aid, True)
                     self._guest_feat[aid] = self.now()
                     self.log("feature", angle=aid, on=True)
+            why = self._gave_up(aid, r)
+            if why:
+                self._booted[aid] = why
+                self.log("guest_boot", angle=aid, why=why)
+                self._drop_guest(aid)
+                return {"ok": False, "booted": True, "guest": True, "show": bool(self.s["show"]), "commands": []}
             self._decide()
             return self._guest_reply(aid, cmds)
+
+    def _gave_up(self, aid: str, r: dict) -> str:
+        """Has this guest stopped filming? ("hidden", "dark", "idle") or "". Timed by our own clock from what the page reports, so a
+        throttled page cannot hold its place. Anyone featured or on air is filming on purpose and is never idle."""
+        t, st = self.now(), self._giving_up.setdefault(aid, {})
+        used = bool(r.get("feature")) or self.engine.status().get("current") == aid
+        for key, bad, limit in (("hidden", bool(r.get("hidden")), GUEST_HIDDEN_S), ("dark", bool(r.get("dark")), GUEST_DARK_S),
+                                ("idle", r.get("moving") is False and not used, GUEST_IDLE_S)):
+            if not bad:
+                st.pop(key, None)
+            elif t - st.setdefault(key, t) >= limit:
+                return key
+        return ""
 
     def _guest_reply(self, aid: str, cmds: Optional[List[dict]] = None) -> dict:
         a, t = self.s["angles"][aid], self.now()
@@ -335,6 +363,7 @@ class App:
             d.pop(aid, None)
         self._client_ip.pop(aid, None)
         self._leveled.discard(aid)
+        self._giving_up.pop(aid, None)
         self.director.feature(aid, False)
         self.director.set_kept_out(self._kept_out())
         self.log("guest", angle=aid, on=False)

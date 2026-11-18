@@ -47,6 +47,7 @@ class RigService : LifecycleService() {
     private var lastBytes = 0L
     @Volatile private var bound = false
     private var pendingRecord = false
+    private val recordLatch = RecordLatch()
     @Volatile private var lastFrameMs = 0L
     private var wakeLock: PowerManager.WakeLock? = null
     private val wifiLocks = mutableListOf<WifiManager.WifiLock>()
@@ -75,6 +76,7 @@ class RigService : LifecycleService() {
             override fun stopStream() { main.post { this@RigService.stopStream() } }
             override fun startRecording() { main.post { this@RigService.startRecording() } }
             override fun stopRecording() { main.post { recorder?.stop() } }
+            override fun recordWanted(want: Boolean?) { if (want == false) recordLatch.reset() }
             override fun setZoom(z: Float) { main.post { applyZoom(z) } }
             override fun snapshot() = snapshots.jpeg()
             override fun currentRecording(): String? = recorder?.currentName
@@ -186,7 +188,7 @@ class RigService : LifecycleService() {
                 val c = conditions()
                 for (a in RigPolicy.actions(c, RigHub.recording.value, RigHub.sendState.value != null)) when (a) {
                     Action.StopStream -> { Log.w(TAG, "policy: stop stream $c"); RigHub.notice.value = "stream stopped (heat or battery)"; stopStream() }
-                    Action.StopRecording -> { Log.w(TAG, "policy: stop recording $c"); RigHub.notice.value = "recording stopped (storage, heat or battery)"; recorder?.stop() }
+                    Action.StopRecording -> { Log.w(TAG, "policy: stop recording $c"); RigHub.notice.value = "recording stopped (storage, heat or battery)"; recordLatch.tripped(); recorder?.stop() }
                 }
                 // host.local lost (walked off the Wi-Fi, Pi gone): keep recording. Someone will gather the phone and stop it by hand.
                 // Only a person stops a recording: swipe the app away (onTaskRemoved) or an explicit record=false from host.local.
@@ -222,6 +224,7 @@ class RigService : LifecycleService() {
 
     private fun startRecording() {
         if (!bound) { pendingRecord = true; return }
+        if (!recordLatch.allows(conditions().charging)) { RigHub.notice.value = "recording stopped to protect the phone: plug it in, or it starts again with the next show"; return }
         conditions().let { RigPolicy.refuseStart(it.freeBytes, it.batteryPct, it.charging, it.thermal) }?.let { RigHub.notice.value = it; Log.w(TAG, "refused to record: $it"); return }
         RigHub.notice.value = null
         recorder?.start()?.onFailure { Log.e(TAG, "start failed: ${it.message}"); RigHub.notice.value = "could not start recording" }

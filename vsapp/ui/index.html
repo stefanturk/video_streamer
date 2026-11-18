@@ -676,7 +676,7 @@ function confirmFree(j, pid){
   showSheet(`<h2>Free space on ${esc(p.name)}?</h2><div style="font-size:15px;line-height:1.45;margin-top:8px">Delete <b>${safe.length} video file${safe.length === 1 ? "" : "s"}</b> (${gb(safe.reduce((a, f) => a + f.size, 0))}) from this phone.<br>Each one is <b>safe</b>, checked file by file.</div>
     <div class="row" style="margin-top:16px"><button class="btn" id="fno">Keep them</button><button class="btn go" style="margin-left:auto" id="fyes">Delete from phone</button></div>`);
   $("#fno").onclick = () => openFiles();
-  $("#fyes").onclick = async () => { const r = await deleteWithPin({id: pid, ids: safe.map(f => f.id)}); if (r) toast("Deleting: the phone does it when it next checks in"); openFiles(); };
+  $("#fyes").onclick = async () => { const ids = safe.map(f => f.id); let r = true; for (let i = 0; i < ids.length && r; i += 10) r = await deleteWithPin({id: pid, ids: ids.slice(i, i + 10)}); if (r) toast("Deleting: the phone does it when it next checks in"); openFiles(); };
 }
 // Force delete: the one way to remove a video that is NOT safe yet (test recordings). Pick files, a red warning, then the PIN as always.
 function pickForce(j, pid){

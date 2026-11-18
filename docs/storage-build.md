@@ -46,3 +46,19 @@ Browser 4K recording on guest phones (OPFS), a phone-tile storage shortcut, Pi b
 - Step 9a committed after the Opus security review. Fixed from it: a stalled piece can no longer grow the file or corrupt a retry (writes at the stated offset, truncates, reports what really landed); idle uploads free their slot after 5 min and one open upload per address (a new start replaces the old); duplicate index guarded by a lock; the final answer is kept 10 min so a dropped reply is recoverable; longer unique names; ffprobe format whitelist; ip_log pruned; rate ceiling on the plain-http door; stray .part files swept at start; send.html sleeps on busy/timeout. 6 new tests.
   Known and left: an upload in progress does not survive a Pi restart (the guest starts again); a slow-trickle piece holds a server thread up to the 60 s read timeout (same as every route).
 - ALL of Rev 8 steps 1-8 and 9a are done; browser 4K (9b) deliberately not built (needs a real iPhone to prove). Cron ended.
+
+
+## 0.24: Pi-first storage (the owner's rulings, 2026-11-17)
+- Phones record 4K to the bitter end: start at 5% battery (or on a charger at any level), stop at 1% or ~150 MB free (start needs ~300 MB; the gap is the
+  hysteresis). The Pi never tells a phone to stop recording or to "stream only"; that policy (step 8 above) is gone. The Pi does NOT record phones'
+  streams, only guests'.
+- No battery gate on uploads (they resume); nothing uploads during a show; the app's 25% rule is gone. Warnings only: battery under 20% off the
+  charger, under 30 minutes (red under 10) of battery or space.
+- Destinations: the storage helper (`tools/mac_helper.py`) runs on the Pi next to the 2TB (`--require-mount`), on the Pi's SD card (tests only,
+  red warning) or on any Mac; the iPad's Files sheet picks one. Any verified copy counts as safe.
+- Helper hardening (Opus review): part files on the destination drive, mount check on every call, hash built while receiving, receipts kept after the
+  ack, reservations expire, announce carries the phone's sha, tokens derived from a kept secret so a Pi restart resumes.
+- Force delete is the one way to remove an unverified video (PIN + red warning); normal delete stays verified-only.
+- The mixer keeps recording to its own USB stick; the Pi is never in the audio path.
+- Pi (not deployed yet): helper unit for the 2TB, `--store pi=http://127.0.0.1:9300,<keyfile>`, `--record-dir` for guests (`--record-allow-root --record-floor-gb 3`
+  on the SD card, nothing special on the 2TB).

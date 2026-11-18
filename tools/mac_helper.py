@@ -1,8 +1,11 @@
 #!/usr/bin/env python3
-"""The Mac side of collecting 4K files (storage step 4). Standard library only. Every connection goes TOWARD this Mac:
-the Pi polls GET /status and announces files; phones PUT chunks. Nothing here reaches out.
+"""The storage helper: where phones send their 4K files (storage step 4, 0.24). Standard library only. It runs on the Pi next to the
+2TB drive (the default destination), or on a Mac or any computer. Every connection goes TOWARD this helper: the Pi polls GET /status
+and announces files; phones PUT chunks. Nothing here reaches out.
 
     python3 tools/mac_helper.py --dest ~/Movies/VideoStreamer [--port 9300] [--state ~/.video_streamer_helper]
+    # on the Pi, with the drive mounted at /mnt/show2tb (refuses to write anything while it is not mounted):
+    python3 tools/mac_helper.py --dest /mnt/show2tb/video_streamer/phones --require-mount --label "Pi 2TB drive" --kind pi-drive --floor-gb 20
 
 Pi/iPad side (needs the helper key, printed on start):   GET /status, POST /announce, POST /ack      header X-Helper-Key
 Phone side (the per-file token IS the credential):       HEAD /put/<token>, PUT /put/<token>?offset=N   (X-Sha256 on the last chunk)
@@ -140,7 +143,8 @@ class Helper:
         with self.lock:
             t0, gone = self.now(), []
             for t, a in list(self.announced.items()):
-                if t0 - max(a.get("t", t0), a.get("seen", 0)) > EXPIRE_S:
+                busy = t in self.locks and self.locks[t].locked()                  # a piece is being written right now
+                if not busy and t0 - max(a.get("t", t0), a.get("seen", 0)) > EXPIRE_S:
                     gone.append(t); self.announced.pop(t, None); self.hashers.pop(t, None)
                     try:
                         os.remove(self.part_path(t))
@@ -236,6 +240,21 @@ class Helper:
             pass
         st = self.hashers[token] = [offset - left, h]
         return st
+
+    def finish_later(self, token: str):
+        """Finish a complete part in the background (a phone asked about it and nothing else will). One at a time per token."""
+        def run():
+            lock = self.writer(token)
+            if not lock.acquire(blocking=False):
+                return
+            try:
+                if token in self.announced:
+                    self.finish(token, "")
+            except OSError:
+                pass                                                              # drive vanished: it is tried again at the next ask
+            finally:
+                lock.release()
+        threading.Thread(target=run, daemon=True).start()
 
     def finish(self, token: str, claimed_sha: str):
         """All bytes are in: check the SHA-256 (already built while the pieces arrived), then move the file into place. Returns (code, message)."""
@@ -357,14 +376,18 @@ def make_handler(helper: Helper):
 
         def do_HEAD(self):
             t = self._token()
-            if t and (t in helper.verified or t in helper.done):
-                size = (helper.verified.get(t) or helper.done.get(t))["size"]
-                return self._send(200, None, {"X-Received": size, "X-State": "verified"})
+            rec = (helper.verified.get(t) or helper.done.get(t)) if t else None
+            if rec:
+                return self._send(200, None, {"X-Received": rec["size"], "X-State": "verified"})
             if not t or t not in helper.announced:
                 return self._send(404)
             if not helper.ready():
                 return self._send(503)                                         # the drive is away: wait, do not restart from zero
-            return self._send(200, None, {"X-Received": helper.part_size(t), "X-Size": helper.announced[t]["size"], "X-State": "open"})
+            got, size = helper.part_size(t), helper.announced[t]["size"]
+            if got == size:
+                helper.finish_later(t)                                         # every byte is here but nobody finished it: do it now
+                return self._send(200, None, {"X-Received": got, "X-Size": size, "X-State": "verifying"})
+            return self._send(200, None, {"X-Received": got, "X-Size": size, "X-State": "open"})
 
         def do_PUT(self):
             t = self._token()
@@ -410,7 +433,8 @@ def make_handler(helper: Helper):
                 except BaseException:
                     helper.hashers.pop(t, None)                              # out of step: rebuilt next time
                     raise
-                a["seen"] = helper.now()
+                with helper.lock:
+                    a["seen"] = helper.now(); helper._save()                       # the last touch survives a restart
                 if left:
                     self.close_connection = True
                     return self._send(400, {"error": "short body"}, {"X-Received": helper.part_size(t)})

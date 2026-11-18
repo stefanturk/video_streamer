@@ -213,6 +213,32 @@ class HardeningTests(unittest.TestCase):
         self.mounted = False
         self.assertEqual(503, self.req("HEAD", f"/put/{TOKEN}")[0])
 
+    def test_a_complete_part_that_was_never_finished_is_finished_when_the_phone_asks_again(self):
+        sha = hashlib.sha256(DATA).hexdigest()
+        self.announce(); self.mounted = True
+        orig = self.h.finish
+        self.h.finish = lambda t, c: (503, "drive not available")           # the last piece landed but the finish failed
+        self.assertEqual(503, self.put(DATA, 0, sha=sha)[0])
+        self.h.finish = orig
+        self.assertEqual(len(DATA), os.path.getsize(self.h.part_path(TOKEN)))
+        c, _, r = self.req("HEAD", f"/put/{TOKEN}"); self.assertEqual(200, c)       # asking again finishes it (in the background)
+        import time
+        for _ in range(50):
+            if self.req("HEAD", f"/put/{TOKEN}")[2].getheader("X-State") == "verified":
+                break
+            time.sleep(0.1)
+        self.assertEqual("verified", self.req("HEAD", f"/put/{TOKEN}")[2].getheader("X-State"))
+        self.assertEqual(DATA, open(os.path.join(self.dest, "pixel-7a", "VS_1.mp4"), "rb").read())
+
+    def test_a_part_in_use_is_never_reaped_and_a_restart_keeps_its_last_touch(self):
+        self.announce(); self.put(DATA[:1000], 0)
+        self.t[0] += 6 * 86400
+        self.put(DATA[1000:2000], 1000)                                      # touched on day 6
+        self.t[0] += 3 * 86400                                               # day 9 since announce, 3 since the last touch
+        self.start()                                                         # restart: the touch time must have been saved
+        self.pi("GET", "/status")
+        self.assertTrue(os.path.exists(self.h.part_path(TOKEN)))
+
     def test_after_the_pi_acks_the_phone_can_still_ask_and_hear_verified(self):
         sha = hashlib.sha256(DATA).hexdigest()
         self.announce(); self.put(DATA, 0, sha=sha)

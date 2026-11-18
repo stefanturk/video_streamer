@@ -141,4 +141,26 @@ class RigStateTest {
         assertEquals("too hot", RigPolicy.refuseStart(10_000_000_000L, 80, true, thermal = RigPolicy.THERMAL_CRITICAL))
         assertNull(RigPolicy.refuseStart(10_000_000_000L, 80, true, thermal = RigPolicy.THERMAL_SEVERE))
     }
+
+    // --- latch: a safety stop stays stopped until the show ends or a charger is plugged in ------------------------------
+
+    @Test fun aSafetyStopStaysStoppedEvenIfTheBatteryReboundsOrSpaceIsFreed() {
+        val latch = RecordLatch()
+        assertTrue(latch.allows(charging = false))
+        latch.tripped()
+        assertFalse(latch.allows(charging = false))            // battery climbed back to 5%: the server still says record, we do not restart
+        assertFalse(latch.allows(charging = false))
+    }
+
+    @Test fun aChargerLiftsTheLatchAndItStaysLifted() {
+        val latch = RecordLatch(); latch.tripped()
+        assertTrue(latch.allows(charging = true))
+        assertTrue(latch.allows(charging = false))              // a loose cable flipping charging does not re-latch by itself
+    }
+
+    @Test fun theShowEndingResetsTheLatchForTheNextStartShow() {
+        val latch = RecordLatch(); latch.tripped()
+        latch.reset()
+        assertTrue(latch.allows(charging = false))
+    }
 }

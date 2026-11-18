@@ -36,6 +36,8 @@ interface UplinkHost {
     fun wantSize(size: String)
     fun startRecording()
     fun stopRecording()
+    /** What the Pi said about recording in its last reply (false = the show is over). */
+    fun recordWanted(want: Boolean?) {}
     fun setZoom(z: Float)
     /** Hold-to-zoom: crop the stream only (the 4K file stays wide). */
     fun crop(x: Float, y: Float, scale: Float, rampMs: Long)
@@ -176,6 +178,7 @@ class Uplink(private val ctx: Context, private val host: UplinkHost, private val
         }
         reply.collect?.let { offload.offer(it, host.currentRecording()) }
         val now = System.currentTimeMillis()
+        host.recordWanted(reply.record)
         val ra = recordAction(reply.record, host.recording(), host.cameraOn(), now, lastRecStartMs)
         if (reply.record != lastRecWant || ra != RecordAction.None) {
             Log.i(TAG, "host.local: record=${reply.record} recording=${host.recording()} -> $ra"); lastRecWant = reply.record

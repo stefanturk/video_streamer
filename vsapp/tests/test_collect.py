@@ -87,6 +87,15 @@ class CollectorTests(unittest.TestCase):
         self.show = False
         self.assertEqual(first, self.state("a"))
 
+    def test_an_upload_whose_file_is_gone_from_the_phone_is_dropped_so_the_slot_is_free(self):
+        self.phone("a", [f(1), f(2)]); self.c.request("a")
+        self.assertEqual(1, self.state("a")[0]["id"])
+        self.phone("a", [f(2)])                                             # file 1 was deleted (or the phone lost it) mid-upload
+        st = self.state("a")
+        self.assertEqual(2, st[0]["id"])                                    # on to the next, not stuck on a file that is not there
+        self.phone("a", []); self.assertEqual([], self.state("a"))
+        self.phone("b", [f(1)]); self.c.request("b"); self.assertEqual(1, len(self.state("b")))   # and no slot stays used by the dead one
+
     def test_the_token_is_the_same_after_the_pi_restarts_so_the_helper_resumes_the_part(self):
         self.phone("a", [f(1)]); self.c.request("a")
         tok = self.state("a")[0]["token"]
@@ -133,8 +142,11 @@ class CollectorTests(unittest.TestCase):
         self.phone("a", [f(1, size=t["size"] + 5)])                          # same id, different size: not the file we copied
         with self.assertRaisesRegex(ValueError, "not copied"): self.c.delete_check("a", 1, False, self.show)
 
-    def test_delete_refused_while_the_phone_streams_in_a_show(self):
-        self.phone("a", [f(1)], streaming=True); self.show = True
+    def test_delete_refused_during_a_show_whatever_the_phone_is_doing(self):
+        self.show = True
+        self.phone("a", [f(1)], streaming=True)
+        with self.assertRaisesRegex(ValueError, "show"): self.c.delete_check("a", 1, True, self.show)
+        self.phone("a", [f(1)], streaming=False, recording=False)          # it stopped at 1%: still a show, still no deleting
         with self.assertRaisesRegex(ValueError, "show"): self.c.delete_check("a", 1, True, self.show)
 
     def test_cancel_clears_the_queue(self):

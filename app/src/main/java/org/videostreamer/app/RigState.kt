@@ -48,6 +48,18 @@ object RigPolicy {
     }
 }
 
+/**
+ * A recording the safety loop stopped (battery, space, heat) stays stopped: the server keeps saying "record" all show long and the battery
+ * reading rebounds when the load drops, so without this the phone would restart into many tiny files. It is lifted by a charger or when the
+ * server says the show is over (the next Start show starts clean).
+ */
+class RecordLatch {
+    @Volatile private var latched = false
+    fun tripped() { latched = true }
+    fun reset() { latched = false }
+    fun allows(charging: Boolean): Boolean { if (latched && charging) latched = false; return !latched }
+}
+
 /** Bounded camera-open retries so a camera held by another app does not loop forever. */
 class CameraRetry(private val maxAttempts: Int) {
     private var used = 0

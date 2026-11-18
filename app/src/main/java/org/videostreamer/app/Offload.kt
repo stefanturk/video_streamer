@@ -38,6 +38,16 @@ fun reportableFiles(files: List<SavedFile>, current: String?, shaOf: (SavedFile)
  *  it simply carries on until the recording rules or the phone itself say stop. */
 fun uploadAllowed(thermal: Int, streaming: Boolean): Boolean = !streaming && thermal < 3
 
+enum class OfferAction { Start, Ignore, StopOld }
+
+/** The Pi handed us an upload. Never two writers on one file: a different token while one runs asks the old one to stop first
+ *  (the next reply starts the new one), and the same token is just the Pi repeating itself. */
+fun offerAction(itemToken: String, runningToken: String?, alive: Boolean): OfferAction = when {
+    !alive -> OfferAction.Start
+    itemToken == runningToken -> OfferAction.Ignore
+    else -> OfferAction.StopOld
+}
+
 /** Why this file may NOT be deleted now (null = fine). Verified copies only, unless the iPad forced it. */
 fun deleteVerdict(f: SavedFile?, name: String, size: Long, current: String?, copiedSha: String?, force: Boolean): String? = when {
     f == null -> "gone"
@@ -187,7 +197,11 @@ class OffloadManager(private val ctx: Context, private val store: KeyValueStore,
     @Synchronized fun offer(items: List<CollectItem>, current: String?) {
         val item = items.firstOrNull()
         if (item == null) { if (info?.state == "sending") stopFlag = true; return }
-        if (item.token == token && thread?.isAlive == true) return
+        when (offerAction(item.token, token, thread?.isAlive == true)) {
+            OfferAction.Ignore -> return
+            OfferAction.StopOld -> { stopFlag = true; return }
+            OfferAction.Start -> {}
+        }
         if (!gate()) { info = UploadInfo(item.id, item.name, info?.sent ?: 0, item.size, "waiting"); return }
         token = item.token; stopFlag = false
         thread = Thread({ upload(item, current) }, "offload").also { it.isDaemon = true; it.start() }

@@ -172,4 +172,11 @@ class OffloadTest {
         assertEquals(listOf(1L), orphanedPending(files, current = "VS_cur.mp4").map { it.id })
         assertEquals(listOf(1L, 2L), orphanedPending(files, current = null).map { it.id })
     }
+
+    @Test fun aNewTokenWhileAnUploadRunsStopsTheOldOneInsteadOfStartingASecond() {
+        assertEquals(OfferAction.Start, offerAction("t1", null, alive = false))
+        assertEquals(OfferAction.Ignore, offerAction("t1", "t1", alive = true))
+        assertEquals(OfferAction.StopOld, offerAction("t2", "t1", alive = true))         // the destination changed: one writer at a time
+        assertEquals(OfferAction.Start, offerAction("t2", "t1", alive = false))
+    }
 }

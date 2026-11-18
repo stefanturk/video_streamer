@@ -141,6 +141,16 @@ class Collector:
                 return []
             if in_show:
                 return []                                                    # nothing uploads during a show (the Wi-Fi is for the streams); it resumes after
+            if pid in self._active:
+                have = {x["id"]: x for x in self.registry.files_of(pid)}
+                cur = self._active[pid]
+                if cur["id"] not in have or have[cur["id"]]["size"] != cur["size"] or self.is_verified(pid, have[cur["id"]]):
+                    self._active.pop(pid, None)                                  # gone from the phone (deleted, lost) or copied: free the slot
+                    q = self._queue.get(pid, [])
+                    if cur["id"] in q:
+                        q.remove(cur["id"])
+                    if not q:
+                        return []
             if pid not in self._active:
                 if len(self._active) >= MAX_ACTIVE:
                     return []
@@ -162,8 +172,8 @@ class Collector:
     def delete_check(self, pid: str, fid: int, force: bool, in_show: bool) -> dict:
         """The file entry the phone may delete, or ValueError with the reason. Verified copies only, unless forced."""
         last = self.registry.last_of(pid) or {}
-        if in_show and (last.get("streaming") or last.get("recording")):
-            raise ValueError("the show is on and this phone is filming")
+        if in_show:
+            raise ValueError("a show is on: nothing is deleted until Stop show")
         f = next((x for x in self.registry.files_of(pid) if x["id"] == fid), None)
         if f is None:
             raise ValueError("not on the phone")

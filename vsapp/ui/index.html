@@ -618,7 +618,7 @@ function filesHtml(j, mode){
     const sum = !p.files.length ? "no video files" : bad.length ? bad.length + " not copied yet (" + gb(bad.reduce((a, f) => a + f.size, 0)) + ")" : "all " + p.files.length + " safe";
     const todo = p.files.filter(f => f.state === "todo");
     const rows = mode === "over" && !bad.length ? "" : p.files.map(f => `<div class="frow"><span class="fn">${esc(f.name)}</span><span class="fsum">${gb(f.size)}</span>${fileChip(f, up && up.id === f.id ? up : null)}</div>`).join("");
-    return `<div class="fcard ${bad.length || !p.files.length ? "" : "safe"}"><div class="fhead"><b>${esc(p.name)}</b><span class="fsum">${p.online ? (p.battery_pct != null ? (p.charging ? "⚡" : "") + p.battery_pct + "%" : "") : "not connected"}</span></div>
+    return `<div class="fcard ${bad.length || !p.files.length ? "" : "safe"}"><div class="fhead"><b>${esc(p.name)}</b><span class="fsum">${p.online ? (p.battery_pct != null ? battIcon(p.battery_pct, p.charging) : "") : "not connected"}</span></div>
       <div class="fsum" style="margin-top:3px">${sum}${p.free_gb != null && p.online ? " · " + Math.round(p.free_gb) + " GB free on the phone" : ""}</div>
       ${p.blocked ? `<div class="fwhy">${esc(p.blocked)}</div>` : ""}
       ${rows}
@@ -637,6 +637,10 @@ function filesHtml(j, mode){
        <div class="row" style="margin-top:14px">${stopBtn}${!allSafe && macOk && !busy ? `<button class="btn go" id="collectall">Collect all</button>` : ""}${j.pin_set ? `<button class="btn" id="lockpin" title="Forget the PIN on this iPad">Lock</button>` : ""}<button class="btn" style="margin-left:auto" onclick="closeSheet()">Done</button></div>`;
   const pr = j.pi_record, pir = pr ? `<div class="macbox ${pr.on ? "ok" : ""}"><span class="dot"></span><div style="flex:1"><b>${pr.on ? "The Pi is recording the show" : "The Pi is not recording"}</b><div class="fsum">${pr.on ? "Every stream it receives is saved, also the ones that are not on the TVs." : esc(pr.why || "Starts with the show once a recording drive is set.")}</div></div></div>` : "";
   return head + mac + pir + phones + foot;
+}
+function battIcon(pct, charging){
+  const w = Math.max(1, Math.round(Math.min(100, pct) / 100 * 14)), c = pct <= 15 ? "#ff6b6b" : pct <= 30 ? "#f2b84b" : "#7bd88f";
+  return `<span class="batt" title="Phone battery ${pct}%${charging ? ", charging" : ""}"><svg width="26" height="13" viewBox="0 0 26 13" style="vertical-align:-2px"><rect x=".5" y=".5" width="22" height="12" rx="2.5" fill="none" stroke="currentColor" opacity=".7"/><rect x="23.5" y="4" width="2" height="5" rx="1" fill="currentColor" opacity=".7"/><rect x="3" y="3" width="${w}" height="7" rx="1" fill="${c}"/>${charging ? `<path d="M12.5 1.5 8 7h3l-1 4.5L15 6h-3z" fill="#111" stroke="#fff" stroke-width=".6"/>` : ""}</svg> ${pct}%</span>`;
 }
 function wireFiles(j, mode){
   const sh = $("#sheet");

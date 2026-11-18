@@ -41,6 +41,7 @@ Marked **built** (overnight), **next** (small, safe, worth doing), **needs you**
   when charging) or a "battery" label so nobody reads it as something else. **next** (not built)
 
 - **Stop copying** and **auto-copy off cancels the running queue** - **built (0.24g)**.
+- **Files sheet: phone battery shown as an icon** (fill level, bolt when charging, no bare number) - **built (0.24h)**.
 
 ## Safety and security
 - **Operator PIN** for the control room (today anyone on the LAN can purge recordings). **needs you** (decision), see big-plans.md.

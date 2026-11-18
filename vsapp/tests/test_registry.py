@@ -50,6 +50,13 @@ class AlertTests(unittest.TestCase):
     def test_wifi(self):
         self.assertEqual(kinds(alerts_for(report(wifi_rssi=-80), 1, True)), {"wifi": "warn"})
 
+    def test_a_guest_whose_phone_is_off_level_is_told_not_being_held_not_tipped_over(self):
+        al = alerts_for(report(guest=True, tilt_deg=50), 1, True)
+        self.assertEqual({"tipped": "warn"}, kinds(al))                               # kind kept so the iPad needs no change
+        self.assertIn("held", al[0]["text"]); self.assertNotIn("tipped", al[0]["text"])
+        self.assertEqual([], alerts_for(report(guest=True, tilt_deg=3), 1, True))     # a phone steady on a tripod is not nagged
+        self.assertIn("tipped over", alerts_for(report(tilt_deg=50), 1, True)[0]["text"])   # crew phones keep the old words
+
     def test_tipped_over(self):
         self.assertEqual(kinds(alerts_for(report(tilt_deg=30), 1, True)), {"tipped": "bad"})
         self.assertEqual(kinds(alerts_for(report(tilt_deg=-30), 1, True)), {"tipped": "bad"})

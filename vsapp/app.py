@@ -611,6 +611,10 @@ class App:
             self._decide()
             self.changed.notify_all()                 # every phone hears record=true now, not at its next poll
 
+    def show_tag(self) -> Optional[str]:
+        """The current show's name (its start time, like its recording folders), else the last one's; None before any show this run."""
+        return time.strftime("%Y%m%d-%H%M%S", time.localtime(self._show_t0)) if self._show_t0 is not None else None
+
     def stop_show(self):
         """Explicit stop by the operator: tell every phone to stop recording, once."""
         with self.lock:

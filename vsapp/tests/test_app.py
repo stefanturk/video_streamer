@@ -1231,6 +1231,12 @@ class GuestTests(unittest.TestCase):
         self.app.guest_leave("guest-ab12")                         # comes back (page reloaded): level again
         self.assertEqual(1, len([c for c in self.app.report(guest(), "1.2.3.4")["commands"] if c["cmd"] == "level"]))
 
+    def test_the_show_tag_names_the_current_show_then_the_last_one_and_is_none_before_any(self):
+        self.app.stop_show(); self.app._show_t0 = None
+        self.assertIsNone(self.app.show_tag())
+        self.app.start_show(); tag = self.app.show_tag(); self.assertRegex(tag, r"^\d{8}-\d{6}$")
+        self.app.stop_show(); self.assertEqual(tag, self.app.show_tag())
+
     def test_a_guest_is_not_told_level_while_no_show_is_on(self):
         self.app.stop_show()
         self.assertEqual([], [c for c in self.app.report(guest(), "1.2.3.4")["commands"] if c["cmd"] == "level"])

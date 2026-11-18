@@ -45,6 +45,8 @@
   .feat.on { background: var(--acc); color: #000; }
   .feat:disabled { background: #202126; color: #666; }
   .feat .bar { position: absolute; left: 0; bottom: 0; height: 5px; width: 0; background: var(--air); transition: width .25s linear; }
+  .sendlink { text-align: center; font: 600 14px var(--font); color: var(--dim); padding: 6px; }
+  .sendlink a { color: var(--fg); }
   .dim { display: none; border: 0; border-radius: 12px; background: var(--card); color: var(--dim); padding: 10px; font: 600 14px var(--font); }
   @media (orientation: landscape) {
     body { grid-template-rows: 1fr; grid-template-columns: minmax(0, 1.7fr) minmax(240px, 1fr); }
@@ -75,6 +77,7 @@
   <div class="zoomrow" id="zoomrow"></div>
   <button class="feat" id="feat" disabled><span id="featlabel">★ Feature me</span><small id="featsub"></small><span class="bar" id="bar"></span></button>
   <button class="dim" id="dim">Dim screen while filming: off</button>
+  <div class="sendlink">Filmed it already? <a id="sendlink" href="/film/send">Send us your videos</a></div>
 </div>
 <div id="dimmer"></div>
 <script src="/vendor/filmcam.js"></script>
@@ -94,6 +97,7 @@ if (!id || !/^guest-[a-z0-9]{4,16}$/.test(id)) {
 }
 // A show can need a code (the QR link carries ?code=...): sent with every call so strangers' pages are refused
 const code = new URLSearchParams(location.search).get("code") || "", cq = code ? "&code=" + encodeURIComponent(code) : "";
+if (code) $("#sendlink").href = "/film/send?code=" + encodeURIComponent(code);
 const nameBox = $("#name"); nameBox.value = store("vs_guest_name") || "";
 nameBox.addEventListener("input", () => { store("vs_guest_name", nameBox.value.trim()); kick(); });
 

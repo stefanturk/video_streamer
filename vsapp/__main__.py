@@ -97,6 +97,7 @@ def main(argv=None):
         from vsswitch.record import mount_ok as _mount_ok
         app.uploads = GuestUploads(os.path.expanduser(a.record_dir), floor_bytes=int(a.record_floor_gb * 1e9),
                                    mount_ok=lambda p: _mount_ok(p, a.record_allow_root), log=lambda *x: app.log("guest_upload", info=" ".join(str(i) for i in x)))
+        app.uploads.show_tag = app.show_tag
     for spec in a.store:
         tid, _, rest = spec.partition("=")
         url, _, keyfile = rest.partition(",")

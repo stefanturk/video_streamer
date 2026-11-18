@@ -42,6 +42,15 @@ class UploadTests(unittest.TestCase):
         self.assertEqual(1, len(stored)); self.assertNotIn("Holiday", stored[0]); self.assertTrue(stored[0].startswith("up-"))
         self.assertEqual(DATA, open(os.path.join(self.root, "guest-uploads", stored[0]), "rb").read())
 
+    def test_a_video_is_filed_under_the_current_or_last_show_when_there_is_one(self):
+        self.u.show_tag = lambda: "20261118-210000"
+        _, r = self.u.start("10.0.0.9", "a.mp4", len(DATA)); code, out = self.send(r["token"], DATA); self.assertEqual("stored", out["state"])
+        d = os.path.join(self.root, "guest-uploads", "20261118-210000")
+        self.assertEqual(DATA, open(os.path.join(d, os.listdir(d)[0]), "rb").read())
+        self.u.show_tag = lambda: None
+        _, r = self.u.start("10.0.0.9", "b.mp4", len(DATA) + 1); self.send(r["token"], DATA + b"x")    # no show known: filed flat, still kept
+        self.assertEqual(1, len([f for f in os.listdir(os.path.join(self.root, "guest-uploads")) if f.startswith("up-")]))
+
     def test_resume_after_a_dropped_connection(self):
         _, r = self.u.start("10.0.0.9", "a.mp4", len(DATA))
         self.send(r["token"], DATA[:150_000])

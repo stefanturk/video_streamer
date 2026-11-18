@@ -147,7 +147,10 @@ def alerts_for(r: dict, age: float, want_stream: bool, phone_mode: str = "record
         add("wifi", "warn", f"weak Wi-Fi ({rssi} dBm)")
     tilt = r.get("tilt_deg")
     if tilt is not None and abs(tilt) > 25:
-        add("tipped", "bad", f"tipped over? ({abs(tilt):.0f} deg off)")
+        if r.get("guest") is True:                  # a guest holds the phone or props it up level: far off level means put down or pocketed
+            add("tipped", "warn", f"not being held? (phone put down or in a pocket, {abs(tilt):.0f} deg off level)")
+        else:
+            add("tipped", "bad", f"tipped over? ({abs(tilt):.0f} deg off)")
     err = r.get("error")
     if phone_mode != "idle" and r.get("recording") is False:
         add("recording", "bad" if err else "warn", f"not recording: {err}" if err else "not recording")

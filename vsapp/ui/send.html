@@ -26,9 +26,9 @@
 </head>
 <body>
 <h1>Send your video</h1>
-<p>Filmed the show on your phone earlier? Send the video to the crew here. Keep this page open until it says it arrived. If your signal drops it carries on where it stopped.</p>
-<label class="pick" id="pick" for="file">Choose a video</label>
-<input type="file" id="file" accept="video/*">
+<p>Filmed the show on your phone earlier? Send your videos to the crew here, as many as you like. Keep this page open until it says it arrived. If your signal drops it carries on where it stopped.</p>
+<label class="pick" id="pick" for="file">Choose videos</label>
+<input type="file" id="file" accept="video/*" multiple>
 <button class="go" id="go" disabled>Send</button>
 <div class="bar" id="bar"><i id="fill"></i></div>
 <div id="st"></div>
@@ -38,48 +38,61 @@
 const $ = s => document.querySelector(s);
 const code = new URLSearchParams(location.search).get("code") || "", cq = code ? "&code=" + encodeURIComponent(code) : "";
 $("#back").href = "/film" + (code ? "?code=" + encodeURIComponent(code) : "");
-let file = null, busy = false;
+let files = [], file = null, busy = false;
 const say = (t, cls) => { const e = $("#st"); e.textContent = t; e.className = cls || ""; };
 const mb = n => (n / 1e6 < 10 ? (n / 1e6).toFixed(1) : Math.round(n / 1e6)) + " MB";
 const keyOf = f => "vs_up_" + [f.name, f.size, f.lastModified].join("|");
 const sleep = ms => new Promise(r => setTimeout(r, ms));
 function store(k, v){ try { v == null ? localStorage.removeItem(k) : localStorage.setItem(k, v); } catch (e) {} }
 function load(k){ try { return localStorage.getItem(k); } catch (e) { return null; } }
-$("#file").onchange = e => { file = e.target.files[0] || null; $("#go").disabled = !file;
-  $("#pick").textContent = file ? file.name + "  ·  " + mb(file.size) : "Choose a video"; say(""); };
+$("#file").onchange = e => { files = Array.from(e.target.files || []); $("#go").disabled = !files.length;
+  $("#pick").textContent = !files.length ? "Choose videos" : files.length == 1 ? files[0].name + "  ·  " + mb(files[0].size) : files.length + " videos  ·  " + mb(files.reduce((a, f) => a + f.size, 0)); say(""); };
 async function jpost(url, body){ const r = await fetch(url, {method: "POST", headers: {"Content-Type": "application/json"}, body: JSON.stringify(body)}); return {status: r.status, j: await r.json().catch(() => ({}))}; }
+let tag = "";                                                      // "video 2 of 5: " while several are going
 function finished(state, k){
   $("#fill").style.width = "100%"; store(k, null);
-  say(state === "stored" ? "Got it. Thank you!" : state === "duplicate" ? "We already have this video. Thank you!" : "That does not look like a video, so we did not keep it.", state === "not a video" ? "bad" : "ok");
+  say(tag + (state === "stored" ? "Got it. Thank you!" : state === "duplicate" ? "We already have this video. Thank you!" : "That does not look like a video, so we did not keep it."), state === "not a video" ? "bad" : "ok");
+  return true;
 }
-async function send(){
-  if (busy || !file) return; busy = true; $("#go").disabled = true; $("#bar").style.display = "block";
+async function send(){                                              // the chosen videos, one after another; stops at the first that fails
+  if (busy || !files.length) return; busy = true; $("#go").disabled = true; $("#bar").style.display = "block";
+  let sent = 0;
+  try {
+    for (let i = 0; i < files.length; i++) {
+      file = files[i]; tag = files.length > 1 ? "Video " + (i + 1) + " of " + files.length + ": " : "";
+      if (!(await sendOne())) return;
+      sent++;
+    }
+    if (files.length > 1) say("All " + sent + " videos are in. Thank you!", "ok");
+  } finally { busy = false; $("#go").disabled = !files.length; }
+}
+async function sendOne(){
   const k = keyOf(file); let token = load(k), got = 0;
   try {
     if (token) { const r = await fetch("/film/upload/status?token=" + encodeURIComponent(token) + cq); if (r.ok) { const sj = await r.json(); got = sj.received; if (sj.state && sj.state !== "partial") return finished(sj.state, k); } else token = null; }
     if (!token) {
       const s = await jpost("/film/upload/start", {name: file.name, size: file.size, code});
-      if (s.status !== 201) { say(s.j.error || "The Pi can't take this video right now.", "bad"); return; }
+      if (s.status !== 201) { say(tag + (s.j.error || "The Pi can't take this video right now."), "bad"); return false; }
       token = s.j.token; store(k, token); got = 0;
     }
     const CH = 8 << 20; let fails = 0;
     while (got < file.size) {
       const end = Math.min(file.size, got + CH);
-      say("Sending… " + Math.round(100 * got / file.size) + "%  (" + mb(got) + " of " + mb(file.size) + ")");
+      say(tag + "Sending… " + Math.round(100 * got / file.size) + "%  (" + mb(got) + " of " + mb(file.size) + ")");
       $("#fill").style.width = (100 * got / file.size) + "%";
       let r;
       try { r = await fetch("/film/upload/chunk?token=" + encodeURIComponent(token) + "&offset=" + got + cq, {method: "POST", body: file.slice(got, end)}); }
-      catch (e) { if (++fails > 40) { say("Lost the connection. Open this page again and choose the same video: it carries on.", "bad"); return; }
-        say("Waiting for signal…"); await sleep(Math.min(8000, 1000 * fails)); continue; }
+      catch (e) { if (++fails > 40) { say(tag + "Lost the connection. Open this page again and choose the same videos: it carries on.", "bad"); return false; }
+        say(tag + "Waiting for signal…"); await sleep(Math.min(8000, 1000 * fails)); continue; }
       const j = await r.json().catch(() => ({}));
       if ((r.status === 409 || r.status === 408) && typeof j.received === "number") { got = j.received; await sleep(1000); continue; }
-      if (r.status === 404) { store(k, null); say("The Pi forgot this upload. Press Send to start again.", "bad"); return; }
-      if (!r.ok) { say(j.error || "The Pi refused a piece.", "bad"); return; }
+      if (r.status === 404) { store(k, null); say(tag + "The Pi forgot this upload. Press Send to start again.", "bad"); return false; }
+      if (!r.ok) { say(tag + (j.error || "The Pi refused a piece."), "bad"); return false; }
       fails = 0;
       if (j.state === "partial") got = j.received;
       else return finished(j.state, k);
     }
-  } finally { busy = false; $("#go").disabled = !file; }
+  } catch (e) { say(tag + "Something went wrong. Press Send to try again.", "bad"); return false; }
 }
 $("#go").onclick = send;
 </script>

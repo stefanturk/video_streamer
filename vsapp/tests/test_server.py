@@ -99,10 +99,12 @@ class ServerTests(unittest.TestCase):
         self.assertEqual(50000, self.js(f"/film/upload/status?token={tok}")[1]["received"])
         code, out = self.js(f"/film/upload/chunk?token={tok}&offset=50000", raw=data[50000:]); self.assertEqual((200, "stored"), (code, out["state"]))
 
-    def test_the_send_page_is_served_but_the_film_page_does_not_advertise_it(self):
+    def test_the_send_page_is_served_takes_several_videos_and_the_film_page_links_to_it(self):
         code, body, h = self.call("/film/send"); self.assertEqual(200, code); self.assertIn(b"Send your video", body)
+        self.assertIn(b"multiple", body)                                              # several at once, one after another
         self.assertIn("default-src", h.get("Content-Security-Policy", ""))
-        self.assertNotIn(b"/film/send", open(os.path.join(os.path.dirname(__file__), "..", "ui", "film.html"), "rb").read())   # a crew hands out the link
+        film = open(os.path.join(os.path.dirname(__file__), "..", "ui", "film.html"), "rb").read()
+        self.assertIn(b"/film/send", film)                                            # offered on the first screen, no show needed
 
     def test_upload_refusals(self):
         self._uploads()

@@ -38,6 +38,7 @@ class GuestUploads:
             from vsswitch.record import mount_ok as real
             mount_ok = real
         self.mount_ok = mount_ok
+        self.show_tag: Callable[[], Optional[str]] = lambda: None   # the current or last show's folder name: a video is filed under it
         self.lock = threading.Lock()
         self.up: Dict[str, dict] = {}                 # token -> {ip, size, ext, t, got}
         self.ip_log: Dict[str, list] = {}             # ip -> [(time, bytes)] announced in the last hour
@@ -88,9 +89,16 @@ class GuestUploads:
                 return 507, {"error": "the Pi has no room for that"}
             os.makedirs(self.dir, exist_ok=True)
             token = secrets.token_urlsafe(24)
-            self.up[token] = {"ip": ip, "size": size, "ext": self.safe_ext(name), "t": self.now(), "seen": self.now(), "got": 0}
+            self.up[token] = {"ip": ip, "size": size, "ext": self.safe_ext(name), "t": self.now(), "seen": self.now(), "got": 0, "show": self._tag()}
             self.ip_log.setdefault(ip, []).append((self.now(), size))
             return 201, {"token": token, "chunk": CHUNK_MAX}
+
+    def _tag(self) -> Optional[str]:
+        try:
+            t = self.show_tag()
+        except Exception:
+            return None
+        return t if isinstance(t, str) and t.replace("-", "").isalnum() else None     # it becomes a folder name: only plain characters
 
     def status(self, token: str, ip: str) -> Tuple[int, dict]:
         with self.lock:
@@ -169,12 +177,14 @@ class GuestUploads:
             elif not self.is_video(part):
                 state = "not a video"
             if state == "stored":
+                folder = os.path.join(self.dir, u["show"]) if u.get("show") else self.dir      # filed with the show it belongs to
+                os.makedirs(folder, exist_ok=True)
                 while True:
                     name = time.strftime("up-%Y%m%d-%H%M%S-", time.localtime(self.now())) + secrets.token_hex(4) + u["ext"]
-                    if not os.path.exists(os.path.join(self.dir, name)):
+                    if not os.path.exists(os.path.join(folder, name)):
                         break
-                os.replace(part, os.path.join(self.dir, name))
-                idx[sha] = {"name": name, "size": u["size"], "t": self.now()}
+                os.replace(part, os.path.join(folder, name))
+                idx[sha] = {"name": name, "size": u["size"], "t": self.now(), "show": u.get("show")}
                 with open(idx_path + ".tmp", "w") as fh:
                     json.dump(idx, fh)
                 os.replace(idx_path + ".tmp", idx_path)

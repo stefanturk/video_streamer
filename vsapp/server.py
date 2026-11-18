@@ -20,7 +20,7 @@ GUEST_ID = re.compile(r"guest-[a-z0-9]{4,16}")
 CSP = ("default-src 'self'; script-src 'self' 'unsafe-inline'; style-src 'self' 'unsafe-inline'; img-src 'self' data: blob:; "
        "media-src 'self' blob: mediastream:; worker-src blob:; connect-src *; frame-ancestors 'self'; base-uri 'none'; form-action 'self'")
 # What the guests' https door serves: the guest pages and what they need, nothing of the control room.
-TLS_GET = {"/film", "/film.html", "/join", "/join.html", "/watch", "/watch.html", "/api/addresses", "/health", "/vendor/hls.min.js", "/vendor/program.js", "/film/upload/status", "/film/send", "/film/send.html"}
+TLS_GET = {"/film", "/film.html", "/join", "/join.html", "/watch", "/watch.html", "/api/addresses", "/health", "/vendor/hls.min.js", "/vendor/program.js", "/apple-touch-icon.png", "/film/upload/status", "/film/send", "/film/send.html"}
 TLS_POST = {"/api/phone/report", "/api/phone/poll", "/api/phone/snapshot", "/join/whip", "/join/leave", "/film/upload/start", "/film/upload/chunk"}
 
 
@@ -204,6 +204,9 @@ def make_handler(app):
             if path in ("/vendor/hls.min.js", "/vendor/qrcode.js"):   # third-party, pinned: cache for a day
                 with open(os.path.join(UI_DIR, "vendor", path.rsplit("/", 1)[1]), "rb") as fh:
                     return self._send(200, fh.read(), "application/javascript", {"Cache-Control": "max-age=86400"})
+            if path in ("/apple-touch-icon.png", "/apple-touch-icon-precomposed.png"):   # iPad/iPhone "Add to Home Screen"
+                with open(os.path.join(UI_DIR, "apple-touch-icon.png"), "rb") as fh:
+                    return self._send(200, fh.read(), "image/png", {"Cache-Control": "max-age=86400"})
             if path == "/vendor/program.js":            # the program player shared by the control room and /watch (ours: changes with releases)
                 with open(os.path.join(UI_DIR, "vendor", "program.js"), "rb") as fh:
                     return self._send(200, fh.read(), "application/javascript", {"Cache-Control": "no-cache"})

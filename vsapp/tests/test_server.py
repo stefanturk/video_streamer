@@ -319,6 +319,11 @@ class ServerTests(unittest.TestCase):
         code, body, h = self.call("/vendor/hls.min.js")
         self.assertEqual(code, 200); self.assertIn("javascript", h["Content-Type"]); self.assertGreater(len(body), 100000)
 
+    def test_home_screen_icon_is_served_as_png_and_linked_from_the_pages(self):
+        code, body, h = self.call("/apple-touch-icon.png")
+        self.assertEqual(code, 200); self.assertEqual(h["Content-Type"], "image/png"); self.assertTrue(body.startswith(b"\x89PNG"))
+        self.assertIn(b"apple-touch-icon", self.call("/")[1])
+
     def test_shared_program_player_is_served_and_used_by_both_pages(self):
         code, body, h = self.call("/vendor/program.js")
         self.assertEqual(code, 200); self.assertIn("javascript", h["Content-Type"])

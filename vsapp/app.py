@@ -33,6 +33,7 @@ ZOOM_RAMP_S = 4.0      # ... easing in over 4 s, and out over 4 s on let-go
 ZOOM_MOVE_RAMP_S = 0.3 # moving the finger while zoomed: the picture follows with a short ease
 APP_VERSION = "0.21"   # the phone app this server ships (dist/videostreamer-debug.apk); older ones are named in the ready check
 MAX_PHONES = 16        # real phones (host.local app); a new id beyond this is refused, known ones keep working
+GUEST_COMMANDS = ("zoom", "crop", "keyframe", "level")     # all a browser can do; never purge, delete or record
 GUEST_MAX = 4          # guests (browsers on /join) filming at once: the Pi relays each one
 GUEST_FORGET_S = 10.0  # a guest page silent this long is gone: its tile goes (a live page polls every 4 s)
 GUEST_READ = "rtsp://127.0.0.1:8554"   # where the engine reads a guest's camera (MediaMTX; path = the guest's id)
@@ -284,7 +285,7 @@ class App:
                 a["name"] = "".join(c for c in str(r["model"]) if c not in "<>&\"'`\\")[:24].strip() or "Guest"   # shown in the control room
             if self.s["show"]:
                 self._guest_names[aid] = a["name"]
-            self.registry.report(r)                   # status + tile photo age; guests get no commands
+            cmds = self.registry.report(r)            # status + tile photo age; the camera commands (zoom, crop...) go to the guest
             f = bool(r.get("feature"))
             if f != self._feature_said.get(aid, False):
                 self._feature_said[aid] = f
@@ -295,9 +296,9 @@ class App:
                     self._guest_feat[aid] = self.now()
                     self.log("feature", angle=aid, on=True)
             self._decide()
-            return self._guest_reply(aid)
+            return self._guest_reply(aid, cmds)
 
-    def _guest_reply(self, aid: str) -> dict:
+    def _guest_reply(self, aid: str, cmds: Optional[List[dict]] = None) -> dict:
         a, t = self.s["angles"][aid], self.now()
         feat = self._featured(aid)
         line = self.director.featured()
@@ -307,7 +308,8 @@ class App:
                 "feature_left": round(max(0.0, self._guest_feat.get(aid, t) + self.s["interval"] - t), 1) if feat else 0,
                 "again_in": round(max(0.0, self._guest_wait.get(aid, 0.0) - t), 1), "interval": self.s["interval"],
                 "on_air": self.engine.status().get("current") == aid, "blocked": not a.get("enabled", True),
-                "stream": False, "snapshot_every": self._photo_every(a), "commands": []}
+                "stream": False, "snapshot_every": self._photo_every(a),
+                "commands": [c for c in (cmds or []) if c.get("cmd") in GUEST_COMMANDS]}
 
     def _guest_turns(self, after: bool):
         """Before the Director runs: a guest's Feature me ends after one interval. After: a guest no longer featured (time up,
@@ -382,7 +384,7 @@ class App:
     def _reply(self, aid: str, server_ip: str, cmds: List[dict]) -> dict:
         a = self.s["angles"][aid]
         if a.get("guest"):
-            return self._guest_reply(aid)
+            return self._guest_reply(aid, cmds)
         return {"ok": True, "stream_to": f"{server_ip}:{a['port']}", "stream": self._want_stream(aid), "record": self._want_record(a, aid), "size": self.s["size"],
                 "srt_latency_ms": int(getattr(self.engine, "srt_latency_ms", 120)),
                 "snapshot_every": self._photo_every(a), "commands": cmds, "featured": self._featured(aid),

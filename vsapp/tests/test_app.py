@@ -1154,6 +1154,47 @@ class GuestTests(unittest.TestCase):
         self.assertFalse(r["featured"]); self.assertFalse(r["on_air"]); self.assertTrue(r["show"])
         self.assertEqual([], [c for c in r["commands"] if c["cmd"] in ("rec_start", "level")])
 
+    def test_the_ipad_can_zoom_a_guest_and_the_guest_hears_it_once(self):
+        self.app.report(guest(), "1.2.3.4")
+        self.app.command("guest-ab12", {"cmd": "zoom", "value": 2.0})
+        r = self.app.report(guest(), "1.2.3.4")
+        self.assertEqual([{"cmd": "zoom", "value": 2.0}], r["commands"])
+        self.assertEqual([], self.app.report(guest(), "1.2.3.4")["commands"])
+
+    def test_hold_to_zoom_on_an_on_air_guest_sends_it_a_crop(self):
+        self.app.report(guest(feature=True), "1.2.3.4")          # on air by Feature me
+        self.app.report(guest(feature=True), "1.2.3.4")          # ...and landed
+        self.app.zoom(0.25, 0.75)
+        cmds = self.app.report(guest(feature=True), "1.2.3.4")["commands"]
+        crops = [c for c in cmds if c["cmd"] == "crop"]
+        self.assertEqual(1, len(crops))
+        self.assertEqual((0.25, 0.75, 2.0), (crops[0]["x"], crops[0]["y"], crops[0]["scale"]))
+
+    def test_a_guest_only_ever_gets_camera_commands(self):
+        self.app.report(guest(), "1.2.3.4")
+        for c in ("purge", "delete", "rec_start", "rec_stop"):
+            self.app.registry.queue("guest-ab12", {"cmd": c})
+        self.app.command("guest-ab12", {"cmd": "zoom", "value": 1.0})
+        cmds = self.app.report(guest(), "1.2.3.4")["commands"]
+        self.assertEqual(["zoom"], [c["cmd"] for c in cmds])
+
+    def test_a_long_poll_for_a_guest_wakes_when_the_ipad_zooms(self):
+        self.app.report(guest(), "1.2.3.4")
+        out = {}
+        th = threading.Thread(target=lambda: out.update(r=self.app.poll(guest(), "1.2.3.4", wait=5)))
+        th.start(); time.sleep(0.2)
+        self.app.command("guest-ab12", {"cmd": "zoom", "value": 3.0})
+        th.join(2)
+        self.assertFalse(th.is_alive())
+        self.assertEqual([{"cmd": "zoom", "value": 3.0}], out["r"]["commands"])
+
+    def test_commands_queued_for_a_guest_who_left_do_not_reach_the_next_guest(self):
+        self.app.report(guest(), "1.2.3.4")
+        self.app.command("guest-ab12", {"cmd": "zoom", "value": 2.0})
+        self.assertTrue(self.app.guest_leave("guest-ab12"))
+        r = self.app.report(guest(), "1.2.3.4")                  # the same id comes back
+        self.assertEqual([], r["commands"])
+
     def test_auto_never_picks_a_guest(self):
         self.app.report(rep("b"), "1.2.3.4"); self.app.report(guest(), "1.2.3.4")
         for _ in range(8):

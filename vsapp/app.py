@@ -739,7 +739,15 @@ class App:
 
     def set_auto_collect(self, on: bool):
         with self.lock:
-            self.s["auto_collect"] = bool(on); self._save(); self.changed.notify_all()
+            self.s["auto_collect"] = bool(on); self._save()
+            if not on:
+                self.collector.cancel_all()                                  # "off" means off: the running queue stops too, not only new ones
+            self.changed.notify_all()
+
+    def stop_collect(self):
+        """The Stop copying button: auto-copy off (or the next report would queue the files again) and every copy cancelled."""
+        self.set_auto_collect(False)
+        self.log("collect_stopped")
 
     def _blocked_reason(self, aid: str, last: dict, age, unsafe: bool) -> str:
         """Why this phone is not handing over its files right now, in words an operator can act on ('' = nothing in the way)."""

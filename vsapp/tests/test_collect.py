@@ -160,3 +160,11 @@ class CollectorTests(unittest.TestCase):
     def test_cancel_clears_the_queue(self):
         self.phone("a", [f(1), f(2)]); self.c.request("a"); self.state("a")
         self.c.cancel("a"); self.assertEqual([], self.state("a"))
+
+    def test_cancel_all_stops_every_phone_so_the_replies_list_nothing(self):
+        for p in "ab":
+            self.phone(p, [f(1), f(2)]); self.c.request(p); self.assertTrue(self.state(p))
+        self.c.cancel_all()
+        self.assertEqual([], self.state("a")); self.assertEqual([], self.state("b"))
+        self.assertEqual(0, self.c.waiting("a") + self.c.waiting("b"))
+        self.assertEqual("todo", self.c.file_state("a", f(1)))             # nothing is lost: it can be asked for again

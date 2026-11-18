@@ -286,6 +286,21 @@ class AppTests(unittest.TestCase):
         self.assertFalse(self.app.state()["auto_collect"])
         self.assertEqual([], self.app.report(rep("a", recording=False, streaming=False, files=self._files(1)), "1.2.3.4")["collect"])
 
+    def test_stop_copying_cancels_every_running_and_queued_copy_and_keeps_auto_copy_off(self):
+        self.app.mac = self._Mac()
+        self.app.report(rep("a", recording=False, files=self._files(1, 2)), "1.2.3.4")
+        self.app.collect("a")
+        self.assertEqual(1, len(self.app.report(rep("a", recording=False, files=self._files(1, 2)), "1.2.3.4")["collect"]))
+        self.app.stop_collect()
+        self.assertEqual([], self.app.report(rep("a", recording=False, files=self._files(1, 2)), "1.2.3.4")["collect"])
+        self.assertFalse(self.app.state()["auto_collect"])                   # or the next report would simply queue them again
+
+    def test_switching_auto_copy_off_also_cancels_the_running_queue(self):
+        self.app.mac = self._Mac()
+        self.app.report(rep("a", recording=False, files=self._files(1, 2)), "1.2.3.4")
+        self.app.collect("a"); self.app.set_auto_collect(False)
+        self.assertEqual([], self.app.report(rep("a", recording=False, files=self._files(1, 2)), "1.2.3.4")["collect"])
+
     def test_state_carries_the_badge_numbers(self):
         self.app.report(rep("a", recording=False, files=self._files(1, 2)), "1.2.3.4")
         self.assertEqual(2, self.app.state()["storage"]["unsafe_files"])

@@ -390,6 +390,8 @@ def make_handler(app):
                     return self._send(200, {"ok": True, "result": app.collect(str(body["id"]), ids), "state": app.state()})
                 elif path == "/api/auto_collect":
                     app.set_auto_collect(bool(body["on"]))
+                elif path == "/api/stop_collect":
+                    app.stop_collect()
                 elif path == "/api/mac":
                     app.set_mac(str(body.get("url", "")), str(body.get("key", "")))
                 elif path == "/api/target":

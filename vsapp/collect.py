@@ -109,6 +109,12 @@ class Collector:
         with self._lock:
             self._queue.pop(pid, None); self._active.pop(pid, None)
 
+    def cancel_all(self):
+        """Stop copying everywhere: every queue and every running upload is dropped (the phones are told to stop on their next reply).
+        Nothing is deleted and nothing is marked copied; the files can be asked for again."""
+        with self._lock:
+            self._queue.clear(); self._active.clear()
+
     def reset_active(self):
         """The destination changed: every running upload is dropped (the phones are told to stop) but each queue stays, and the next reply
         announces the file to whichever helper is active now."""

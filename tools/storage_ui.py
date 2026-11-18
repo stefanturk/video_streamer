@@ -60,6 +60,7 @@ def main():
             # auto-collect is on and the phone is not recording: it starts by itself
             wait(lambda: "Copying" in pg.inner_text("#sheet"), 20, "copying chip")
             pg.screenshot(path=f"{SHOTS}/2-copying.png")
+            assert "Stop copying" in pg.inner_text("#sheet").title() or pg.is_visible("#stopcopy"), "no Stop copying button while copying"
             wait(lambda: "all 2 safe" in pg.inner_text("#sheet"), 60, "all safe")
             pg.screenshot(path=f"{SHOTS}/3-safe.png")
             assert pg.inner_text("#filesbadge") == "" or not pg.is_visible("#filesbadge"), "badge should be gone"

@@ -625,14 +625,16 @@ function filesHtml(j, mode){
       ${mode === "files" ? `<div class="row" style="margin-top:9px">${todo.length ? `<button class="btn go" data-collect="${esc(p.id)}">Collect ${todo.length}</button>` : ""}${safe.length && p.online ? `<button class="btn" data-free="${esc(p.id)}" data-n="${safe.length}" data-b="${safe.reduce((a, f) => a + f.size, 0)}">Free space: ${gb(safe.reduce((a, f) => a + f.size, 0))}</button>` : ""}${p.files.length && p.online ? `<button class="btn" style="margin-left:auto;color:var(--bad)" data-force="${esc(p.id)}">Force delete…</button>` : ""}</div>` : ""}</div>`;
   }).join("") || `<div class="hint">No phones yet.</div>`;
   const allSafe = j.unsafe_files === 0;
+  const busy = j.phones.some(p => p.files.some(f => f.state === "copying" || f.state === "queued"));
+  const stopBtn = busy ? `<button class="btn stop" id="stopcopy">Stop copying</button>` : "";
   const head = mode === "over"
     ? `<h2>Show over</h2><div class="${allSafe ? "bigok" : "fsum"}">${allSafe ? "✓ Every video file is safe" : j.unsafe_files + " video file" + (j.unsafe_files === 1 ? "" : "s") + " (" + j.unsafe_gb + " GB) not copied yet"}</div>`
     : `<h2>Files</h2><div class="fsum">${allSafe ? "Everything is safe." : j.unsafe_files + " not copied yet (" + j.unsafe_gb + " GB)"}</div>`;
   const foot = mode === "over"
-    ? `<div class="row" style="margin-top:14px">${!allSafe && macOk ? `<button class="btn go" id="collectall">Collect all</button>` : ""}<button class="btn" id="seereport">Show report</button><button class="btn" id="seefiles">Files</button><button class="btn" style="margin-left:auto" onclick="closeSheet()">Done</button></div>`
+    ? `<div class="row" style="margin-top:14px">${stopBtn}${!allSafe && macOk && !busy ? `<button class="btn go" id="collectall">Collect all</button>` : ""}<button class="btn" id="seereport">Show report</button><button class="btn" id="seefiles">Files</button><button class="btn" style="margin-left:auto" onclick="closeSheet()">Done</button></div>`
     : `<label style="margin-top:14px">Between shows</label><div class="seg" id="autoc" style="display:flex"><button data-v="1" class="${j.auto_collect ? "on" : ""}">Collect by itself</button><button data-v="0" class="${j.auto_collect ? "" : "on"}">Only when I tap</button></div>
        <div class="hint">Phones that are not recording hand their videos over as soon as a destination is ready (never during a show). Nothing is ever deleted without your PIN.</div>
-       <div class="row" style="margin-top:14px">${!allSafe && macOk ? `<button class="btn go" id="collectall">Collect all</button>` : ""}${j.pin_set ? `<button class="btn" id="lockpin" title="Forget the PIN on this iPad">Lock</button>` : ""}<button class="btn" style="margin-left:auto" onclick="closeSheet()">Done</button></div>`;
+       <div class="row" style="margin-top:14px">${stopBtn}${!allSafe && macOk && !busy ? `<button class="btn go" id="collectall">Collect all</button>` : ""}${j.pin_set ? `<button class="btn" id="lockpin" title="Forget the PIN on this iPad">Lock</button>` : ""}<button class="btn" style="margin-left:auto" onclick="closeSheet()">Done</button></div>`;
   const pr = j.pi_record, pir = pr ? `<div class="macbox ${pr.on ? "ok" : ""}"><span class="dot"></span><div style="flex:1"><b>${pr.on ? "The Pi is recording the show" : "The Pi is not recording"}</b><div class="fsum">${pr.on ? "Every stream it receives is saved, also the ones that are not on the TVs." : esc(pr.why || "Starts with the show once a recording drive is set.")}</div></div></div>` : "";
   return head + mac + pir + phones + foot;
 }
@@ -641,6 +643,7 @@ function wireFiles(j, mode){
   const mg = $("#macgo"); if (mg) mg.onclick = async () => { const r = await post("/api/mac", {url: $("#macurl").value.trim(), key: $("#mackey").value.trim()}); toast(r.ok ? "Connecting…" : (r.j.error || "error")); if (r.ok) setTimeout(refreshFiles, 1500); };
   const ma = $("#macadd"); if (ma) ma.onclick = () => { const f = $("#macform"); if (f) f.style.display = f.style.display === "none" ? "" : "none"; };
   const ca = $("#collectall"); if (ca) ca.onclick = async () => { for (const p of j.phones) if (p.files.some(f => f.state === "todo")) await post("/api/collect", {id: p.id}); toast("Collecting"); refreshFiles(true); };
+  const sc = $("#stopcopy"); if (sc) sc.onclick = async () => { await post("/api/stop_collect"); toast("Copying stopped. Auto-copy is off until you switch it back on."); refreshFiles(true); };
   const rp = $("#seereport"); if (rp) rp.onclick = () => { filesMode = null; openReport(); };
   const sf = $("#seefiles"); if (sf) sf.onclick = () => openFiles();
   const lp = $("#lockpin"); if (lp) lp.onclick = async () => { await post("/api/pin/lock"); toast("Locked: the PIN is needed again"); };

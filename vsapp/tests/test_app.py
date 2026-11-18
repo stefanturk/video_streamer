@@ -251,6 +251,19 @@ class AppTests(unittest.TestCase):
         self.assertEqual("safe", next(f for f in self._view()["files"] if f["id"] == 1)["state"])
         self.assertEqual((2, 10.0), (self.app.files_view()["unsafe_files"], self.app.files_view()["unsafe_gb"]))
 
+    def test_files_view_carries_speed_and_time_left_once_bytes_are_moving(self):
+        self.app.mac = self._Mac(); self.app.set_auto_collect(False)
+        up = lambda sent: [{"id": 1, "name": "VS_1.mp4", "sent": sent, "size": 5_000_000_000, "state": "sending"}]
+        self.app.report(rep("a", recording=False, streaming=False, files=self._files(1, 2), uploads=up(0)), "1.2.3.4")
+        self.app.collect("a")
+        self.app.report(rep("a", recording=False, streaming=False, files=self._files(1, 2), uploads=up(0)), "1.2.3.4")
+        v = self._view(); self.assertIsNone(v["speed_bps"]); self.assertIsNone(v["eta_s"])
+        self.t[0] += 10
+        self.app.report(rep("a", recording=False, streaming=False, files=self._files(1, 2), uploads=up(100_000_000)), "1.2.3.4")
+        v = self._view()
+        self.assertAlmostEqual(10_000_000, v["speed_bps"], delta=1)
+        self.assertEqual(round((4_900_000_000 + 5_000_000_000) / 10_000_000), round(v["eta_s"]))
+
     def test_blocked_reasons(self):
         self.app.mac = self._Mac(); self.app.set_auto_collect(False)
         self.app.report(rep("a", recording=False, streaming=False, battery_pct=12, charging=False, files=self._files(1)), "1.2.3.4")

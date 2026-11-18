@@ -583,8 +583,14 @@ function paintFilesBadge(){
   b.textContent = n; b.classList.toggle("on", n > 0);
   $("#filesbtn").title = n ? n + " video files (" + S.storage.unsafe_gb + " GB) are not copied yet" : "Video files on the phones, and where they go";
 }
-function fileChip(f, up){
-  if (f.state === "copying") { const pct = up && up.size ? Math.round(100 * up.sent / up.size) : 0; return `<span class="fchip copying">Copying ${pct}%</span>`; }
+const mbps = b => b == null ? "" : (b / 1e6 >= 10 ? Math.round(b / 1e6) : (b / 1e6).toFixed(1)) + " MB/s";
+function dur(s){
+  if (s == null) return "";
+  const m = Math.max(1, Math.round(s / 60));
+  return m < 60 ? "about " + m + " min" : "about " + Math.floor(m / 60) + " h " + (m % 60 ? (m % 60) + " min" : "");
+}
+function fileChip(f, up, speed){
+  if (f.state === "copying") { const pct = up && up.size ? Math.round(100 * up.sent / up.size) : 0; return `<span class="fchip copying">Copying ${pct}%${speed ? " · " + mbps(speed) : ""}</span>`; }
   return `<span class="fchip ${f.state}">${{safe: "Safe", queued: "Waiting", pending: "Writing…", todo: "On phone only"}[f.state] || f.state}</span>`;
 }
 function filesHtml(j, mode){
@@ -603,9 +609,9 @@ function filesHtml(j, mode){
     const up = (p.uploads || [])[0];
     const sum = !p.files.length ? "no video files" : bad.length ? bad.length + " not copied yet (" + gb(bad.reduce((a, f) => a + f.size, 0)) + ")" : "all " + p.files.length + " safe";
     const todo = p.files.filter(f => f.state === "todo");
-    const rows = mode === "over" && !bad.length ? "" : p.files.map(f => `<div class="frow"><span class="fn">${esc(f.name)}</span><span class="fsum">${gb(f.size)}</span>${fileChip(f, up && up.id === f.id ? up : null)}</div>`).join("");
+    const rows = mode === "over" && !bad.length ? "" : p.files.map(f => `<div class="frow"><span class="fn">${esc(f.name)}</span><span class="fsum">${gb(f.size)}</span>${fileChip(f, up && up.id === f.id ? up : null, p.speed_bps)}</div>`).join("");
     return `<div class="fcard ${bad.length || !p.files.length ? "" : "safe"}"><div class="fhead"><b>${esc(p.name)}</b><span class="fsum">${p.online ? (p.battery_pct != null ? battIcon(p.battery_pct, p.charging) : "") : "not connected"}</span></div>
-      <div class="fsum" style="margin-top:3px">${sum}${p.free_gb != null && p.online ? " · " + Math.round(p.free_gb) + " GB free on the phone" : ""}</div>
+      <div class="fsum" style="margin-top:3px">${sum}${p.eta_s != null ? " · " + dur(p.eta_s) + " left" : ""}${!p.files.some(f => f.state === "copying") && p.files.some(f => f.state === "queued") && j.phones.some(q => q.files.some(f => f.state === "copying")) ? " · waiting for its turn" : ""}${p.free_gb != null && p.online ? " · " + Math.round(p.free_gb) + " GB free on the phone" : ""}</div>
       ${p.blocked ? `<div class="fwhy">${esc(p.blocked)}</div>` : ""}
       ${rows}
       ${mode === "files" ? `<div class="row" style="margin-top:9px">${todo.length ? `<button class="btn go" data-collect="${esc(p.id)}">Collect ${todo.length}</button>` : ""}${safe.length && p.online ? `<button class="btn" data-free="${esc(p.id)}" data-n="${safe.length}" data-b="${safe.reduce((a, f) => a + f.size, 0)}">Free space: ${gb(safe.reduce((a, f) => a + f.size, 0))}</button>` : ""}${p.files.length && p.online ? `<button class="btn" style="margin-left:auto;color:var(--bad)" data-force="${esc(p.id)}">Force delete…</button>` : ""}</div>` : ""}</div>`;

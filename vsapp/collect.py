@@ -1,5 +1,5 @@
 """Collecting 4K files off phones (storage step 3). The Pi is the brain: it picks which file each phone uploads next (one per phone,
-two phones at once at most), hands the phone its url + single-use token as reply STATE (so a lost reply costs nothing), remembers
+one phone at a time: the phone running down fastest goes first), hands the phone its url + single-use token as reply STATE (so a lost reply costs nothing), remembers
 which files the Mac verified (SHA-256), and is the only judge of what a phone may delete. The phone just obeys."""
 import base64
 import hashlib
@@ -12,7 +12,8 @@ from typing import Callable, Dict, List, Optional
 
 from vsswitch.durable import write_atomic
 
-MAX_ACTIVE = 2
+MAX_ACTIVE = 1          # the Wi-Fi and the Pi's card are shared, so two phones at once finish no sooner in total; one at a time gets the neediest safe first
+FRESH_S = 30            # a phone that has not reported for this long cannot take the slot (it may be gone) and does not hold it from one that is there
 
 
 def _key(pid: str, f: dict) -> str:
@@ -26,6 +27,9 @@ class Collector:
         self._lock = threading.RLock()
         self._queue: Dict[str, List[int]] = {}        # pid -> file ids still to copy, in order
         self._active: Dict[str, dict] = {}            # pid -> the entry its reply carries now
+        self._asked: Dict[str, int] = {}              # pid -> when its queue was first asked for (a counter): the last tie-break
+        self._seq = 0
+        self._rate: Dict[str, dict] = {}              # pid -> {fid, t, sent, size, bps}: how fast the running upload goes, from the phone's own reports
         self._copied: Dict[str, dict] = self._load()
         self._secret = self._load_secret()
 
@@ -80,6 +84,7 @@ class Collector:
             q = self._queue.get(pid, [])
             if fid in q:
                 q.remove(fid)
+            self._rate.pop(pid, None)
             self.log("copied", angle=pid, file=name)
 
     # --- asking for files ----------------------------------------------------------------------
@@ -90,6 +95,8 @@ class Collector:
             raise ValueError("unknown phone")
         with self._lock:
             q = self._queue.setdefault(pid, [])
+            if not q and pid not in self._active:
+                self._seq += 1; self._asked[pid] = self._seq
             queued, skipped = [], {}
             for fid in (ids if ids is not None else sorted(files)):
                 x = files.get(fid)
@@ -107,19 +114,19 @@ class Collector:
 
     def cancel(self, pid: str):
         with self._lock:
-            self._queue.pop(pid, None); self._active.pop(pid, None)
+            self._queue.pop(pid, None); self._active.pop(pid, None); self._rate.pop(pid, None)
 
     def cancel_all(self):
         """Stop copying everywhere: every queue and every running upload is dropped (the phones are told to stop on their next reply).
         Nothing is deleted and nothing is marked copied; the files can be asked for again."""
         with self._lock:
-            self._queue.clear(); self._active.clear()
+            self._queue.clear(); self._active.clear(); self._rate.clear()
 
     def reset_active(self):
         """The destination changed: every running upload is dropped (the phones are told to stop) but each queue stays, and the next reply
         announces the file to whichever helper is active now."""
         with self._lock:
-            self._active.clear()
+            self._active.clear(); self._rate.clear()
 
     def file_state(self, pid: str, f: dict) -> str:
         """safe (the Mac verified it) | copying | queued | pending (still being written) | todo (nothing asked yet)."""
@@ -136,11 +143,63 @@ class Collector:
         with self._lock:
             return len(self._queue.get(pid, [])) + (1 if pid in self._active else 0)
 
+    # --- who goes first, and how long it takes --------------------------------------------------
+    def _rank(self, pid: str):
+        """Lower goes first: a phone running down (not charging) before a plugged-in one, the lowest battery first, then the least room
+        left on the phone, then whoever asked first."""
+        last = self.registry.last_of(pid) or {}
+        pct, sm = last.get("battery_pct"), last.get("storage_minutes_left")
+        return (1 if last.get("charging") else 0, 101 if pct is None else pct, 1e9 if sm is None else sm, self._asked.get(pid, 0))
+
+    def _first_in_line(self, pid: str) -> bool:
+        """Is this phone the one that should take a free slot, among the phones that are here and waiting?"""
+        def fresh(p):
+            a = self.registry.age(p)
+            return a is not None and a <= FRESH_S
+        here = [p for p, q in self._queue.items() if q and p not in self._active and fresh(p)]
+        if fresh(pid) and pid not in here:
+            here.append(pid)
+        return not here or min(here, key=self._rank) == pid
+
+    def _sample(self, pid: str):
+        """Note how many bytes of the running file the phone says it has sent, to get a speed that smooths over its reports."""
+        cur = self._active.get(pid)
+        if not cur:
+            self._rate.pop(pid, None); return
+        up = next((u for u in (self.registry.last_of(pid) or {}).get("uploads", []) if u.get("id") == cur["id"]), None)
+        if up is None:
+            return
+        now, sent = self.now(), up["sent"]
+        prev = self._rate.get(pid)
+        if prev is None or prev["fid"] != cur["id"] or sent < prev["sent"]:
+            self._rate[pid] = {"fid": cur["id"], "t": now, "sent": sent, "size": cur["size"], "bps": None}
+        elif now > prev["t"]:
+            inst = (sent - prev["sent"]) / (now - prev["t"])
+            bps = None if inst <= 0 else (inst if prev["bps"] is None else 0.5 * prev["bps"] + 0.5 * inst)
+            self._rate[pid] = {"fid": cur["id"], "t": now, "sent": sent, "size": cur["size"], "bps": bps}
+
+    def speed(self, pid: str) -> Optional[float]:
+        """Bytes per second of this phone's running upload, or None when it is not moving or there is not enough to tell yet."""
+        with self._lock:
+            r = self._rate.get(pid)
+            return r["bps"] if r else None
+
+    def eta(self, pid: str) -> Optional[float]:
+        """Seconds until everything queued for this phone is copied, at the current speed. None when the speed is not known."""
+        with self._lock:
+            r = self._rate.get(pid)
+            if not r or not r["bps"]:
+                return None
+            have = {x["id"]: x for x in self.registry.files_of(pid)}
+            left = max(0, r["size"] - r["sent"]) + sum(have[i]["size"] for i in self._queue.get(pid, []) if i in have and i != r["fid"])
+            return left / r["bps"]
+
     # --- what a phone's reply carries ------------------------------------------------------------
     def state_for(self, pid: str, in_show: bool, host: str = "") -> List[dict]:
         """`collect` for this phone's reply: [] or one {id,name,size,url,token}. Same entry every time until it is verified. `host` is the
         address the phone reached the Pi on, used when the helper runs on the Pi itself."""
         with self._lock:
+            self._sample(pid)
             link = self.mac()
             if not (self._queue.get(pid) or pid in self._active) or link is None or not link.ready():
                 return []
@@ -157,7 +216,7 @@ class Collector:
                     if not q:
                         return []
             if pid not in self._active:
-                if len(self._active) >= MAX_ACTIVE:
+                if len(self._active) >= MAX_ACTIVE or not self._first_in_line(pid):
                     return []
                 files = {x["id"]: x for x in self.registry.files_of(pid)}
                 q = self._queue[pid]
@@ -171,6 +230,7 @@ class Collector:
                     return []
                 base = (link.url_for(host) if hasattr(link, "url_for") else link.base).rstrip("/")
                 self._active[pid] = {"id": x["id"], "name": x["name"], "size": x["size"], "url": f"{base}/put/{token}", "token": token}
+                self._sample(pid)
             return [dict(self._active[pid])]
 
     # --- deleting ------------------------------------------------------------------------------

@@ -71,13 +71,75 @@ class CollectorTests(unittest.TestCase):
             self.c.mark_verified("a", f(1), "sd") if hasattr(self.c, "mark_verified") else self.c._save()
         self.assertGreaterEqual(fs.call_count, 2)                         # the file, then its folder
 
-    def test_at_most_two_phones_upload_at_once(self):
+    def test_one_phone_uploads_at_a_time_so_the_neediest_is_safe_first(self):
         for p in "abc":
             self.phone(p, [f(1)]); self.c.request(p)
         got = [bool(self.state(p)) for p in "abc"]
-        self.assertEqual([True, True, False], got)
+        self.assertEqual([True, False, False], got)                         # a took the slot by polling first; nobody is cut off mid-file
         t = self.state("a")[0]; self.c.verified("a", 1, t["name"], t["size"], "c" * 64)
-        self.assertTrue(self.state("c"))                                    # a slot freed: the waiting phone starts
+        self.assertTrue(self.state("b"))                                    # the slot freed: the next waiting phone starts
+
+    def _wait_all(self, specs):
+        """Phones that all have a file queued while a slot is busy, then the slot frees: who gets it?"""
+        self.phone("busy", [f(1)]); self.c.request("busy"); self.assertTrue(self.state("busy"))
+        for pid, kw in specs.items():
+            self.phone(pid, [f(1)], **kw); self.c.request(pid)
+        t = self.state("busy")[0]; self.c.verified("busy", 1, t["name"], t["size"], "a" * 64)
+        return [p for p in specs if self.state(p)]
+
+    def test_lowest_battery_goes_first_whatever_order_the_phones_poll_in(self):
+        got = self._wait_all({"hi": {"battery_pct": 80, "charging": False}, "lo": {"battery_pct": 12, "charging": False}, "mid": {"battery_pct": 40, "charging": False}})
+        self.assertEqual(["lo"], got)
+
+    def test_a_charging_phone_waits_for_one_that_is_running_down(self):
+        got = self._wait_all({"plugged": {"battery_pct": 5, "charging": True}, "drain": {"battery_pct": 60, "charging": False}})
+        self.assertEqual(["drain"], got)
+
+    def test_same_battery_the_phone_with_least_room_left_goes_first_then_the_one_waiting_longest(self):
+        got = self._wait_all({"roomy": {"battery_pct": 50, "storage_minutes_left": 200}, "full": {"battery_pct": 50, "storage_minutes_left": 15}})
+        self.assertEqual(["full"], got)
+        self.c.cancel_all()
+        self.t[0] += 1; self.phone("x", [f(1)], battery_pct=50); self.c.request("x")
+        self.t[0] += 1; self.phone("y", [f(1)], battery_pct=50); self.c.request("y")
+        self.phone("x", [f(1)], battery_pct=50); self.phone("y", [f(1)], battery_pct=50)
+        self.assertEqual(1, len([p for p in "xy" if self.state(p)])); self.assertTrue(self.state("x"))   # asked first, copied first
+
+    def test_a_phone_that_stopped_reporting_does_not_hold_the_slot_from_one_that_is_there(self):
+        self.phone("gone", [f(1)], battery_pct=3); self.c.request("gone")
+        self.t[0] += 120                                                  # "gone" has not reported for two minutes (left, app closed)
+        self.phone("here", [f(1)], battery_pct=90); self.c.request("here")
+        self.assertTrue(self.state("here"))
+
+    def test_a_running_upload_is_never_pushed_aside_by_a_lower_battery_phone(self):
+        self.phone("a", [f(1)], battery_pct=90); self.c.request("a"); self.assertTrue(self.state("a"))
+        self.phone("b", [f(1)], battery_pct=2); self.c.request("b")
+        self.assertEqual([], self.state("b")); self.assertTrue(self.state("a"))
+
+    def test_speed_and_time_left_come_from_how_fast_the_phone_reports_bytes_sent(self):
+        self.phone("a", [f(1, size=1_000_000_000)], uploads=[{"id": 1, "name": f(1)["name"], "sent": 0, "size": 1_000_000_000, "state": "sending"}])
+        self.c.request("a"); self.state("a")
+        self.assertIsNone(self.c.speed("a"))                                # one sample is not a speed yet
+        self.t[0] += 10
+        self.phone("a", [f(1, size=1_000_000_000)], uploads=[{"id": 1, "name": f(1)["name"], "sent": 100_000_000, "size": 1_000_000_000, "state": "sending"}])
+        self.state("a")
+        self.assertAlmostEqual(10_000_000, self.c.speed("a"), delta=1)      # 100 MB in 10 s
+        self.assertEqual(90, round(self.c.eta("a")))                        # 900 MB left at 10 MB/s
+
+    def test_time_left_for_a_phone_counts_every_file_still_queued(self):
+        self.phone("a", [f(1, size=1_000_000_000), f(2, size=500_000_000)], uploads=[{"id": 1, "name": f(1)["name"], "sent": 0, "size": 1_000_000_000, "state": "sending"}])
+        self.c.request("a"); self.state("a"); self.t[0] += 10
+        self.phone("a", [f(1, size=1_000_000_000), f(2, size=500_000_000)], uploads=[{"id": 1, "name": f(1)["name"], "sent": 100_000_000, "size": 1_000_000_000, "state": "sending"}])
+        self.state("a")
+        self.assertEqual(140, round(self.c.eta("a")))                       # 900 MB + the 500 MB behind it, at 10 MB/s
+
+    def test_no_speed_when_nothing_moves_or_the_file_changes(self):
+        up = lambda sent, i=1: [{"id": i, "name": f(i)["name"], "sent": sent, "size": 7_000_000_000, "state": "sending"}]
+        self.phone("a", [f(1), f(2)], uploads=up(0)); self.c.request("a"); self.state("a")
+        self.t[0] += 10; self.phone("a", [f(1), f(2)], uploads=up(0)); self.state("a")
+        self.assertIsNone(self.c.speed("a")); self.assertIsNone(self.c.eta("a"))     # stalled: no number rather than a made-up one
+        self.t[0] += 10; self.phone("a", [f(1), f(2)], uploads=up(50_000_000)); self.state("a")
+        self.assertIsNotNone(self.c.speed("a"))
+        self.c.cancel("a"); self.assertIsNone(self.c.speed("a"))            # a new run starts from nothing
 
     def test_no_mac_means_nothing_is_handed_out_and_the_files_wait(self):
         self.mac.up = False
@@ -163,7 +225,8 @@ class CollectorTests(unittest.TestCase):
 
     def test_cancel_all_stops_every_phone_so_the_replies_list_nothing(self):
         for p in "ab":
-            self.phone(p, [f(1), f(2)]); self.c.request(p); self.assertTrue(self.state(p))
+            self.phone(p, [f(1), f(2)]); self.c.request(p)
+        self.assertTrue(self.state("a")); self.assertEqual(2, self.c.waiting("b"))
         self.c.cancel_all()
         self.assertEqual([], self.state("a")); self.assertEqual([], self.state("b"))
         self.assertEqual(0, self.c.waiting("a") + self.c.waiting("b"))

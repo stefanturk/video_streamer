@@ -782,6 +782,7 @@ class App:
                 phones.append({"id": aid, "name": a["name"], "online": age is not None and age <= OFFLINE_S, "files": files,
                                "battery_pct": last.get("battery_pct"), "charging": bool(last.get("charging")), "free_gb": last.get("free_gb"),
                                "recording": bool(last.get("recording")), "uploads": self.registry.view(aid, False)["uploads"] if last else [],
+                               "speed_bps": self.collector.speed(aid), "eta_s": self.collector.eta(aid),
                                "blocked": self._blocked_reason(aid, last, age, bool(bad))})
             return {"phones": phones, "unsafe_files": n_unsafe, "unsafe_gb": round(b_unsafe / 1e9, 1),
                     "mac": (self.mac.public() if self.mac and hasattr(self.mac, "public") else None), "pin_set": self.pin_is_set(),

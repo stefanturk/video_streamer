@@ -8,12 +8,15 @@
 <link rel="icon" type="image/svg+xml" href="data:image/svg+xml,%3Csvg xmlns=%22http://www.w3.org/2000/svg%22 viewBox=%220 0 1024 1024%22 width=%221024%22 height=%221024%22%3E%3Cdefs%3E%3ClinearGradient id=%22sheen%22 x1=%220.1%22 y1=%220%22 x2=%220.9%22 y2=%221%22%3E%3Cstop offset=%220%22 stop-color=%22%23FFF%22 stop-opacity=%220.16%22/%3E%3Cstop offset=%220.45%22 stop-color=%22%23FFF%22 stop-opacity=%220.03%22/%3E%3Cstop offset=%221%22 stop-color=%22%23FFF%22 stop-opacity=%220%22/%3E%3C/linearGradient%3E%3CradialGradient id=%22glass%22 cx=%220.42%22 cy=%220.38%22 r=%220.7%22%3E%3Cstop offset=%220%22 stop-color=%22%23F3EAFF%22/%3E%3Cstop offset=%220.2%22 stop-color=%22%23C9A8FF%22/%3E%3Cstop offset=%220.6%22 stop-color=%22%238C5CFF%22/%3E%3Cstop offset=%221%22 stop-color=%22%232A1B52%22/%3E%3C/radialGradient%3E%3C/defs%3E%3Crect x=%2253%22 y=%2253%22 width=%22918%22 height=%22918%22 rx=%22200%22 fill=%22%230C0D10%22 stroke=%22%23FFF%22 stroke-width=%2226%22/%3E%3Cg fill=%22none%22 stroke=%22%2322232A%22%3E%3Crect x=%22119%22 y=%22119%22 width=%22786%22 height=%22786%22 rx=%22134%22 stroke-width=%229%22/%3E%3Crect x=%22171%22 y=%22171%22 width=%22682%22 height=%22682%22 rx=%2282%22 stroke-width=%225%22/%3E%3Crect x=%22223%22 y=%22223%22 width=%22578%22 height=%22578%22 rx=%2230%22 stroke-width=%229%22/%3E%3Crect x=%22275%22 y=%22275%22 width=%22474%22 height=%22474%22 rx=%2230%22 stroke-width=%225%22/%3E%3C/g%3E%3Crect x=%2266%22 y=%2266%22 width=%22892%22 height=%22892%22 rx=%22187%22 fill=%22url%28%23sheen%29%22/%3E%3Crect x=%22250%22 y=%22300%22 width=%22400%22 height=%22230%22 rx=%2240%22 fill=%22%238B5CF6%22 stroke=%22%23FFF%22 stroke-width=%2218%22/%3E%3Crect x=%22650%22 y=%22355%22 width=%22110%22 height=%22120%22 rx=%2216%22 fill=%22%23FFF%22/%3E%3Ccircle cx=%22705%22 cy=%22415%22 r=%2236%22 fill=%22url%28%23glass%29%22 stroke=%22%230C0D10%22 stroke-width=%2210%22/%3E%3Ccircle cx=%22320%22 cy=%22360%22 r=%2224%22 fill=%22%23FF4D4D%22/%3E%3Crect x=%22360%22 y=%22348%22 width=%22170%22 height=%2226%22 rx=%2213%22 fill=%22%23FFF%22 opacity=%22.85%22/%3E%3Crect x=%22470%22 y=%22530%22 width=%2260%22 height=%2270%22 fill=%22%23FFF%22/%3E%3Cg stroke=%22%23FFF%22 stroke-width=%2226%22 stroke-linecap=%22round%22%3E%3Cline x1=%22500%22 y1=%22600%22 x2=%22360%22 y2=%22760%22/%3E%3Cline x1=%22500%22 y1=%22600%22 x2=%22640%22 y2=%22760%22/%3E%3Cline x1=%22500%22 y1=%22600%22 x2=%22500%22 y2=%22770%22/%3E%3C/g%3E%3C/svg%3E">
 <link rel="apple-touch-icon" href="/apple-touch-icon.png">
 <style>
-  :root { --bg:#000; --fg:#eee; --dim:#888; --line:#222; --acc:#f5c400; --air:#e0242b; --font:-apple-system, system-ui, sans-serif; }
+  :root { --bg:#000; --panel:#0c0d10; --card:#17181d; --fg:#eee; --dim:#8a8a93; --line:#26272e; --acc:#f5c400; --air:#e0242b; --ok:#1fa855;
+          --font:-apple-system, system-ui, sans-serif; }
   * { box-sizing: border-box; }
   html, body { margin: 0; height: 100%; background: var(--bg); color: var(--fg); font: 16px var(--font); }
   body { display: grid; grid-template-rows: auto 1fr; min-height: 100%; padding: env(safe-area-inset-top) env(safe-area-inset-right) env(safe-area-inset-bottom) env(safe-area-inset-left); }
+  body.air::after { content: ""; position: fixed; inset: 0; border: 14px solid var(--air); pointer-events: none; z-index: 50; }   /* the tally, like the app */
+  #dimmer { position: fixed; inset: 0; background: rgba(0,0,0,.93); pointer-events: none; z-index: 40; display: none; }
   .stage { position: relative; background: #0b0b0b; aspect-ratio: 16/9; width: 100%; max-height: 62vh; overflow: hidden; }
-  video { position: absolute; inset: 0; width: 100%; height: 100%; object-fit: cover; }
+  video { position: absolute; inset: 0; width: 100%; height: 100%; object-fit: cover; transform-origin: 0 0; }
   .pill { position: absolute; left: 10px; top: 10px; padding: 5px 10px; border-radius: 999px; font: 700 13px var(--font); letter-spacing: .05em;
           background: rgba(0,0,0,.6); color: var(--dim); text-transform: uppercase; }
   .pill.air { background: var(--air); color: #fff; }
@@ -22,23 +25,36 @@
   .turn { position: absolute; inset: 0; display: none; align-items: center; justify-content: center; flex-direction: column; gap: 8px;
           background: rgba(0,0,0,.72); font: 600 18px var(--font); text-align: center; padding: 20px; }
   .turn b { font-size: 42px; display: block; transform: rotate(90deg); }
-  .panel { padding: 14px 16px 22px; display: flex; flex-direction: column; gap: 14px; align-items: stretch; }
-  .msg { color: var(--dim); font-size: 15px; line-height: 1.4; min-height: 2.8em; }
+  .panel { background: var(--panel); padding: 12px 14px 20px; display: flex; flex-direction: column; gap: 10px; align-items: stretch; overflow-y: auto; }
+  .card { border-radius: 14px; padding: 10px 14px; font: 700 15px/1.25 var(--font); text-align: center; }
+  .card small { display: block; font: 400 13px var(--font); opacity: .9; margin-top: 2px; }
+  .warn { background: #5a1014; color: #ffd9db; border: 1px solid #a3202a; display: none; }
+  .featbox { background: var(--ok); color: #fff; letter-spacing: .08em; display: none; }
+  .livebar { background: var(--air); color: #fff; letter-spacing: .08em; visibility: hidden; }
+  .livebar.on { visibility: visible; }
+  .msg { color: var(--dim); font-size: 15px; line-height: 1.4; min-height: 2.6em; text-align: center; }
   .msg b { color: var(--fg); }
-  input { width: 100%; padding: 12px 14px; border-radius: 10px; border: 1px solid var(--line); background: #0d0d0d; color: var(--fg);
-          font: 16px var(--font); }
+  input { width: 100%; padding: 12px 14px; border-radius: 12px; border: 1px solid var(--line); background: var(--card); color: var(--fg); font: 16px var(--font); }
   .start { padding: 16px; border-radius: 14px; border: 0; background: var(--acc); color: #000; font: 700 19px var(--font); }
-  .feat { position: relative; align-self: center; width: 150px; height: 150px; border-radius: 50%; border: 0; background: var(--acc);
-          color: #000; font: 800 18px/1.15 var(--font); display: none; touch-action: manipulation; }
-  .feat .star { display: block; font-size: 38px; line-height: 1; margin-bottom: 4px; }
-  .feat.on { background: var(--air); color: #fff; }
-  .feat:disabled { background: #2a2a2a; color: #777; }
-  .feat svg { position: absolute; inset: -8px; width: calc(100% + 16px); height: calc(100% + 16px); transform: rotate(-90deg); pointer-events: none; }
-  .feat circle { fill: none; stroke: var(--air); stroke-width: 6; stroke-linecap: round; transition: stroke-dashoffset .25s linear; }
+  .zoomrow { display: none; background: var(--card); border-radius: 999px; padding: 3px; gap: 3px; }
+  .zoomrow button { flex: 1; border: 0; border-radius: 999px; padding: 10px 0; background: transparent; color: var(--dim); font: 700 15px var(--font); }
+  .zoomrow button.lit { background: var(--acc); color: #000; }
+  .feat { position: relative; overflow: hidden; border-radius: 16px; border: 0; background: var(--card); color: #ddd; padding: 14px 10px 18px;
+          font: 800 18px/1.15 var(--font); display: none; touch-action: manipulation; }
+  .feat small { display: block; font: 400 13px var(--font); opacity: .85; margin-top: 2px; }
+  .feat.on { background: var(--acc); color: #000; }
+  .feat:disabled { background: #202126; color: #666; }
+  .feat .bar { position: absolute; left: 0; bottom: 0; height: 5px; width: 0; background: var(--air); transition: width .25s linear; }
+  .dim { display: none; border: 0; border-radius: 12px; background: var(--card); color: var(--dim); padding: 10px; font: 600 14px var(--font); }
   @media (orientation: landscape) {
     body { grid-template-rows: 1fr; grid-template-columns: minmax(0, 1.7fr) minmax(240px, 1fr); }
     .stage { max-height: none; height: 100%; aspect-ratio: auto; }
-    .panel { justify-content: center; }
+    .panel { gap: 7px; padding: 8px 12px; }
+    .panel > :first-child { margin-top: auto; }      /* centred when it fits, scrollable from the top when it does not */
+    .panel > :last-child { margin-bottom: auto; }
+    .card { padding: 7px 12px; }
+    .msg { min-height: 0; font-size: 14px; }
+    .feat { padding: 10px 10px 14px; }
   }
 </style>
 </head>
@@ -50,21 +66,26 @@
   <div class="turn" id="turn"><b>📱</b>Turn your phone sideways<small style="color:var(--dim);font-weight:400">the show is wide, like a TV</small></div>
 </div>
 <div class="panel">
+  <div class="card warn" id="warn"></div>
+  <div class="card featbox" id="featbox">FEATURED</div>
+  <div class="card livebar" id="livebar">● LIVE</div>
   <div class="msg" id="msg">Film the show with your phone. Press <b>★ Feature me</b> and your camera is on the big screen.</div>
   <input id="name" maxlength="40" placeholder="Your name" autocomplete="nickname">
   <button class="start" id="start">Start my camera</button>
   <a id="sendlink" href="/film/send" style="color:var(--dim);text-align:center;font-size:14px">Already filmed the show? Send your video</a>
-  <button class="feat" id="feat" disabled>
-    <svg viewBox="0 0 100 100"><circle id="ring" cx="50" cy="50" r="47"/></svg>
-    <span class="star">★</span><span id="featlabel">Feature me</span>
-  </button>
+  <div class="zoomrow" id="zoomrow"></div>
+  <button class="feat" id="feat" disabled><span id="featlabel">★ Feature me</span><small id="featsub"></small><span class="bar" id="bar"></span></button>
+  <button class="dim" id="dim">Dim screen while filming: off</button>
 </div>
+<div id="dimmer"></div>
+<script src="/vendor/filmcam.js"></script>
 <script>
 // A guest's phone as a camera in the show: it reports and polls like the host.local app (/api/phone/poll), and sends its
-// camera to MediaMTX over WebRTC (WHIP, through /join/whip). Feature me puts it on air for one auto change time.
+// camera to MediaMTX over WebRTC (WHIP, through /join/whip). Feature me puts it on air for one auto change time. The screen
+// follows the app's (FEATURED, LIVE, red tally, lens steps) and the iPad can zoom it: lens steps use the browser's own zoom
+// where it has one, everything else (and hold-to-zoom) is a digital crop drawn onto a canvas, with the phone app's maths.
 const $ = s => document.querySelector(s);
-const v = $("#v"), msg = $("#msg"), pill = $("#pill"), feat = $("#feat"), ring = $("#ring");
-const RING = 2 * Math.PI * 47; ring.style.strokeDasharray = RING; ring.style.strokeDashoffset = RING;
+const v = $("#v"), msg = $("#msg"), pill = $("#pill"), feat = $("#feat"), bar = $("#bar");
 
 function store(k, val) { try { if (val === undefined) return localStorage.getItem(k); localStorage.setItem(k, val); } catch (e) { return null; } }
 let id = store("vs_guest_id");
@@ -78,7 +99,7 @@ if (code) document.getElementById("sendlink").href = "/film/send?code=" + encode
 const nameBox = $("#name"); nameBox.value = store("vs_guest_name") || "";
 nameBox.addEventListener("input", () => { store("vs_guest_name", nameBox.value.trim()); kick(); });
 
-let stream = null, facing = "environment", pc = null, sender = null, sendState = "off";
+let stream = null, camTrack = null, facing = "environment", pc = null, sender = null, sendState = "off";
 // One camera job per phone: the newest film tab wins. Tabs talk over a BroadcastChannel (localStorage events as a fallback); a new
 // tab says "hello" before it asks for the camera, and an older tab lets go of it, stops sending and says where filming went.
 const tabId = Math.random().toString(36).slice(2);
@@ -89,28 +110,90 @@ if (bc) bc.onmessage = e => heard(e.data);
 addEventListener("storage", e => { if (e.key === "vs_film_msg" && e.newValue) { try { heard(JSON.parse(e.newValue)); } catch (_) {} } });
 let moved = false, looping = false, beat = null;
 function release() {
-  clearInterval(beat);
+  clearInterval(beat); stopCanvas();
   if (stream) stream.getTracks().forEach(t => t.stop());
-  stream = null; v.srcObject = null;
+  stream = null; camTrack = null; v.srcObject = null;
   if (pc) { try { pc.close(); } catch (e) {} pc = null; }
   sender = null; sendState = "off";
 }
 function takenOver() {
   moved = true; kick(); release();
   $("#start").textContent = "Film from this tab instead"; $("#start").style.display = "block";
-  $("#flip").style.display = "none"; feat.style.display = "none"; paint();
+  $("#flip").style.display = "none"; feat.style.display = "none"; $("#zoomrow").style.display = "none"; $("#dim").style.display = "none"; paint();
 }
 
 let want = false, seq = 0, last = null, ctl = null, snapTimer = null, lastSnapEvery = -1, wakeLock = null;
 const landscape = () => innerWidth > innerHeight;
+const clamp = (x, lo, hi) => Math.min(hi, Math.max(lo, x));
 
-async function camera() {
-  const s = await navigator.mediaDevices.getUserMedia({audio: false,
-    video: {facingMode: {ideal: facing}, width: {ideal: 1280}, height: {ideal: 720}, frameRate: {ideal: 30}}});
-  if (stream) stream.getTracks().forEach(t => t.stop());
-  stream = s; v.srcObject = s;
-  if (sender) await sender.replaceTrack(s.getVideoTracks()[0]);
+// --- lens steps (0.5 1 2 3) and the digital crop -------------------------------------------------------------------------
+// hw: the browser's own zoom (Android Chrome: real lens zoom, often down to the ultrawide). Without it (iPhone) the steps above 1x are
+// a digital crop. ultraId: a separate ultrawide camera some Androids list, used for 0.5x.
+let hw = null, ultraId = null, usingUltra = false, lens = 1, digital = 1, mainHi = 3;
+const anim = new FilmCam.Animator();                          // the iPad's hold-to-zoom (crop), on top of the lens step
+function zoomRange() { return [ultraId || usingUltra ? 0.5 : hw ? hw.min : 1, hw ? hw.max : mainHi]; }
+function zoomNow() { return digital > 1 ? digital : lens; }
+function readCamera() {
+  const caps = camTrack && camTrack.getCapabilities ? camTrack.getCapabilities() : {};
+  hw = caps.zoom && caps.zoom.max > caps.zoom.min ? {min: caps.zoom.min, max: caps.zoom.max} : null;
+  if (hw && !usingUltra) mainHi = hw.max;
 }
+async function findUltra() {
+  try {
+    const cams = (await navigator.mediaDevices.enumerateDevices()).filter(d => d.kind === "videoinput" && /ultra|0\.5/i.test(d.label) && !/front|user/i.test(d.label));
+    ultraId = cams.length && !(hw && hw.min < 0.95) ? cams[0].deviceId : null;    // the browser's own zoom already reaches the ultrawide: use that
+  } catch (e) { ultraId = null; }
+}
+async function camera(opt) {
+  const video = {width: {ideal: 1920}, height: {ideal: 1080}, frameRate: {ideal: 30}};
+  if (opt && opt.deviceId) video.deviceId = {exact: opt.deviceId}; else video.facingMode = {ideal: facing};
+  const s = await navigator.mediaDevices.getUserMedia({audio: false, video});
+  if (stream) stream.getTracks().forEach(t => t.stop());
+  stream = s; v.srcObject = s; camTrack = s.getVideoTracks()[0];
+  readCamera();
+  if (sender && !cvTrack) await sender.replaceTrack(camTrack);          // while the canvas feeds the show it already draws from the new picture
+}
+// One function for the iPad's lens command and the guest's own buttons, so they cannot disagree.
+async function setLens(z) {
+  if (!stream || !Number.isFinite(z)) return;
+  const [lo, hi] = zoomRange(); z = clamp(z, lo, hi);
+  try {
+    if (ultraId && z < 0.95 && !usingUltra) { usingUltra = true; digital = 1; await camera({deviceId: ultraId}); lens = 0.5; }
+    else if (usingUltra && z < 0.95) { lens = 0.5; }
+    else {
+      if (usingUltra) { usingUltra = false; await camera(); }
+      if (hw) { z = clamp(z, hw.min, hw.max); await camTrack.applyConstraints({advanced: [{zoom: z}]}); lens = (camTrack.getSettings() || {}).zoom || z; digital = 1; }
+      else { lens = z; digital = Math.max(1, z); }
+    }
+  } catch (e) { return; }
+  syncCanvas(); paint(); kick();
+}
+
+// --- the crop: the picture goes through a canvas only while it is zoomed digitally, then straight from the camera again ---
+const cvOut = document.createElement("canvas"); let cvTrack = null, cvRaf = 0;
+const cropNow = () => anim.windowAt(performance.now(), digital);
+function syncCanvas() {
+  const need = stream && anim.active(performance.now(), digital);
+  if (need && !cvTrack) startCanvas(); else if (!need && cvTrack) stopCanvas();
+}
+function startCanvas() {
+  const st = camTrack.getSettings(); cvOut.width = st.width || 1280; cvOut.height = st.height || 720;
+  drawCrop();
+  cvTrack = cvOut.captureStream(30).getVideoTracks()[0];
+  if (sender) sender.replaceTrack(cvTrack).catch(() => {});
+  cvRaf = requestAnimationFrame(tick);
+}
+function stopCanvas() {
+  cancelAnimationFrame(cvRaf); cvRaf = 0;
+  if (cvTrack) { cvTrack.stop(); cvTrack = null; if (sender && camTrack) sender.replaceTrack(camTrack).catch(() => {}); }
+  v.style.transform = "";
+}
+function drawCrop() {
+  const w = cropNow(), vw = v.videoWidth, vh = v.videoHeight; if (!vw) return;
+  cvOut.getContext("2d").drawImage(v, w.left * vw, w.top * vh, w.size * vw, w.size * vh, 0, 0, cvOut.width, cvOut.height);
+  v.style.transform = "scale(" + (1 / w.size) + ") translate(" + (-w.left * 100) + "%," + (-w.top * 100) + "%)";    // the preview shows what goes out
+}
+function tick() { if (!cvTrack) return; drawCrop(); syncCanvas(); if (cvTrack) cvRaf = requestAnimationFrame(tick); }
 
 $("#start").onclick = async () => {
   if (!window.isSecureContext || !navigator.mediaDevices) { msg.innerHTML = "This page needs <b>https</b>. Open the link from the QR code again."; return; }
@@ -121,12 +204,13 @@ $("#start").onclick = async () => {
       ? "<b>Your camera is busy.</b> Close the host.local app or your other camera tab, then try again."
       : "<b>No camera.</b> Allow the camera for this page (the aA or ⓘ next to the address), then try again."; return;
   }
+  await findUltra();                                     // camera names are only readable once the camera is allowed
   clearInterval(beat); beat = setInterval(() => say("filming"), 3000);    // /watch in another tab of this phone pauses while this beats
-  $("#start").style.display = "none"; $("#flip").style.display = "block"; feat.style.display = "block";
+  $("#start").style.display = "none"; $("#flip").style.display = "block"; feat.style.display = "block"; $("#dim").style.display = "block";
   try { wakeLock = await navigator.wakeLock.request("screen"); } catch (e) {}
   loop();                                                // join the show once filming: an idle page takes no place
 };
-$("#flip").onclick = async () => { facing = facing === "environment" ? "user" : "environment"; try { await camera(); } catch (e) {} };
+$("#flip").onclick = async () => { facing = facing === "environment" ? "user" : "environment"; usingUltra = false; digital = 1; lens = 1; try { await camera(); } catch (e) {} kick(); };
 document.addEventListener("visibilitychange", async () => {
   if (document.visibilityState === "visible" && stream) { try { wakeLock = await navigator.wakeLock.request("screen"); } catch (e) {} kick(); }
 });
@@ -137,7 +221,7 @@ async function publish() {
   if (pc) { try { pc.close(); } catch (e) {} }
   const my = pc = new RTCPeerConnection();
   sendState = "connecting";
-  const tx = my.addTransceiver(stream.getVideoTracks()[0], {direction: "sendonly"});
+  const tx = my.addTransceiver(cvTrack || camTrack, {direction: "sendonly"});
   sender = tx.sender;
   const h264 = (RTCRtpSender.getCapabilities("video") || {codecs: []}).codecs.filter(c => /h264/i.test(c.mimeType));
   if (h264.length && tx.setCodecPreferences) tx.setCodecPreferences(h264);
@@ -161,24 +245,45 @@ async function publish() {
   }
 }
 
+// --- LIVE bar: only while video really leaves this phone (bytes sent keep growing), not just a connected socket ---
+let flowAt = 0, sentBytes = 0;
+setInterval(async () => {
+  if (!sender || sendState !== "on") return;
+  try { for (const r of (await sender.getStats()).values()) if (r.type === "outbound-rtp" && r.kind === "video") { if (r.bytesSent > sentBytes) flowAt = performance.now(); sentBytes = r.bytesSent; } } catch (e) {}
+  paint();
+}, 1000);
+const flowing = () => sendState === "on" && performance.now() - flowAt < 2500;
+
 // --- closing the page takes this guest off the control room straight away (no "didn't start" tile left behind) ---
 function leave() { if (moved) return; try { navigator.sendBeacon("/join/leave?id=" + encodeURIComponent(id) + cq, new Blob([""], {type: "text/plain"})); } catch (e) {} }
 addEventListener("pagehide", leave);
 
 // --- talk to the show: long-poll like the phones ---
 function kick() { if (ctl) ctl.abort(); }
+function handle(cmds) {
+  for (const c of cmds || []) {
+    if (c.cmd === "zoom") setLens(Number(c.value));
+    else if (c.cmd === "crop") { anim.set(Number(c.x), Number(c.y), Number(c.scale), (Number(c.ramp_s) || 0) * 1000, performance.now()); syncCanvas(); }
+  }                                                      // keyframe: a browser cannot force one, and replaceTrack sends its own
+}
+function extras() {
+  if (!stream) return {};
+  const [lo, hi] = zoomRange();
+  return {zoom: Math.round(zoomNow() * 100) / 100, zoom_min: lo, zoom_max: hi};
+}
 async function loop() {
   if (looping) return; looping = true;
   for (; !moved;) {
     const mySeq = seq; ctl = new AbortController();
-    const body = {id, guest: true, model: nameBox.value.trim() || "Guest", feature: want, streaming: sendState === "on", code,
-                  landscape: landscape(), camera: !!stream};
+    const body = Object.assign({id, guest: true, model: nameBox.value.trim() || "Guest", feature: want, streaming: sendState === "on", code,
+                  landscape: landscape(), camera: !!stream}, extras());
     try {
       const r = await fetch("/api/phone/poll?wait=" + (last ? 4 : 0), {method: "POST", body: JSON.stringify(body),
         headers: {"Content-Type": "application/json"}, signal: ctl.signal, cache: "no-store"});
       const was = last; last = await r.json();
       if (mySeq === seq) want = !!last.featured;          // the reply to what we said last is the truth
       if (last.ok && (!was || !was.ok) && stream) publish();
+      handle(last.commands);
       photos(last.snapshot_every || 0);
       paint();
       if (!last.ok) await new Promise(r => setTimeout(r, 10000));
@@ -196,7 +301,11 @@ feat.onclick = () => {
   kick();
 };
 
-// --- a tile photo for the control room ---
+// --- dim: a near-black cover while filming (a browser cannot lower the brightness); the phone app does the same with the real screen ---
+let dimmed = store("vs_dim") === "1";
+$("#dim").onclick = () => { dimmed = !dimmed; store("vs_dim", dimmed ? "1" : "0"); paint(); };
+
+// --- a tile photo for the control room (the picture as it goes out, crop included) ---
 function photos(every) {
   if (every === lastSnapEvery) return;
   lastSnapEvery = every; clearInterval(snapTimer);
@@ -205,29 +314,46 @@ function photos(every) {
 const cv = document.createElement("canvas"); cv.width = 480; cv.height = 270;
 function snap() {
   if (!stream || !v.videoWidth) return;
-  const g = cv.getContext("2d"), vw = v.videoWidth, vh = v.videoHeight, k = Math.max(480 / vw, 270 / vh);
-  g.drawImage(v, (480 - vw * k) / 2, (270 - vh * k) / 2, vw * k, vh * k);
+  const g = cv.getContext("2d"), vw = v.videoWidth, vh = v.videoHeight, w = cropNow();
+  const sw = w.size * vw, sh = w.size * vh, k = Math.max(480 / sw, 270 / sh);
+  g.drawImage(v, w.left * vw, w.top * vh, sw, sh, (480 - sw * k) / 2, (270 - sh * k) / 2, sw * k, sh * k);
   cv.toBlob(b => b && fetch("/api/phone/snapshot?id=" + id + cq, {method: "POST", body: b, headers: {"Content-Type": "image/jpeg"}}).catch(() => {}),
             "image/jpeg", 0.7);
 }
 
 // --- what the guest sees ---
 let leftAt = 0, leftWas = 0, againAt = 0;
+function paintZoom() {
+  const row = $("#zoomrow"), [lo, hi] = zoomRange(), steps = stream ? FilmCam.availablePresets(lo, hi) : [], lit = FilmCam.litPreset(zoomNow());
+  row.style.display = steps.length > 1 ? "flex" : "none";
+  const key = steps.join() + "|" + lit; if (row.dataset.key === key) return; row.dataset.key = key;
+  row.textContent = "";
+  for (const z of steps) { const b = document.createElement("button"); b.textContent = z + "×"; b.className = z === lit ? "lit" : ""; b.onclick = () => setLens(z); row.appendChild(b); }
+}
 function paint() {
   const L = last || {}, now = performance.now();
   if (L.feature_left !== undefined && L.feature_left !== leftWas) { leftWas = L.feature_left; leftAt = now + L.feature_left * 1000; }
   if (L.again_in !== undefined) againAt = now + L.again_in * 1000;
-  const turn = stream && !landscape();
+  const turn = stream && !landscape(), contact = !!(stream && L.ok && !L.lost), onAir = contact && !!L.on_air;
   $("#turn").style.display = turn ? "flex" : "none";
-  pill.className = "pill" + (L.on_air ? " air" : "");
+  document.body.classList.toggle("air", onAir);
+  $("#featbox").style.display = onAir ? "block" : "none";
+  $("#livebar").classList.toggle("on", !!stream && flowing());
+  const warn = $("#warn");
+  warn.style.display = stream && L.lost ? "block" : "none";
+  if (stream && L.lost) warn.innerHTML = "LOST THE CONTROL ROOM<small>Still filming. Check you're on the party Wi-Fi.</small>";
+  $("#dimmer").style.display = dimmed && stream && sendState === "on" ? "block" : "none";
+  $("#dim").textContent = "Dim screen while filming: " + (dimmed ? "ON" : "off");
+  paintZoom();
+  pill.className = "pill" + (onAir ? " air" : "");
   pill.textContent = !stream ? "not filming" : L.on_air ? "● on air" : sendState === "on" ? "camera ready" : "connecting…";
   const again = Math.ceil((againAt - now) / 1000), left = Math.max(0, (leftAt - now) / 1000);
-  let label = "Feature me", why = "";
+  let label = "★ Feature me", sub = "", why = "";
   if (moved && !stream) why = "<b>Filming moved to your other tab.</b> Tap below to film from this one instead.";
   else if (!stream) why = "Film the show with your phone. Press <b>★ Feature me</b> and your camera is on the big screen.";
   else if (L.closed) why = "<b>Filming is closed for now.</b> Ask the crew to open it, then reload this page.";
   else if (L.error === "code") why = "<b>This film link needs a code.</b> Scan the QR code on the iPad again.";
-  else if (L.lost) why = "<b>Lost host.local.</b> Check you're on the party Wi-Fi.";
+  else if (L.lost) why = "";
   else if (L.full) why = "<b>The show is full</b> (4 guest cameras). Trying again…";
   else if (!L.show) why = "<b>The show hasn't started yet.</b> Keep this page open.";
   else if (L.blocked) why = "The director has <b>turned your camera off</b> for now.";
@@ -235,17 +361,18 @@ function paint() {
   else if (L.featured) why = L.on_air ? "<b>You're on the big screen!</b> Hold steady."
     : L.ahead > 0 ? "<b>You're in line:</b> " + L.ahead + " camera" + (L.ahead > 1 ? "s" : "") + " before yours. Stay on this page."
     : "<b>You're next!</b> Hold steady.";
+  else if (L.on_air) why = "<b>You're on the big screen!</b> Hold steady.";          // the iPad put this camera there
   else if (again > 0) why = L.air_s > 0 ? "<b>Thanks!</b> You were on the big screen for " + L.air_s + " second" + (L.air_s === 1 ? "" : "s") + ". You can go again in a moment." : "Nice shot! You can feature again in a moment.";
   else why = "Point at the stage, then press <b>★ Feature me</b> for " + Math.round(L.interval || 6) + " seconds on the big screen.";
-  msg.innerHTML = why;
+  msg.innerHTML = why; msg.style.display = why ? "block" : "none";
   const off = !stream || !L.ok || !L.show || L.blocked || L.lost || sendState !== "on" || turn || (!L.featured && again > 0);
   feat.disabled = off && !L.featured;
   feat.classList.toggle("on", !!L.featured);
-  if (L.featured) label = Math.ceil(left) + " s · stop";
-  else if (again > 0) label = "again in " + again;
-  else if (turn) label = "turn sideways";
-  $("#featlabel").textContent = label;
-  ring.style.strokeDashoffset = L.featured && L.interval ? RING * (1 - left / L.interval) : RING;
+  if (L.featured) { label = "★ FEATURED"; sub = "tap to stop · " + Math.ceil(left) + " s"; }
+  else if (again > 0) sub = "again in " + again + " s";
+  else if (turn) sub = "turn sideways";
+  $("#featlabel").textContent = label; $("#featsub").textContent = sub;
+  bar.style.width = L.featured && L.interval ? Math.round(100 * (1 - left / L.interval)) + "%" : "0";
 }
 setInterval(paint, 250);
 addEventListener("resize", () => { paint(); kick(); });

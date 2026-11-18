@@ -1,0 +1,89 @@
+"""The guest page's camera maths (vsapp/ui/vendor/filmcam.js) must match the phone app's CropMathTest / ZoomPolicy, number for number,
+so a guest zooms exactly like a phone. Runs the real file under node."""
+import json
+import os
+import shutil
+import subprocess
+import unittest
+
+JS = os.path.join(os.path.dirname(__file__), "..", "ui", "vendor", "filmcam.js")
+NODE = shutil.which("node")
+
+
+def run(expr):
+    out = subprocess.run([NODE, "-e", f"const F=require({json.dumps(os.path.abspath(JS))});console.log(JSON.stringify({expr}))"],
+                         capture_output=True, text=True, timeout=20)
+    assert out.returncode == 0, out.stderr
+    return json.loads(out.stdout)
+
+
+@unittest.skipUnless(NODE, "node is not installed")
+class FilmCamTests(unittest.TestCase):
+    def test_scale_one_is_the_whole_picture(self):
+        self.assertEqual({"left": 0, "top": 0, "size": 1}, run("F.cropWindow(0.9,0.1,1)"))
+
+    def test_two_x_is_a_half_size_window_centred_on_the_spot(self):
+        self.assertEqual({"left": 0.25, "top": 0.25, "size": 0.5}, run("F.cropWindow(0.5,0.5,2)"))
+
+    def test_the_window_never_leaves_the_picture_and_slides_back_at_a_corner(self):
+        self.assertEqual({"left": 0.5, "top": 0.5, "size": 0.5}, run("F.cropWindow(1,1,2)"))
+        bad = run("""[0,0.05,0.5,0.97,1].flatMap(x=>[0,0.3,1].flatMap(y=>[1,1.3,2,3].map(s=>F.cropWindow(x,y,s))))
+                     .filter(w=>w.left<0||w.top<0||w.left+w.size>1+1e-9||w.top+w.size>1+1e-9)""")
+        self.assertEqual([], bad)
+
+    def test_silly_values_are_clamped(self):
+        w = run("F.cropWindow(5,-1,50)")
+        self.assertEqual(0.25, w["size"]); self.assertGreaterEqual(w["top"], 0); self.assertLessEqual(w["left"] + w["size"], 1)
+        self.assertEqual({"left": 0, "top": 0, "size": 1}, run("F.cropWindow(NaN,NaN,NaN)"))
+
+    def test_it_eases_in_over_the_ramp_and_stays(self):
+        r = run("""(()=>{const a=new F.Animator();a.set(0.5,0.5,2,4000,0);
+                   return [a.scaleAt(0),a.scaleAt(1000),a.scaleAt(2000),a.scaleAt(3000),a.scaleAt(4000),a.scaleAt(60000),a.windowAt(60000).size]})()""")
+        self.assertAlmostEqual(1, r[0], 4)
+        self.assertTrue(1.2 < r[2] < 1.8, r)
+        self.assertTrue(r[1] < r[2] < r[3], r)
+        self.assertAlmostEqual(2, r[4], 4); self.assertAlmostEqual(2, r[5], 4); self.assertAlmostEqual(0.5, r[6], 4)
+
+    def test_it_eases_out_from_wherever_it_is(self):
+        r = run("""(()=>{const a=new F.Animator();a.set(0.5,0.5,2,4000,0);a.set(0.5,0.5,1,4000,2000);
+                   return [a.scaleAt(2000),a.scaleAt(4000),a.scaleAt(6000)]})()""")
+        self.assertGreater(r[0], 1.2); self.assertLess(r[1], r[0]); self.assertAlmostEqual(1, r[2], 4)
+
+    def test_ramp_zero_jumps(self):
+        r = run("(()=>{const a=new F.Animator();a.set(0.2,0.2,2,4000,0);a.set(0.2,0.2,1,0,1000);return a.scaleAt(1000)})()")
+        self.assertAlmostEqual(1, r, 4)
+
+    def test_active_while_zoomed_or_easing_and_idle_when_back_at_one(self):
+        r = run("""(()=>{const a=new F.Animator();
+          const idle=a.active(0,1); a.set(0.5,0.5,2,1000,0); const going=a.active(500,1);
+          a.set(0.5,0.5,1,1000,1000); const backing=a.active(1500,1), done=a.active(2100,1), lens=a.active(2100,2);
+          return [idle,going,backing,done,lens]})()""")
+        self.assertEqual([False, True, True, False, True], r)
+
+    def test_a_digital_lens_goes_back_to_the_middle_when_the_hold_to_zoom_lets_go(self):
+        r = run("""(()=>{const a=new F.Animator();a.set(0.9,0.2,2,0,0);       // held at the top right
+                   const held=a.windowAt(0,2); a.set(0.9,0.2,1,1000,1000);   // let go (the server keeps the old spot)
+                   return [held, a.windowAt(2000,2), a.windowAt(1500,2)]})()""")
+        held, back, mid = r
+        self.assertAlmostEqual(0.25, held["size"], 4)                      # 2x lens times 2x crop
+        self.assertAlmostEqual(0.25, back["left"], 4); self.assertAlmostEqual(0.25, back["top"], 4)    # the plain 2x window, centred
+        self.assertAlmostEqual(0.5, back["size"], 4)
+        self.assertTrue(back["left"] < mid["left"] < held["left"], r)       # drifts back evenly, never jumps
+
+    def test_with_no_digital_lens_the_window_is_exactly_the_phone_apps(self):
+        r = run("""(()=>{const a=new F.Animator();a.set(0.9,0.2,2,0,0);return [a.windowAt(0,1),F.cropWindow(0.9,0.2,2)]})()""")
+        self.assertEqual(r[1], r[0])
+
+    def test_the_lens_steps_follow_the_cameras_range_with_the_same_slack_as_the_phone(self):
+        self.assertEqual([1, 2, 3], run("F.availablePresets(1,3)"))
+        self.assertEqual([0.5, 1, 2, 3], run("F.availablePresets(0.53,3)"))     # the Pixel ultrawide stops at 0.53
+        self.assertEqual([1], run("F.availablePresets(1,1)"))
+        self.assertEqual([1, 2, 3], run("F.availablePresets(0.9,3.05)"))
+
+    def test_the_lit_step_tolerates_a_browser_reporting_1_998(self):
+        self.assertEqual(2, run("F.litPreset(1.998)")); self.assertEqual(0.5, run("F.litPreset(0.52)"))
+        self.assertIsNone(run("F.litPreset(1.5)")); self.assertIsNone(run("F.litPreset(undefined)"))
+
+
+if __name__ == "__main__":
+    unittest.main()

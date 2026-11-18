@@ -1195,6 +1195,11 @@ class GuestTests(unittest.TestCase):
         r = self.app.report(guest(), "1.2.3.4")                  # the same id comes back
         self.assertEqual([], r["commands"])
 
+    def test_a_guest_reports_its_zoom_range_so_the_ipad_only_offers_what_it_can_do(self):
+        self.app.report(guest(zoom=1.0, zoom_min=1.0, zoom_max=3.0), "1.2.3.4")
+        a = [x for x in self.app.state()["angles"] if x["id"] == "guest-ab12"][0]
+        self.assertEqual((1.0, 1.0, 3.0), (a["phone"]["zoom"], a["phone"]["zoom_min"], a["phone"]["zoom_max"]))
+
     def test_auto_never_picks_a_guest(self):
         self.app.report(rep("b"), "1.2.3.4"); self.app.report(guest(), "1.2.3.4")
         for _ in range(8):

@@ -324,6 +324,14 @@ class ServerTests(unittest.TestCase):
         self.assertEqual(code, 200); self.assertEqual(h["Content-Type"], "image/png"); self.assertTrue(body.startswith(b"\x89PNG"))
         self.assertIn(b"apple-touch-icon", self.call("/")[1])
 
+    def test_the_guest_camera_maths_is_served_to_guests_and_used_by_the_film_page(self):
+        from vsapp.server import TLS_GET
+        code, body, h = self.call("/vendor/filmcam.js")
+        self.assertEqual(code, 200); self.assertIn("javascript", h["Content-Type"]); self.assertIn(b"cropWindow", body)
+        self.assertIn("/vendor/filmcam.js", TLS_GET)                 # the https door is what guests use
+        page = open(os.path.join(os.path.dirname(__file__), "..", "ui", "film.html"), "rb").read()      # /film is https-only
+        self.assertIn(b"/vendor/filmcam.js", page)
+
     def test_shared_program_player_is_served_and_used_by_both_pages(self):
         code, body, h = self.call("/vendor/program.js")
         self.assertEqual(code, 200); self.assertIn("javascript", h["Content-Type"])

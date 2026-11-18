@@ -6,6 +6,8 @@
 #   tools/pi_install.sh            copy code + install/restart the service
 #   tools/pi_install.sh --sim      also copy the Mac's sim clips (out/sim) so the soak can run on the Pi
 #   tools/pi_install.sh --no-start copy + install the unit but leave the service stopped
+#   tools/pi_install.sh --sd-storage  also run the storage helper on the SD card (tests only: ~/vs_store, 2 GB kept free): phones send
+#                                  their 4K there and the Pi records guests there. Until the 2TB is mounted this is the destination.
 #
 # Same safe pattern as stage_lighting/scripts/pideploy.sh: scp through the router hop (never pipe files
 # through ssh stdin), check the sha256 on the Pi, compile-check, then swap in.
@@ -13,14 +15,14 @@ set -eu
 cd "$(dirname "$0")/.."
 SL="$HOME/Desktop/Python/stage_lighting"
 PISSH="$SL/scripts/pissh.sh"
-SIM=0; START=1
+SIM=0; START=1; SDS=0
 for a in "$@"; do
-    case "$a" in --sim) SIM=1;; --no-start) START=0;; *) echo "unknown option $a"; exit 2;; esac
+    case "$a" in --sim) SIM=1;; --no-start) START=0;; --sd-storage) SDS=1;; *) echo "unknown option $a"; exit 2;; esac
 done
 
 TAR="$(mktemp -t vsapp_pi).tgz"
 trap 'rm -f "$TAR"' EXIT
-items="vsapp vsswitch tools/soak.py tools/pi_preflight.sh"
+items="vsapp vsswitch tools/soak.py tools/pi_preflight.sh tools/mac_helper.py"
 [ -d assets ] && items="$items assets"
 [ -x tools/mediamtx/bin/mediamtx ] && items="$items tools/mediamtx" || echo "note: no MediaMTX (run tools/fetch_mediamtx.sh): the iPad preview stays on HLS"
 [ "$SIM" = 1 ] && items="$items out/sim"
@@ -78,6 +80,31 @@ AmbientCapabilities=CAP_NET_BIND_SERVICE
 [Install]
 WantedBy=multi-user.target
 UNIT
+if [ $SDS = 1 ]; then
+  mkdir -p ~/vs_store/phones ~/vs_store/guests ~/vs_store/state
+  sed -i 's|^ExecStart=.*|& --store sd=http://127.0.0.1:9300,/home/stefan/vs_store/state/key --record-dir /home/stefan/vs_store/guests --record-allow-root --record-floor-gb 2|; s|^After=network-online.target stage_lighting.service|After=network-online.target stage_lighting.service video_helper_sd.service|' /tmp/video_streamer.service
+  cat > /tmp/video_helper_sd.service <<'UNIT'
+[Unit]
+Description=host.local storage helper (SD card, tests only)
+After=network-online.target
+
+[Service]
+User=stefan
+WorkingDirectory=/home/stefan/video_streamer
+ExecStart=/usr/bin/python3 -u tools/mac_helper.py --dest /home/stefan/vs_store/phones --state /home/stefan/vs_store/state --port 9300 --floor-gb 2 --require-mount --allow-root --label 'Pi SD card' --kind pi-sd
+Restart=always
+RestartSec=3
+MemoryMax=200M
+MemorySwapMax=0
+Nice=5
+IOSchedulingClass=best-effort
+IOSchedulingPriority=6
+
+[Install]
+WantedBy=multi-user.target
+UNIT
+  sudo install -m 644 /tmp/video_helper_sd.service /etc/systemd/system/video_helper_sd.service && rm /tmp/video_helper_sd.service
+fi
 sudo install -m 644 /tmp/video_streamer.service /etc/systemd/system/video_streamer.service && rm /tmp/video_streamer.service
 if [ -x ~/video_streamer/tools/mediamtx/bin/mediamtx ]; then
 cat > /tmp/video_mediamtx.service <<'UNIT'
@@ -103,7 +130,11 @@ sudo install -m 644 /tmp/video_mediamtx.service /etc/systemd/system/video_mediam
 fi
 sudo systemctl daemon-reload
 if [ -e /etc/systemd/system/video_mediamtx.service ]; then sudo systemctl enable video_mediamtx >/dev/null 2>&1; [ $START = 1 ] && sudo systemctl restart video_mediamtx; fi
+if [ $SDS = 1 ]; then
+  sudo systemctl enable video_helper_sd >/dev/null 2>&1
+  if [ $START = 1 ]; then sudo systemctl restart video_helper_sd; for i in 1 2 3 4 5 6 7 8 9 10; do [ -s ~/vs_store/state/key ] && break; sleep 1; done; fi
+fi
 sudo systemctl enable video_streamer >/dev/null 2>&1
 if [ $START = 1 ]; then sudo systemctl restart video_streamer; sleep 3; fi
-echo \"video_streamer: \$(systemctl is-active video_streamer)  mediamtx: \$(systemctl is-active video_mediamtx 2>/dev/null)  stage_lighting: \$(systemctl is-active stage_lighting)\"
+echo \"helper_sd: \$(systemctl is-active video_helper_sd 2>/dev/null)  video_streamer: \$(systemctl is-active video_streamer)  mediamtx: \$(systemctl is-active video_mediamtx 2>/dev/null)  stage_lighting: \$(systemctl is-active stage_lighting)\"
 "

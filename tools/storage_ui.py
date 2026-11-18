@@ -63,6 +63,18 @@ def main():
             wait(lambda: "all 2 safe" in pg.inner_text("#sheet"), 60, "all safe")
             pg.screenshot(path=f"{SHOTS}/3-safe.png")
             assert pg.inner_text("#filesbadge") == "" or not pg.is_visible("#filesbadge"), "badge should be gone"
+            # Force delete picker: Select all ticks everything, then single boxes can still be changed
+            pg.click("button[data-force]"); time.sleep(0.5)
+            assert pg.is_visible("#fall") and pg.text_content("#fcount") == "0 ticked", pg.inner_text("#sheet")
+            pg.check("#fall"); time.sleep(0.2)
+            assert pg.eval_on_selector_all("#fpick input", "bs => bs.every(b => b.checked)") and pg.text_content("#fcount").startswith("2 ticked"), pg.text_content("#fcount")
+            pg.uncheck("#fpick input >> nth=0"); time.sleep(0.2)
+            assert pg.eval_on_selector("#fall", "e => e.indeterminate && !e.checked") and pg.text_content("#fcount").startswith("1 ticked")
+            pg.check("#fpick input >> nth=0"); time.sleep(0.2)
+            assert pg.eval_on_selector("#fall", "e => e.checked && !e.indeterminate")
+            pg.uncheck("#fall"); time.sleep(0.2)
+            assert pg.eval_on_selector_all("#fpick input", "bs => bs.every(b => !b.checked)") and pg.text_content("#fcount") == "0 ticked"
+            pg.screenshot(path=f"{SHOTS}/3b-select-all.png"); pg.click("#fno"); time.sleep(0.5)
             # free space: confirm, choose a PIN, delete
             pg.click("button[data-free]"); time.sleep(0.5)
             assert "checked file by file" in pg.inner_text("#sheet"); pg.screenshot(path=f"{SHOTS}/4-confirm.png")

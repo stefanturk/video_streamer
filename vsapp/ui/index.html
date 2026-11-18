@@ -125,7 +125,7 @@ button{font:inherit;color:inherit;border:0;background:none;cursor:pointer}
 .tgt.on{border-color:var(--ok);box-shadow:0 0 0 1px var(--ok) inset}
 .tgt .dot{width:10px;height:10px;border-radius:50%;background:#666;flex:0 0 auto}.tgt.ok .dot{background:var(--ok)}.tgt.bad .dot{background:var(--bad)}
 .tgt .fwarn{flex-basis:100%;color:var(--bad);font-size:13px;font-weight:600}
-.fchk{display:flex;align-items:center;gap:10px;padding:8px 2px;border-bottom:1px solid var(--line)}.fchk input{width:22px;height:22px}
+.sheet label.fchk{display:flex;align-items:center;gap:10px;padding:8px 2px;margin:0;border-bottom:1px solid var(--line);font-size:14px;text-transform:none;letter-spacing:0;color:var(--fg,inherit)}.fchk .fn{overflow:hidden;text-overflow:ellipsis;white-space:nowrap}.fchk input{width:22px;height:22px}.fall{border-bottom:2px solid var(--line);padding-bottom:10px;margin-bottom:2px}
 .warnred{color:var(--bad);font-weight:600}
 .macbox .dot{width:10px;height:10px;border-radius:50%;background:#666;flex:0 0 auto}
 .macbox.ok .dot{background:var(--ok)}.macbox.bad .dot{background:var(--bad)}
@@ -684,9 +684,18 @@ function pickForce(j, pid){
   const files = [...p.files].sort((a, b) => b.id - a.id).filter(f => f.state !== "pending");
   filesMode = "busy";
   showSheet(`<h2>Force delete on ${esc(p.name)}</h2><div class="hint" style="margin:0 0 6px">Tick the videos to delete. Ones that are not copied anywhere are marked in red.</div>
+    ${files.length ? `<label class="fchk fall"><input type="checkbox" id="fall"><span class="fn" style="flex:1"><b>Select all</b></span><span class="fsum" id="fcount">0 ticked</span></label>` : ""}
     <div id="fpick">${files.map(f => `<label class="fchk"><input type="checkbox" data-fid="${f.id}" data-size="${f.size}" data-safe="${f.state === "safe" ? 1 : 0}"><span class="fn" style="flex:1">${esc(f.name)}</span><span class="fsum">${gb(f.size)}</span>${f.state === "safe" ? `<span class="fchip safe">Safe</span>` : `<span class="warnred">NOT copied</span>`}</label>`).join("") || `<div class="hint">Nothing to delete.</div>`}</div>
     <div class="row" style="margin-top:14px"><button class="btn" id="fno">Cancel</button><button class="btn go" style="margin-left:auto;background:var(--bad)" id="fnext">Delete ticked…</button></div>`);
   $("#fno").onclick = () => openFiles();
+  const boxes = () => [...document.querySelectorAll("#fpick input[type=checkbox]")];
+  const sync = () => {                                       // the Select all box and the count follow the individual ticks
+    const all = $("#fall"), bs = boxes(), on = bs.filter(x => x.checked);
+    if (all) { all.checked = bs.length > 0 && on.length === bs.length; all.indeterminate = on.length > 0 && on.length < bs.length; }
+    const c = $("#fcount"); if (c) c.textContent = on.length ? `${on.length} ticked · ${gb(on.reduce((t, x) => t + Number(x.dataset.size), 0))}` : "0 ticked";
+  };
+  if ($("#fall")) $("#fall").onchange = () => { const v = $("#fall").checked; boxes().forEach(x => { x.checked = v; }); sync(); };
+  $("#fpick").addEventListener("change", sync);
   $("#fnext").onclick = () => {
     const ticked = [...document.querySelectorAll("#fpick input:checked")];
     if (!ticked.length) { toast("Tick at least one video"); return; }

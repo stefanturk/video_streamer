@@ -3,7 +3,7 @@
 #   tools/pi_harden.sh           CHECK only (read-only): SD errors, mount options, journal, fsck setting, filesystem of the drives.
 #   tools/pi_harden.sh --apply   CHANGES THE PI (the owner approved 2026-11-18): backs up fstab/cmdline.txt/journald.conf, then
 #                                1. mounts / and /boot with noatime (reads no longer write),
-#                                2. keeps the system log in RAM (volatile) so it is not constantly written to the card,
+#                                2. keeps the system log in RAM (volatile), unless another setup already chose (stage_lighting keeps it persistent: left alone),
 #                                3. repairs the filesystem automatically at boot after an unclean shutdown (fsck.repair=yes).
 #                                Takes effect after the next reboot. It never touches stage_lighting or video_streamer files.
 set -eu
@@ -28,8 +28,9 @@ sudo cp -n /etc/fstab /etc/fstab.vs-backup; sudo cp -n \$CMD \$CMD.vs-backup
 # 1. noatime on the root and boot lines (only if not there already)
 sudo sed -i -E '/^[^#].*[[:space:]](\/|\/boot|\/boot\/firmware)[[:space:]]+(ext4|vfat)[[:space:]]/{/noatime/!s/(ext4|vfat)([[:space:]]+)([^[:space:]]+)/\1\2\3,noatime/;}' /etc/fstab
 # 2. log in RAM
+if grep -rqE '^Storage=' /etc/systemd/journald.conf /etc/systemd/journald.conf.d/ 2>/dev/null; then echo 'journal: already configured by another setup (stage_lighting keeps it persistent): left alone'; else
 sudo mkdir -p /etc/systemd/journald.conf.d
-printf '[Journal]\nStorage=volatile\nRuntimeMaxUse=30M\n' | sudo tee /etc/systemd/journald.conf.d/vs-volatile.conf >/dev/null
+printf '[Journal]\nStorage=volatile\nRuntimeMaxUse=30M\n' | sudo tee /etc/systemd/journald.conf.d/vs-volatile.conf >/dev/null; fi
 # 3. repair at boot
 grep -q 'fsck.repair=yes' \$CMD || sudo sed -i '1 s/\$/ fsck.repair=yes/' \$CMD
 echo '--- fstab now'; grep -vE '^#|^\$' /etc/fstab; echo '--- cmdline now'; cat \$CMD

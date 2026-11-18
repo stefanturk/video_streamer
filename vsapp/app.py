@@ -286,6 +286,9 @@ class App:
             if self.s["show"]:
                 self._guest_names[aid] = a["name"]
             cmds = self.registry.report(r)            # status + tile photo age; the camera commands (zoom, crop...) go to the guest
+            if self.s["show"] and aid not in self._leveled:
+                self._leveled.add(aid)                # "this is level" at the start of each show, like a phone (the page's tipped warning)
+                cmds = cmds + [{"cmd": "level"}]
             f = bool(r.get("feature"))
             if f != self._feature_said.get(aid, False):
                 self._feature_said[aid] = f
@@ -331,6 +334,7 @@ class App:
                   self._told_feat):
             d.pop(aid, None)
         self._client_ip.pop(aid, None)
+        self._leveled.discard(aid)
         self.director.feature(aid, False)
         self.director.set_kept_out(self._kept_out())
         self.log("guest", angle=aid, on=False)

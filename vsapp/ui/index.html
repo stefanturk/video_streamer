@@ -425,7 +425,10 @@ function renderTile(a, d){
   }
   const b = $(".bat", el);
   if (!p) { b.textContent = ""; $(".warns", el).innerHTML = `<span class="chip">waiting for this phone</span>`; return; }
-  if (a.guest) { b.textContent = "phone browser"; b.className = "bat"; $(".warns", el).innerHTML = p.streaming ? "" : `<span class="chip">camera connecting…</span>`; return; }
+  if (a.guest && p.battery_pct == null) {       // a browser that cannot read its battery (iPhone Safari): no battery line, but its warnings (tipped over) still show
+    b.textContent = "phone browser"; b.className = "bat";
+    $(".warns", el).innerHTML = (p.streaming ? "" : `<span class="chip">camera connecting…</span>`) + (p.alerts || []).map(x => `<span class="chip ${x.level}">${esc(x.text)}</span>`).join(""); return;
+  }
   if (off) { b.textContent = "—"; b.className = "bat"; $(".warns", el).innerHTML = p.alerts.map(x => `<span class="chip ${x.level}">${esc(x.text)}</span>`).join(""); return; }
   const left = fmtMin(p.minutes_left);
   const full = p.charging && p.minutes_to_full != null ? (p.minutes_to_full === 0 ? " · full" : " · full in " + fmtMin(p.minutes_to_full)) : "";

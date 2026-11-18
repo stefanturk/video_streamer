@@ -74,6 +74,25 @@ class FilmCamTests(unittest.TestCase):
         r = run("""(()=>{const a=new F.Animator();a.set(0.9,0.2,2,0,0);return [a.windowAt(0,1),F.cropWindow(0.9,0.2,2)]})()""")
         self.assertEqual(r[1], r[0])
 
+    def test_tilt_is_the_angle_between_the_gravity_at_start_and_now_like_the_app(self):
+        for ref, cur, want in (([0, 9.8, 0], [0, 9.8, 0], 0), ([0, 9.8, 0], [9.8, 0, 0], 90), ([0, 9.8, 0], [6.93, 6.93, 0], 45)):
+            self.assertAlmostEqual(want, run(f"F.tiltDegrees({ref},{cur})"), delta=0.2)
+
+    def test_tilt_is_unknown_without_a_reference_or_a_usable_reading(self):
+        self.assertIsNone(run("F.tiltDegrees([0,0,0],[0,9.8,0])")); self.assertIsNone(run("F.tiltDegrees(null,[0,9.8,0])"))
+        self.assertIsNone(run("F.tiltDegrees([0,9.8,0],[null,null,null])")); self.assertIsNone(run("F.tiltDegrees([0,9.8,0],[0,0,0])"))
+
+    def test_battery_fields_follow_what_the_phone_reports(self):
+        # on battery: percent and the browser's minutes-left estimate
+        self.assertEqual({"battery_pct": 82, "charging": False, "minutes_left": 214},
+                         run("F.batteryFields({level:0.82,charging:false,dischargingTime:12840})"))
+        # no estimate (Infinity serialises as null in JSON, so test the helper's result shape): the field is left out, not made up
+        self.assertEqual({"battery_pct": 40, "charging": False}, run("F.batteryFields({level:0.4,charging:false,dischargingTime:Infinity})"))
+        # charging: no minutes-left (that is a discharge estimate)
+        self.assertEqual({"battery_pct": 55, "charging": True}, run("F.batteryFields({level:0.55,charging:true,dischargingTime:Infinity})"))
+        self.assertEqual({}, run("F.batteryFields(null)"))
+        self.assertEqual({}, run("F.batteryFields({level:NaN,charging:false})"))
+
     def test_the_lens_steps_follow_the_cameras_range_with_the_same_slack_as_the_phone(self):
         self.assertEqual([1, 2, 3], run("F.availablePresets(1,3)"))
         self.assertEqual([0.5, 1, 2, 3], run("F.availablePresets(0.53,3)"))     # the Pixel ultrawide stops at 0.53

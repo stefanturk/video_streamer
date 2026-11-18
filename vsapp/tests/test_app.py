@@ -1152,7 +1152,7 @@ class GuestTests(unittest.TestCase):
         r = self.app.report(guest(), "1.2.3.4")
         self.assertNotIn("record", r); self.assertNotIn("stream_to", r)
         self.assertFalse(r["featured"]); self.assertFalse(r["on_air"]); self.assertTrue(r["show"])
-        self.assertEqual([], [c for c in r["commands"] if c["cmd"] in ("rec_start", "level")])
+        self.assertEqual([], [c for c in r["commands"] if c["cmd"] == "rec_start"])
 
     def test_the_ipad_can_zoom_a_guest_and_the_guest_hears_it_once(self):
         self.app.report(guest(), "1.2.3.4")
@@ -1169,6 +1169,27 @@ class GuestTests(unittest.TestCase):
         crops = [c for c in cmds if c["cmd"] == "crop"]
         self.assertEqual(1, len(crops))
         self.assertEqual((0.25, 0.75, 2.0), (crops[0]["x"], crops[0]["y"], crops[0]["scale"]))
+
+    def test_a_guest_is_told_what_level_is_once_per_show_like_a_phone(self):
+        r = self.app.report(guest(), "1.2.3.4")
+        self.assertEqual([{"cmd": "level"}], [c for c in r["commands"] if c["cmd"] == "level"])
+        self.assertEqual([], [c for c in self.app.report(guest(), "1.2.3.4")["commands"] if c["cmd"] == "level"])
+        self.app.guest_leave("guest-ab12")                         # comes back (page reloaded): level again
+        self.assertEqual(1, len([c for c in self.app.report(guest(), "1.2.3.4")["commands"] if c["cmd"] == "level"]))
+
+    def test_a_guest_is_not_told_level_while_no_show_is_on(self):
+        self.app.stop_show()
+        self.assertEqual([], [c for c in self.app.report(guest(), "1.2.3.4")["commands"] if c["cmd"] == "level"])
+
+    def test_a_guests_battery_and_tipped_warnings_reach_the_ipad_but_not_phone_only_ones(self):
+        self.app.report(guest(battery_pct=8, charging=False, tilt_deg=60), "1.2.3.4")
+        a = [x for x in self.app.state()["angles"] if x["id"] == "guest-ab12"][0]
+        kinds = {x["kind"] for x in a["phone"]["alerts"]}
+        self.assertEqual({"battery", "tipped"}, kinds)             # no "not recording", no storage, no heat for a browser
+
+    def test_a_guest_who_left_is_forgotten_by_the_level_memory(self):
+        self.app.report(guest(), "1.2.3.4"); self.app.guest_leave("guest-ab12")
+        self.assertNotIn("guest-ab12", self.app._leveled)
 
     def test_a_guest_only_ever_gets_camera_commands(self):
         self.app.report(guest(), "1.2.3.4")
@@ -1193,7 +1214,7 @@ class GuestTests(unittest.TestCase):
         self.app.command("guest-ab12", {"cmd": "zoom", "value": 2.0})
         self.assertTrue(self.app.guest_leave("guest-ab12"))
         r = self.app.report(guest(), "1.2.3.4")                  # the same id comes back
-        self.assertEqual([], r["commands"])
+        self.assertEqual([], [c for c in r["commands"] if c["cmd"] == "zoom"])
 
     def test_a_guest_reports_its_zoom_range_so_the_ipad_only_offers_what_it_can_do(self):
         self.app.report(guest(zoom=1.0, zoom_min=1.0, zoom_max=3.0), "1.2.3.4")

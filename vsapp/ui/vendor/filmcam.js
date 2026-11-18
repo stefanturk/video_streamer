@@ -45,5 +45,25 @@
   // The step to light for the camera's actual ratio (a browser may report 1.998 for 2), or null between steps.
   const litPreset = actual => Number.isFinite(actual) ? (PRESETS.find(z => Math.abs(z - actual) < 0.05) ?? null) : null;
 
-  return {MAX_SCALE, PRESETS, STEP_SLACK, cropWindow, ease, Animator, availablePresets, litPreset};
+  // Angle between the gravity vector when the phone was set up and now (degrees), or null if a reading is unusable (UplinkProtocol.kt).
+  function tiltDegrees(ref, cur) {
+    if (!ref || !cur) return null;
+    const ok = v => v.length === 3 && v.every(x => typeof x === "number" && Number.isFinite(x));
+    if (!ok(ref) || !ok(cur)) return null;
+    const a = Math.hypot(...ref), b = Math.hypot(...cur);
+    if (a < 1 || b < 1) return null;
+    const cos = clamp((ref[0] * cur[0] + ref[1] * cur[1] + ref[2] * cur[2]) / (a * b), -1, 1);
+    return Math.acos(cos) * 180 / Math.PI;
+  }
+
+  // The report's battery fields from a browser BatteryManager (Chromium only). minutes_left is the browser's own discharge estimate,
+  // only while on battery and only when it has one; nothing is invented.
+  function batteryFields(b) {
+    if (!b || typeof b.level !== "number" || !Number.isFinite(b.level)) return {};
+    const out = {battery_pct: Math.round(clamp(b.level, 0, 1) * 100), charging: !!b.charging};
+    if (!b.charging && Number.isFinite(b.dischargingTime) && b.dischargingTime > 0) out.minutes_left = Math.round(b.dischargingTime / 60);
+    return out;
+  }
+
+  return {MAX_SCALE, tiltDegrees, batteryFields, PRESETS, STEP_SLACK, cropWindow, ease, Animator, availablePresets, litPreset};
 });

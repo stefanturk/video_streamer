@@ -169,6 +169,21 @@ async function setLens(z) {
   syncCanvas(); paint(); kick();
 }
 
+// --- battery (Chromium) and tipped-over (any phone that gives motion), reported like the app does -------------------------
+let bat = null, grav = null, refGrav = null;
+function levelNow() { refGrav = landscape() && grav ? grav.slice() : null; }       // "this is level" (the show started): taken while sideways
+async function sensors(motionAsk) {
+  try { bat = await navigator.getBattery(); bat.onlevelchange = bat.onchargingchange = () => kick(); } catch (e) {}    // Safari has no battery API
+  try {
+    if (motionAsk && (await motionAsk) !== "granted") return;                                      // iPhone asks once; no is fine
+    addEventListener("devicemotion", e => {
+      const g = e.accelerationIncludingGravity; if (!g || g.x == null) return;
+      grav = [g.x, g.y, g.z]; if (!refGrav && landscape()) refGrav = grav.slice();
+    });
+  } catch (e) {}
+}
+addEventListener("resize", () => { refGrav = null; });                                              // turning the phone is not tipping it over
+
 // --- the crop: the picture goes through a canvas only while it is zoomed digitally, then straight from the camera again ---
 const cvOut = document.createElement("canvas"); let cvTrack = null, cvRaf = 0;
 const cropNow = () => anim.windowAt(performance.now(), digital);
@@ -197,6 +212,7 @@ function tick() { if (!cvTrack) return; drawCrop(); syncCanvas(); if (cvTrack) c
 
 $("#start").onclick = async () => {
   if (!window.isSecureContext || !navigator.mediaDevices) { msg.innerHTML = "This page needs <b>https</b>. Open the link from the QR code again."; return; }
+  const motionAsk = typeof DeviceMotionEvent !== "undefined" && DeviceMotionEvent.requestPermission ? DeviceMotionEvent.requestPermission() : null;
   moved = false; say("hello");                           // any other film tab on this phone lets go of the camera first
   await new Promise(r => setTimeout(r, 700));
   try { await camera(); } catch (e) {
@@ -204,6 +220,7 @@ $("#start").onclick = async () => {
       ? "<b>Your camera is busy.</b> Close the host.local app or your other camera tab, then try again."
       : "<b>No camera.</b> Allow the camera for this page (the aA or ⓘ next to the address), then try again."; return;
   }
+  sensors(motionAsk);
   await findUltra();                                     // camera names are only readable once the camera is allowed
   clearInterval(beat); beat = setInterval(() => say("filming"), 3000);    // /watch in another tab of this phone pauses while this beats
   $("#start").style.display = "none"; $("#flip").style.display = "block"; feat.style.display = "block"; $("#dim").style.display = "block";
@@ -263,13 +280,14 @@ function kick() { if (ctl) ctl.abort(); }
 function handle(cmds) {
   for (const c of cmds || []) {
     if (c.cmd === "zoom") setLens(Number(c.value));
+    else if (c.cmd === "level") levelNow();
     else if (c.cmd === "crop") { anim.set(Number(c.x), Number(c.y), Number(c.scale), (Number(c.ramp_s) || 0) * 1000, performance.now()); syncCanvas(); }
   }                                                      // keyframe: a browser cannot force one, and replaceTrack sends its own
 }
 function extras() {
   if (!stream) return {};
-  const [lo, hi] = zoomRange();
-  return {zoom: Math.round(zoomNow() * 100) / 100, zoom_min: lo, zoom_max: hi};
+  const [lo, hi] = zoomRange(), t = FilmCam.tiltDegrees(refGrav, grav);
+  return Object.assign({zoom: Math.round(zoomNow() * 100) / 100, zoom_min: lo, zoom_max: hi}, FilmCam.batteryFields(bat), t == null ? {} : {tilt_deg: Math.round(t)});
 }
 async function loop() {
   if (looping) return; looping = true;

@@ -335,7 +335,8 @@ class App:
         return {"ok": True, "guest": True, "show": bool(self.s["show"]), "featured": feat,
                 "air_s": int(self._airtime.get(aid, 0.0)),               # seconds on the big screen this show: the thank-you
                 "ahead": line.index(aid) if aid in line else None,      # how many others pressed Feature me before this guest
-                "feature_left": round(max(0.0, self._guest_feat.get(aid, t) + self.s["interval"] - t), 1) if feat else 0,
+                "feature_left": round(max(0.0, self._guest_feat.get(aid, t) + self.s["interval"] - t), 1) if feat and not a.get("unlimited") else 0,
+                "unlimited": bool(a.get("unlimited")),
                 "again_in": round(max(0.0, self._guest_wait.get(aid, 0.0) - t), 1), "interval": self.s["interval"],
                 "on_air": self.engine.status().get("current") == aid, "blocked": not a.get("enabled", True),
                 "stream": False, "snapshot_every": self._photo_every(a),
@@ -346,11 +347,13 @@ class App:
         let go, or the iPad cut away) waits one interval before it may press again."""
         t, n = self.now(), self.s["interval"]
         for aid, at in list(self._guest_feat.items()):
-            if not after and t - at >= n:
+            free = bool(self.s["angles"].get(aid, {}).get("unlimited"))     # the director gave this guest as long as they like
+            if not after and t - at >= n and not free:
                 self.director.feature(aid, False)
             elif after and aid not in self.director.featured():
                 del self._guest_feat[aid]
-                self._guest_wait[aid] = t + n
+                if not free:
+                    self._guest_wait[aid] = t + n
                 self.log("feature", angle=aid, on=False)
 
     def _drop_guest(self, aid: str):
@@ -539,6 +542,8 @@ class App:
                 a["audio_channels"] = sorted({int(c) for c in fields["audio_channels"]})
             if "snapshot_every" in fields:
                 a["snapshot_every"] = max(0, int(fields["snapshot_every"]))
+            if "unlimited" in fields and a.get("guest"):
+                a["unlimited"] = bool(fields["unlimited"])  # a guest the director lets stay on the big screen as long as they like
             if "enabled" in fields:
                 a["enabled"] = bool(fields["enabled"])     # False = "Keep out of the Stream"
                 self.director.set_kept_out(self._kept_out())
@@ -1058,7 +1063,7 @@ class App:
                 if v:
                     n_alerts += len(v["alerts"])
                 angles.append({"id": aid, "name": a["name"], "kind": "guest" if a.get("guest") else "phone", "port": a["port"],
-                               "guest": bool(a.get("guest")),
+                               "guest": bool(a.get("guest")), "unlimited": bool(a.get("unlimited")),
                                "audio_channels": a["audio_channels"], "enabled": a.get("enabled", True),
                                "snapshot_every": a.get("snapshot_every", self.s["snapshot_every"]),
                                "phone": v, "live": aid in live, "on_air": st.get("current") == aid,

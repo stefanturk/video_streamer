@@ -1308,6 +1308,33 @@ class GuestTests(unittest.TestCase):
         r = self.app.report(guest(feature=True), "1.2.3.4")
         self.assertTrue(r["featured"]); self.assertEqual(0, r["again_in"])
 
+    def test_an_unlimited_guest_stays_on_air_past_the_time_and_can_go_again_at_once(self):
+        n = self.app.s["interval"]
+        self.app.report(guest(), "1.2.3.4"); self.app.set_angle("guest-ab12", {"unlimited": True})
+        r = self.app.report(guest(feature=True), "1.2.3.4")
+        self.assertTrue(r["featured"]); self.assertTrue(r["unlimited"]); self.assertEqual(0, r["feature_left"])
+        for _ in range(5):
+            self.later(n + 0.5); r = self.app.report(guest(feature=True), "1.2.3.4")
+        self.assertTrue(r["featured"]); self.assertTrue(r["on_air"])                      # five times the normal turn, still there
+        r = self.app.report(guest(feature=False), "1.2.3.4")
+        self.assertEqual(0, r["again_in"])
+        self.assertTrue(self.app.report(guest(feature=True), "1.2.3.4")["featured"])       # no wait before the next turn
+
+    def test_unlimited_is_per_guest_off_by_default_and_the_ipad_can_see_and_clear_it(self):
+        self.app.report(guest(), "1.2.3.4"); self.app.report(guest("guest-zz99", model="Bo"), "1.2.3.4")
+        self.assertFalse(self.app.report(guest(), "1.2.3.4")["unlimited"])
+        self.app.set_angle("guest-zz99", {"unlimited": True})
+        ang = {x["id"]: x for x in self.app.state()["angles"]}
+        self.assertEqual((False, True), (ang["guest-ab12"]["unlimited"], ang["guest-zz99"]["unlimited"]))
+        self.app.set_angle("guest-zz99", {"unlimited": False})
+        self.assertFalse(self.app.report(guest("guest-zz99", model="Bo"), "1.2.3.4")["unlimited"])
+
+    def test_an_unlimited_guest_is_still_cut_when_the_ipad_cuts_away_and_then_waits_nothing(self):
+        self.app.report(guest(), "1.2.3.4"); self.app.set_angle("guest-ab12", {"unlimited": True})
+        self.app.report(guest(feature=True), "1.2.3.4"); self.app.pick("a")
+        r = self.app.report(guest(feature=True), "1.2.3.4")
+        self.assertFalse(r["featured"]); self.assertEqual(0, r["again_in"])
+
     def test_guests_are_not_saved(self):
         self.app.report(guest(), "1.2.3.4")
         self.app.set_angle("a", {"name": "Horns"})

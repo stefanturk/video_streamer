@@ -33,6 +33,7 @@ button{font:inherit;color:inherit;border:0;background:none;cursor:pointer}
 .seg button{padding:0 13px;min-height:38px;border-radius:7px;color:var(--dim);font-weight:700;font-size:12px;letter-spacing:1px;text-transform:uppercase}
 .seg button.on{background:#e0e0e0;color:#080808}
 .seg button:disabled{opacity:.3}
+.btn.on{background:#3a2f00;border-color:#f5c400;color:#f5c400}
 .btn{background:var(--panel2);border:1px solid var(--line);border-radius:10px;min-height:40px;padding:0 14px;font-weight:700;font-size:12px;letter-spacing:1px;text-transform:uppercase}
 .btn.go{background:#1d3a24;border-color:#2c5c37;color:#bff5cf}
 .btn.stop{background:#3a1416;border-color:#6a2226;color:#ffc9cc}
@@ -559,9 +560,11 @@ async function openWatch(){
   // who is filming from a link right now, with a Block button each (a blocked guest stays on screen but is never put on air)
   const guests = (S.angles || []).filter(x => x.guest);
   $("#roster").innerHTML = guests.length ? `<label style="margin-top:14px">Filming from a link now (${guests.length}/4)</label>` + guests.map(g =>
-    `<div style="display:flex;align-items:center;gap:8px;margin:5px 0"><span style="flex:1;overflow:hidden;text-overflow:ellipsis;white-space:nowrap">${esc(g.name)}${g.on_air ? " · on air" : ""}${g.enabled ? "" : " · blocked"}</span>
+    `<div style="display:flex;align-items:center;gap:8px;margin:5px 0"><span style="flex:1;overflow:hidden;text-overflow:ellipsis;white-space:nowrap">${esc(g.name)}${g.on_air ? " · on air" : ""}${g.enabled ? "" : " · blocked"}${g.unlimited ? " · unlimited" : ""}</span>
+      <button class="btn${g.unlimited ? " on" : ""}" data-g="${esc(g.id)}" data-unl="${g.unlimited ? 0 : 1}">${g.unlimited ? "Limit" : "Unlimited"}</button>
       <button class="btn" data-g="${esc(g.id)}" data-on="${g.enabled ? 0 : 1}">${g.enabled ? "Block" : "Allow"}</button></div>`).join("") : "";
-  $("#roster").onclick = e => { const b = e.target.closest("button[data-g]"); if (b) api("/api/angle", {id: b.dataset.g, enabled: b.dataset.on === "1"}).then(() => setTimeout(openWatch, 300)); };
+  $("#roster").onclick = e => { const b = e.target.closest("button[data-g]"); if (!b) return;
+    api("/api/angle", b.dataset.unl != null ? {id: b.dataset.g, unlimited: b.dataset.unl === "1"} : {id: b.dataset.g, enabled: b.dataset.on === "1"}).then(() => setTimeout(openWatch, 300)); };
   $("#g_open").onclick = e => { const x = e.target.closest("button"); if (x) api("/api/guests_open", {on: x.dataset.v === "1"}).then(() => setTimeout(openWatch, 300)); };
   $("#f_code").onclick = e => { const x = e.target.closest("button"); if (!x) return; api("/api/film_code", {on: x.dataset.v === "1"}).then(() => setTimeout(openWatch, 300)); };
   try {

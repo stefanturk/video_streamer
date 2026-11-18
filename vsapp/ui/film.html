@@ -401,21 +401,21 @@ function paint() {
   else if (!L.show) why = "<b>The show hasn't started yet.</b> Keep this page open.";
   else if (L.blocked) why = "The director has <b>turned your camera off</b> for now.";
   else if (sendState !== "on") why = "Connecting your camera…";
-  else if (L.featured) why = L.on_air ? "<b>You're on the big screen!</b> Hold steady."
+  else if (L.featured) why = L.on_air ? (L.unlimited ? "<b>You're on the big screen!</b> The director gave you as long as you like. Tap to stop." : "<b>You're on the big screen!</b> Hold steady.")
     : L.ahead > 0 ? "<b>You're in line:</b> " + L.ahead + " camera" + (L.ahead > 1 ? "s" : "") + " before yours. Stay on this page."
     : "<b>You're next!</b> Hold steady.";
   else if (L.on_air) why = "<b>You're on the big screen!</b> Hold steady.";          // the iPad put this camera there
   else if (again > 0) why = L.air_s > 0 ? "<b>Thanks!</b> You were on the big screen for " + L.air_s + " second" + (L.air_s === 1 ? "" : "s") + ". You can go again in a moment." : "Nice shot! You can feature again in a moment.";
-  else why = "Point at the stage, then press <b>★ Feature me</b> for " + Math.round(L.interval || 6) + " seconds on the big screen.";
+  else why = L.unlimited ? "Point at the stage, then press <b>★ Feature me</b>. <b>You can stay on the big screen as long as you like.</b>" : "Point at the stage, then press <b>★ Feature me</b> for " + Math.round(L.interval || 6) + " seconds on the big screen.";
   msg.innerHTML = why; msg.style.display = why ? "block" : "none";
   const off = !stream || !L.ok || !L.show || L.blocked || L.lost || sendState !== "on" || turn || (!L.featured && again > 0);
   feat.disabled = off && !L.featured;
   feat.classList.toggle("on", !!L.featured);
-  if (L.featured) { label = "★ FEATURED"; sub = "tap to stop · " + Math.ceil(left) + " s"; }
+  if (L.featured) { label = "★ FEATURED"; sub = L.unlimited ? "tap to stop" : "tap to stop · " + Math.ceil(left) + " s"; }
   else if (again > 0) sub = "again in " + again + " s";
   else if (turn) sub = "turn sideways";
   $("#featlabel").textContent = label; $("#featsub").textContent = sub;
-  bar.style.width = L.featured && L.interval ? Math.round(100 * (1 - left / L.interval)) + "%" : "0";
+  bar.style.width = L.featured && L.interval && !L.unlimited ? Math.round(100 * (1 - left / L.interval)) + "%" : "0";
 }
 setInterval(paint, 250);
 addEventListener("resize", () => { paint(); kick(); });

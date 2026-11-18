@@ -45,25 +45,28 @@ const keyOf = f => "vs_up_" + [f.name, f.size, f.lastModified].join("|");
 const sleep = ms => new Promise(r => setTimeout(r, ms));
 function store(k, v){ try { v == null ? localStorage.removeItem(k) : localStorage.setItem(k, v); } catch (e) {} }
 function load(k){ try { return localStorage.getItem(k); } catch (e) { return null; } }
-$("#file").onchange = e => { files = Array.from(e.target.files || []); $("#go").disabled = !files.length;
+$("#file").onchange = e => { if (busy) return; files = Array.from(e.target.files || []); $("#go").disabled = !files.length;
   $("#pick").textContent = !files.length ? "Choose videos" : files.length == 1 ? files[0].name + "  ·  " + mb(files[0].size) : files.length + " videos  ·  " + mb(files.reduce((a, f) => a + f.size, 0)); say(""); };
 async function jpost(url, body){ const r = await fetch(url, {method: "POST", headers: {"Content-Type": "application/json"}, body: JSON.stringify(body)}); return {status: r.status, j: await r.json().catch(() => ({}))}; }
 let tag = "";                                                      // "video 2 of 5: " while several are going
 function finished(state, k){
-  $("#fill").style.width = "100%"; store(k, null);
+  $("#fill").style.width = "100%"; store(k, null); store("vs_done_" + k, String(Date.now()));       // remembered for 6 hours: a retry skips it
   say(tag + (state === "stored" ? "Got it. Thank you!" : state === "duplicate" ? "We already have this video. Thank you!" : "That does not look like a video, so we did not keep it."), state === "not a video" ? "bad" : "ok");
   return true;
 }
 async function send(){                                              // the chosen videos, one after another; stops at the first that fails
   if (busy || !files.length) return; busy = true; $("#go").disabled = true; $("#bar").style.display = "block";
-  let sent = 0;
+  let sent = 0; const queue = files.slice();                      // changing the choice while it sends does not disturb the queue
   try {
-    for (let i = 0; i < files.length; i++) {
-      file = files[i]; tag = files.length > 1 ? "Video " + (i + 1) + " of " + files.length + ": " : "";
+    for (let i = 0; i < queue.length; i++) {
+      file = queue[i]; tag = queue.length > 1 ? "Video " + (i + 1) + " of " + queue.length + ": " : "";
+      const was = +load("vs_done_" + keyOf(file)) || 0;
+      if (Date.now() - was < 6 * 3600e3) { sent++; continue; }       // already arrived before the queue stopped
       if (!(await sendOne())) return;
       sent++;
     }
-    if (files.length > 1) say("All " + sent + " videos are in. Thank you!", "ok");
+    if (queue.length > 1) say("All " + sent + " videos are in. Thank you!", "ok");
+    else if (!$("#st").textContent) say("We already have this video. Thank you!", "ok");
   } finally { busy = false; $("#go").disabled = !files.length; }
 }
 async function sendOne(){
@@ -71,7 +74,9 @@ async function sendOne(){
   try {
     if (token) { const r = await fetch("/film/upload/status?token=" + encodeURIComponent(token) + cq); if (r.ok) { const sj = await r.json(); got = sj.received; if (sj.state && sj.state !== "partial") return finished(sj.state, k); } else token = null; }
     if (!token) {
-      const s = await jpost("/film/upload/start", {name: file.name, size: file.size, code});
+      let s = await jpost("/film/upload/start", {name: file.name, size: file.size, code});
+      for (let w = 0; s.status === 429 && w < 12; w++) {            // the Pi is busy with others: wait for a free place, then carry on
+        say(tag + "Waiting for a free place…"); await sleep(10000); s = await jpost("/film/upload/start", {name: file.name, size: file.size, code}); }
       if (s.status !== 201) { say(tag + (s.j.error || "The Pi can't take this video right now."), "bad"); return false; }
       token = s.j.token; store(k, token); got = 0;
     }

@@ -103,6 +103,8 @@ class ServerTests(unittest.TestCase):
         code, body, h = self.call("/film/send"); self.assertEqual(200, code); self.assertIn(b"Send your video", body)
         self.assertIn(b"multiple", body)                                              # several at once, one after another
         self.assertIn("default-src", h.get("Content-Security-Policy", ""))
+        self.assertIn(b"vs_done_", body)                                              # a finished video is remembered: a retry does not send it again
+        self.assertIn(b"const queue = files.slice()", body)                           # the list is fixed when Send is pressed
         film = open(os.path.join(os.path.dirname(__file__), "..", "ui", "film.html"), "rb").read()
         self.assertIn(b"/film/send", film)                                            # offered on the first screen, no show needed
 

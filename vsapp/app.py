@@ -42,7 +42,7 @@ GUEST_IDLE_S = 300.0   # ...or a phone lying still this long that nobody feature
 GUEST_FORGET_S = 10.0  # a guest page silent this long is gone: its tile goes (a live page polls every 4 s)
 GUEST_READ = "rtsp://127.0.0.1:8554"   # where the engine reads a guest's camera (MediaMTX; path = the guest's id)
 
-DEFAULTS = {"show": False, "output": "hdmi", "control": "auto", "band": None, "interval": 6.0, "silence_s": 4.0, "snapshot_every": 30,
+DEFAULTS = {"show": False, "show_started": None, "output": "hdmi", "control": "auto", "band": None, "interval": 6.0, "silence_s": 4.0, "snapshot_every": 30,
             "size": "1080p", "angles": {}, "quiet_source": {}, "quiet_rotate": False, "film_code": "", "guests_open": True,
             "keep_recordings": True,    # kept for old settings files: Stop show never deletes anything any more
             "pin_hash": "", "pin_salt": "", "mac_url": "", "mac_key": "", "auto_collect": True, "target": ""}   # the operator PIN (salted PBKDF2): deleting anything asks for it
@@ -347,7 +347,8 @@ class App:
         let go, or the iPad cut away) waits one interval before it may press again."""
         t, n = self.now(), self.s["interval"]
         for aid, at in list(self._guest_feat.items()):
-            free = bool(self.s["angles"].get(aid, {}).get("unlimited"))     # the director gave this guest as long as they like
+            ga = self.s["angles"].get(aid, {})
+            free = bool(ga.get("unlimited")) and ga.get("enabled", True)     # the director gave this guest as long as they like (a blocked one has none)
             if not after and t - at >= n and not free:
                 self.director.feature(aid, False)
             elif after and aid not in self.director.featured():
@@ -546,6 +547,8 @@ class App:
                 a["unlimited"] = bool(fields["unlimited"])  # a guest the director lets stay on the big screen as long as they like
             if "enabled" in fields:
                 a["enabled"] = bool(fields["enabled"])     # False = "Keep out of the Stream"
+                if not a["enabled"] and a.get("guest"):
+                    self.director.feature(aid, False)      # blocking a guest takes them off the big screen now, however long their turn was
                 self.director.set_kept_out(self._kept_out())
             self._save()
             self._rebuild_picker()
@@ -601,7 +604,9 @@ class App:
         with self.lock:
             self.s["show"] = True; self._save()
             self._airtime = {}; self._air_t = 0.0
-            self._show_t0, self._show_t1, self._cuts, self._bat_min = self.now(), None, 0, {}
+            t0 = self.now()
+            self._show_t0, self._show_t1, self._cuts, self._bat_min = t0, None, 0, {}
+            self.s["show_started"] = t0; self._save()         # a restart in the middle of a show keeps its name
             self._guest_names = {g: self.s["angles"][g]["name"] for g in self._guests()}
             self._leveled = set()
             for aid in self.s["angles"]:              # phones waiting in a long-poll get it now (others on their first report)
@@ -610,7 +615,7 @@ class App:
             self._pi_rec_why = ""
             rs = getattr(self.engine, "record_start", None)
             if rs is not None:
-                self._pi_rec_why = rs(time.strftime("%Y%m%d-%H%M%S", time.localtime(self.now()))) or ""
+                self._pi_rec_why = rs(time.strftime("%Y%m%d-%H%M%S", time.localtime(t0))) or ""
                 if self._pi_rec_why:
                     self.log("pi_record_off", why=self._pi_rec_why)
             self._decide()
@@ -618,7 +623,8 @@ class App:
 
     def show_tag(self) -> Optional[str]:
         """The current show's name (its start time, like its recording folders), else the last one's; None before any show this run."""
-        return time.strftime("%Y%m%d-%H%M%S", time.localtime(self._show_t0)) if self._show_t0 is not None else None
+        t0 = self._show_t0 if self._show_t0 is not None else (self.s.get("show_started") if self.s.get("show") else None)
+        return time.strftime("%Y%m%d-%H%M%S", time.localtime(t0)) if isinstance(t0, (int, float)) else None
 
     def stop_show(self):
         """Explicit stop by the operator: tell every phone to stop recording, once."""
@@ -787,6 +793,7 @@ class App:
 
     def files_view(self) -> dict:
         """Everything the Files sheet and the Show over checklist need: per phone, each file with where it is, and what blocks it."""
+        guest_videos = self._guest_videos()                   # a directory listing on the USB drive: never while holding the lock
         with self.lock:
             phones, n_unsafe, b_unsafe = [], 0, 0
             for aid, a in sorted(self.s["angles"].items(), key=lambda kv: kv[1].get("order", 0)):
@@ -805,7 +812,7 @@ class App:
                     "mac": (self.mac.public() if self.mac and hasattr(self.mac, "public") else None), "pin_set": self.pin_is_set(),
                     "targets": self.targets_view(),
                     "auto_collect": bool(self.s.get("auto_collect", True)), "show": bool(self.s["show"]),
-                    "guest_videos": self._guest_videos(),
+                    "guest_videos": guest_videos,
                     "pi_record": self._pi_record_state()}
 
     def _pi_record_state(self) -> dict:

@@ -1365,6 +1365,27 @@ class GuestTests(unittest.TestCase):
         self.assertLessEqual(sum(air.values()), 12 * n / 2 + n)                                                  # airtime never counts more than the clock
         self.assertGreater(air.get("guest-uu01", 0), 0)
 
+    def test_blocking_an_unlimited_guest_takes_them_off_the_big_screen_at_once(self):
+        self.app.report(guest(), "1.2.3.4"); self.app.set_angle("guest-ab12", {"unlimited": True})
+        self.assertTrue(self.app.report(guest(feature=True), "1.2.3.4")["featured"])
+        self.app.set_angle("guest-ab12", {"enabled": False})
+        self.assertNotIn("guest-ab12", self.app.director.featured())
+        self.later(1); r = self.app.report(guest(feature=True), "1.2.3.4")
+        self.assertFalse(r["featured"]); self.assertNotEqual("guest-ab12", self.eng.last("pick"))
+
+    def test_a_blocked_guest_made_unlimited_is_still_just_blocked(self):
+        self.app.report(guest(), "1.2.3.4"); self.app.set_angle("guest-ab12", {"enabled": False, "unlimited": True})
+        self.assertFalse(self.app.report(guest(feature=True), "1.2.3.4")["featured"])
+
+    def test_the_show_name_survives_a_restart_in_the_middle_of_a_show(self):
+        tag = self.app.show_tag()
+        again = App(self.path, FakeEngine(), Registry(now=lambda: self.t[0]), FakeAudio(), assets_dir=os.path.join(self.dir, "assets"),
+                    now=lambda: self.t[0] + 500, srt_base=9000)
+        self.assertTrue(again.s["show"]); self.assertEqual(tag, again.show_tag())
+
+    def test_the_pi_recording_folder_and_the_guest_folder_share_one_show_name(self):
+        self.assertEqual(self.app.show_tag(), self.eng.calls and [c for c in self.eng.calls if c[0] == "record_start"][-1][1])
+
     def test_guests_are_not_saved(self):
         self.app.report(guest(), "1.2.3.4")
         self.app.set_angle("a", {"name": "Horns"})

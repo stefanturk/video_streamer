@@ -28,6 +28,12 @@ Marked **built** (overnight), **next** (small, safe, worth doing), **needs you**
 - **Guest clips** - keep each guest's on-air seconds on the Pi (MediaMTX can record the guest path). **needs you** (privacy: do
   guests agree to be recorded?)
 
+- **Files sheet: one kind of percentage** - the phone's name row shows its battery % (e.g. "16%", "74%") right above the blue
+  "Copying N%" chips, so it looks like copy progress that is stuck. Drop the battery from that header (it is on the tile) or label
+  it with the bolt/"battery". the owner's note 2026-11-17: no need to show that number there. **next** (not built)
+- **Auto-copy off should cancel the running queue** - today it only stops new files from starting; the phone finishes the whole
+  queue until the server restarts (`Collector.cancel` exists, nothing calls it). **next**
+
 ## Safety and security
 - **Operator PIN** for the control room (today anyone on the LAN can purge recordings). **needs you** (decision), see big-plans.md.
 - **Show code for /film** - **built (P3)**.

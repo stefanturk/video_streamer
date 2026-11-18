@@ -20,9 +20,15 @@ body{display:flex;flex-direction:column;gap:10px;padding:max(10px,env(safe-area-
 button{font:inherit;color:inherit;border:0;background:none;cursor:pointer}
 
 /* ── top bar ── */
-.top{display:flex;align-items:center;gap:10px;flex-wrap:wrap;flex:0 0 auto}
-.brand{font-weight:800;font-size:17px;letter-spacing:.3px;margin-right:4px}
-.brand small{display:block;color:var(--dim);font-weight:500;font-size:10.5px;letter-spacing:.5px}
+.top{display:flex;align-items:center;gap:6px;flex-wrap:nowrap;flex:0 0 auto;min-width:0}
+.top>*{flex:0 1 auto;min-width:0;white-space:nowrap}
+.top .btn{padding:0 10px;letter-spacing:.6px}
+.top .seg button{padding:0 10px;letter-spacing:.6px}
+.top .every b{min-width:64px}
+.pill[hidden]{display:none}
+.top .seg,.top .every{flex:0 0 auto}
+.top #rigpill{overflow:hidden;text-overflow:ellipsis;max-width:220px}
+@media (max-width:900px){.top{gap:4px}.top .seg button{min-width:0;padding:0 6px}.top .every button{width:26px}.top .every b{min-width:48px}.top .btn{padding:0 6px;letter-spacing:.2px}.top .btn{padding:0 8px;font-size:11px}.top .seg button{padding:0 8px;font-size:11px}.top .every button{width:30px}.top .every b{min-width:54px;font-size:11px}}
 .seg{display:inline-flex;background:var(--panel);border:1px solid var(--line);border-radius:10px;padding:3px;gap:2px}
 .seg button{padding:0 13px;min-height:38px;border-radius:7px;color:var(--dim);font-weight:700;font-size:12px;letter-spacing:1px;text-transform:uppercase}
 .seg button.on{background:#e0e0e0;color:#080808}
@@ -34,12 +40,12 @@ button{font:inherit;color:inherit;border:0;background:none;cursor:pointer}
 .every button{width:36px;min-height:38px;border-radius:7px;font-size:18px;color:#aaa}
 .every b{min-width:74px;text-align:center;font-size:12px;letter-spacing:.5px;color:#ccc;font-variant-numeric:tabular-nums}
 .every.off{opacity:.35}
-.spacer{flex:1}
+.spacer{flex:1 1 0;min-width:0}
 .pill{display:inline-flex;align-items:center;gap:6px;border-radius:999px;padding:6px 11px;font-size:12px;font-weight:700;background:var(--panel2);color:var(--dim);border:1px solid var(--line)}
 .pill.ok{color:var(--ok)}.pill.warn{color:var(--warn)}.pill.bad{color:var(--bad)}
 .dot{width:8px;height:8px;border-radius:50%;background:currentColor;display:inline-block}
 .ready{border-radius:8px;padding:6px 10px;font-weight:700;font-size:13px;display:none;background:#1b1b1b;border:1px solid #2a2a2a;color:#cfcfcf}
-.ready .setlen,.ready .fixbtn{background:#262626;border-radius:6px;padding:0 9px;margin:0 3px;font-weight:800}
+.ready .fixbtn{background:#262626;border-radius:6px;padding:0 9px;margin:0 3px;font-weight:800}
 .ready.ok{display:block;color:#8fd19e}.ready.no{display:block;border-color:#7a3a1a;color:#ffb27a}.ready span{display:inline-block;margin:2px 10px 2px 0}
 .offline{background:var(--bad);color:#fff;text-align:center;padding:6px;border-radius:8px;font-weight:700;display:none}
 
@@ -83,6 +89,8 @@ button{font:inherit;color:inherit;border:0;background:none;cursor:pointer}
 .tile.next{border-color:var(--next)}
 .tile.press{border-color:#fff;box-shadow:0 0 0 3px #fff,0 0 18px 5px rgba(255,255,255,.75)}
 .tile.off{opacity:.45}
+.tile.trouble{animation:tflash .7s ease-in-out infinite alternate}
+@keyframes tflash{from{box-shadow:0 0 0 2px #ff3b3b,0 0 10px 2px rgba(255,59,59,.5)}to{box-shadow:0 0 0 4px #ff3b3b,0 0 26px 8px rgba(255,59,59,.9)}}
 .tile.offline .shot img{display:none}.tile.offline .shot{background:#0b0b0b}.tile.offline .none{display:none!important}
 .tile.offline .shot::before{content:"NOT CONNECTED";position:absolute;inset:0;display:flex;align-items:center;justify-content:center;color:#c9a0a0;font-size:13px;font-weight:800;letter-spacing:2px}
 .tile.failed .shot::after{content:"didn't start";position:absolute;inset:auto 0 0 0;background:rgba(90,10,14,.85);color:#fff;font-size:11px;font-weight:800;text-align:center;padding:3px;letter-spacing:1px;text-transform:uppercase}
@@ -150,12 +158,11 @@ button{font:inherit;color:inherit;border:0;background:none;cursor:pointer}
 <div class="offline" id="offline">Lost contact with host.local — retrying…</div>
 
 <div class="top">
-  <div class="brand">host.local<small id="srv">control room</small></div>
+  <span class="pill warn" id="rigpill" hidden></span>
   <button class="btn go" id="showbtn" style="min-width:128px">Start show</button>
   <div class="seg" id="ctl"><button data-v="manual">Manual</button><button data-v="auto">Auto</button><button data-v="smart" id="smartbtn">Smart</button></div>
   <div class="every" id="every"><button data-d="-1" aria-label="faster">−</button><b id="everytxt">every 6 s</b><button data-d="1" aria-label="slower">+</button></div>
   <div class="spacer"></div>
-  <b id="clock" style="display:none;font-size:15px;margin-right:6px"></b>
   <button class="btn" id="hidebtn" title="Tuck away phones that are not connected">Hide offline</button>
   <button class="btn" id="backbtn" title="Back to the camera that was on before (key B)">Back</button>
   <button class="btn" id="panicbtn" title="Logo on the TVs now. Stays until you tap a camera.">Logo now</button>
@@ -235,17 +242,9 @@ function openReport(r){
   $("#copyrep").onclick = () => copyText(reportText(r)).then(ok => toast(ok ? "Report copied" : "Could not copy"));
 }
 // Before the show starts: "ready" or what to fix first (a phone at 10% and not charging is the classic)
-// The set clock next to the name while the show runs: "42:10 left", amber in the last 5 minutes, "over by 3:00" after
-function clockChip(){
-  const e = $("#clock"), t = S.left_s;
-  if (t == null) { e.style.display = "none"; return; }
-  const a = Math.abs(Math.round(t)), m = Math.floor(a / 60) + ":" + String(a % 60).padStart(2, "0");
-  e.style.display = ""; e.textContent = t >= 0 ? m + " left" : "over by " + m;
-  e.style.color = t < 0 ? "#ff8a8a" : t < 300 ? "#ffb27a" : "#9a9a9a";
-}
-// Optional beep (off by default, this device only): a short tone when a phone newly drops out or turns red during the show
-let beepOn = false; try { beepOn = localStorage.getItem("vs_beep") === "1"; } catch (e) {}
-let beepCtx = null, troubleSeen = null;
+// A phone newly drops out or turns red during the show: its tile flashes red for a few seconds, and the device buzzes where the browser
+// can (Android and some others; iPad Safari has no vibrate, so there the flash is the signal). No sound.
+let troubleSeen = null;
 function troubleSet(st){                       // "phoneId:kind" for every red alert of a connected-or-lost phone, only while the show runs
   const out = new Set(); if (!st || !st.show) return out;
   for (const a of st.angles || []) { if (a.guest || !a.phone) continue;
@@ -253,39 +252,33 @@ function troubleSet(st){                       // "phoneId:kind" for every red a
   return out;
 }
 function newTrouble(prev, now){ return prev ? [...now].filter(k => !prev.has(k)) : []; }
-function beepWatch(){
+function troubleWatch(){
   const now = troubleSet(S), fresh = newTrouble(troubleSeen, now); troubleSeen = now;
-  if (beepOn && fresh.length) beep();
-}
-function beep(){
-  try {
-    beepCtx = beepCtx || new (window.AudioContext || window.webkitAudioContext)();
-    for (const [i, f] of [[0, 880], [0.22, 660]]) { const o = beepCtx.createOscillator(), g = beepCtx.createGain(); o.frequency.value = f; o.connect(g); g.connect(beepCtx.destination);
-      const t = beepCtx.currentTime + i; g.gain.setValueAtTime(0.2, t); g.gain.exponentialRampToValueAtTime(0.001, t + 0.18); o.start(t); o.stop(t + 0.2); }
-  } catch (e) {}
+  if (!fresh.length) return;
+  try { navigator.vibrate && navigator.vibrate([250, 120, 250]); } catch (e) {}
+  for (const k of fresh) { const t = tiles[k.slice(0, k.lastIndexOf(":"))]; if (!t) continue;
+    t.el.classList.add("trouble"); clearTimeout(t.troubleT); t.troubleT = setTimeout(() => t.el.classList.remove("trouble"), 6000); }
 }
 function rigChip(){
-  const w = S.rig && S.rig.warn || [], e = $("#srv");
-  e.textContent = w.length ? "⚠ " + w[0] : "control room"; e.style.color = w.length ? "#ffb27a" : "";
+  const w = S.rig && S.rig.warn || [], e = $("#rigpill");
+  e.hidden = !w.length; e.textContent = w.length ? "⚠ " + w[0] : "";
 }
 function fixBtn(kind){
   return kind === "band" ? ` <button class="fixbtn fixband">Choose</button>` : kind === "install" ? ` <button class="fixbtn fixinstall">How</button>` : "";
 }
 function readyBanner(){
-  rigChip(); paintHide(); clockChip(); beepWatch(); paintFilesBadge();
+  rigChip(); paintHide(); troubleWatch(); paintFilesBadge();
   if (prevShow === true && S.show === false && S.report && S.report.seconds > 5) openShowOver();     // the show just stopped: files first, the report one tap away
   prevShow = S.show;
   const e = $("#ready"), r = S.ready;
   if (!r || S.show) { e.style.display = "none"; e.className = "ready"; return; }
   e.className = "ready " + (r.ok ? "ok" : "no");
-  e.innerHTML = (r.ok ? "✓ Ready to start" : "Before you start: " + r.problems.map((p, i) => `<span>• ${esc(p)}${fixBtn((r.fix || [])[i])}</span>`).join(""))
-    + `<span style="float:right;color:#9a9a9a;font-weight:600">Set <button class="setlen" data-d="-15">−</button> ${S.set_minutes} min <button class="setlen" data-d="15">+</button></span>`;
+  e.innerHTML = (r.ok ? "✓ Ready to start" : "Before you start: " + r.problems.map((p, i) => `<span>• ${esc(p)}${fixBtn((r.fix || [])[i])}</span>`).join(""));
   e.querySelectorAll(".fixband").forEach(b => b.onclick = openBands);
   e.querySelectorAll(".fixinstall").forEach(b => b.onclick = () => showSheet(`<h2>Update the phone app</h2><div class="hint">Plug the phone into the Mac (or use wireless adb) and run:</div>
     <div class="addr" style="margin-top:10px">adb install -r --user 0 dist/videostreamer-debug.apk</div>
     <div class="hint" style="margin-top:8px">The <b>--user 0</b> matters: the phones have a Work profile. Open the app afterwards.</div>
     <div class="row" style="margin-top:14px"><button class="btn" style="margin-left:auto" onclick="closeSheet()">Done</button></div>`));
-  e.querySelectorAll(".setlen").forEach(b => b.onclick = () => api("/api/set_minutes", {minutes: S.set_minutes + +b.dataset.d}));
 }
 setInterval(poll, 500); poll();
 
@@ -546,9 +539,6 @@ async function openWatch(){
   showSheet(`<h2>Stream</h2><div class="hint">Point a phone camera at a code. TVs on the Pi's HDMI need nothing.</div>
     <div id="qrs" class="qrs"><div class="hint">…</div></div><div id="addrs"></div>
     <div id="roster"></div>
-    <label style="margin-top:14px">Alerts</label>
-    <div class="seg" id="beepsw" style="display:flex"><button data-v="0" class="${beepOn ? "" : "on"}">Silent</button><button data-v="1" class="${beepOn ? "on" : ""}">Beep when a phone drops</button></div>
-    <div class="hint">A short two-tone beep on this device when a phone goes silent or turns red during a show.</div>
     <div id="pastshows"></div>
     <label style="margin-top:14px">TVs</label>
     <div class="row"><button class="btn" id="testtv" ${S.show ? "disabled" : ""}>${S.test_tvs ? "Stop the test pattern" : "Test the TVs"}</button></div>
@@ -559,10 +549,6 @@ async function openWatch(){
     <div class="seg" id="f_code" style="display:flex"><button data-v="0" class="${S.film_code ? "" : "on"}">Anyone with the link</button><button data-v="1" class="${S.film_code ? "on" : ""}">Needs the code</button></div>
     <div class="hint">${S.film_code ? "The code is in the QR link above. Turning it off and on again makes a new one." : "Anyone on this Wi-Fi who opens the film link can add a camera (up to 4)."}</div>
     <div class="row" style="margin-top:14px"><button class="btn" style="margin-left:auto" onclick="closeSheet()">Done</button></div>`);
-  $("#beepsw").onclick = e => { const b = e.target.closest("button"); if (!b) return; beepOn = b.dataset.v === "1";
-    try { localStorage.setItem("vs_beep", beepOn ? "1" : "0"); } catch (x) {}
-    if (beepOn) beep();                                  // the tap that turns it on also unlocks the browser's audio
-    $("#beepsw").querySelectorAll("button").forEach(x => x.classList.toggle("on", x === b)); };
   fetch("/api/shows", {cache: "no-store"}).then(r => r.json()).then(j => {
     const list = j.shows || []; if (!list.length) return;
     $("#pastshows").innerHTML = `<label style="margin-top:14px">Past shows</label>` + list.map((x, i) =>

@@ -419,8 +419,6 @@ def make_handler(app):
                     app.pick_source(str(body["id"]))
                 elif path == "/api/test_tvs":
                     app.set_test_tvs(bool(body["on"]))
-                elif path == "/api/set_minutes":
-                    app.set_set_minutes(float(body["minutes"]))
                 elif path == "/api/guests_open":
                     app.set_guests_open(bool(body["on"]))
                 elif path == "/api/film_code":

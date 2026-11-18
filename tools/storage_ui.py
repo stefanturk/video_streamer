@@ -51,6 +51,26 @@ def main():
         with sync_playwright() as pw:
             b = pw.chromium.launch(channel="chrome", headless=True)
             pg = b.new_page(viewport={"width": 1180, "height": 820}); pg.goto(f"http://127.0.0.1:{P_SRV}/"); time.sleep(2)
+            # top bar: no "host.local / control room" text, no set-length control, and every button on ONE row at iPad widths
+            body = pg.inner_text("body")
+            assert "control room" not in body and "host.local" not in pg.inner_text(".top") and "Set " not in body and "min left" not in body, "old top-bar text is back"
+            for w in (1180, 1024, 820, 768):
+                pg.set_viewport_size({"width": w, "height": 820}); time.sleep(0.3)
+                ys = pg.eval_on_selector_all(".top > *:not([hidden]):not(.spacer)", "es => es.filter(e => e.offsetParent).map(e => Math.round(e.getBoundingClientRect().top))")
+                right = pg.eval_on_selector(".top", "e => Math.max(...[...e.children].filter(c => c.offsetParent).map(c => c.getBoundingClientRect().right))")
+                left = pg.eval_on_selector(".top", "e => Math.min(...[...e.children].filter(c => c.offsetParent).map(c => c.getBoundingClientRect().left))")
+                assert pg.eval_on_selector_all(".top .seg button", "bs => bs.every(b => b.scrollWidth <= b.clientWidth + 1)"), f"a top-bar button is clipped at {w}px"
+                assert not pg.is_visible("#rigpill"), "empty rig pill is showing"
+                worst = pg.evaluate("""() => { const b = document.querySelector("#hidebtn"), r = document.querySelector("#rigpill"); b.style.display = ""; b.textContent = "Show offline (3)";
+                    r.hidden = false; r.textContent = "⚠ Pi hot (78°C)";
+                    const t = document.querySelector(".top"); const out = [Math.max(...[...t.children].filter(c => c.offsetParent).map(c => c.getBoundingClientRect().right)),
+                    (() => { const ys = [...t.children].filter(c => c.offsetParent && !c.classList.contains("spacer")).map(c => c.getBoundingClientRect().top); return Math.max(...ys) - Math.min(...ys); })()];
+                    b.style.display = "none"; r.hidden = true; return out; }""")
+                assert worst[0] <= w + 1 and worst[1] < 12, f"top bar with every extra chip showing breaks at {w}px: {worst}"
+                assert max(ys) - min(ys) < 12, f"top bar wraps at {w}px: {ys}"
+                assert left >= 0 and right <= w + 1, f"top bar overflows at {w}px: {left}..{right}"
+                pg.screenshot(path=f"{SHOTS}/0-top-{w}.png")
+            pg.set_viewport_size({"width": 1180, "height": 820}); time.sleep(0.3)
             badge = pg.inner_text("#filesbadge"); print("badge:", badge); assert badge == "2", badge
             pg.click("#filesbtn"); time.sleep(1)
             txt = pg.inner_text("#sheet"); assert "No destination yet" in txt and "Waiting" in txt and "no destination" in txt, txt

@@ -230,10 +230,8 @@ class ServerTests(unittest.TestCase):
     def test_past_shows_endpoint(self):
         self.assertEqual({"shows": []}, self.js("/api/shows")[1])
 
-    def test_set_length_endpoint(self):
-        self.assertEqual(200, self.js("/api/set_minutes", {"minutes": 75})[0])
-        self.assertEqual(75, self.js("/state")[1]["set_minutes"])
-        self.assertEqual(400, self.js("/api/set_minutes", {"minutes": "long"})[0])
+    def test_set_length_endpoint_is_gone(self):
+        self.assertEqual(404, self.js("/api/set_minutes", {"minutes": 75})[0])
 
     def test_quiet_rotation_switch(self):
         self.assertEqual(200, self.js("/api/quiet_rotate", {"on": True})[0])

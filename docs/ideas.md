@@ -42,6 +42,7 @@ Marked **built** (overnight), **next** (small, safe, worth doing), **needs you**
 
 - **Stop copying** and **auto-copy off cancels the running queue** - **built (0.24g)**.
 - **Files sheet: phone battery shown as an icon** (fill level, bolt when charging, no bare number) - **built (0.24h)**.
+- **iPad top bar: no "host.local / control room" text, no set length or countdown (Start/Stop show by hand), one row at iPad widths, phone-drop beep replaced by a red flashing tile (+ buzz where the browser can)** - **built (0.24i)**.
 
 ## Safety and security
 - **Operator PIN** for the control room (today anyone on the LAN can purge recordings). **needs you** (decision), see big-plans.md.

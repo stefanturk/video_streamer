@@ -533,13 +533,12 @@ class AppTests(unittest.TestCase):
         self.live("a"); self.app.stop_show()                                          # started and stopped at once
         self.assertEqual([], self.app.past_shows())
 
-    def test_the_countdown_runs_from_the_set_length_and_goes_negative_when_over(self):
-        self.assertIsNone(self.app.state()["left_s"])                         # no show: no clock
-        self.app.set_set_minutes(10); self.live("a"); self._secs(30)
-        self.assertAlmostEqual(600 - 30, self.app.state()["left_s"], delta=2)
-        self.t[0] += 600; self.app.tick()
-        self.assertLess(self.app.state()["left_s"], 0)                        # over time: the clock says by how much
-        self.app.stop_show(); self.assertIsNone(self.app.state()["left_s"])
+    def test_there_is_no_set_length_or_countdown_the_director_stops_the_show_by_hand(self):
+        st = self.app.state()
+        self.assertNotIn("set_minutes", st); self.assertNotIn("left_s", st)
+        self.live("a"); self._secs(4000)
+        self.assertTrue(self.app.state()["show"])                             # nothing ends it for us
+        self.assertFalse(hasattr(self.app, "set_set_minutes"))
 
     def test_airtime_counts_the_seconds_each_camera_was_on_the_tvs(self):
         self.live("a", "b"); self.app.set_control("manual")
@@ -638,25 +637,14 @@ class AppTests(unittest.TestCase):
             self.assertIn(want, text)
         self.assertFalse(self.ready()["ok"])
 
-    def test_ready_check_knows_the_set_length(self):
-        self.assertEqual(60, self.app.state()["set_minutes"])
+    def test_ready_check_uses_fixed_floors_not_a_set_length(self):
         self.app.report(rep("a", battery_pct=60, minutes_left=50, charging=False, storage_minutes_left=500), "1.2.3.4")
         self.app.set_angle("a", {"name": "Horns"})
-        self.assertIn("Horns: battery may not last the set (about 50 min left, the set is 60)", self.ready()["problems"])
-        self.app.set_set_minutes(45)
-        self.assertNotIn("Horns: battery may not last", " | ".join(self.ready()["problems"]))
-        self.app.report(rep("a", battery_pct=60, minutes_left=50, charging=True, storage_minutes_left=500), "1.2.3.4")
-        self.app.set_set_minutes(120)                                      # on a charger the estimate does not apply
-        self.assertNotIn("battery may not last", " | ".join(self.ready()["problems"]))
+        self.assertEqual([], [p for p in self.ready()["problems"] if "Horns" in p])       # 50 min of battery is not a complaint any more
+        self.app.report(rep("a", storage_minutes_left=45, charging=True), "1.2.3.4")
+        self.assertIn("Horns: storage for only 45 min", self.ready()["problems"])
         self.app.report(rep("a", storage_minutes_left=90, charging=True), "1.2.3.4")
-        self.assertIn("Horns: storage for only 90 min (the set is 120)", self.ready()["problems"])
-
-    def test_set_length_is_kept_sane_and_remembered(self):
-        self.app.set_set_minutes(5); self.assertEqual(10, self.app.state()["set_minutes"])
-        self.app.set_set_minutes(99999); self.assertEqual(600, self.app.state()["set_minutes"])
-        self.app.set_set_minutes(90)
-        app2 = App(self.path, self.eng, Registry(), self.audio, assets_dir=self.dir, now=lambda: 0)
-        self.assertEqual(90, app2.state()["set_minutes"])
+        self.assertNotIn("Horns: storage for only 90 min", " | ".join(self.ready()["problems"]))
 
     def test_a_low_battery_on_the_charger_is_fine_and_a_silent_phone_is_not_connected(self):
         self.app.report(rep("a", battery_pct=12, charging=True), "1.2.3.4"); self.app.set_angle("a", {"name": "Horns"})

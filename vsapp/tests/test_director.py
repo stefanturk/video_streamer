@@ -595,6 +595,18 @@ class Holders(Base):
         self.d.feature("b", False)
         self.assertEqual("a", self.step(0.1).target)
 
+    def test_a_logo_tap_from_the_ipad_ends_every_feature_and_shows_the_logo(self):
+        self.step(); self.d.feature("c", True); self.step(0.1)
+        self.assertEqual(["c"], self.d.featured())
+        self.d.tap("logo"); dec = self.step(0.1)
+        self.assertEqual([], self.d.featured()); self.assertTrue(dec.logo)                  # the director always has priority
+        self.assertIsNone(dec.held)
+
+    def test_a_logo_tap_ends_two_features_but_a_feature_pressed_after_it_still_works(self):
+        self.step(); self.d.feature("b", True); self.d.feature("c", True); self.step(0.1)
+        self.d.tap("logo"); self.step(0.1); self.assertEqual([], self.d.featured())
+        self.d.feature("c", True); self.assertEqual("c", self.step(0.1).target)
+
     def test_feature_beats_the_logo(self):
         self.step()
         dec = self.step(1.0, silent=True)

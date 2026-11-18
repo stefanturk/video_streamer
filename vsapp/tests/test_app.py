@@ -1373,6 +1373,15 @@ class GuestTests(unittest.TestCase):
         self.later(1); r = self.app.report(guest(feature=True), "1.2.3.4")
         self.assertFalse(r["featured"]); self.assertNotEqual("guest-ab12", self.eng.last("pick"))
 
+    def test_the_ipads_logo_tap_ends_an_unlimited_guests_turn_and_puts_the_logo_on(self):
+        d = os.path.join(self.dir, "assets", "Band A", "logos"); os.makedirs(d, exist_ok=True); open(os.path.join(d, "logo.ts"), "wb").write(b"x")
+        self.app.reload_assets(); self.app.set_band("Band A")
+        self.app.report(guest(), "1.2.3.4"); self.app.set_angle("guest-ab12", {"unlimited": True})
+        self.assertTrue(self.app.report(guest(feature=True), "1.2.3.4")["featured"])
+        self.app.pick("logo"); self.later(0.5)
+        r = self.app.report(guest(feature=True), "1.2.3.4")
+        self.assertFalse(r["featured"]); self.assertEqual("logo", self.eng.last("override"))     # the director has priority
+
     def test_a_blocked_guest_made_unlimited_is_still_just_blocked(self):
         self.app.report(guest(), "1.2.3.4"); self.app.set_angle("guest-ab12", {"enabled": False, "unlimited": True})
         self.assertFalse(self.app.report(guest(feature=True), "1.2.3.4")["featured"])

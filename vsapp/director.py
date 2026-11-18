@@ -229,6 +229,9 @@ class Director:
         self._silent = bool(silent)
         if self._tap == LOGO:
             self._tap, self.logo_pinned = None, True
+            self.holders = [h for h in self.holders if h[0] != "feature"]     # the director has priority: no guest or phone stays over the logo
+            if self.held is not None and self.held not in self._holder_angles():
+                self.held = None                                              # (a finger still on that camera keeps it)
         elif self._tap is not None and self._tap in avail:     # a tap on a phone that is not there changes nothing
             self.logo_pinned = False
             self.logo_off_until = t + self.interval

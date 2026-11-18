@@ -65,11 +65,9 @@ class OffloadTest {
 
     // --- when a phone may upload ------------------------------------------------------------------------------------------------------
     @Test fun uploadRules() {
-        assertTrue(uploadAllowed(pct = 80, charging = false, thermal = 0, streaming = false))
-        assertTrue(uploadAllowed(pct = 10, charging = true, thermal = 0, streaming = false))
-        assertFalse(uploadAllowed(pct = 10, charging = false, thermal = 0, streaming = false))       // too low off the charger
-        assertFalse(uploadAllowed(pct = 80, charging = false, thermal = 3, streaming = false))       // too hot
-        assertFalse(uploadAllowed(pct = 80, charging = true, thermal = 0, streaming = true))         // a stream for the show comes first
+        assertTrue(uploadAllowed(thermal = 0, streaming = false))                      // no battery gate: it resumes, and stops safely at 1%
+        assertFalse(uploadAllowed(thermal = 3, streaming = false))                     // too hot
+        assertFalse(uploadAllowed(thermal = 0, streaming = true))                      // a stream for the show comes first
     }
 
     // --- the resumable uploader ------------------------------------------------------------------------------------------------------

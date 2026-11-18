@@ -78,7 +78,7 @@ class Uplink(private val ctx: Context, private val host: UplinkHost, private val
     @Volatile private var lastCharging = false
     @Volatile private var lastThermal = 0
 
-    private fun uploadGate() = uploadAllowed(lastPct, lastCharging, lastThermal, host.sending())
+    private fun uploadGate() = uploadAllowed(lastThermal, host.sending())
 
     /** Our files, re-read from MediaStore at most every 10 s (a report goes out every few seconds). */
     private fun files(): List<SavedFile> {

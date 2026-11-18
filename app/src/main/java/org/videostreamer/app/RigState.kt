@@ -12,10 +12,13 @@ sealed class Action {
 
 /** Pure safety rules. The 4K file is protected last: heat stops the stream first, then the recording. */
 object RigPolicy {
-    const val MIN_START_BYTES = 2_000_000_000L
-    const val MIN_RUN_BYTES = 500_000_000L
+    /** Use the phone up: a start needs ~300 MB, the file is closed cleanly at 150 MB (the gap stops start/stop flapping). */
+    const val MIN_START_BYTES = 300_000_000L
+    const val MIN_RUN_BYTES = 150_000_000L
     /** Record and stream down to this, then close the file cleanly so it is not lost when the phone dies (the owner: "let it go all the way"). */
-    const val STOP_RECORDING_BATTERY = 2
+    const val STOP_RECORDING_BATTERY = 1
+    /** Hysteresis: a start off the charger needs this much, so a battery that rebounds from 1% does not restart a tiny file. A charger lifts it. */
+    const val START_BATTERY = 5
     const val THERMAL_SEVERE = 3
     const val THERMAL_CRITICAL = 4
     const val CAMERA_ERROR = "camera busy or unavailable"
@@ -23,7 +26,7 @@ object RigPolicy {
     fun refuseStart(freeBytes: Long, batteryPct: Int = 100, charging: Boolean = true, thermal: Int = 0): String? = when {
         freeBytes < MIN_START_BYTES -> "storage full"
         thermal >= THERMAL_CRITICAL -> "too hot"
-        !charging && batteryPct <= STOP_RECORDING_BATTERY -> "battery empty"
+        !charging && batteryPct < START_BATTERY -> "battery too low"
         else -> null
     }
 

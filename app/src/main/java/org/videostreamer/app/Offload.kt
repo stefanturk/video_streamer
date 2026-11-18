@@ -34,9 +34,9 @@ fun reportableFiles(files: List<SavedFile>, current: String?, shaOf: (SavedFile)
         .sortedByDescending { it.id }.take(MAX_REPORTED_FILES)
         .map { FileInfo(it.id, it.name, it.sizeBytes, it.modifiedS, shaOf(it), it.pending || it.name == current) }
 
-/** Uploading is a big, hot, battery-hungry job: only when the phone has the charge and is cool, and never while it streams for a show. */
-fun uploadAllowed(pct: Int, charging: Boolean, thermal: Int, streaming: Boolean): Boolean =
-    !streaming && thermal < 3 && (charging || pct >= 25)
+/** Uploading is hot work: only while cool and never while the phone streams for a show. No battery gate (the owner): it resumes later, so
+ *  it simply carries on until the recording rules or the phone itself say stop. */
+fun uploadAllowed(thermal: Int, streaming: Boolean): Boolean = !streaming && thermal < 3
 
 /** Why this file may NOT be deleted now (null = fine). Verified copies only, unless the iPad forced it. */
 fun deleteVerdict(f: SavedFile?, name: String, size: Long, current: String?, copiedSha: String?, force: Boolean): String? = when {

@@ -1,0 +1,13 @@
+<?xml version="1.0" encoding="utf-8"?>
+<!-- Tripod cam: violet body, white lens housing, red tally light. Kept inside the adaptive safe zone. -->
+<vector xmlns:android="http://schemas.android.com/apk/res/android" android:width="108dp" android:height="108dp" android:viewportWidth="1024" android:viewportHeight="1024">
+  <group android:translateX="7" android:translateY="-33">
+    <path android:strokeColor="#FFFFFF" android:strokeWidth="26" android:strokeLineCap="round" android:pathData="M500 600 L360 760 M500 600 L640 760 M500 600 V770"/>
+    <path android:fillColor="#FFFFFF" android:pathData="M470 520 H530 V600 H470 Z"/>
+    <path android:fillColor="#8B5CF6" android:strokeColor="#FFFFFF" android:strokeWidth="18" android:pathData="M290 300 H610 A40 40 0 0 1 650 340 V490 A40 40 0 0 1 610 530 H290 A40 40 0 0 1 250 490 V340 A40 40 0 0 1 290 300 Z"/>
+    <path android:fillColor="#FFFFFF" android:pathData="M666 355 H744 A16 16 0 0 1 760 371 V459 A16 16 0 0 1 744 475 H666 A16 16 0 0 1 650 459 V371 A16 16 0 0 1 666 355 Z"/>
+    <path android:fillColor="#8C5CFF" android:strokeColor="#0C0D10" android:strokeWidth="10" android:pathData="M669 415 a36 36 0 1 0 72 0 a36 36 0 1 0 -72 0 Z"/>
+    <path android:fillColor="#FF4D4D" android:pathData="M296 360 a24 24 0 1 0 48 0 a24 24 0 1 0 -48 0 Z"/>
+    <path android:fillColor="#FFFFFF" android:pathData="M373 348 H517 A13 13 0 0 1 517 374 H373 A13 13 0 0 1 373 348 Z"/>
+  </group>
+</vector>

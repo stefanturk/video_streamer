@@ -136,3 +136,10 @@ class AbuseTests(unittest.TestCase):
             except socket.timeout: got = b"TIMEOUT"
             s.close(); self.assertNotEqual(b"TIMEOUT", got, cl)
         self.healthy()
+
+
+def test_every_page_carries_the_app_icon():
+    import pathlib
+    ui = pathlib.Path(__file__).resolve().parent.parent / "ui"
+    for n in ("index", "film", "watch", "send"):
+        assert 'rel="icon"' in (ui / f"{n}.html").read_text(), n

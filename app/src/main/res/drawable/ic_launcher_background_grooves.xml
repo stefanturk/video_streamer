@@ -1,0 +1,6 @@
+<?xml version="1.0" encoding="utf-8"?>
+<!-- Fine grooves of the Steezy family plate, behind the camera. -->
+<vector xmlns:android="http://schemas.android.com/apk/res/android" android:width="108dp" android:height="108dp" android:viewportWidth="1024" android:viewportHeight="1024">
+  <path android:strokeColor="#22232A" android:strokeWidth="9" android:pathData="M300 120 H724 A180 180 0 0 1 904 300 V724 A180 180 0 0 1 724 904 H300 A180 180 0 0 1 120 724 V300 A180 180 0 0 1 300 120 Z"/>
+  <path android:strokeColor="#22232A" android:strokeWidth="5" android:pathData="M300 190 H724 A110 110 0 0 1 834 300 V724 A110 110 0 0 1 724 834 H300 A110 110 0 0 1 190 724 V300 A110 110 0 0 1 300 190 Z"/>
+</vector>

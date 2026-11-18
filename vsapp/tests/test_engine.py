@@ -131,3 +131,16 @@ class EngineTests(unittest.TestCase):
 
 if __name__ == "__main__":
     unittest.main()
+
+
+class _SpyRecorder:
+    def __init__(self): self.closed = []
+    def close(self, name): self.closed.append(name)
+
+
+class RecordingClipTests(unittest.TestCase):
+    def test_a_guest_leaving_ends_its_clip_but_a_phone_leaving_does_not(self):
+        spy = _SpyRecorder(); e = Engine(hold=1.0, recorder=spy)
+        e.define("guest-ab12", "guest", path="rtsp://127.0.0.1:8554/guest-ab12"); e.define("pixel", "phone", port=9101)
+        e.undefine("guest-ab12"); e.undefine("pixel"); e.undefine("nobody")
+        self.assertEqual(["guest-ab12"], spy.closed)

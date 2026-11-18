@@ -106,6 +106,29 @@ class RecorderTests(unittest.TestCase):
         r = self.rec(); r.start("s1"); r.tap("a", b"1" * 188); time.sleep(0.2); r.tap("a", b"2" * 188); r.stop()
         self.assertEqual(376, os.path.getsize(os.path.join(self.root, "s1", "a.ts")))
 
+    def test_close_ends_a_clip_and_the_next_bytes_from_that_name_start_a_new_file(self):
+        r = self.rec(); r.start("s1"); r.tap("guest-ab12", b"1" * 188); r.close("guest-ab12"); self.clock.t += 5; r.tap("guest-ab12", b"2" * 188)
+        r.close("guest-ab12"); self.clock.t += 5; r.tap("guest-ab12", b"3" * 188); r.stop()
+        d = os.path.join(self.root, "s1")
+        self.assertEqual(["guest-ab12-2.ts", "guest-ab12-3.ts", "guest-ab12.ts", "manifest.json"], sorted(os.listdir(d)))
+        self.assertEqual(b"1" * 188, open(os.path.join(d, "guest-ab12.ts"), "rb").read())
+        self.assertEqual(b"2" * 188, open(os.path.join(d, "guest-ab12-2.ts"), "rb").read())
+        src = self.manifest()["sources"]
+        self.assertEqual(["guest-ab12", "guest-ab12-2", "guest-ab12-3"], sorted(src))
+        self.assertEqual((188, "guest-ab12-2.ts"), (src["guest-ab12-2"]["bytes"], src["guest-ab12-2"]["file"]))
+
+    def test_a_last_stray_chunk_from_the_old_reader_does_not_start_a_phantom_clip(self):
+        r = self.rec(); r.start("s1"); r.tap("g", b"1" * 188); r.close("g"); self.clock.t += 0.5; r.tap("g", b"x" * 188); r.stop()
+        self.assertEqual(["g.ts", "manifest.json"], sorted(os.listdir(os.path.join(self.root, "s1"))))
+
+    def test_closing_a_name_that_has_no_clip_does_nothing_and_a_name_never_closed_keeps_one_file(self):
+        r = self.rec(); r.close("nobody"); r.start("s1"); r.close("nobody"); r.tap("horns", b"1" * 188); r.tap("horns", b"2" * 188); r.stop()
+        self.assertEqual(["horns.ts", "manifest.json"], sorted(os.listdir(os.path.join(self.root, "s1"))))
+
+    def test_status_counts_the_clips_of_one_name_together_under_their_own_keys(self):
+        r = self.rec(); r.start("s1"); r.tap("g", b"1" * 188); r.close("g"); self.clock.t += 5; r.tap("g", b"2" * 188); time.sleep(0.3)
+        self.assertEqual({"g", "g-2"}, set(r.status()["sources"])); r.stop()
+
     def test_mount_check_rejects_the_root_filesystem_and_missing_paths(self):
         self.assertFalse(real_mount_ok("/"))
         self.assertFalse(real_mount_ok("/definitely/not/here"))

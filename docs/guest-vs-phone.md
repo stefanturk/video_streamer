@@ -19,7 +19,7 @@ and what is different on purpose.
 - **Always streaming.** A phone streams only when told (Start Show). A browser has no background service, so a guest's
   camera streams while the page is open and is forgotten 10 s after it closes.
 - **No 4K file, no collect or delete.** Guests use "Send your video" (`/film/send`) after the show.
-- **Taken off when they give up.** Page hidden 20 s, picture dark 20 s (a pocket), or the phone still and never featured or on air for 5 min: the camera is released and the page says it was switched off to save the battery (nothing about recording). Tapping Join again starts a new clip. The Pi records the stream the whole time, so nothing is lost.
+- **Taken off when they give up.** Page hidden 20 s, picture dark 20 s (a pocket), or the phone still and never featured or on air for 5 min: the camera is released and the page says it was switched off to save the battery (nothing about recording). Tapping Join again starts a new clip. The Pi records the stream the whole time, so nothing is lost. Each visit is its own file in the show's folder (`guest-ab12.ts`, then `guest-ab12-2.ts`...); a phone that drops and returns keeps one file.
 - **"Send your video" is not shown to guests.** `/film/send` still works for a link the crew hands out.
 - **Not picked by Auto or Smart.** A guest goes on air by an iPad tap, hold or Feature me only (the owner's ruling).
 - **Feature me is time-limited** (one auto change time, then a wait). Phones feature until they let go.

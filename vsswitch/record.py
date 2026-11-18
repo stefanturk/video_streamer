@@ -16,6 +16,7 @@ import time
 from typing import Callable, Dict, Optional
 
 GAP_S = 3.0              # a source silent this long and then back counts as a gap in its file
+QUIET_S = 2.0            # after a clip is closed its name is ignored this long: the old reader's last chunk must not open a new file
 CHECK_S = 5.0            # how often the writers look at free space
 MANIFEST_S = 10.0
 _RAMFS = ("tmpfs", "ramfs", "devtmpfs")
@@ -50,6 +51,7 @@ def mount_ok(path: str, allow_root: bool = False) -> bool:
 class _Src:
     def __init__(self, name, fname, max_chunks):
         self.name, self.file = name, fname
+        self.closed = False
         self.q: "queue.Queue" = queue.Queue(maxsize=max_chunks)
         self.bytes = self.gaps = self.drops = 0
         self.first = self.last = None
@@ -67,7 +69,10 @@ class Recorder:
         self.lock = threading.Lock()
         self.show: Optional[str] = None
         self.dir = ""
-        self.sources: Dict[str, _Src] = {}
+        self.sources: Dict[str, _Src] = {}         # one per clip, keyed "name", then "name-2", "name-3"...
+        self.current: Dict[str, str] = {}          # name -> key of the clip it is writing now
+        self.quiet: Dict[str, float] = {}          # name -> ignore its bytes until then (just closed)
+        self.clips: Dict[str, int] = {}            # name -> how many clips it has had this show
         self.stopped: Optional[str] = None
         self.started = 0.0
         self._last_check = 0.0
@@ -85,7 +90,8 @@ class Recorder:
             return "not enough space on the recording drive"
         with self.lock:
             self.show = _plain(show_id); self.dir = os.path.join(self.root, self.show)
-            self.sources, self.stopped, self.started = {}, None, self.now()
+            self.sources, self.current, self.clips, self.quiet = {}, {}, {}, {}
+            self.stopped, self.started = None, self.now()
             self._last_check = self.now(); self._last_manifest = 0.0
             try:
                 os.makedirs(self.dir, exist_ok=True)
@@ -102,6 +108,8 @@ class Recorder:
             srcs = list(self.sources.values())
             self.show = None
         for s in srcs:
+            if s.closed:
+                continue                                           # its writer was already told to finish
             try:
                 s.q.put(None, timeout=2)
             except queue.Full:
@@ -111,18 +119,38 @@ class Recorder:
                 s.thread.join(timeout=5)
         self._manifest(final=True)
 
+    def close(self, name: str):
+        """End this name's current clip (a guest left). Its next bytes start a new file, name-2.ts, so each visit is its own video."""
+        with self.lock:
+            key = self.current.pop(name, None)
+            s = self.sources.get(key) if key else None
+            if s is None or s.closed:
+                return
+            s.closed = True
+            self.quiet[name] = self.now() + QUIET_S
+        try:
+            s.q.put_nowait(None)                                   # the writer flushes and closes by itself; never wait here
+        except queue.Full:
+            s.drops += 1
+            s.closed = False; self.current[name] = key              # cannot finish it right now: keep it as it was
+
     # --- the tap (called from each source's read loop: must never block) -------------------------------
     def tap(self, name: str, data: bytes):
         if self.show is None or self.stopped:
             return
-        s = self.sources.get(name)
+        s = self.sources.get(self.current.get(name, ""))
         if s is None:
             with self.lock:
                 if self.show is None:
                     return
-                s = self.sources.get(name)
+                s = self.sources.get(self.current.get(name, ""))
                 if s is None:
-                    s = self.sources[name] = _Src(name, _plain(name) + ".ts", self.max_chunks)
+                    if self.now() < self.quiet.get(name, 0.0):
+                        return
+                    n = self.clips[name] = self.clips.get(name, 0) + 1
+                    key = name if n == 1 else f"{name}-{n}"
+                    s = self.sources[key] = _Src(key, _plain(key) + ".ts", self.max_chunks)
+                    self.current[name] = key
                     s.thread = threading.Thread(target=self._writer, args=(s,), daemon=True, name=f"rec-{name}")
                     s.thread.start()
         if s.state == "failed":

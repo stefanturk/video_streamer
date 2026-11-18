@@ -214,7 +214,9 @@ class Engine:
     def undefine(self, name: str):
         self._stop_source(name)
         with self.lock:
-            self.sources.pop(name, None)
+            gone = self.sources.pop(name, None)
+        if gone and gone["kind"] == "guest" and self.recorder:
+            self.recorder.close(name)                # a guest's visit ends here: if it comes back, that is a new video file
 
     def set_output(self, mode: str):
         assert mode in OUTPUTS

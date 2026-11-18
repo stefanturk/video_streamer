@@ -39,6 +39,19 @@ class UplinkProtocolTest {
         assertFalse(featureAfterReply(want = false, featured = true, nowMs = 10_000, pressedAtMs = 9_000))
     }
 
+    @Test fun featureMeIsOnlyOfferedWhenConnectedAndAShowIsOn() {
+        assertTrue(featureAvailable(connected = true, showOn = true, featured = false))
+        assertFalse(featureAvailable(connected = false, showOn = true, featured = false))    // off the travel router Wi-Fi
+        assertFalse(featureAvailable(connected = true, showOn = false, featured = false))    // no show yet
+        assertTrue(featureAvailable(connected = true, showOn = null, featured = false))      // an old server says nothing: leave it
+        assertTrue(featureAvailable(connected = false, showOn = false, featured = true))     // already featured: it can always be switched off
+    }
+
+    @Test fun theReplyCarriesWhetherAShowIsOn() {
+        assertEquals(true, parseReply("""{"stream":true,"record":true,"commands":[]}""")!!.record)
+        assertEquals(false, parseReply("""{"stream":false,"record":false,"commands":[]}""")!!.record)
+    }
+
     @Test fun cropCommandIsParsed() {
         val c = parseReply("""{"stream":true,"snapshot_every":5,"commands":[{"cmd":"crop","x":0.25,"y":0.75,"scale":2.0,"ramp_s":4.0}]}""")!!.commands[0]
         assertEquals("crop", c.cmd)

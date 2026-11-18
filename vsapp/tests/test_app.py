@@ -499,6 +499,13 @@ class AppTests(unittest.TestCase):
         self.app.report(rep("b", feature=False), "1.2.3.4")
         self.assertEqual(self.eng.last("pick"), "a")
 
+    def test_feature_me_does_nothing_while_no_show_is_on(self):
+        self.live("a", "b")
+        self.app.stop_show()
+        reply = self.app.report(rep("b", feature=True), "1.2.3.4")
+        self.assertFalse(reply["featured"])                                     # nobody goes on air outside a show
+        self.assertFalse(reply["record"])                                       # (the phone reads this as "no show": the button greys out)
+
     def _secs(self, n):
         for _ in range(n):
             self.t[0] += 1; self.app.report(rep("a"), "1.2.3.4"); self.app.report(rep("b"), "1.2.3.4"); self.app.tick()

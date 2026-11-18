@@ -70,6 +70,10 @@ const val FEATURE_GRACE_MS = 3_000L
 fun featureAfterReply(want: Boolean, featured: Boolean?, nowMs: Long, pressedAtMs: Long): Boolean =
     if (featured == null || nowMs - pressedAtMs < FEATURE_GRACE_MS) want else featured
 
+/** May the Feature me button be pressed? Only with the control room reachable and a show on (a press would go nowhere). Once featured it
+ *  can always be let go. showOn = the Pi's record wish (it follows the show); null = an old server, so leave the button alone. */
+fun featureAvailable(connected: Boolean, showOn: Boolean?, featured: Boolean): Boolean = featured || (connected && showOn != false)
+
 const val DEFAULT_SRT_LATENCY_MS = 200
 const val POLL_WAIT_S = 4
 

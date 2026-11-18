@@ -379,7 +379,7 @@ function paint() {
   $("#livebar").classList.toggle("on", !!stream && flowing());
   const warn = $("#warn");
   warn.style.display = stream && L.lost ? "block" : "none";
-  if (stream && L.lost) warn.innerHTML = "LOST THE CONTROL ROOM<small>Still filming. Check you're on the party Wi-Fi.</small>";
+  if (stream && L.lost) warn.innerHTML = "LOST THE SHOW<small>Still filming. Check your signal, or join the party Wi-Fi if you're at the venue.</small>";
   $("#dimmer").style.display = dimmed && stream && sendState === "on" ? "block" : "none";
   $("#dim").textContent = "Dim screen while filming: " + (dimmed ? "ON" : "off");
   paintZoom();

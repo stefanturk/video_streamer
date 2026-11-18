@@ -28,6 +28,8 @@ object RigHub {
     val featured = MutableStateFlow(false)
     /** This camera is on the TVs right now (host.local says so), whoever put it there. */
     val onAir = MutableStateFlow(false)
+    /** The Pi says a show is on (its record wish follows the show). null = not heard yet, or an old server. */
+    val showOn = MutableStateFlow<Boolean?>(null)
     @Volatile var uplink: Uplink? = null
     @Volatile var camera: RigCamera? = null
     @Volatile var service: RigService? = null

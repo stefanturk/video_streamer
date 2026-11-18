@@ -45,6 +45,7 @@ Marked **built** (overnight), **next** (small, safe, worth doing), **needs you**
 - **iPad top bar: no "host.local / control room" text, no set length or countdown (Start/Stop show by hand), one row at iPad widths, phone-drop beep replaced by a red flashing tile (+ buzz where the browser can)** - **built (0.24i)**.
 - **Copying: one phone at a time, lowest battery first (charging last, then least room left, then who asked first); the Files sheet shows MB/s and "about N min left" per phone** - **built (0.24j)**.
 - **Phone app 0.22: the 0.5x lens button is back on the 7a/8a (their ultrawide stops at 0.53); the screen goes black when the phone sits still for 10 s and wakes on movement or touch (no button; stays lit while a warning or "plug me in" shows); hold-to-zoom starts moving at once and settles at the end (also on the guest page)** - **built (APK 0.22, not installed yet)**.
+- **Phone app 0.23: Feature me greys out ("waiting for the show" / "not connected") when no show is on or the control room is out of reach; the guest page says "LOST THE SHOW ... check your signal, or join the party Wi-Fi if you're at the venue".** APK built, not installed. **done**
 
 ## Safety and security
 - **Operator PIN** for the control room (today anyone on the LAN can purge recordings). **needs you** (decision), see big-plans.md.

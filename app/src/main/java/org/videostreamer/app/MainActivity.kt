@@ -155,6 +155,7 @@ class MainActivity : Activity() {
             sc.launch { RigHub.videoFlowing.collect { refresh() } }
             sc.launch { RigHub.featured.collect { refresh() } }
             sc.launch { RigHub.onAir.collect { refresh() } }
+            sc.launch { RigHub.showOn.collect { refresh() } }
         }
         gate.poke(System.currentTimeMillis())
         getSystemService(android.hardware.SensorManager::class.java).let { sm ->
@@ -226,9 +227,15 @@ class MainActivity : Activity() {
         blackout.visibility = if (still && !needsAttention) View.VISIBLE else View.GONE
         window.attributes = window.attributes.also { it.screenBrightness = screenBrightnessFor(still, needsAttention) }
         val feat = RigHub.featured.value
-        featureBtn.text = if (feat) "★ FEATURED\ntap to stop" else "★ Feature me"
-        featureBtn.background = rounded(if (feat) Color.rgb(255, 215, 122) else Color.rgb(60, 60, 60))
-        featureBtn.setTextColor(if (feat) Color.BLACK else Color.WHITE)
+        val canFeature = featureAvailable(connected, RigHub.showOn.value, feat)
+        featureBtn.isEnabled = canFeature
+        featureBtn.text = when {
+            feat -> "★ FEATURED\ntap to stop"
+            !canFeature -> "★ Feature me\n" + if (!connected) "not connected" else "waiting for the show"
+            else -> "★ Feature me"
+        }
+        featureBtn.background = rounded(if (feat) Color.rgb(255, 215, 122) else if (canFeature) Color.rgb(60, 60, 60) else Color.rgb(32, 32, 32))
+        featureBtn.setTextColor(if (feat) Color.BLACK else if (canFeature) Color.WHITE else Color.rgb(110, 110, 110))
         // light the lens the camera is really at (it may have been changed from the iPad), hide steps it doesn't have
         val lit = ZoomPolicy.litPreset(RigHub.camera?.zoomRatio() ?: RigHub.zoom)
         val range = RigHub.camera?.zoomRange()

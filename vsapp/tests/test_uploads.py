@@ -51,6 +51,37 @@ class UploadTests(unittest.TestCase):
         _, r = self.u.start("10.0.0.9", "b.mp4", len(DATA) + 1); self.send(r["token"], DATA + b"x")    # no show known: filed flat, still kept
         self.assertEqual(1, len([f for f in os.listdir(os.path.join(self.root, "guest-uploads")) if f.startswith("up-")]))
 
+    def test_a_show_tag_that_is_not_plain_never_becomes_a_path(self):
+        for evil in ("../../etc", "a/b", "x\\y", "", "..", "a b"):
+            self.u.show_tag = lambda e=evil: e
+            _, r = self.u.start("10.0.0.9", "a.mp4", len(DATA) + len(evil)); self.send(r["token"], DATA + b"y" * len(evil))
+        self.assertEqual(["guest-uploads"], [x for x in os.listdir(self.root)])
+        self.assertEqual([], [x for x in os.listdir(os.path.join(self.root, "guest-uploads")) if os.path.isdir(os.path.join(self.root, "guest-uploads", x))])
+
+    def test_a_non_video_and_a_repeat_from_a_later_show_leave_no_junk_in_the_show_folders(self):
+        self.u.show_tag = lambda: "20261118-210000"; self.video = False
+        _, r = self.u.start("10.0.0.9", "x.mp4", len(DATA)); self.assertEqual("not a video", self.send(r["token"], DATA)[1]["state"])
+        self.assertEqual(0, self.u.count("20261118-210000"))
+        self.video = True; _, r = self.u.start("10.0.0.9", "x.mp4", len(DATA)); self.assertEqual("stored", self.send(r["token"], DATA)[1]["state"])
+        self.u.show_tag = lambda: "20261119-210000"
+        _, r = self.u.start("10.0.0.8", "x.mp4", len(DATA)); self.assertEqual("duplicate", self.send(r["token"], DATA, ip="10.0.0.8")[1]["state"])
+        self.assertEqual((1, 0), (self.u.count("20261118-210000"), self.u.count("20261119-210000")))
+        self.assertEqual([], [f for f in os.listdir(os.path.join(self.root, "guest-uploads")) if f.endswith(".part")])
+
+    def test_five_videos_in_a_row_from_one_phone_all_arrive_one_open_upload_at_a_time(self):
+        self.u.show_tag = lambda: "20261118-210000"
+        for i in range(5):
+            _, r = self.u.start("10.0.0.9", f"c{i}.mp4", len(DATA) + i); self.assertEqual("stored", self.send(r["token"], DATA + b"z" * i)[1]["state"])
+        self.assertEqual(5, self.u.count("20261118-210000"))
+
+    def test_count_says_how_many_videos_a_show_has_and_ignores_unfinished_ones(self):
+        self.u.show_tag = lambda: "20261118-210000"
+        self.assertEqual(0, self.u.count("20261118-210000")); self.assertEqual(0, self.u.count(None)); self.assertEqual(0, self.u.count("../x"))
+        for i in range(2):
+            _, r = self.u.start("10.0.0.9", "a.mp4", len(DATA) + i); self.send(r["token"], DATA + b"x" * i)
+        _, r = self.u.start("10.0.0.9", "c.mp4", len(DATA) + 5); self.send(r["token"], DATA[:100_000])      # still arriving: not counted
+        self.assertEqual(2, self.u.count("20261118-210000")); self.assertEqual(0, self.u.count("20261118-999999"))
+
     def test_resume_after_a_dropped_connection(self):
         _, r = self.u.start("10.0.0.9", "a.mp4", len(DATA))
         self.send(r["token"], DATA[:150_000])

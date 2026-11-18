@@ -777,6 +777,14 @@ class App:
             return "too hot: let it cool down"
         return ""
 
+    def _guest_videos(self) -> dict:
+        tag, up = self.show_tag(), self.uploads
+        try:
+            n = up.count(tag) if up is not None and tag else 0
+        except Exception:
+            n = 0
+        return {"count": n, "show": tag}
+
     def files_view(self) -> dict:
         """Everything the Files sheet and the Show over checklist need: per phone, each file with where it is, and what blocks it."""
         with self.lock:
@@ -797,6 +805,7 @@ class App:
                     "mac": (self.mac.public() if self.mac and hasattr(self.mac, "public") else None), "pin_set": self.pin_is_set(),
                     "targets": self.targets_view(),
                     "auto_collect": bool(self.s.get("auto_collect", True)), "show": bool(self.s["show"]),
+                    "guest_videos": self._guest_videos(),
                     "pi_record": self._pi_record_state()}
 
     def _pi_record_state(self) -> dict:

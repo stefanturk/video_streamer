@@ -100,6 +100,15 @@ class GuestUploads:
             return None
         return t if isinstance(t, str) and t.replace("-", "").isalnum() else None     # it becomes a folder name: only plain characters
 
+    def count(self, tag: Optional[str]) -> int:
+        """How many finished videos are filed under that show (the iPad's Files sheet says it). Unfinished .part files are not counted."""
+        if not isinstance(tag, str) or not tag.replace("-", "").isalnum():
+            return 0
+        try:
+            return sum(1 for f in os.listdir(os.path.join(self.dir, tag)) if f.startswith("up-"))
+        except OSError:
+            return 0
+
     def status(self, token: str, ip: str) -> Tuple[int, dict]:
         with self.lock:
             d = self.done.get(token) if isinstance(token, str) else None

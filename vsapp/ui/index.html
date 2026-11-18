@@ -619,12 +619,14 @@ function filesHtml(j, mode){
       ${rows}
       ${mode === "files" ? `<div class="row" style="margin-top:9px">${todo.length ? `<button class="btn go" data-collect="${esc(p.id)}">Collect ${todo.length}</button>` : ""}${safe.length && p.online ? `<button class="btn" data-free="${esc(p.id)}" data-n="${safe.length}" data-b="${safe.reduce((a, f) => a + f.size, 0)}">Free space: ${gb(safe.reduce((a, f) => a + f.size, 0))}</button>` : ""}${p.files.length && p.online ? `<button class="btn" style="margin-left:auto;color:var(--bad)" data-force="${esc(p.id)}">Force delete…</button>` : ""}</div>` : ""}</div>`;
   }).join("") || `<div class="hint">No phones yet.</div>`;
+  const gv = j.guest_videos || {count: 0};
+  const gvLine = gv.count > 0 ? `<div class="hint" style="margin-top:6px">📁 ${gv.count} video${gv.count === 1 ? "" : "s"} sent in by guests for this show. They are on the Pi, in guest-uploads/${esc(gv.show)}.</div>` : "";
   const allSafe = j.unsafe_files === 0;
   const busy = j.phones.some(p => p.files.some(f => f.state === "copying" || f.state === "queued"));
   const stopBtn = busy ? `<button class="btn stop" id="stopcopy">Stop copying</button>` : "";
   const head = mode === "over"
-    ? `<h2>Show over</h2><div class="${allSafe ? "bigok" : "fsum"}">${allSafe ? "✓ Every video file is safe" : j.unsafe_files + " video file" + (j.unsafe_files === 1 ? "" : "s") + " (" + j.unsafe_gb + " GB) not copied yet"}</div>`
-    : `<h2>Files</h2><div class="fsum">${allSafe ? "Everything is safe." : j.unsafe_files + " not copied yet (" + j.unsafe_gb + " GB)"}</div>`;
+    ? `<h2>Show over</h2><div class="${allSafe ? "bigok" : "fsum"}">${allSafe ? "✓ Every video file is safe" : j.unsafe_files + " video file" + (j.unsafe_files === 1 ? "" : "s") + " (" + j.unsafe_gb + " GB) not copied yet"}</div>${gvLine}`
+    : `<h2>Files</h2><div class="fsum">${allSafe ? "Everything is safe." : j.unsafe_files + " not copied yet (" + j.unsafe_gb + " GB)"}</div>${gvLine}`;
   const foot = mode === "over"
     ? `<div class="row" style="margin-top:14px">${stopBtn}${!allSafe && macOk && !busy ? `<button class="btn go" id="collectall">Collect all</button>` : ""}<button class="btn" id="seereport">Show report</button><button class="btn" id="seefiles">Files</button><button class="btn" style="margin-left:auto" onclick="closeSheet()">Done</button></div>`
     : `<label style="margin-top:14px">Between shows</label><div class="seg" id="autoc" style="display:flex"><button data-v="1" class="${j.auto_collect ? "on" : ""}">Collect by itself</button><button data-v="0" class="${j.auto_collect ? "" : "on"}">Only when I tap</button></div>

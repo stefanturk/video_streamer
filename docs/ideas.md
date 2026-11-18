@@ -48,6 +48,7 @@ Marked **built** (overnight), **next** (small, safe, worth doing), **needs you**
 - **Phone app 0.23: Feature me greys out ("waiting for the show" / "not connected") when no show is on or the control room is out of reach; the guest page says "LOST THE SHOW ... check your signal, or join the party Wi-Fi if you're at the venue".** APK built, not installed. **done**
 - **Guest page + Pi: a guest phone that is put down or pocketed now shows "not being held?" on the iPad (amber, not red "tipped over"; a phone steady on a tripod is not nagged); the guest page links "Send us your videos" on its first screen; the send page takes several videos at once, one after another, and files them in the folder of the current or last show (no show needed).** No APK change. **done**
 - **iPad: each guest in the Stream sheet has an Unlimited button. An unlimited guest stays on the big screen until they let go or you cut away, and can go again at once; the guest page says so.** Per guest, off by default, forgotten when the guest leaves. No APK change. **done**
+- **iPad: the Files sheet and Show over checklist say "N videos sent in by guests for this show" and which Pi folder they are in.** (The Pi never serves files back, so it is a line of text, not a clickable link.) **done**
 
 ## Safety and security
 - **Operator PIN** for the control room (today anyone on the LAN can purge recordings). **needs you** (decision), see big-plans.md.

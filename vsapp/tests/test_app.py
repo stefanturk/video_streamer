@@ -251,6 +251,13 @@ class AppTests(unittest.TestCase):
         self.assertEqual("safe", next(f for f in self._view()["files"] if f["id"] == 1)["state"])
         self.assertEqual((2, 10.0), (self.app.files_view()["unsafe_files"], self.app.files_view()["unsafe_gb"]))
 
+    def test_files_view_says_how_many_guest_videos_came_in_for_this_show(self):
+        self.assertEqual({"count": 0, "show": None}, self.app.files_view()["guest_videos"])         # no drive, no show: quietly nothing
+        class U:
+            def count(self, tag): return 3 if tag else 0
+        self.app.uploads = U(); self.app.start_show()
+        g = self.app.files_view()["guest_videos"]; self.assertEqual(3, g["count"]); self.assertEqual(self.app.show_tag(), g["show"])
+
     def test_files_view_carries_speed_and_time_left_once_bytes_are_moving(self):
         self.app.mac = self._Mac(); self.app.set_auto_collect(False)
         up = lambda sent: [{"id": 1, "name": "VS_1.mp4", "sent": sent, "size": 5_000_000_000, "state": "sending"}]
@@ -1334,6 +1341,29 @@ class GuestTests(unittest.TestCase):
         self.app.report(guest(feature=True), "1.2.3.4"); self.app.pick("a")
         r = self.app.report(guest(feature=True), "1.2.3.4")
         self.assertFalse(r["featured"]); self.assertEqual(0, r["again_in"])
+
+    def test_a_busy_show_with_unlimited_normal_blocked_and_leaving_guests_never_gets_stuck(self):
+        n = self.app.s["interval"]
+        G = {"u": guest("guest-uu01", model="Una"), "n": guest("guest-nn02", model="Nia"), "b": guest("guest-bb03", model="Bea"), "l": guest("guest-ll04", model="Lou")}
+        for g in G.values(): self.app.report(g, "1.2.3.4")
+        self.app.set_angle("guest-uu01", {"unlimited": True}); self.app.set_angle("guest-bb03", {"enabled": False})
+        for _ in range(12):                                            # a minute or two of everyone pressing Feature me and a phone put down
+            self.later(n / 2)
+            for k, g in G.items():
+                if k == "l" and "guest-ll04" not in self.app.s["angles"]: continue
+                self.app.report(dict(g, feature=True, tilt_deg=60 if k == "n" else 1), "1.2.3.4")
+            self.app.report(rep("a"), "1.2.3.4"); self.app.tick()
+        ang = {x["id"]: x for x in self.app.state()["angles"]}
+        self.assertFalse(ang["guest-bb03"]["featured"]); self.assertNotIn("guest-bb03", self.app._guest_feat)       # a blocked guest never gets air
+        self.assertTrue(any("held" in a["text"] for a in ang["guest-nn02"]["phone"]["alerts"]))                   # the put-down phone says so on the iPad
+        self.assertFalse(any(a["kind"] == "tipped" for a in ang["guest-uu01"]["phone"]["alerts"]))
+        self.assertTrue(self.app.guest_leave("guest-ll04"))                                                      # leaves mid-turn: nothing is left behind
+        for d in (self.app._guest_feat, self.app._guest_wait, self.app._leveled):
+            self.assertNotIn("guest-ll04", d)
+        self.assertNotIn("guest-ll04", self.app.director.featured())
+        air = self.app._airtime
+        self.assertLessEqual(sum(air.values()), 12 * n / 2 + n)                                                  # airtime never counts more than the clock
+        self.assertGreater(air.get("guest-uu01", 0), 0)
 
     def test_guests_are_not_saved(self):
         self.app.report(guest(), "1.2.3.4")

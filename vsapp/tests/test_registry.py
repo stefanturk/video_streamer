@@ -19,11 +19,11 @@ class AlertTests(unittest.TestCase):
     def test_healthy_phone_has_no_alerts(self):
         self.assertEqual(alerts_for(report(), age=1, want_stream=True), [])
 
-    def test_battery_warns_only_when_it_runs_out_within_90_minutes(self):
-        self.assertEqual(alerts_for(report(battery_pct=18, minutes_left=120), 1, True), [])
-        self.assertEqual(kinds(alerts_for(report(battery_pct=18, minutes_left=80), 1, True)), {"battery": "warn"})
-        self.assertEqual(kinds(alerts_for(report(battery_pct=8, minutes_left=25), 1, True)), {"battery": "bad"})
-        self.assertEqual(alerts_for(report(battery_pct=8, minutes_left=25, charging=True), 1, True), [])
+    def test_battery_warns_only_when_it_runs_out_within_30_minutes(self):
+        self.assertEqual(alerts_for(report(battery_pct=18, minutes_left=45), 1, True), [])
+        self.assertEqual(kinds(alerts_for(report(battery_pct=18, minutes_left=20), 1, True)), {"battery": "warn"})
+        self.assertEqual(kinds(alerts_for(report(battery_pct=8, minutes_left=8), 1, True)), {"battery": "bad"})
+        self.assertEqual(alerts_for(report(battery_pct=8, minutes_left=8, charging=True), 1, True), [])
 
     def test_battery_without_an_estimate_falls_back_to_the_percentage(self):
         self.assertEqual(kinds(alerts_for(report(battery_pct=18, minutes_left=None), 1, True)), {"battery": "warn"})
@@ -40,12 +40,12 @@ class AlertTests(unittest.TestCase):
         self.assertEqual(kinds(alerts_for(report(thermal=3), 1, True)), {"heat": "bad"})
         self.assertEqual(kinds(alerts_for(report(temp_c=41), 1, True)), {"heat": "warn"})
 
-    def test_storage_warns_only_when_it_runs_out_within_90_minutes(self):
-        self.assertEqual(alerts_for(report(free_gb=8, storage_minutes_left=200), 1, True), [])
-        self.assertEqual(kinds(alerts_for(report(free_gb=10, storage_minutes_left=26), 1, True)), {"storage": "bad"})
-        self.assertEqual(kinds(alerts_for(report(free_gb=30, storage_minutes_left=80), 1, True)), {"storage": "warn"})
+    def test_storage_warns_only_when_it_runs_out_within_30_minutes(self):
+        self.assertEqual(alerts_for(report(free_gb=8, storage_minutes_left=45), 1, True), [])
+        self.assertEqual(kinds(alerts_for(report(free_gb=10, storage_minutes_left=8), 1, True)), {"storage": "bad"})
+        self.assertEqual(kinds(alerts_for(report(free_gb=30, storage_minutes_left=20), 1, True)), {"storage": "warn"})
         self.assertEqual(kinds(alerts_for(report(free_gb=1, storage_minutes_left=None), 1, True)), {"storage": "bad"})
-        self.assertEqual("storage full in ~26 min (10 GB)", alerts_for(report(free_gb=10.4, storage_minutes_left=26), 1, True)[0]["text"])
+        self.assertEqual("storage full in ~8 min (10 GB)", alerts_for(report(free_gb=10.4, storage_minutes_left=8), 1, True)[0]["text"])
 
     def test_wifi(self):
         self.assertEqual(kinds(alerts_for(report(wifi_rssi=-80), 1, True)), {"wifi": "warn"})

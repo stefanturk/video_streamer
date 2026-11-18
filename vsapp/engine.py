@@ -167,7 +167,7 @@ class Engine:
         self._running = threading.Event()
         self._main: Optional[threading.Thread] = None
         self.frames_in = 0
-        self.recorder = recorder                    # vsswitch.record.Recorder or None: every byte received from a phone or a guest is tapped to it
+        self.recorder = recorder                    # vsswitch.record.Recorder or None: the bytes of every GUEST stream are tapped to it (phones are not: their 4K stays on the phone)
 
     def record_start(self, show_id: str) -> str:
         """Start recording what we receive for this show. "" = recording; otherwise the reason it is not."""
@@ -301,7 +301,7 @@ class Engine:
         elif src["kind"] == "guest":
             target, args = pull_reader, (name, src["path"], self.pull_ffmpeg, _Gated(self.q, ev), ev, 1.0, self.recorder.tap if self.recorder else None)
         else:
-            target, args = srt_reader, (name, src["port"], self.ffmpeg_cmd, _Gated(self.q, ev), ev, self.srt_latency_ms, self.recorder.tap if self.recorder else None)
+            target, args = srt_reader, (name, src["port"], self.ffmpeg_cmd, _Gated(self.q, ev), ev, self.srt_latency_ms, None)     # a phone's 4K on the phone is its copy: the Pi records guests only
         threading.Thread(target=target, args=args, daemon=True).start()
 
     def _stop_source(self, name: str):

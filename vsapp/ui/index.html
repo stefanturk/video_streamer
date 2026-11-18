@@ -434,7 +434,6 @@ function renderTile(a, d){
   const full = p.charging && p.minutes_to_full != null ? (p.minutes_to_full === 0 ? " · full" : " · full in " + fmtMin(p.minutes_to_full)) : "";
   b.textContent = (p.charging ? "⚡" : "") + p.battery_pct + "%" + (left && !p.charging ? " · " + left : "") + full;
   b.className = "bat " + (p.charging ? "ok" : p.battery_pct < 10 ? "bad" : p.battery_pct < 20 ? "warn" : "");
-  $(".warns", el).innerHTML = (a.stream_only ? `<span class="chip">streaming only: ${esc(a.stream_only)} · the Pi records it</span>` : "")
     + p.alerts.map(x => `<span class="chip ${x.level}">${esc(x.text)}</span>`).join("");
 }
 // ── source tiles: the band's logos and videos. Tap = on the TVs now and it becomes the "quiet" source.

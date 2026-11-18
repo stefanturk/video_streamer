@@ -111,7 +111,6 @@ class App:
         self._serving = False
         self.uploads = None                       # vsapp.uploads.GuestUploads once a recording folder is set (guests' "send a video")
         self._pi_rec_why = ""
-        self._rec_policy: Dict[str, tuple] = {}   # aid -> (record 4K?, why not) for the current show
         if self.s.get("mac_url"):
             self.mac = MacLink(self.s["mac_url"], self.s.get("mac_key", ""), self.collector, now, self.log)
         self._cut_at = None                       # (angle, when asked, already sending?) until its picture lands
@@ -385,31 +384,9 @@ class App:
 
     def _want_record(self, a: dict, aid: Optional[str] = None) -> bool:
         """The Pi's wish, sent as a state in every reply: record whenever the show is on, every phone, even one kept out of the
-        stream (the owner: "I dont think id ever purposely want to stop recording on one camera"). A phone that reconnects (Pi
+        stream, whatever its space or battery (the owner: the phone records 4K to the bitter end; it, not the Pi, decides when it must stop). A phone that reconnects (Pi
         reboot, wifi drop, app restart) does the right thing from its first reply, including a Stop it missed."""
-        return bool(self.s["show"]) and self._record_policy(aid)[0]
-
-    def _record_policy(self, aid) -> tuple:
-        """(record 4K?, why not): decided once per phone per show, at its first report, so it never flaps. A phone short of space or
-        battery streams only, and the Pi (which then holds the only copy) records it. If the Pi is not recording, the phone records
-        whatever its space: a partial 4K file beats no copy."""
-        if aid is None or not self.s["show"]:
-            return True, ""
-        got = self._rec_policy.get(aid)
-        if got is not None:
-            return got
-        last = self.registry.last_of(aid)
-        if last is None:
-            return True, ""
-        verdict = (True, "")
-        if self._pi_recording():
-            sm, pct = last.get("storage_minutes_left"), last.get("battery_pct")
-            if isinstance(sm, (int, float)) and sm < self.s["set_minutes"] + 5:
-                verdict = (False, f"only {int(sm)} min of space left on the phone")
-            elif isinstance(pct, (int, float)) and not last.get("charging") and pct < 10:
-                verdict = (False, f"battery {int(pct)}%")
-        self._rec_policy[aid] = verdict
-        return verdict
+        return bool(self.s["show"])
 
     def _kept_out(self) -> set:
         return {aid for aid, a in self.s["angles"].items() if not a.get("enabled", True) or a.get("guest")}   # guests: never auto
@@ -489,19 +466,7 @@ class App:
         a = self.s["angles"].get(aid) or {}
         if not self._may_stream(aid, a):
             return False
-        return (self._decision is not None and aid in self._decision.streaming) or self._pi_is_the_copy(aid, a)
-
-    def _pi_is_the_copy(self, aid: str, a: dict) -> bool:
-        """A phone that is not recording its own 4K (no space, or it just joined) streams for the whole show so the Pi can record it:
-        that stream is then the only copy. Only while the Pi really is recording, since the stream costs the phone heat and battery."""
-        if a.get("guest") or not a.get("enabled", True) or not self._pi_recording():
-            return False
-        age = self.registry.age(aid)
-        return age is not None and age <= CONTACT_S and (self.registry.last_of(aid) or {}).get("recording") is False
-
-    def _pi_recording(self) -> bool:
-        rs = getattr(self.engine, "record_status", None)
-        return bool(rs and rs().get("recording"))
+        return self._decision is not None and aid in self._decision.streaming
 
     def _may_stream(self, aid: str, a: dict) -> bool:
         return bool(self.s["show"]) and self.s["output"] != "neither"
@@ -638,7 +603,6 @@ class App:
                 self.registry.queue(aid, {"cmd": "level"}); self._leveled.add(aid)
             self.log("show", on=True)
             self._pi_rec_why = ""
-            self._rec_policy = {}
             rs = getattr(self.engine, "record_start", None)
             if rs is not None:
                 self._pi_rec_why = rs(time.strftime("%Y%m%d-%H%M%S", time.localtime(self.now()))) or ""
@@ -658,7 +622,6 @@ class App:
             rstop = getattr(self.engine, "record_stop", None)
             if rstop is not None:
                 rstop()
-            self._rec_policy = {}
             for aid in self.s["angles"]:
                 self.registry.queue(aid, {"cmd": "rec_stop"})
             self._decide()
@@ -749,9 +712,6 @@ class App:
             return "Mac not connected: start the helper on the Mac (tools/mac_helper.sh start)"
         if self.s["show"] and last.get("streaming"):
             return "filming the show: files move after Stop show"
-        pct = last.get("battery_pct")
-        if isinstance(pct, (int, float)) and not last.get("charging") and pct < 25:
-            return f"battery {int(pct)}%: charge it"
         if (last.get("thermal") or 0) >= 3:
             return "too hot: let it cool down"
         return ""
@@ -1053,7 +1013,7 @@ class App:
                                "snapshot_every": a.get("snapshot_every", self.s["snapshot_every"]),
                                "phone": v, "live": aid in live, "on_air": st.get("current") == aid,
                                "streaming": self._want_stream(aid), "failed": bool(self._decision and aid in self._decision.failed),
-                               "featured": self._featured(aid), "stream_only": (self._rec_policy.get(aid) or (True, ""))[1] if self.s["show"] else ""})
+                               "featured": self._featured(aid)})
             levels, no_signal = self._last_audio
             q = self._quiet()
             return {"show": self.s["show"], "output": self.s["output"], "control": self.s["control"], "band": self.s["band"], "bands": sorted(self.assets),
@@ -1163,7 +1123,7 @@ class App:
             warn.append(f"the machine is busy (load {load:.1f} on {n} cores)")
         return {"load": None if load is None else round(load, 2), "temp_c": None if t is None else round(t, 1), "warn": warn}
 
-    READY_BATTERY = 30      # % a phone not on a charger needs to start a show
+    READY_BATTERY = 20      # % a phone not on a charger gets a warning below (advisory: the phone itself records down to 1%)
     READY_STORAGE_MIN = 60  # minutes of 4K a phone needs room for
 
     def readiness(self) -> dict:

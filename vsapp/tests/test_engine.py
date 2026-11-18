@@ -144,3 +144,18 @@ class RecordingClipTests(unittest.TestCase):
         e.define("guest-ab12", "guest", path="rtsp://127.0.0.1:8554/guest-ab12"); e.define("pixel", "phone", port=9101)
         e.undefine("guest-ab12"); e.undefine("pixel"); e.undefine("nobody")
         self.assertEqual(["guest-ab12"], spy.closed)
+
+    def test_only_a_guests_stream_is_tapped_for_recording_never_a_phones(self):
+        """the owner: the 4K on the phone is the copy; the Pi records guests only."""
+        from unittest import mock
+        import vsapp.engine as eng
+        spy = _SpyRecorder(); spy.tap = lambda name, data: None
+        e = Engine(hold=1.0, recorder=spy)
+        e.define("guest-ab12", "guest", path="rtsp://127.0.0.1:8554/guest-ab12"); e.define("pixel", "phone", port=9101)
+        seen = {}
+        with mock.patch.object(eng, "pull_reader", lambda *a: seen.__setitem__("guest", a[-1])), \
+             mock.patch.object(eng, "srt_reader", lambda *a: seen.__setitem__("phone", a[-1])):
+            e._start_source("guest-ab12"); e._start_source("pixel")
+            wait_for(lambda: len(seen) == 2, 3)
+        self.assertEqual(spy.tap, seen["guest"])
+        self.assertIsNone(seen["phone"])

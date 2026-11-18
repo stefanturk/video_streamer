@@ -11,7 +11,7 @@
     const s = 1 / clamp(scale, 1, MAX_SCALE), half = s / 2;
     return {left: clamp(clamp(cx, 0, 1) - half, 0, 1 - s), top: clamp(clamp(cy, 0, 1) - half, 0, 1 - s), size: s};
   }
-  const ease = p => { const x = clamp(p, 0, 1); return x * x * (3 - 2 * x); };       // smoothstep: gentle start and stop
+  const ease = p => { const x = clamp(p, 0, 1); return 1 - (1 - x) * (1 - x); };       // ease-out: moves at once, settles gently (the stream is ~2 s behind, a slow start read as late then sudden)
 
   // Eases the crop from wherever it is now to a new target over rampMs; the scale moves evenly in log space.
   class Animator {

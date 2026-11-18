@@ -42,7 +42,8 @@ class MainActivity : Activity() {
     private lateinit var warnCard: TextView
     private lateinit var nudgeCard: TextView
     private lateinit var root: LinearLayout
-    private lateinit var dimBtn: Button
+    private lateinit var blackout: View
+    private val gate = MotionGate()
     private val zoomButtons = mutableMapOf<Float, Button>()
     private var scope: kotlinx.coroutines.CoroutineScope? = null
     private val handler = Handler(Looper.getMainLooper())
@@ -78,11 +79,6 @@ class MainActivity : Activity() {
             textSize = 20f; setTextColor(Color.BLACK); gravity = Gravity.CENTER; setPadding(16, 18, 16, 18)
             setTypeface(typeface, android.graphics.Typeface.BOLD); background = rounded(Color.rgb(255, 190, 40)); visibility = View.GONE
         }
-        // Dim: the phone sits in the dark filming; a black screen saves battery and heat
-        dimBtn = Button(this).apply {
-            textSize = 15f; isAllCaps = false; stateListAnimator = null; setPadding(0, 18, 0, 18)
-            setOnClickListener { prefs().edit().putBoolean("dim", !prefs().getBoolean("dim", false)).apply(); refresh() }
-        }
         // Green box: this camera is on the TVs right now, whoever put it there. Sits above LIVE.
         featuredBox = TextView(this).apply {
             text = "FEATURED"; textSize = 24f; setTextColor(Color.WHITE); gravity = Gravity.CENTER; setPadding(0, 16, 0, 16)
@@ -117,14 +113,15 @@ class MainActivity : Activity() {
             addView(status, LinearLayout.LayoutParams(-1, -2).apply { topMargin = 10; bottomMargin = 10 })
             addView(zoomRow, LinearLayout.LayoutParams(-1, -2))
             addView(featureBtn, LinearLayout.LayoutParams(-1, -2).apply { topMargin = 24 })
-            addView(dimBtn, LinearLayout.LayoutParams(-1, -2).apply { topMargin = 14 })
         }
         root = LinearLayout(this).apply {
             orientation = LinearLayout.HORIZONTAL; setBackgroundColor(Color.BLACK)
             addView(monitorView, LinearLayout.LayoutParams(0, -1, 1f).apply { gravity = Gravity.CENTER })
             addView(side, LinearLayout.LayoutParams(420, -1))
         }
-        setContentView(root)
+        // Black when the phone has sat still for a while (on a stand), back the moment it moves or is touched. Always on, no button.
+        blackout = View(this).apply { setBackgroundColor(Color.BLACK); visibility = View.GONE; isClickable = true }
+        setContentView(android.widget.FrameLayout(this).apply { addView(root, -1, -1); addView(blackout, -1, -1) })
         if (checkSelfPermission(Manifest.permission.CAMERA) != PackageManager.PERMISSION_GRANTED)
             requestPermissions(arrayOf(Manifest.permission.CAMERA, Manifest.permission.POST_NOTIFICATIONS), 1)
         askToStayAwake()
@@ -159,11 +156,28 @@ class MainActivity : Activity() {
             sc.launch { RigHub.featured.collect { refresh() } }
             sc.launch { RigHub.onAir.collect { refresh() } }
         }
+        gate.poke(System.currentTimeMillis())
+        getSystemService(android.hardware.SensorManager::class.java).let { sm ->
+            sm.getDefaultSensor(android.hardware.Sensor.TYPE_ACCELEROMETER)?.let { sm.registerListener(motion, it, android.hardware.SensorManager.SENSOR_DELAY_NORMAL) }
+        }
         handler.post(tick)
     }
 
+    /** Movement wakes the screen at once; going black is left to the 1 s tick. */
+    private val motion = object : android.hardware.SensorEventListener {
+        override fun onSensorChanged(e: android.hardware.SensorEvent) {
+            val was = gate.isStill(System.currentTimeMillis())
+            gate.feed(e.values[0], e.values[1], e.values[2], System.currentTimeMillis())
+            if (was) handler.post { refresh() }
+        }
+        override fun onAccuracyChanged(s: android.hardware.Sensor?, a: Int) {}
+    }
+
+    override fun onUserInteraction() { gate.poke(System.currentTimeMillis()); if (blackout.visibility == View.VISIBLE) refresh() }
+
     override fun onStop() {
         super.onStop()
+        getSystemService(android.hardware.SensorManager::class.java).unregisterListener(motion)
         scope?.cancel(); scope = null
         handler.removeCallbacks(tick)
         // The rig keeps running when the app is left or the screen locks, so host.local can always reach the phone and Start Show
@@ -207,11 +221,10 @@ class MainActivity : Activity() {
         val nudge = batteryNudge(bm.getIntProperty(android.os.BatteryManager.BATTERY_PROPERTY_CAPACITY), bm.isCharging)
         nudgeCard.visibility = if (nudge != null) View.VISIBLE else View.GONE
         nudge?.let { nudgeCard.text = it }
-        val dim = prefs().getBoolean("dim", false)
-        dimBtn.text = if (dim) "Dim screen while recording: ON" else "Dim screen while recording: off"
-        dimBtn.background = rounded(if (dim) Color.rgb(50, 70, 110) else Color.rgb(40, 40, 40))
-        dimBtn.setTextColor(Color.WHITE)
-        window.attributes = window.attributes.also { it.screenBrightness = screenBrightnessFor(rec, dim) }
+        val still = gate.isStill(System.currentTimeMillis())
+        val needsAttention = warn != null || nudge != null
+        blackout.visibility = if (still && !needsAttention) View.VISIBLE else View.GONE
+        window.attributes = window.attributes.also { it.screenBrightness = screenBrightnessFor(still, needsAttention) }
         val feat = RigHub.featured.value
         featureBtn.text = if (feat) "★ FEATURED\ntap to stop" else "★ Feature me"
         featureBtn.background = rounded(if (feat) Color.rgb(255, 215, 122) else Color.rgb(60, 60, 60))
@@ -222,7 +235,7 @@ class MainActivity : Activity() {
         for ((z, b) in zoomButtons) {
             b.background = rounded(if (z == lit) Color.rgb(235, 235, 235) else Color.TRANSPARENT, 30f)
             b.setTextColor(if (z == lit) Color.BLACK else Color.rgb(200, 200, 200))
-            b.visibility = if (range == null || z in range) View.VISIBLE else View.GONE
+            b.visibility = if (ZoomPolicy.isOffered(z, range)) View.VISIBLE else View.GONE
         }
     }
 }

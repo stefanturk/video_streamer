@@ -16,8 +16,9 @@ object CropMath {
         return CropWindow((cx.coerceIn(0f, 1f) - half).coerceIn(0f, 1f - s), (cy.coerceIn(0f, 1f) - half).coerceIn(0f, 1f - s), s)
     }
 
-    /** Smoothstep: gentle start and stop. */
-    fun ease(p: Float): Float { val x = p.coerceIn(0f, 1f); return x * x * (3f - 2f * x) }
+    /** Starts moving at once and settles gently at the end (ease-out). The stream already runs ~2 s behind the phone, so a gentle START
+     *  (smoothstep) read as "nothing happens, then it rushes in". */
+    fun ease(p: Float): Float { val x = p.coerceIn(0f, 1f); return 1f - (1f - x) * (1f - x) }
 }
 
 /**

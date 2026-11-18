@@ -44,6 +44,12 @@ class FilmCamTests(unittest.TestCase):
         self.assertTrue(r[1] < r[2] < r[3], r)
         self.assertAlmostEqual(2, r[4], 4); self.assertAlmostEqual(2, r[5], 4); self.assertAlmostEqual(0.5, r[6], 4)
 
+    def test_the_zoom_is_moving_almost_at_once_and_settles_gently(self):
+        r = run("""(()=>{const a=new F.Animator();a.set(0.5,0.5,2,4000,0);
+                   return [a.scaleAt(0),a.scaleAt(500),a.scaleAt(3500),a.scaleAt(4000)]})()""")
+        self.assertGreater(r[1], 1.12, r)
+        self.assertLess(r[3] - r[2], (r[1] - r[0]) / 3, r)
+
     def test_it_eases_out_from_wherever_it_is(self):
         r = run("""(()=>{const a=new F.Animator();a.set(0.5,0.5,2,4000,0);a.set(0.5,0.5,1,4000,2000);
                    return [a.scaleAt(2000),a.scaleAt(4000),a.scaleAt(6000)]})()""")

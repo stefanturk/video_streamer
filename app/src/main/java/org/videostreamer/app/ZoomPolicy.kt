@@ -13,6 +13,10 @@ object ZoomPolicy {
 
     fun availablePresets(min: Float, max: Float): List<Float> = PRESETS.filter { it >= min - STEP_SLACK && it <= max + STEP_SLACK }
 
+    /** Whether the phone shows this lens button (all of them until the camera is bound). */
+    fun isOffered(z: Float, range: ClosedFloatingPointRange<Float>?): Boolean =
+        range == null || (z >= range.start - STEP_SLACK && z <= range.endInclusive + STEP_SLACK)
+
     /** The step to light up for the camera's actual ratio (CameraX reports e.g. 1.998 for 2), or null between steps. */
     fun litPreset(actual: Float?): Float? = actual?.let { a -> PRESETS.firstOrNull { abs(it - a) < 0.05f } }
 }

@@ -37,6 +37,16 @@ class CropMathTest {
         assertEquals(0.5f, a.windowAt(60_000).size, eps)
     }
 
+    @Test fun theZoomIsMovingVisiblyAlmostAtOnceAndSettlesGently() {
+        // the stream is already ~2 s behind, so a slow start read as "nothing, then a sudden rush": start moving at once, ease only at the end
+        val a = CropAnimator()
+        a.set(0.5f, 0.5f, 2f, rampMs = 4000, nowMs = 0)
+        assertTrue("after half a second it should already be well on its way, got ${a.scaleAt(500)}", a.scaleAt(500) > 1.12f)
+        val lastStep = a.scaleAt(4000) - a.scaleAt(3500)
+        val firstStep = a.scaleAt(500) - a.scaleAt(0)
+        assertTrue("it should settle gently: last half second moves less than the first ($lastStep vs $firstStep)", lastStep < firstStep / 3)
+    }
+
     @Test fun easesOutFromWhereverItIs() {
         val a = CropAnimator()
         a.set(0.5f, 0.5f, 2f, rampMs = 4000, nowMs = 0)

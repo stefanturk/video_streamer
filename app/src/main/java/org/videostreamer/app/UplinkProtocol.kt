@@ -223,5 +223,5 @@ fun batteryNudge(pct: Int, charging: Boolean): String? = when {
     else -> "PLUG ME IN\nBattery $pct%"
 }
 
-/** Window brightness: nearly black while recording with Dim on (saves battery and heat on a phone in the dark), else the system's. */
-fun screenBrightnessFor(recording: Boolean, dim: Boolean): Float = if (recording && dim) 0.01f else -1f
+/** Window brightness: nearly black when the phone has sat still (saves battery and heat on a phone on a stand), unless something needs a person to read it. -1 = the system's own level. */
+fun screenBrightnessFor(still: Boolean, needsAttention: Boolean): Float = if (still && !needsAttention) 0.01f else -1f

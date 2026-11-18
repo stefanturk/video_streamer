@@ -273,6 +273,14 @@ class AppTests(unittest.TestCase):
         got = self.app.report(rep("a", recording=False, streaming=False, files=self._files(1)), "1.2.3.4")["collect"]
         self.assertEqual(1, len(got))
 
+    def test_settings_are_synced_to_the_disk_so_a_power_cut_cannot_leave_them_empty(self):
+        from unittest import mock
+        import vsswitch.durable as durable
+        with mock.patch.object(durable.os, "fsync", wraps=os.fsync) as fs:
+            self.app.set_auto_collect(False)
+        self.assertGreaterEqual(fs.call_count, 2)                         # the file, then its folder
+        self.assertFalse(json.load(open(self.path))["auto_collect"])
+
     def test_auto_collect_can_be_switched_off(self):
         self.app.mac = self._Mac(); self.app.set_auto_collect(False)
         self.assertFalse(self.app.state()["auto_collect"])

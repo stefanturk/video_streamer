@@ -19,6 +19,7 @@ GAP_S = 3.0              # a source silent this long and then back counts as a g
 QUIET_S = 2.0            # after a clip is closed its name is ignored this long: the old reader's last chunk must not open a new file
 CHECK_S = 5.0            # how often the writers look at free space
 MANIFEST_S = 10.0
+SYNC_S = 5.0             # a power cut loses at most this much of a recording: the writers push their file to the disk this often
 _RAMFS = ("tmpfs", "ramfs", "devtmpfs")
 
 
@@ -163,6 +164,7 @@ class Recorder:
     # --- the writer thread -------------------------------------------------------------------------
     def _writer(self, s: _Src):
         fh = None
+        last_sync = self.now()
         try:
             fh = self.opener(os.path.join(self.dir, s.file))
         except OSError as e:
@@ -183,12 +185,23 @@ class Recorder:
                 except OSError as e:
                     s.state = "failed"; self.log("record: write failed", s.file, e); break
                 self._housekeeping()
+                if self.now() - last_sync >= SYNC_S:
+                    last_sync = self.now(); self._sync(fh)
             if s.state != "failed":
                 try: fh.flush()
                 except OSError: s.state = "failed"
+                self._sync(fh)
         finally:
             try: fh.close()
             except OSError: pass
+
+    @staticmethod
+    def _sync(fh):
+        """Flush Python's buffer and ask the OS to put it on the disk. A test double without a real file is simply skipped."""
+        try:
+            fh.flush(); os.fsync(fh.fileno())
+        except (OSError, AttributeError, ValueError):
+            pass
 
     def _housekeeping(self):
         now = self.now()

@@ -40,6 +40,12 @@ Marked **built** (overnight), **next** (small, safe, worth doing), **needs you**
 - **Auto-copy off should cancel the running queue** - today it only stops new files from starting; the phone finishes the whole
   queue until the server restarts (`Collector.cancel` exists, nothing calls it). **next**
 
+- **Files sheet: make the battery % obviously a battery** - the phone's name row shows its battery % (e.g. "16%", "74%") right above
+  the blue "Copying N%" chips, so it reads like stuck copy progress. Keep it (the owner 2026-11-17), but give it a battery icon (bolt
+  when charging) or a "battery" label so nobody reads it as something else. **next** (not built)
+- **Auto-copy off should cancel the running queue** - today it only stops new files from starting; the phone finishes the whole
+  queue until the server restarts (`Collector.cancel` exists, nothing calls it). **next**
+
 ## Safety and security
 - **Operator PIN** for the control room (today anyone on the LAN can purge recordings). **needs you** (decision), see big-plans.md.
 - **Show code for /film** - **built (P3)**.

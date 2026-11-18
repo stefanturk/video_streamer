@@ -39,6 +39,18 @@ class RecorderTests(unittest.TestCase):
         self.assertEqual((940, 940), (m["sources"]["horns"]["bytes"], m["sources"]["ana"]["bytes"]))
         self.assertEqual("horns.ts", m["sources"]["horns"]["file"]); self.assertIsNone(m.get("stopped"))
 
+    def test_what_is_written_is_pushed_to_the_disk_every_few_seconds_not_left_in_the_os_cache(self):
+        from unittest import mock
+        import vsswitch.record as rec
+        calls = []
+        with mock.patch.object(rec.os, "fsync", lambda fd: calls.append(fd)):
+            r = self.rec(); r.start("s1")
+            r.tap("ana", b"a" * 188); time.sleep(0.3)
+            self.clock.t += 6; r.tap("ana", b"b" * 188); time.sleep(0.3)
+            before_stop = len(calls)
+            r.stop()
+        self.assertGreaterEqual(before_stop, 1)                          # synced while still recording
+
     def test_nothing_is_written_when_no_show_is_recording(self):
         r = self.rec(); r.tap("a", b"x" * 188); r.start("s1"); r.stop(); r.tap("a", b"x" * 188)
         self.assertFalse(os.path.exists(os.path.join(self.root, "s1", "a.ts")))
@@ -137,3 +149,4 @@ class RecorderTests(unittest.TestCase):
 
 if __name__ == "__main__":
     unittest.main()
+

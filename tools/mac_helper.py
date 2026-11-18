@@ -62,6 +62,29 @@ def safe_name(s: str, fallback: str = "file") -> str:
     return s or fallback
 
 
+def _fsync_dir(path):
+    """Push a folder's entries (a rename, a new name) to the disk, so a power cut cannot lose a file we already called verified."""
+    try:
+        fd = os.open(path, os.O_RDONLY)
+    except OSError:
+        return
+    try:
+        os.fsync(fd)
+    except OSError:
+        pass
+    finally:
+        os.close(fd)
+
+
+def _write_atomic(path, text):
+    """Temp file, fsync, rename over the old one, fsync the folder: the old file stays whole if power drops mid-write."""
+    tmp = path + ".tmp"
+    with open(tmp, "w") as fh:
+        fh.write(text); fh.flush(); os.fsync(fh.fileno())
+    os.replace(tmp, path)
+    _fsync_dir(os.path.dirname(os.path.abspath(path)))
+
+
 class Helper:
     def __init__(self, dest: str, state_dir: str, floor_gb: float = 20.0, key: str = "", require_mount: bool = False,
                  allow_root: bool = False, mount_ok=None, now=time.time, label: str = "", kind: str = ""):
@@ -104,10 +127,7 @@ class Helper:
 
     def _save(self):
         for name, d in (("announced.json", self.announced), ("verified.json", self.verified), ("done.json", self.done)):
-            p = os.path.join(self.state_dir, name)
-            with open(p + ".tmp", "w") as fh:
-                json.dump(d, fh)
-            os.replace(p + ".tmp", p)
+            _write_atomic(os.path.join(self.state_dir, name), json.dumps(d))
 
     def log(self, *m):
         try:
@@ -281,6 +301,7 @@ class Helper:
             n += 1; final = os.path.join(folder, f"{stem}_{n}{ext}")
         else:
             os.rename(part, final)
+        _fsync_dir(folder); _fsync_dir(os.path.dirname(part))               # the new name is on the disk before anyone hears "verified"
         probe = self.probe(final)
         with self.lock:
             self.verified[token] = {"pid": a["pid"], "id": a["id"], "name": a["name"], "size": a["size"], "sha": sha, "dest": final, "probe": probe, "t": self.now()}

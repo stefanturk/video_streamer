@@ -10,6 +10,8 @@ import secrets
 import threading
 from typing import Callable, Dict, List, Optional
 
+from vsswitch.durable import write_atomic
+
 MAX_ACTIVE = 2
 
 
@@ -62,10 +64,7 @@ class Collector:
     def _save(self):
         if not self.path:
             return
-        tmp = self.path + ".tmp"
-        with open(tmp, "w") as fh:
-            json.dump(self._copied, fh)
-        os.replace(tmp, self.path)
+        write_atomic(self.path, json.dumps(self._copied))               # synced: the list of what is safe must survive a power cut
 
     def is_verified(self, pid: str, f: dict) -> bool:
         with self._lock:

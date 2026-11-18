@@ -63,6 +63,14 @@ class CollectorTests(unittest.TestCase):
         self.assertTrue(again.is_verified("a", f(1)))                       # survives a restart
         self.assertEqual("already copied", self.c.request("a", [1])["skipped"][1])
 
+    def test_the_copied_record_is_synced_to_the_disk_so_a_power_cut_cannot_empty_it(self):
+        from unittest import mock
+        import vsswitch.durable as durable
+        self.phone("a", [f(1)])
+        with mock.patch.object(durable.os, "fsync", wraps=os.fsync) as fs:
+            self.c.mark_verified("a", f(1), "sd") if hasattr(self.c, "mark_verified") else self.c._save()
+        self.assertGreaterEqual(fs.call_count, 2)                         # the file, then its folder
+
     def test_at_most_two_phones_upload_at_once(self):
         for p in "abc":
             self.phone(p, [f(1)]); self.c.request(p)

@@ -44,6 +44,17 @@ class HelperTests(unittest.TestCase):
         hdr = {"X-Sha256": sha} if sha else {}
         return self.req("PUT", f"/put/{token}?offset={offset}", data, hdr)
 
+    def test_verified_is_only_sent_after_the_final_file_and_the_records_are_synced_to_disk(self):
+        synced = []
+        real = mh._fsync_dir
+        mh._fsync_dir = lambda d: (synced.append(os.path.realpath(d)), real(d))[1]
+        self.addCleanup(setattr, mh, "_fsync_dir", real)
+        self.assertEqual(200, self.announce())
+        self.assertEqual(200, self.put(DATA, 0, sha=hashlib.sha256(DATA).hexdigest())[0])
+        folder = os.path.realpath(os.path.join(self.root, "dest", "pixel-7a"))
+        self.assertIn(folder, synced)                                    # the rename into place is on disk
+        self.assertIn(os.path.realpath(os.path.join(self.root, "state")), synced)     # and so is the "verified" record
+
     def test_only_the_pi_with_the_key_can_ask_or_announce(self):
         self.assertEqual(404, self.req("GET", "/status")[0])
         self.assertEqual(404, self.req("POST", "/announce", b"{}")[0])
@@ -292,3 +303,4 @@ class HardeningTests(unittest.TestCase):
 
 if __name__ == "__main__":
     unittest.main()
+

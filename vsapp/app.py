@@ -13,6 +13,7 @@ from typing import Callable, Dict, List, Optional
 
 from . import assets as assets_mod
 from .collect import Collector
+from vsswitch.durable import write_atomic
 from .maclink import MacLink
 from .brain import AutoDim, SilenceDetector, SmartPicker
 from .director import MODES as CONTROLS, Director
@@ -180,11 +181,8 @@ class App:
             pass
 
     def _save(self):
-        tmp = self.path + ".tmp"
         s = dict(self.s, angles={k: v for k, v in self.s["angles"].items() if not v.get("guest")})   # guests come and go
-        with open(tmp, "w") as fh:
-            json.dump(s, fh, indent=1)
-        os.replace(tmp, self.path)
+        write_atomic(self.path, json.dumps(s, indent=1))                  # synced: a power cut must not leave the settings (PIN, targets) empty
 
     # --- angles / phones --------------------------------------------------------------------
     def _ensure_angle(self, aid: str, model: Optional[str] = None) -> dict:
@@ -1132,11 +1130,8 @@ class App:
         if not rep["airtime"] or not sum(x["seconds"] for x in rep["airtime"]):
             return
         shows = [{"ended_at": round(self.wall(), 1), "report": rep}] + self.past_shows()
-        tmp = self._shows_path() + ".tmp"
         try:
-            with open(tmp, "w") as fh:
-                json.dump(shows[:self.SHOWS_KEPT], fh)
-            os.replace(tmp, self._shows_path())
+            write_atomic(self._shows_path(), json.dumps(shows[:self.SHOWS_KEPT]))
         except OSError:
             pass                                       # history is a nicety: never let it break stopping a show
 

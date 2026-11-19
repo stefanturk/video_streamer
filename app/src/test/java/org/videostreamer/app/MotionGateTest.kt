@@ -27,7 +27,7 @@ class MotionGateTest {
         val g = MotionGate(stillAfterMs = 10_000)
         still(g, 0, 20_000)
         assertTrue(g.isStill(20_000))
-        g.feed(1.5f, 0f, 9.81f, 20_200)                 // picked up
+        g.feed(3f, 0f, 9.81f, 20_200)                   // picked up
         assertFalse(g.isStill(20_200))
         still(g, 20_400, 30_000)
         assertFalse(g.isStill(30_000))                  // the clock restarted at the movement
@@ -39,6 +39,20 @@ class MotionGateTest {
         var t = 0L
         while (t <= 12_000) { g.feed(0.03f * ((t / 200) % 2), 0.02f, 9.81f, t); t += 200 }
         assertTrue(g.isStill(12_000))
+    }
+
+    @Test fun bassRumbleOnAStandIsNotMovement() {
+        val g = MotionGate(stillAfterMs = 10_000)
+        var t = 0L; var k = 0
+        while (t <= 12_000) { val r = if (k++ % 2 == 0) 0.4f else -0.4f; g.feed(r, r * 0.5f, 9.81f + r, t); g.feedGyro(0.05f, 0.03f, 0.02f, t); t += 200 }
+        assertTrue(g.isStill(12_000))
+    }
+
+    @Test fun turningThePhoneWakesItEvenWithoutAJolt() {
+        val g = MotionGate(stillAfterMs = 10_000)
+        still(g, 0, 20_000)
+        g.feedGyro(0f, 0.8f, 0f, 20_200)                 // picked up and tilted slowly
+        assertFalse(g.isStill(20_200))
     }
 
     @Test fun aTouchWakesIt() {

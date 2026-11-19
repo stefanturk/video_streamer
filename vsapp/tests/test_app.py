@@ -1911,3 +1911,39 @@ class UsbCameraTests(unittest.TestCase):
         self.app.usb_snap_sync = True
         self._tick(); self._tick(5)
         self.assertEqual(b"JPEG", self.app.registry.get_snapshot("usb")[0])
+
+
+class OnAirMeansStreamingTests(unittest.TestCase):
+    """2026-11-19: a phone picked while the logo is up is not on air: no FEATURED, no red frame, until the show streams."""
+    def setUp(self):
+        self.dir = tempfile.mkdtemp()
+        self.t = [1000.0]
+        self.eng = FakeEngine(); self.audio = FakeAudio()
+        self.app = App(os.path.join(self.dir, "settings.json"), self.eng, Registry(now=lambda: self.t[0]), self.audio,
+                       assets_dir=os.path.join(self.dir, "assets"), now=lambda: self.t[0], srt_base=9000)
+        self.app.set_output("hdmi")
+        self.app.report(rep("a"), "1.2.3.4")
+
+    def test_a_picked_phone_is_not_on_air_under_the_logo(self):
+        self.app.pick("a")
+        self.assertFalse(self.app.report(rep("a"), "1.2.3.4")["on_air"])
+
+    def test_the_same_phone_is_on_air_once_streaming(self):
+        self.app.set_mode("stream"); self.app.pick("a")
+        self.assertTrue(self.app.report(rep("a"), "1.2.3.4")["on_air"])
+
+    def test_a_guest_is_not_on_air_under_the_logo_and_hears_the_mode(self):
+        self.app.report(guest(), "1.2.3.4")
+        self.eng.current = "guest-ab12"
+        r = self.app.report(guest(), "1.2.3.4")
+        self.assertFalse(r["on_air"]); self.assertEqual("logo", r["mode"])
+        self.app.set_mode("stream")
+        self.assertEqual("stream", self.app.report(guest(), "1.2.3.4")["mode"])
+
+    def test_collecting_is_refused_while_streaming_or_recording(self):
+        self.app.set_mode("stream")
+        with self.assertRaises(ValueError):
+            self.app.collect("a")
+        self.app.set_mode("record")
+        with self.assertRaises(ValueError):
+            self.app.collect("a")

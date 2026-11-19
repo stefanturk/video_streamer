@@ -167,8 +167,6 @@ button{font:inherit;color:inherit;border:0;background:none;cursor:pointer}
   <div class="every" id="every"><button data-d="-1" aria-label="faster">−</button><b id="everytxt">every 6 s</b><button data-d="1" aria-label="slower">+</button></div>
   <div class="spacer"></div>
   <button class="btn" id="hidebtn" title="Tuck away phones that are not connected">Hide offline</button>
-  <button class="btn" id="backbtn" title="Back to the camera that was on before (key B)">Back</button>
-  <button class="btn" id="panicbtn" title="Logo on the TVs now. Stays until you tap a camera.">Logo now</button>
   <button class="btn" id="filesbtn" title="Video files on the phones, and where they go">Files<span class="fbadge" id="filesbadge"></span></button>
   <button class="btn" id="watchbtn">Stream</button>
 </div>
@@ -315,8 +313,8 @@ addEventListener("keydown", e => {
   if (/^[1-9]$/.test(k)) {
     const a = S.angles[+k - 1];
     if (a && a.enabled) api("/api/pick", {angle: a.id}).then(() => toast("Cut to " + a.name)).catch(() => {});
-  } else if (k === "l") $("#panicbtn").click();
-  else if (k === "b") $("#backbtn").click();
+  } else if (k === "l") logoNow();
+  else if (k === "b") goBack();
   else if (k === "m" || k === "a" || k === "s") { const b = $(`#ctl button[data-v="${{m:"manual", a:"auto", s:"smart"}[k]}"]`); if (b && !b.disabled) b.click(); }
 });
 // Hide offline: phones that are not connected leave the strip (remembered on this device)
@@ -325,9 +323,9 @@ function paintHide(){ const b = $("#hidebtn"), n = (S && S.angles || []).filter(
   b.classList.toggle("go", hideOffline); b.textContent = hideOffline ? "Show offline" + (n ? " (" + n + ")" : "") : "Hide offline"; b.style.display = n || hideOffline ? "" : "none"; }
 $("#hidebtn").onclick = () => { hideOffline = !hideOffline; try { localStorage.setItem("vs_hide_offline", hideOffline ? "1" : "0"); } catch (e) {} render(); paintHide(); };
 // Back: like "last channel", the camera that was on before this one; again returns
-$("#backbtn").onclick = () => api("/api/back", {}).then(() => toast("Back")).catch(() => {});
+function goBack(){ api("/api/back", {}).then(() => toast("Back")).catch(() => {}); }      // key B (no button since 2026-11-19)
 // Panic: the logo on the TVs right now, and nothing changes until you tap a camera (the same as tapping the Logo tile)
-$("#panicbtn").onclick = () => api("/api/pick", {angle: "logo"}).then(() => toast("Logo on the TVs. Tap a camera to bring it back.")).catch(() => toast("This band has no logo"));
+const logoNow = () => api("/api/pick", {angle: "logo"}).then(() => toast("Logo on the TVs. Tap a camera to bring it back.")).catch(() => toast("This band has no logo"));
 
 // ── program view: the shared player (vendor/program.js, also /watch): WebRTC ~0.3 s behind, HLS when there's no MediaMTX
 const pv = $("#pv"); let pvWanted = false;
@@ -596,8 +594,6 @@ async function openWatch(){
       const tabs = nets.length > 1 ? `<div class="seg" id="nettabs" style="display:flex;margin-bottom:8px">${nets.map((x, i) => `<button data-i="${i}" class="${i === cur ? "on" : ""}">${esc(x.name)}</button>`).join("")}</div>
         <div class="hint" style="margin-bottom:6px">The Pi is on ${nets.length} networks. Pick the one the phone is on.</div>` : "";
       $("#qrs").innerHTML = tabs + qrCard(n && nets.length > 1 ? `Scan to film or watch on ${n.name}` : "Scan to film or watch", hint, go);
-      const links = n ? [n.video, n.join, n.watch].filter(Boolean) : join.concat(r.watch);
-      $("#addrs").innerHTML = `<div class="hint" style="margin-top:12px">Direct links</div>` + links.filter(u => u !== go).map(u => `<div class="addr">${esc(u)}</div>`).join("");
       const t = $("#nettabs"); if (t) t.onclick = e => { const b = e.target.closest("button[data-i]"); if (!b) return; cur = +b.dataset.i; try { sessionStorage.setItem("vs_net", cur); } catch (x) {} draw(); };
     };
     draw();
@@ -626,7 +622,7 @@ function fileChip(f, up, speed){
   return `<span class="fchip ${f.state}">${{safe: "Safe", queued: "Waiting", pending: "Writing…", todo: "On phone only"}[f.state] || f.state}</span>`;
 }
 function filesHtml(j, mode){
-  const macOk = j.mac && j.mac.ready;
+  const macOk = j.mac && j.mac.ready && (S.mode || "logo") === "logo";     // never offer Collect while streaming or recording
   const tgs = j.targets || [], act = tgs.find(t => t.active);
   const dest = tgs.length ? `<label>Send videos to</label><div class="tgts">${tgs.map(t => `<button class="tgt ${t.active ? "on" : ""} ${t.ready ? "ok" : "bad"}" data-target="${esc(t.id)}"><span class="dot"></span><b>${esc(t.name)}</b><span class="fsum">${t.ready ? (t.free_gb != null ? Math.round(t.free_gb) + " GB free" : "ready") : t.reachable ? "not ready: is the drive plugged in?" : "not answering"}${t.busy ? " · receiving" : ""}${t.active ? " · in use" : ""}</span>${t.warn ? `<span class="fwarn">${esc(t.warn)}</span>` : ""}</button>`).join("")}</div>` : "";
   const macform = `<div id="macform" style="${macOk ? "display:none" : ""}"><label>Add a Mac or another computer</label><div class="hint" style="margin:0 0 8px">On it run <b>tools/mac_helper.sh start</b>, then type the address and key it prints.</div>
@@ -646,7 +642,7 @@ function filesHtml(j, mode){
       <div class="fsum" style="margin-top:3px">${sum}${p.eta_s != null ? " · " + dur(p.eta_s) + " left" : ""}${!p.files.some(f => f.state === "copying") && p.files.some(f => f.state === "queued") && j.phones.some(q => q.files.some(f => f.state === "copying")) ? " · waiting for its turn" : ""}${p.free_gb != null && p.online ? " · " + Math.round(p.free_gb) + " GB free on the phone" : ""}</div>
       ${p.blocked ? `<div class="fwhy">${esc(p.blocked)}</div>` : ""}
       ${rows}
-      ${mode === "files" ? `<div class="row" style="margin-top:9px">${todo.length ? `<button class="btn go" data-collect="${esc(p.id)}">Collect ${todo.length}</button>` : ""}${safe.length && p.online ? `<button class="btn" data-free="${esc(p.id)}" data-n="${safe.length}" data-b="${safe.reduce((a, f) => a + f.size, 0)}">Free space: ${gb(safe.reduce((a, f) => a + f.size, 0))}</button>` : ""}${p.files.length && p.online ? `<button class="btn" style="margin-left:auto;color:var(--bad)" data-force="${esc(p.id)}">Force delete…</button>` : ""}</div>` : ""}</div>`;
+      ${mode === "files" ? `<div class="row" style="margin-top:9px">${todo.length && (S.mode || "logo") === "logo" ? `<button class="btn go" data-collect="${esc(p.id)}">Collect ${todo.length}</button>` : ""}${safe.length && p.online ? `<button class="btn" data-free="${esc(p.id)}" data-n="${safe.length}" data-b="${safe.reduce((a, f) => a + f.size, 0)}">Free space: ${gb(safe.reduce((a, f) => a + f.size, 0))}</button>` : ""}${p.files.length && p.online ? `<button class="btn" style="margin-left:auto;color:var(--bad)" data-force="${esc(p.id)}">Force delete…</button>` : ""}</div>` : ""}</div>`;
   }).join("") || `<div class="hint">No phones yet.</div>`;
   const gv = j.guest_videos || {count: 0};
   const gvLine = gv.count > 0 ? `<div class="hint" style="margin-top:6px">📁 ${gv.count} video${gv.count === 1 ? "" : "s"} sent in by guests for this show. They are on the Pi, in guest-uploads/${esc(gv.show)}.</div>` : "";

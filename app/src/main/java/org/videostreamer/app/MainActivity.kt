@@ -43,6 +43,7 @@ class MainActivity : Activity() {
     private lateinit var nudgeCard: TextView
     private lateinit var root: LinearLayout
     private lateinit var blackout: View
+    private lateinit var tally: View
     private val gate = MotionGate()
     private val zoomButtons = mutableMapOf<Float, Button>()
     private var scope: kotlinx.coroutines.CoroutineScope? = null
@@ -121,7 +122,11 @@ class MainActivity : Activity() {
         }
         // Black when the phone has sat still for a while (on a stand), back the moment it moves or is touched. Always on, no button.
         blackout = View(this).apply { setBackgroundColor(Color.BLACK); visibility = View.GONE; isClickable = true }
-        setContentView(android.widget.FrameLayout(this).apply { addView(root, -1, -1); addView(blackout, -1, -1) })
+        tally = View(this).apply {
+            background = GradientDrawable().apply { setColor(Color.TRANSPARENT); setStroke(14, Color.rgb(220, 30, 40)) }
+            visibility = View.GONE; isClickable = false; isFocusable = false
+        }
+        setContentView(android.widget.FrameLayout(this).apply { addView(root, -1, -1); addView(tally, -1, -1); addView(blackout, -1, -1) })
         if (checkSelfPermission(Manifest.permission.CAMERA) != PackageManager.PERMISSION_GRANTED)
             requestPermissions(arrayOf(Manifest.permission.CAMERA, Manifest.permission.POST_NOTIFICATIONS), 1)
         askToStayAwake()
@@ -161,6 +166,7 @@ class MainActivity : Activity() {
         gate.poke(System.currentTimeMillis())
         getSystemService(android.hardware.SensorManager::class.java).let { sm ->
             sm.getDefaultSensor(android.hardware.Sensor.TYPE_ACCELEROMETER)?.let { sm.registerListener(motion, it, android.hardware.SensorManager.SENSOR_DELAY_NORMAL) }
+            sm.getDefaultSensor(android.hardware.Sensor.TYPE_GYROSCOPE)?.let { sm.registerListener(motion, it, android.hardware.SensorManager.SENSOR_DELAY_NORMAL) }
         }
         handler.post(tick)
     }
@@ -169,7 +175,8 @@ class MainActivity : Activity() {
     private val motion = object : android.hardware.SensorEventListener {
         override fun onSensorChanged(e: android.hardware.SensorEvent) {
             val was = gate.isStill(System.currentTimeMillis())
-            gate.feed(e.values[0], e.values[1], e.values[2], System.currentTimeMillis())
+            if (e.sensor.type == android.hardware.Sensor.TYPE_GYROSCOPE) gate.feedGyro(e.values[0], e.values[1], e.values[2], System.currentTimeMillis())
+            else gate.feed(e.values[0], e.values[1], e.values[2], System.currentTimeMillis())
             if (was) handler.post { refresh() }
         }
         override fun onAccuracyChanged(s: android.hardware.Sensor?, a: Int) {}
@@ -210,7 +217,7 @@ class MainActivity : Activity() {
         liveBar.visibility = if (isLive(send, flowing)) View.VISIBLE else View.INVISIBLE
         val secs = if (rec && RigHub.recSince > 0) (System.currentTimeMillis() - RigHub.recSince) / 1000 else 0L
         val connected = System.currentTimeMillis() - RigHub.lastContactMs < 10_000
-        status.text = if (!on && notice == null) "starting camera..." else phoneStatus(rec, secs, connected, RigHub.everConnected, notice)
+        status.text = if (!on && notice == null) "starting camera..." else phoneStatus(rec, secs, connected, RigHub.everConnected, notice, RigHub.liveOn.value)
         status.setTextColor(if (rec) Color.rgb(255, 120, 120) else Color.WHITE)
         status.background = rounded(if (rec) Color.rgb(70, 20, 24) else Color.rgb(34, 34, 34))
         val warn = controlRoomWarning(connected, RigHub.everConnected, rec)
@@ -218,7 +225,8 @@ class MainActivity : Activity() {
         warn?.let { warnCard.text = it }
         featuredBox.visibility = if (connected && RigHub.onAir.value) View.VISIBLE else View.GONE
         // tally: a red frame round the whole screen while this camera is on the TVs (visible from across the room)
-        root.background = GradientDrawable().apply { setColor(Color.BLACK); if (connected && RigHub.onAir.value) setStroke(14, Color.rgb(220, 30, 40)) }
+        // drawn on its own layer above everything (2026-11-19: as the root's background the preview and side panel covered most of it)
+        tally.visibility = if (connected && RigHub.onAir.value) View.VISIBLE else View.GONE
         val bm = getSystemService(android.os.BatteryManager::class.java)
         val nudge = batteryNudge(bm.getIntProperty(android.os.BatteryManager.BATTERY_PROPERTY_CAPACITY), bm.isCharging)
         nudgeCard.visibility = if (nudge != null) View.VISIBLE else View.GONE

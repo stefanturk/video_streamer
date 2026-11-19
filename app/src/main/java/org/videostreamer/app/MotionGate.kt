@@ -11,9 +11,18 @@ class MotionGate(private val stillAfterMs: Long = STILL_AFTER_MS, private val th
     /** One accelerometer reading (m/s^2). Movement = the reading changed by more than the noise of a phone on a stand. */
     @Synchronized fun feed(x: Float, y: Float, z: Float, nowMs: Long) {
         if (!started) { started = true; lastMotion = nowMs }
+        // compared with a slow average, not the last reading: rumble shakes the reading to and fro round the same place,
+        // a pick-up moves it away
         val p = prev
-        if (p != null && (abs(x - p[0]) + abs(y - p[1]) + abs(z - p[2])) > threshold) lastMotion = nowMs
-        prev = floatArrayOf(x, y, z)
+        if (p == null) { prev = floatArrayOf(x, y, z); return }
+        if ((abs(x - p[0]) + abs(y - p[1]) + abs(z - p[2])) > threshold) lastMotion = nowMs
+        p[0] += (x - p[0]) * SMOOTH; p[1] += (y - p[1]) * SMOOTH; p[2] += (z - p[2]) * SMOOTH
+    }
+
+    /** One gyroscope reading (rad/s). Picking up or tilting the phone turns it; bass through a stand shakes it but hardly turns it. */
+    @Synchronized fun feedGyro(x: Float, y: Float, z: Float, nowMs: Long) {
+        if (!started) { started = true; lastMotion = nowMs }
+        if (x * x + y * y + z * z > GYRO_THRESHOLD * GYRO_THRESHOLD) lastMotion = nowMs
     }
 
     /** A touch counts as movement. */
@@ -23,6 +32,8 @@ class MotionGate(private val stillAfterMs: Long = STILL_AFTER_MS, private val th
 
     companion object {
         const val STILL_AFTER_MS = 10_000L
-        const val THRESHOLD = 0.25f        // hand-held tremor is several times this; a phone on a stand reads well under 0.1
+        const val THRESHOLD = 1.5f         // a jolt (2026-11-19: was 0.25, which bass rumbling through a stand could beat)
+        const val SMOOTH = 0.1f
+        const val GYRO_THRESHOLD = 0.5f    // rad/s: picking up or tilting the phone; rumble turns it far less
     }
 }

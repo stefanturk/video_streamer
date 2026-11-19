@@ -280,10 +280,12 @@ class UplinkProtocolTest {
     @Test fun phoneScreenSaysWhatItIsDoingAndWhyNot() {
         // connected: nothing about host.local at all, just what the phone is doing
         assertEquals("● RECORDING  3:05", phoneStatus(true, 185, connected = true, everConnected = true, notice = null))
-        assertEquals("Standing by\nWaiting for Start Show", phoneStatus(false, 0, true, true, null))
+        assertEquals("Off air\nWaiting for the show", phoneStatus(false, 0, true, true, null))
+        assertEquals("Off air\nWaiting for the show", phoneStatus(false, 0, true, true, null, live = false))
+        assertEquals("● STREAMING\nnot recording", phoneStatus(false, 0, true, true, null, live = true))
         assertEquals("Not recording: storage full", phoneStatus(false, 0, true, true, "storage full"))
         // not connected: the second line is gone; the red warning card (controlRoomWarning) says it
-        assertEquals("Standing by", phoneStatus(false, 0, false, false, null))
+        assertEquals("Off air", phoneStatus(false, 0, false, false, null))
         assertEquals("● RECORDING  0:09", phoneStatus(true, 9, false, true, null))
         assertEquals("● RECORDING  0:09\nstorage low", phoneStatus(true, 9, true, true, "storage low"))
     }

@@ -355,8 +355,8 @@ class App:
                 "feature_left": round(max(0.0, self._guest_feat.get(aid, t) + self.s["interval"] - t), 1) if feat and not a.get("unlimited") else 0,
                 "unlimited": bool(a.get("unlimited")),
                 "again_in": round(max(0.0, self._guest_wait.get(aid, 0.0) - t), 1), "interval": self.s["interval"],
-                "on_air": self.engine.status().get("current") == aid, "blocked": not a.get("enabled", True),
-                "stream": False, "snapshot_every": self._photo_every(a),
+                "on_air": self._streaming() and self.engine.status().get("current") == aid, "blocked": not a.get("enabled", True),
+                "mode": self._mode(), "stream": False, "snapshot_every": self._photo_every(a),
                 "commands": [c for c in (cmds or []) if c.get("cmd") in GUEST_COMMANDS]}
 
     def _guest_turns(self, after: bool):
@@ -432,7 +432,7 @@ class App:
         return {"ok": True, "stream_to": f"{server_ip}:{a['port']}", "stream": self._want_stream(aid), "record": self._want_record(a, aid), "live": self._streaming(), "size": self.s["size"],
                 "srt_latency_ms": int(getattr(self.engine, "srt_latency_ms", 120)),
                 "snapshot_every": self._photo_every(a), "commands": cmds, "featured": self._featured(aid),
-                "on_air": self._picked == aid, "addresses": self._addresses(),
+                "on_air": self._streaming() and self._picked == aid, "mode": self._mode(), "addresses": self._addresses(),
                 "collect": self.collector.state_for(aid, bool(self.s["show"]), server_ip)}           # on the TVs now, whoever put it there: the phone shows FEATURED
 
     def _addresses(self) -> List[str]:
@@ -1002,6 +1002,8 @@ class App:
     # --- collecting and deleting a phone's 4K files (storage step 3) ----------------------------
     def collect(self, pid: str, ids=None) -> dict:
         with self.lock:
+            if self._mode() != "logo":
+                raise ValueError("files move once it is back to Logo")
             r = self.collector.request(pid, None if ids is None else [int(i) for i in ids])
             self.log("collect", angle=pid, queued=len(r["queued"]))
             self.changed.notify_all()

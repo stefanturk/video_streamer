@@ -14,7 +14,7 @@
   html, body { margin: 0; height: 100%; background: var(--bg); color: var(--fg); font: 16px var(--font); }
   body { display: grid; grid-template-rows: auto 1fr; min-height: 100%; padding: env(safe-area-inset-top) env(safe-area-inset-right) env(safe-area-inset-bottom) env(safe-area-inset-left); }
   body.air::after { content: ""; position: fixed; inset: 0; border: 14px solid var(--air); pointer-events: none; z-index: 50; }   /* the tally, like the app */
-  #dimmer { position: fixed; inset: 0; background: rgba(0,0,0,.93); pointer-events: none; z-index: 40; display: none; }
+  #dimmer { position: fixed; inset: 0; background: rgba(0,0,0,.93); z-index: 40; display: none; }
   .stage { position: relative; background: #0b0b0b; aspect-ratio: 16/9; width: 100%; max-height: 62vh; overflow: hidden; }
   video { position: absolute; inset: 0; width: 100%; height: 100%; object-fit: cover; transform-origin: 0 0; }
   .pill { position: absolute; left: 10px; top: 10px; padding: 5px 10px; border-radius: 999px; font: 700 13px var(--font); letter-spacing: .05em;
@@ -47,7 +47,8 @@
   .feat .bar { position: absolute; left: 0; bottom: 0; height: 5px; width: 0; background: var(--air); transition: width .25s linear; }
   .sendlink { text-align: center; font: 600 14px var(--font); color: var(--dim); padding: 6px; }
   .sendlink a { color: var(--fg); }
-  .dim { display: none; border: 0; border-radius: 12px; background: var(--card); color: var(--dim); padding: 10px; font: 600 14px var(--font); }
+  .modeline { text-align: center; font: 600 14px var(--font); color: var(--dim); padding: 4px; }
+  .modeline.stream, .modeline.record { color: #ff6b6b; }
   @media (orientation: landscape) {
     body { grid-template-rows: 1fr; grid-template-columns: minmax(0, 1.7fr) minmax(240px, 1fr); }
     .stage { max-height: none; height: 100%; aspect-ratio: auto; }
@@ -76,10 +77,10 @@
   <button class="start" id="start">Start my camera</button>
   <div class="zoomrow" id="zoomrow"></div>
   <button class="feat" id="feat" disabled><span id="featlabel">★ Feature me</span><small id="featsub"></small><span class="bar" id="bar"></span></button>
-  <button class="dim" id="dim">Dim screen while filming: off</button>
-  <div class="sendlink">Filmed it already? <a id="sendlink" href="/film/send">Send us your videos</a></div>
+  <div class="modeline" id="modeline"></div>
+  <div class="sendlink" id="sendrow">Filmed it already? <a id="sendlink" href="/film/send">Send us your videos</a></div>
 </div>
-<div id="dimmer"></div>
+<div id="dimmer" title="Tap to light the screen"></div>
 <script src="/vendor/filmcam.js"></script>
 <script>
 // A guest's phone as a camera in the show: it reports and polls like the host.local app (/api/phone/poll), and sends its
@@ -244,7 +245,7 @@ $("#start").onclick = async () => {
   sensors(motionAsk);
   await findUltra();                                     // camera names are only readable once the camera is allowed
   clearInterval(beat); beat = setInterval(() => say("filming"), 3000);    // /watch in another tab of this phone pauses while this beats
-  $("#start").style.display = "none"; $("#flip").style.display = "block"; feat.style.display = "block"; $("#dim").style.display = "block";
+  $("#start").style.display = "none"; $("#flip").style.display = "block"; feat.style.display = "block"; $("#sendrow").style.display = "none";
   try { wakeLock = await navigator.wakeLock.request("screen"); } catch (e) {}
   loop();                                                // join the show once filming: an idle page takes no place
 };
@@ -343,9 +344,11 @@ feat.onclick = () => {
   kick();
 };
 
-// --- dim: a near-black cover while filming (a browser cannot lower the brightness); the phone app does the same with the real screen ---
-let dimmed = store("vs_dim") === "1";
-$("#dim").onclick = () => { dimmed = !dimmed; store("vs_dim", dimmed ? "1" : "0"); paint(); };
+// --- dim: a near-black cover once the phone has sat still for 10 s while filming (a browser cannot lower the brightness); the phone app
+// does the same with the real screen. Always on, no button (2026-11-19). A tap or a move lights it again. No motion sensor = never dims.
+const STILL_DIM_MS = 10000;
+$("#dimmer").onclick = () => { movedAt = performance.now(); paint(); };
+const stillLong = () => hasMotion && performance.now() - movedAt > STILL_DIM_MS;
 
 // --- a tile photo for the control room (the picture as it goes out, crop included) ---
 function photos(every) {
@@ -384,8 +387,10 @@ function paint() {
   const warn = $("#warn");
   warn.style.display = stream && L.lost ? "block" : "none";
   if (stream && L.lost) warn.innerHTML = "LOST THE SHOW<small>Still filming. Check your signal, or join the party Wi-Fi if you're at the venue.</small>";
-  $("#dimmer").style.display = dimmed && stream && sendState === "on" ? "block" : "none";
-  $("#dim").textContent = "Dim screen while filming: " + (dimmed ? "ON" : "off");
+  $("#dimmer").style.display = stream && sendState === "on" && stillLong() ? "block" : "none";
+  const ml = $("#modeline"), mode = contact ? (L.mode || (L.show ? "stream" : "logo")) : "";
+  ml.textContent = mode === "record" ? "● The show is on: streaming and recording" : mode === "stream" ? "● The show is streaming" : mode === "logo" ? "Off air: wait for the show to begin" : "";
+  ml.className = "modeline " + mode;
   paintZoom();
   pill.className = "pill" + (onAir ? " air" : "");
   pill.textContent = !stream ? "not filming" : L.on_air ? "● on air" : sendState === "on" ? "camera ready" : "connecting…";
@@ -394,11 +399,11 @@ function paint() {
   if (booted && !stream) why = "<b>Your camera was switched off</b> to save your battery. Tap <b>Join again</b> to carry on filming.";
   else if (moved && !stream) why = "<b>Filming moved to your other tab.</b> Tap below to film from this one instead.";
   else if (!stream) why = "Film the show with your phone. Press <b>★ Feature me</b> and your camera is on the big screen.";
-  else if (L.closed) why = "<b>Filming is closed for now.</b> Ask the crew to open it, then reload this page.";
+  else if (L.closed) why = "<b>Wait for the show to begin.</b> Keep this page open; you join by yourself.";
   else if (L.error === "code") why = "<b>This film link needs a code.</b> Scan the QR code on the iPad again.";
   else if (L.lost) why = "";
   else if (L.full) why = "<b>The show is full</b> right now. Trying again…";
-  else if (!L.show) why = "<b>The show hasn't started yet.</b> Keep this page open.";
+  else if (!L.show) why = "<b>Wait for the show to begin.</b> Keep this page open.";
   else if (L.blocked) why = "The director has <b>turned your camera off</b> for now.";
   else if (sendState !== "on") why = "Connecting your camera…";
   else if (L.featured) why = L.on_air ? (L.unlimited ? "<b>You're on the big screen!</b> The director gave you as long as you like. Tap to stop." : "<b>You're on the big screen!</b> Hold steady.")

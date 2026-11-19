@@ -206,15 +206,18 @@ fun recordAction(want: Boolean?, recording: Boolean, cameraOn: Boolean, nowMs: L
 }
 
 /** What the phone is doing, in one or two lines. Nothing about host.local while it is there; its absence is the red warning card. */
-fun phoneStatus(recording: Boolean, recSeconds: Long, connected: Boolean, everConnected: Boolean, notice: String?): String {
+fun phoneStatus(recording: Boolean, recSeconds: Long, connected: Boolean, everConnected: Boolean, notice: String?, live: Boolean? = null): String {
+    val streaming = connected && live == true && !recording
     val first = when {
         recording -> "● RECORDING  %d:%02d".format(recSeconds / 60, recSeconds % 60)
         notice != null -> "Not recording: $notice"
-        else -> "Standing by"
+        streaming -> "● STREAMING"
+        else -> "Off air"
     }
     return when {
         recording && notice != null -> "$first\n$notice"
-        !recording && notice == null && connected -> "$first\nWaiting for Start Show"
+        streaming && notice == null -> "$first\nnot recording"
+        !recording && notice == null && connected -> "$first\nWaiting for the show"
         else -> first
     }
 }

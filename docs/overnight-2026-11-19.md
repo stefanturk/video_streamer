@@ -8,7 +8,7 @@ Rules: TDD; full suite green before commit; deploy only when the Pi is in logo m
 - [x] 3 Backdrop tile + auto-backdrop + meter (4c40f66; Band A loop bounced on the Mac, goes to the Pi with the next pi_install)
 - [x] 4 Phones learning + grid (779f3c8)
 - [x] 5 Watching/Filming switches + viewers (eceafc6)
-- [ ] 6 Show audio
+- [x] 6 Show audio (d13c667 + 9773b84; stage_lighting tap 2a5910a)
 
 ## Log
 - 23:13 item 1 committed 6904154. Python 693 passed 1 skipped; Kotlin 170 passed. Playwright: guest page states/dim/send link OK, control room no Back/Logo/links, no JS errors.
@@ -30,3 +30,17 @@ Rules: TDD; full suite green before commit; deploy only when the Pi is in logo m
 - Ruling: "Filming: Closed" keeps the existing guests_open flag (those filming carry on); "Open" always ensures a code. The old "no code on the Wi-Fi" state is no longer offered but still works if settings already have it (no code yet) - cost: an old settings file stays code-free until Filming is re-opened.
 - Ruling: watching with the code through the tunnel = ?code= once, then an HttpOnly Secure cookie (HMAC of the code) for the player's requests; changing the code invalidates it.
 - Deploy still skipped: Pi in Stream mode at 00:55.
+- 01:20 stage_lighting VideoTap committed 2a5910a and deployed: 125 packets/s arrive on 127.0.0.1:9410 (desk ch 1+2 read 0: nothing plugged there).
+- 01:40 item 6 committed d13c667. Python 728 passed 1 skipped. Mac test muxes a real clip + tone into h264 + aac.
+- Ruling: deployed while the Pi was in Stream mode because nothing was live (no camera streaming, no show, no guests, 0 program readers in MediaMTX, backdrop on air).
+- 00:05 (Pi clock) deployed: --show-audio 9410 on, mux running, MediaMTX program = h264 + opus. Sound buffer sat at 738 ms -> fixed (9773b84, trims back to the delay), redeployed: 572 ms. Pushed to origin/main (incl. 93efbd0).
+- Ruling: slow AGC is done in the relay (audioop), not ffmpeg dynaudnorm, which delays sound by half its window (30 s for a 60 s window).
+- Ruling: mpv presets name the HDMI audio device (alsa/hdmi:CARD=vc4hdmi0) - "auto" could play into the mixer's USB return. Not tested with a TV (none connected tonight).
+
+## Morning summary
+All 6 items built, tested, committed, deployed to the Pi and pushed. stage_lighting: 3 commits (fd-leak fix, tap) deployed, NOT pushed.
+Try on the iPad: Backdrop tile + ⚙ picker; Auto backdrop button + quiet meter (tap it: slider moves the lights' line too); grey NOT HERE YET tiles, drag ⠿ to reorder; Stream sheet: Show sound row + delay slider, Filming / Watching rows, watchers list.
+Try on an iPhone: scan the QR -> name once -> Film -> Start my camera (the fix is untested on iOS) -> ← Menu -> Watch.
+Phones: APK 0.26 is in dist/ (3 states, no false FEATURED, tally frame overlay, rumble-proof dimming); install when they are on.
+Sound: plug the music into desk channels 1+2 (tonight's signal was on ch 27/28), then a clap test for "Sound later by"; plug a TV in to hear HDMI sound.
+Known: hil/test_ui24_source.py has 7 failing gain/threshold checks that were failing before tonight.

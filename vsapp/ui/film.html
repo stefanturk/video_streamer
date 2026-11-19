@@ -397,7 +397,7 @@ function paint() {
   else if (L.closed) why = "<b>Filming is closed for now.</b> Ask the crew to open it, then reload this page.";
   else if (L.error === "code") why = "<b>This film link needs a code.</b> Scan the QR code on the iPad again.";
   else if (L.lost) why = "";
-  else if (L.full) why = "<b>The show is full</b> (4 guest cameras). Trying again…";
+  else if (L.full) why = "<b>The show is full</b> right now. Trying again…";
   else if (!L.show) why = "<b>The show hasn't started yet.</b> Keep this page open.";
   else if (L.blocked) why = "The director has <b>turned your camera off</b> for now.";
   else if (sendState !== "on") why = "Connecting your camera…";

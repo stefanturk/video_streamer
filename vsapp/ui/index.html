@@ -546,7 +546,7 @@ function qrCard(title, sub, url){
   return `<div class="qrcard"><div class="qrtitle">${esc(title)}</div><div class="qr">${qrSvg(url)}</div><div class="qrurl">${esc(url)}</div><div class="hint">${sub}</div></div>`;
 }
 async function openWatch(){
-  showSheet(`<h2>Stream</h2><div class="hint">Point a phone camera at a code. TVs on the Pi's HDMI need nothing.</div>
+  showSheet(`<h2>Stream</h2><div class="hint">Point a phone camera at the code.</div>
     <div id="qrs" class="qrs"><div class="hint">…</div></div><div id="addrs"></div>
     <div id="roster"></div>
     <div id="pastshows"></div>
@@ -578,9 +578,9 @@ async function openWatch(){
   $("#f_code").onclick = e => { const x = e.target.closest("button"); if (!x) return; api("/api/film_code", {on: x.dataset.v === "1"}).then(() => setTimeout(openWatch, 300)); };
   try {
     const r = await (await fetch("/api/addresses")).json(), join = r.join || [];
-    $("#qrs").innerHTML = (join.length ? qrCard("Film with us", "Join the crew: add your phone as another camera, then press ★ Feature me to be on the big screen. Tap through the certificate warning.", join[0]) : "")
-      + qrCard("Watch", "Any browser on this Wi-Fi (a TV's browser, a laptop or phone plugged into a TV). Full screen, reconnects by itself.", r.watch[0]);
-    $("#addrs").innerHTML = `<div class="hint" style="margin-top:12px">Other addresses</div>` + join.concat(r.watch).slice(1).filter(u => u !== r.watch[0]).map(u => `<div class="addr">${esc(u)}</div>`).join("");
+    const go = (r.video || [])[0] || r.watch[0];
+    $("#qrs").innerHTML = qrCard("Scan to film or watch", "One code for everyone: the phone picks Film (add itself as a camera, then ★ Feature me; tap through the certificate warning) or Watch (full screen, reconnects by itself). TVs on the Pi's HDMI need nothing.", go);
+    $("#addrs").innerHTML = `<div class="hint" style="margin-top:12px">Direct links</div>` + join.concat(r.watch).filter(u => u !== go).map(u => `<div class="addr">${esc(u)}</div>`).join("");
   } catch (e) { $("#qrs").innerHTML = `<div class="hint">could not list addresses</div>`; }
 }
 // ── Files (storage) sheet and the Show over checklist. One renderer, two modes. The data comes from /api/files and refreshes while open.

@@ -366,6 +366,19 @@ class ServerTests(unittest.TestCase):
         self.assertEqual(code, 200); self.assertIn("javascript", h["Content-Type"]); self.assertIn(b"createSvgTag", body)
         self.assertIn(b"/vendor/qrcode.js", self.call("/")[1])
 
+    def test_addresses_give_one_video_link_for_the_qr_code(self):
+        go = self.js("/api/addresses")[1]["video"]
+        self.assertTrue(go and all(u.endswith("/video") for u in go))
+        self.assertFalse(any("watch.lan" in u for u in go))                                  # that name only ever shows the picture
+
+    def test_video_is_the_one_page_a_qr_code_points_at(self):
+        code, body, h = self.call("/video")
+        self.assertEqual(200, code); self.assertIn("text/html", h["Content-Type"])
+        page = body.decode()
+        self.assertIn("Film", page); self.assertIn("Watch", page); self.assertIn("/api/addresses", page)
+        self.assertIn("Content-Security-Policy", h)                                         # a guest page: same strict policy as /film
+        self.assertEqual(200, self.call("/video.html")[0])
+
     def test_addresses_have_no_join_link_until_guests_can_join(self):
         self.assertEqual([], self.js("/api/addresses")[1]["join"])
         self.app.join_urls = ["https://host.local/film"]
@@ -443,8 +456,8 @@ class JoinServerTests(unittest.TestCase):
         self.base = f"https://127.0.0.1:{self.srv.server_address[1]}"
         self.ctx = ssl.create_default_context(); self.ctx.check_hostname = False; self.ctx.verify_mode = ssl.CERT_NONE
 
-    def call(self, path, data=None, ctype="application/json"):
-        req = urllib.request.Request(self.base + path, data=data, headers={"Content-Type": ctype})
+    def call(self, path, data=None, ctype="application/json", headers=None):
+        req = urllib.request.Request(self.base + path, data=data, headers={"Content-Type": ctype, **(headers or {})})
         try:
             with urllib.request.urlopen(req, timeout=5, context=self.ctx) as r:
                 return r.status, r.read()
@@ -494,6 +507,7 @@ class JoinServerTests(unittest.TestCase):
             self.assertEqual((path, 404), (path, self.call(path, b"{}")[0]))
         self.assertEqual(200, self.call("/film")[0]); self.assertEqual(200, self.call("/watch")[0])
         self.assertEqual(200, self.call("/api/addresses")[0]); self.assertEqual(200, self.call("/health")[0])
+        self.assertEqual(200, self.call("/video")[0])                                           # the QR's chooser page is a guest page too
 
     def test_the_guest_door_carries_exactly_the_upload_routes_and_no_more(self):
         self.assertEqual(200, self.call("/film/send")[0])
@@ -501,6 +515,46 @@ class JoinServerTests(unittest.TestCase):
         code, body = self.call("/film/upload/start", json.dumps({"name": "a.mp4", "size": 10}).encode())
         self.assertEqual(503, code); self.assertIn(b"drive", body)                              # reachable, and honest about being off
         self.assertEqual(404, self.call("/api/purge", b"{}")[0])
+
+    def test_the_guest_door_never_hands_out_the_show_code(self):
+        self.app.s["film_code"] = "ilovetone"
+        self.app.join_urls = ["https://host.local/film"]
+        code, body = self.call("/api/addresses")
+        self.assertEqual(200, code)
+        self.assertNotIn(b"ilovetone", body); self.assertNotIn(b"code=", body)             # the code is typed in by a friend, not served to strangers
+        self.assertEqual(404, self.call("/go")[0])
+
+    # --- behind a tunnel every guest arrives from the tunnel's own address: the real one comes in a header, believed only from it
+    def test_guests_behind_a_tunnel_are_limited_one_by_one(self):
+        self.app.whip_per_min = 2
+        self.app.report({"id": "guest-ab12", "guest": True}, "127.0.0.1")
+        def whip(ip): return self.call("/join/whip?id=guest-ab12", b"v=0", "application/sdp", {"CF-Connecting-IP": ip})[0]
+        self.assertEqual([201, 201, 429], [whip("203.0.113.5"), whip("203.0.113.5"), whip("203.0.113.5")])
+        self.assertEqual(201, whip("203.0.113.9"))                                          # a different guest still gets in
+
+    def test_the_forwarded_address_is_ignored_unless_the_tunnel_sent_it(self):
+        self.app.whip_per_min = 2
+        self.app.trusted_proxies = ()                                                       # nobody is a trusted tunnel
+        self.app.report({"id": "guest-ab12", "guest": True}, "127.0.0.1")
+        codes = [self.call("/join/whip?id=guest-ab12", b"v=0", "application/sdp", {"CF-Connecting-IP": f"203.0.113.{i}"})[0] for i in range(4)]
+        self.assertEqual([201, 201], codes[:2]); self.assertIn(429, codes[2:])              # a header can't dodge the limit
+
+    def test_a_guest_cannot_claim_to_be_on_the_wifi_to_dodge_the_internet_cap(self):
+        self.app.guest_max_remote = 1
+        post = lambda gid, ip: self.call("/api/phone/report", json.dumps({"id": gid, "guest": True, "remote": False}).encode(), headers={"CF-Connecting-IP": ip})
+        self.assertTrue(json.loads(post("guest-aa11", "203.0.113.1")[1])["ok"])
+        self.assertTrue(json.loads(post("guest-bb22", "203.0.113.2")[1]).get("full"))      # said "remote: false", but came through the tunnel
+
+    def test_a_guest_straight_on_the_wifi_is_not_counted_as_internet(self):
+        self.app.guest_max_remote = 0
+        r = json.loads(self.call("/api/phone/report", json.dumps({"id": "guest-aa11", "guest": True, "remote": True}).encode())[1])
+        self.assertTrue(r["ok"])                                                           # claimed remote, but no tunnel header: it is on the Wi-Fi
+
+    def test_a_malformed_forwarded_address_is_not_believed(self):
+        self.app.whip_per_min = 1
+        self.app.report({"id": "guest-ab12", "guest": True}, "127.0.0.1")
+        codes = [self.call("/join/whip?id=guest-ab12", b"v=0", "application/sdp", {"CF-Connecting-IP": f"not an ip {i}"})[0] for i in range(3)]
+        self.assertIn(429, codes)
 
     def test_a_guest_cannot_pose_as_a_real_phone_through_the_guest_door(self):
         for path in ("/api/phone/report", "/api/phone/poll?wait=0"):

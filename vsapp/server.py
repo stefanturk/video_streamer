@@ -1,5 +1,6 @@
 """HTTP for host.local: phone uplink, iPad API, snapshots, static UI. Stdlib http.server, like stage_lighting."""
 import http.client
+import ipaddress
 import json
 import os
 import re
@@ -20,7 +21,7 @@ GUEST_ID = re.compile(r"guest-[a-z0-9]{4,16}")
 CSP = ("default-src 'self'; script-src 'self' 'unsafe-inline'; style-src 'self' 'unsafe-inline'; img-src 'self' data: blob:; "
        "media-src 'self' blob: mediastream:; worker-src blob:; connect-src *; frame-ancestors 'self'; base-uri 'none'; form-action 'self'")
 # What the guests' https door serves: the guest pages and what they need, nothing of the control room.
-TLS_GET = {"/film", "/film.html", "/join", "/join.html", "/watch", "/watch.html", "/api/addresses", "/health", "/vendor/hls.min.js", "/vendor/program.js", "/vendor/filmcam.js", "/apple-touch-icon.png", "/film/upload/status", "/film/send", "/film/send.html"}
+TLS_GET = {"/video", "/video.html", "/film", "/film.html", "/join", "/join.html", "/watch", "/watch.html", "/api/addresses", "/health", "/vendor/hls.min.js", "/vendor/program.js", "/vendor/filmcam.js", "/apple-touch-icon.png", "/film/upload/status", "/film/send", "/film/send.html"}
 TLS_POST = {"/api/phone/report", "/api/phone/poll", "/api/phone/snapshot", "/join/whip", "/join/leave", "/film/upload/start", "/film/upload/chunk"}
 
 
@@ -79,7 +80,7 @@ def make_handler(app):
             does not apply, so every limit lives in GuestUploads (size, quota, space, at most two at once) and the film code is checked first."""
             q = urllib.parse.parse_qs(query)
             up = getattr(app, "uploads", None)
-            ip = self.client_address[0]
+            ip = self._ip()
 
             def refuse_busy():
                 self.close_connection = True
@@ -114,6 +115,23 @@ def make_handler(app):
 
         def _tls(self) -> bool:
             return isinstance(self.connection, ssl.SSLSocket)
+
+        def _via_tunnel(self) -> bool:
+            """Did this request come in through the tunnel (so the caller is on the internet, not on the show's Wi-Fi)?"""
+            return self._ip() != self.client_address[0]
+
+        def _ip(self) -> str:
+            """Who is really calling. Behind a tunnel (cloudflared on this machine) every guest comes from the tunnel's own address, so
+            the real one is read from its CF-Connecting-IP header, but only when the connection is from a trusted tunnel address and
+            the value is a real IP: anyone else's header is ignored, so it can't be used to dodge a limit."""
+            peer = self.client_address[0]
+            fwd = (self.headers.get("CF-Connecting-IP") or "").strip()
+            if fwd and peer in (getattr(app, "trusted_proxies", ("127.0.0.1", "::1"))):
+                try:
+                    return str(ipaddress.ip_address(fwd))
+                except ValueError:
+                    pass
+            return peer
 
         def log_message(self, *a):
             pass
@@ -177,7 +195,7 @@ def make_handler(app):
                 path = "/watch"                     # http://watch.lan is the guests' page; host.local is the control room
             if self._tls() and path not in TLS_GET and not re.fullmatch(r"/program/[\w\-]+\.(m3u8|ts)", path):
                 return self._send(404, {"error": "not found"})        # the guests' door: no control room, photos or settings
-            self._csp = path in ("/film", "/film.html", "/join", "/join.html", "/watch", "/watch.html", "/film/send", "/film/send.html")
+            self._csp = path in ("/video", "/video.html", "/film", "/film.html", "/join", "/join.html", "/watch", "/watch.html", "/film/send", "/film/send.html")
             if path in ("/", "/index.html"):
                 with open(os.path.join(UI_DIR, "index.html"), "rb") as fh:
                     return self._send(200, fh.read(), "text/html; charset=utf-8")
@@ -194,6 +212,9 @@ def make_handler(app):
                 if path.startswith("/join"):                  # the old name: links and QR codes printed before 0.20 keep working
                     return self._send(302, b"", "text/plain", {"Location": "/film"})
                 with open(os.path.join(UI_DIR, "film.html"), "rb") as fh:
+                    return self._send(200, fh.read(), "text/html; charset=utf-8")
+            if path in ("/video", "/video.html"):                     # the one page a QR code points at: Film or Watch
+                with open(os.path.join(UI_DIR, "video.html"), "rb") as fh:
                     return self._send(200, fh.read(), "text/html; charset=utf-8")
             if path in ("/film/send", "/film/send.html"):             # guests send a video they already have (no camera, so plain http works too)
                 with open(os.path.join(UI_DIR, "send.html"), "rb") as fh:
@@ -229,7 +250,7 @@ def make_handler(app):
                 up = getattr(app, "uploads", None)
                 if up is None:
                     return self._send(503, {"error": "uploads are off: no recording drive is set on the Pi"})
-                code, obj = up.status((q.get("token") or [""])[0], self.client_address[0])
+                code, obj = up.status((q.get("token") or [""])[0], self._ip())
                 return self._send(code, obj)
             if path == "/api/files":
                 return self._send(200, app.files_view())
@@ -237,11 +258,12 @@ def make_handler(app):
                 return self._send(200, {"shows": app.past_shows()})
             if path == "/api/addresses":
                 port = self.server.server_address[1]
-                code = app.s.get("film_code") or ""
-                return self._send(200, {"watch": net.watch_urls(getattr(app, "public_port", None) or port, net.local_ips()),
+                code = "" if self._tls() else (app.s.get("film_code") or "")      # the code is for the control room, never served to the guests' door
+                watch = net.watch_urls(getattr(app, "public_port", None) or port, net.local_ips())
+                return self._send(200, {"watch": watch, "video": [u[:-6] + "/video" + (f"?code={code}" if code else "") for u in watch if u.endswith("/watch")],
                                         "join": [u + (f"?code={code}" if code else "") for u in (getattr(app, "join_urls", None) or [])],
                                         "webrtc": "webrtc" in (getattr(app.engine, "sinks", None) or {}),
-                                        "filming": app.filming_ip(self.client_address[0])})   # this client is a phone in the show
+                                        "filming": app.filming_ip(self._ip())})   # this client is a phone in the show
             m = re.fullmatch(r"/source/(logos|loops)/([\w \-][\w .\-]*)\.jpg", urllib.parse.unquote(path))
             if m or path.startswith("/source/"):
                 fp = os.path.join(app.assets_dir, app.s["band"] or "", m.group(1), m.group(2) + ".jpg") if m and app.s["band"] else None
@@ -282,7 +304,7 @@ def make_handler(app):
             path, _, query = self.path.partition("?")
             try:
                 if self._tls():
-                    ip = self.client_address[0]
+                    ip = self._ip()
                     if path not in TLS_POST:
                         self._body(MAX_JPEG)                                # read the body first: a refusal is not cut off by it
                         return self._send(404, {"error": "not found"})
@@ -301,7 +323,8 @@ def make_handler(app):
                     if (self._tls() or r.get("guest") is True) and not app.film_code_ok(r.get("code")):
                         return self._send(403, {"error": "code"})
                     r.pop("code", None)
-                    app.note_client(str(r["id"]), self.client_address[0])
+                    r["remote"] = self._via_tunnel()                           # decided here, whatever the page says
+                    app.note_client(str(r["id"]), self._ip())
                     return self._send(200, app.report(r, self.connection.getsockname()[0]))
                 if path == "/api/phone/poll":
                     r = self._json()
@@ -312,7 +335,8 @@ def make_handler(app):
                     if (self._tls() or r.get("guest") is True) and not app.film_code_ok(r.get("code")):
                         return self._send(403, {"error": "code"})
                     r.pop("code", None)
-                    app.note_client(str(r["id"]), self.client_address[0])
+                    r["remote"] = self._via_tunnel()
+                    app.note_client(str(r["id"]), self._ip())
                     m = re.search(r"(?:^|&)wait=([\d.]+)", query)
                     return self._send(200, app.poll(r, self.connection.getsockname()[0], float(m.group(1)) if m else 4.0))
                 if path == "/join/leave":            # sendBeacon from a closing guest page

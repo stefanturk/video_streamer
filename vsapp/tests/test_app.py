@@ -1470,14 +1470,33 @@ class GuestTests(unittest.TestCase):
         with open(self.path) as fh:
             self.assertEqual(["a"], list(json.load(fh)["angles"]))
 
-    def test_the_fifth_guest_is_told_the_show_is_full(self):
+    def test_the_fifth_internet_guest_is_told_the_show_is_full(self):
+        net = lambda i: {**guest(f"guest-{i}"), "remote": True}
         for i in range(4):
-            self.assertTrue(self.app.report(guest(f"guest-{i}"), "1.2.3.4")["ok"])
-        r = self.app.report(guest("guest-9"), "1.2.3.4")
+            self.assertTrue(self.app.report(net(i), "1.2.3.4")["ok"])
+        r = self.app.report(net(9), "1.2.3.4")
         self.assertEqual((False, True), (r["ok"], r["full"]))
         self.assertNotIn("guest-9", self.eng.defined)
-        self.assertTrue(self.app.report(guest("guest-0"), "1.2.3.4")["ok"])    # those already in stay in
+        self.assertTrue(self.app.report(net(0), "1.2.3.4")["ok"])              # those already in stay in
         self.assertFalse(self.app.guest_ok("guest-9")); self.assertTrue(self.app.guest_ok("guest-0"))
+
+    def test_wifi_guests_have_their_own_bigger_cap(self):
+        for i in range(8):
+            self.assertTrue(self.app.report(guest(f"guest-w{i}"), "1.2.3.4")["ok"])
+        r = self.app.report(guest("guest-w9"), "1.2.3.4")
+        self.assertEqual((False, True), (r["ok"], r["full"]))
+
+    def test_internet_and_wifi_guests_are_counted_apart(self):
+        for i in range(8):
+            self.app.report(guest(f"guest-w{i}"), "1.2.3.4")
+        for i in range(4):                                                     # a full Wi-Fi crowd does not use up the internet seats
+            self.assertTrue(self.app.report({**guest(f"guest-n{i}"), "remote": True}, "1.2.3.4")["ok"])
+        self.assertFalse(self.app.report({**guest("guest-n9"), "remote": True}, "1.2.3.4")["ok"])
+
+    def test_the_caps_can_be_changed(self):
+        self.app.guest_max_remote = 1
+        self.assertTrue(self.app.report({**guest("guest-n0"), "remote": True}, "1.2.3.4")["ok"])
+        self.assertFalse(self.app.report({**guest("guest-n1"), "remote": True}, "1.2.3.4")["ok"])
 
     def test_a_guest_kept_out_cannot_feature(self):
         self.app.report(guest(), "1.2.3.4")

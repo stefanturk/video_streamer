@@ -36,7 +36,8 @@ ZOOM_MOVE_RAMP_S = 0.3 # moving the finger while zoomed: the picture follows wit
 APP_VERSION = "0.21"   # the phone app this server ships (dist/videostreamer-debug.apk); older ones are named in the ready check
 MAX_PHONES = 16        # real phones (host.local app); a new id beyond this is refused, known ones keep working
 GUEST_COMMANDS = ("zoom", "crop", "keyframe", "level")     # all a browser can do; never purge, delete or record
-GUEST_MAX = 4          # guests (browsers on /join) filming at once: the Pi relays each one
+GUEST_MAX_LOCAL = 8    # guests filming from the show's own Wi-Fi at once (they never touch the internet link)
+GUEST_MAX_REMOTE = 4   # guests filming from the internet (through the tunnel): each one uses the venue's internet link
 GUEST_HIDDEN_S = 20.0  # a guest page hidden (locked screen, another app) this long is taken off: its camera is dead anyway
 GUEST_DARK_S = 20.0    # ...or a picture this dark this long (a pocket, face down on a table)
 GUEST_IDLE_S = 300.0   # ...or a phone lying still this long that nobody featured or put on air (put down, forgotten)
@@ -95,6 +96,7 @@ class App:
         self._told_rec: Dict[str, bool] = {}      # last `record` each phone was given
         self._told_feat: Dict[str, bool] = {}     # last `featured` each phone was given
         self._feature_said: Dict[str, bool] = {}  # each phone's last Feature me button state (a change is a press)
+        self.guest_max_local, self.guest_max_remote = GUEST_MAX_LOCAL, GUEST_MAX_REMOTE   # the director can change these
         self._viewer_t = -1e9                     # when an iPad last fetched /state
         self._early: Dict[str, float] = {}        # when a poll last answered early because the phone disagreed
         self._want_since: Dict[str, float] = {}   # when each phone was first asked to stream (alert grace)
@@ -286,11 +288,13 @@ class App:
             if a is None:
                 if not self.s.get("guests_open", True):
                     return {"ok": False, "closed": True, "guest": True, "show": self._streaming(), "commands": []}
-                active = [g for g in self._guests() if self.registry.age(g) is not None and self.registry.age(g) <= CONTACT_S]
-                if len(active) >= GUEST_MAX:
+                remote = bool(r.get("remote"))           # set by the server from how the request arrived, never by the guest
+                active = [g for g in self._guests() if self.registry.age(g) is not None and self.registry.age(g) <= CONTACT_S
+                          and bool(self.s["angles"][g].get("remote")) == remote]
+                if len(active) >= (self.guest_max_remote if remote else self.guest_max_local):
                     return {"ok": False, "full": True, "guest": True, "show": self._streaming(), "commands": []}
                 a = {"name": "Guest", "port": None, "audio_channels": [], "enabled": True, "order": 1000 + len(self.s["angles"]),
-                     "guest": True}
+                     "guest": True, "remote": remote}
                 self.s["angles"][aid] = a
                 self.engine.define(aid, "guest", path=f"{self.guest_read.rstrip('/')}/{aid}")
                 self.director.set_kept_out(self._kept_out())

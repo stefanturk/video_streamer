@@ -557,7 +557,10 @@ async function openWatch(){
     <div class="seg" id="g_open" style="display:flex"><button data-v="1" class="${S.guests_open ? "on" : ""}">Open</button><button data-v="0" class="${S.guests_open ? "" : "on"}">Closed to new guests</button></div>
     <label style="margin-top:14px">Who can film</label>
     <div class="seg" id="f_code" style="display:flex"><button data-v="0" class="${S.film_code ? "" : "on"}">Anyone with the link</button><button data-v="1" class="${S.film_code ? "on" : ""}">Needs the code</button></div>
-    <div class="hint">${S.film_code ? "The code is in the QR link above. Turning it off and on again makes a new one." : "Anyone on this Wi-Fi who opens the film link can add a camera (up to 4)."}</div>
+    <div class="hint">${S.film_code ? `The code is <b>${esc(S.film_code)}</b> and is in the QR link above. <button class="btn" id="f_set" style="padding:2px 10px">Change</button>` : "Anyone on this Wi-Fi who opens the film link can add a camera."}</div>
+    <label style="margin-top:14px">Public (steezysound, from the internet)</label>
+    <div class="seg" id="p_open" style="display:flex"><button data-v="0" class="${S.public_open ? "" : "on"}">Off</button><button data-v="1" class="${S.public_open ? "on" : ""}">On</button></div>
+    <div class="hint">${S.code_locked ? "<b>Too many wrong codes: all code checks are paused for a few minutes.</b> " : ""}${S.public_open ? "People anywhere can film with the code (up to 4 at once). The Wi-Fi is never affected. Opening this and changing the code ask for your PIN." : "Off: nothing can reach this from the internet. Turning it on needs a code; one is made if there isn't one. Turning it off drops anyone filming from the internet."}</div>
     <div class="row" style="margin-top:14px"><button class="btn" style="margin-left:auto" onclick="closeSheet()">Done</button></div>`);
   fetch("/api/shows", {cache: "no-store"}).then(r => r.json()).then(j => {
     const list = j.shows || []; if (!list.length) return;
@@ -568,13 +571,19 @@ async function openWatch(){
   $("#testtv").onclick = () => api("/api/test_tvs", {on: !S.test_tvs}).then(() => setTimeout(openWatch, 300));
   // who is filming from a link right now, with a Block button each (a blocked guest stays on screen but is never put on air)
   const guests = (S.angles || []).filter(x => x.guest);
-  $("#roster").innerHTML = guests.length ? `<label style="margin-top:14px">Filming from a link now (${guests.length}/4)</label>` + guests.map(g =>
-    `<div style="display:flex;align-items:center;gap:8px;margin:5px 0"><span style="flex:1;overflow:hidden;text-overflow:ellipsis;white-space:nowrap">${esc(g.name)}${g.on_air ? " · on air" : ""}${g.enabled ? "" : " · blocked"}${g.unlimited ? " · unlimited" : ""}</span>
+  $("#roster").innerHTML = guests.length ? `<label style="margin-top:14px">Filming from a link now (${guests.filter(g => !g.remote).length} on the Wi-Fi, ${guests.filter(g => g.remote).length}/4 from the internet)</label>` + guests.map(g =>
+    `<div style="display:flex;align-items:center;gap:8px;margin:5px 0"><span style="flex:1;overflow:hidden;text-overflow:ellipsis;white-space:nowrap">${esc(g.name)}${g.remote ? " · internet" : ""}${g.on_air ? " · on air" : ""}${g.enabled ? "" : " · blocked"}${g.unlimited ? " · unlimited" : ""}</span>
       <button class="btn${g.unlimited ? " on" : ""}" data-g="${esc(g.id)}" data-unl="${g.unlimited ? 0 : 1}">${g.unlimited ? "Limit" : "Unlimited"}</button>
       <button class="btn" data-g="${esc(g.id)}" data-on="${g.enabled ? 0 : 1}">${g.enabled ? "Block" : "Allow"}</button></div>`).join("") : "";
   $("#roster").onclick = e => { const b = e.target.closest("button[data-g]"); if (!b) return;
     api("/api/angle", b.dataset.unl != null ? {id: b.dataset.g, unlimited: b.dataset.unl === "1"} : {id: b.dataset.g, enabled: b.dataset.on === "1"}).then(() => setTimeout(openWatch, 300)); };
   $("#g_open").onclick = e => { const x = e.target.closest("button"); if (x) api("/api/guests_open", {on: x.dataset.v === "1"}).then(() => setTimeout(openWatch, 300)); };
+  $("#p_open").onclick = async e => { const x = e.target.closest("button"); if (!x) return;
+    if (x.dataset.v === "1") { const r = await pinnedPost("/api/public", {on: true}); if (r.ok && r.j.state) { S = r.j.state; render(); } setTimeout(openWatch, 300); }
+    else api("/api/public", {on: false}).then(() => setTimeout(openWatch, 300)); };
+  if ($("#f_set")) $("#f_set").onclick = async () => { const v = prompt("New show code (letters, numbers and _, up to 64)", S.film_code || "");
+    if (v && /^[A-Za-z0-9_]{1,64}$/.test(v.trim())) { const r = await pinnedPost("/api/film_code", {on: true, value: v.trim()}); if (r.ok && r.j.state) { S = r.j.state; render(); } setTimeout(openWatch, 300); }
+    else if (v) toast("The code can be letters, numbers and _"); };
   $("#f_code").onclick = e => { const x = e.target.closest("button"); if (!x) return; api("/api/film_code", {on: x.dataset.v === "1"}).then(() => setTimeout(openWatch, 300)); };
   try {
     const r = await (await fetch("/api/addresses")).json(), join = r.join || [];
@@ -734,23 +743,24 @@ function askPin(title, hint){
     $("#pok").onclick = () => res($("#pinin").value);
   });
 }
-async function deleteWithPin(body){
-  let r = await post("/api/delete", body);
+async function pinnedPost(path, body){            // a control that asks for the operator PIN (set it first if there is none), then repeats
+  let r = await post(path, body);
   for (let tries = 0; tries < 3 && !r.ok; tries++) {
-    if (r.j.error === "pin_locked" || r.status === 429) { toast("Too many wrong PINs: wait a minute"); return false; }
+    if (r.j.error === "pin_locked" || r.status === 429) { toast("Too many wrong PINs: wait a minute"); return r; }
     if (r.j.error === "pin_needed" && r.j.pin_set === false) {
-      const a = await askPin("Choose a PIN", "4 to 8 digits. Deleting videos will ask for it once on this iPad. You can lock it again from Files.");
-      if (a === null) return false;
+      const a = await askPin("Choose a PIN", "4 to 8 digits. Deleting videos and opening the internet door will ask for it once on this iPad. You can lock it again from Files.");
+      if (a === null) return r;
       const s = await post("/api/pin/set", {pin: a}); if (!s.ok) { toast(s.j.error || "PIN must be 4 to 8 digits"); continue; }
     } else if (r.j.error === "pin_needed" || r.j.error === "pin_wrong") {
       const a = await askPin(r.j.error === "pin_wrong" ? "Wrong PIN, try again" : "Enter your PIN", "Asked once, then this iPad remembers it.");
-      if (a === null) return false;
+      if (a === null) return r;
       await post("/api/pin/login", {pin: a});
-    } else { toast(r.j.error || "could not delete"); return false; }
-    r = await post("/api/delete", body);
+    } else { toast(r.j.error || "could not do that"); return r; }
+    r = await post(path, body);
   }
-  return r.ok;
+  return r;
 }
+async function deleteWithPin(body){ return (await pinnedPost("/api/delete", body)).ok; }
 function openBands(){
   showSheet(`<h2>Band</h2><div class="hint">Its logos and videos become tiles. The one you tap last also plays whenever the band is quiet and between shows.</div>
     <div class="row" id="bands" style="margin-top:12px">${S.bands.map(b => `<button class="btn ${b === S.band ? "go" : ""}" data-b="${esc(b)}">${esc(b)}</button>`).join("")}</div>

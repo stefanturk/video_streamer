@@ -28,7 +28,9 @@ class AbuseTests(unittest.TestCase):
     def req(self, method, path, body=None, headers=None, timeout=5):
         c = http.client.HTTPConnection("127.0.0.1", self.port, timeout=timeout)
         try:
-            c.request(method, path, body, headers or {})
+            hdrs = {"Content-Type": "application/json"} if body is not None and path.startswith("/api/") else {}   # the iPad sends JSON; the control posts insist on it
+            hdrs.update(headers or {})
+            c.request(method, path, body, hdrs)
             r = c.getresponse(); data = r.read()
             return r.status, data
         finally:

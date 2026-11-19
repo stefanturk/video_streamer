@@ -199,3 +199,15 @@ class UploadTests(unittest.TestCase):
 
 if __name__ == "__main__":
     unittest.main()
+
+
+class RemoteUploadTests(unittest.TestCase):
+    setUp, make = UploadTests.setUp, UploadTests.make
+
+    def test_a_smaller_cap_can_be_given_per_call(self):
+        self.assertEqual(413, self.u.start("10.0.0.9", "a.mp4", 600_000, max_file=500_000)[0])
+        self.assertEqual(201, self.u.start("10.0.0.9", "a.mp4", 400_000, max_file=500_000)[0])
+
+    def test_a_smaller_hourly_quota_can_be_given_per_call(self):
+        self.assertEqual(201, self.u.start("10.0.0.9", "a.mp4", 400_000, per_ip=500_000)[0])
+        self.assertEqual(429, self.u.start("10.0.0.8", "b.mp4", 600_000, per_ip=500_000)[0])

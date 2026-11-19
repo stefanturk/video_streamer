@@ -45,10 +45,13 @@ GUEST_FORGET_S = 10.0  # a guest page silent this long is gone: its tile goes (a
 GUEST_READ = "rtsp://127.0.0.1:8554"   # where the engine reads a guest's camera (MediaMTX; path = the guest's id)
 
 DEFAULTS = {"show": False, "live": False, "show_started": None, "output": "hdmi", "control": "auto", "band": None, "interval": 6.0, "silence_s": 4.0, "snapshot_every": 30,
-            "size": "1080p", "angles": {}, "quiet_source": {}, "quiet_rotate": False, "film_code": "", "guests_open": True,
+            "size": "1080p", "angles": {}, "quiet_source": {}, "quiet_rotate": False, "film_code": "", "guests_open": True, "public_open": False,
             "keep_recordings": True,    # kept for old settings files: Stop show never deletes anything any more
             "pin_hash": "", "pin_salt": "", "mac_url": "", "mac_key": "", "auto_collect": True, "target": ""}   # the operator PIN (salted PBKDF2): deleting anything asks for it
 PIN_RE = re.compile(r"\d{4,8}")
+CODE_MAX_LEN = 64                    # a longer code is simply wrong
+CODE_RE = re.compile(r"[A-Za-z0-9_]{1,64}")
+CODE_FAILS, CODE_WINDOW_S, CODE_LOCK_S = 30, 60.0, 300.0   # this many wrong codes in a minute (from anyone) and every check waits 5 minutes
 PIN_FAILS, PIN_LOCK_S = 5, 60.0     # this many wrong PINs in a row and every guess waits a minute
 
 
@@ -97,6 +100,7 @@ class App:
         self._told_feat: Dict[str, bool] = {}     # last `featured` each phone was given
         self._feature_said: Dict[str, bool] = {}  # each phone's last Feature me button state (a change is a press)
         self.guest_max_local, self.guest_max_remote = GUEST_MAX_LOCAL, GUEST_MAX_REMOTE   # the director can change these
+        self._code_fails: List[float] = []; self._code_lock_until = -1e9; self._code_lock = threading.Lock()
         self._viewer_t = -1e9                     # when an iPad last fetched /state
         self._early: Dict[str, float] = {}        # when a poll last answered early because the phone disagreed
         self._want_since: Dict[str, float] = {}   # when each phone was first asked to stream (alert grace)
@@ -1097,15 +1101,72 @@ class App:
         with self.lock:
             self.s["guests_open"] = bool(on); self._save(); self.changed.notify_all()
 
-    def set_film_code(self, on: bool):
-        """Film link: open (as before) or needs a code that the QR carries. Turning it on makes a fresh code every time."""
+    def set_film_code(self, on: bool, value: Optional[str] = None):
+        """Film link: open (as before) or needs a code that the QR carries. Turning it on makes a fresh code every time,
+        or uses the one given (the show's own word, e.g. "ilovetone": letters, digits and underscore, up to 64). With no code
+        there is nothing to let internet guests in with, so the public door closes too."""
         with self.lock:
-            self.s["film_code"] = secrets.token_hex(3)[:6] if on else ""
+            v = (value or "").strip()
+            if on and v and not CODE_RE.fullmatch(v):
+                raise ValueError("the code can be letters, digits and _ (up to 64)")
+            self.s["film_code"] = (v or secrets.token_hex(3)[:6]) if on else ""
+            self._clear_code_lock()
+            if not on and self.s.get("public_open"):
+                self.set_public(False)
             self._save(); self.changed.notify_all()
 
-    def film_code_ok(self, code) -> bool:
+    def _clear_code_lock(self):
+        with self._code_lock:
+            self._code_fails = []; self._code_lock_until = -1e9
+
+    def public_open(self) -> bool:
+        return bool(self.s.get("public_open"))
+
+    def set_public(self, on: bool):
+        """The master switch for the steezysound door (anything that arrives through the tunnel). Never touches the Wi-Fi or a bridged
+        network. On: a code is always needed (one is made if none is set). Off: the internet guests are dropped now, and only them."""
+        with self.lock:
+            on = bool(on)
+            if on and not self.s.get("film_code"):
+                self.s["film_code"] = secrets.token_hex(5)[:10]
+            self.s["public_open"] = on
+            self._clear_code_lock()
+            if not on:
+                for aid in [g for g in self._guests() if self.s["angles"][g].get("remote")]:
+                    self._drop_guest(aid)
+            self._save(); self.changed.notify_all()
+
+    def code_locked(self) -> bool:
+        return self.now() < self._code_lock_until
+
+    def guest_admitted(self, aid: str, ip: str) -> bool:
+        """Is this a guest already in the show, calling from the address it joined from? (It keeps going while a lockout holds strangers out.)"""
+        with self.lock:
+            return bool((self.s["angles"].get(aid) or {}).get("guest")) and self._client_ip.get(aid) == ip
+
+    def film_code_ok(self, code, remote: bool = False, admitted: bool = False) -> bool:
+        """Is this the show code? No code set means open on the Wi-Fi, but never through the tunnel (remote). Wrong guesses from the
+        INTERNET are counted together: past CODE_FAILS in a minute every internet check fails for CODE_LOCK_S, even with the right code,
+        so a short word can't be brute-forced from many addresses. The Wi-Fi and guests already in (admitted) are never locked out, and
+        wrong codes from the Wi-Fi (old pages after a code change) never count."""
         c = self.s.get("film_code") or ""
-        return not c or hmac.compare_digest(str(code or ""), c)
+        if not c:
+            return not remote
+        code = str(code or "")
+        right = len(code) <= CODE_MAX_LEN and hmac.compare_digest(code.encode(), c.encode())
+        if not remote:
+            return right
+        now = self.now()
+        with self._code_lock:
+            if now < self._code_lock_until:
+                return right and admitted
+            if right:
+                return True
+            self._code_fails = [t for t in self._code_fails if now - t < CODE_WINDOW_S] + [now]
+            if len(self._code_fails) >= CODE_FAILS:
+                self._code_lock_until = now + CODE_LOCK_S; self._code_fails = []
+                self.log("code", locked=True)
+            return False
 
     def set_quiet_rotate(self, on: bool):
         """The quiet screen steps through all the band's logos and videos, one per auto-change time, instead of staying on one."""
@@ -1215,7 +1276,7 @@ class App:
                 if v:
                     n_alerts += len(v["alerts"])
                 angles.append({"id": aid, "name": a["name"], "kind": "guest" if a.get("guest") else "usb" if a.get("usb") else "phone", "port": a["port"],
-                               "guest": bool(a.get("guest")), "unlimited": bool(a.get("unlimited")),
+                               "guest": bool(a.get("guest")), "remote": bool(a.get("remote")), "unlimited": bool(a.get("unlimited")),
                                "audio_channels": a["audio_channels"], "enabled": a.get("enabled", True),
                                "snapshot_every": a.get("snapshot_every", self.s["snapshot_every"]),
                                "phone": v, "live": aid in live, "on_air": st.get("current") == aid,
@@ -1230,7 +1291,7 @@ class App:
                     "engine": st, "on_air": st.get("current"), "on_air_name": self._name_of(st.get("current")),
                     "audio": {"online": bool(getattr(self.audio, "online", True)), "levels": levels, "no_signal": no_signal,
                               "silent": self.silence.silent},
-                    "alert_count": n_alerts, "server_time": self.now(), "interval": self.s["interval"], "size": self.s["size"], "auto_logo": self.director.auto_logo, "quiet_rotate": bool(self.s.get("quiet_rotate")), "film_code": self.s.get("film_code") or "", "guests_open": bool(self.s.get("guests_open", True)), "rig": self.rig_health(), "test_tvs": bool(self._test_until), "ready": self.readiness(), "report": self.show_report(),
+                    "alert_count": n_alerts, "server_time": self.now(), "interval": self.s["interval"], "size": self.s["size"], "auto_logo": self.director.auto_logo, "quiet_rotate": bool(self.s.get("quiet_rotate")), "film_code": self.s.get("film_code") or "", "guests_open": bool(self.s.get("guests_open", True)), "public_open": self.public_open(), "code_locked": self.code_locked(), "rig": self.rig_health(), "test_tvs": bool(self._test_until), "ready": self.readiness(), "report": self.show_report(),
                     "airtime": {k: round(v, 1) for k, v in self._airtime.items()}, "keep_recordings": self.s["keep_recordings"], "pin_set": self.pin_is_set(), "pi_record": self._pi_record_state(), "auto_collect": bool(self.s.get("auto_collect", True)), "storage": self._storage_badge(), "mac": (self.mac.public() if self.mac and hasattr(self.mac, "public") else None), "targets": self.targets_view(), "target": self.s.get("target") if self.s.get("target") in self.targets else next((k for k, v in self.targets.items() if v is self.mac), ""), "webrtc": "webrtc" in (getattr(self.engine, "sinks", None) or {}),
                     "director": self.director.status(), "photo_every": self._photo_every({}), "smart_ok": self.picker is not None and bool(levels)}
 

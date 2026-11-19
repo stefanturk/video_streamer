@@ -16,6 +16,9 @@ UI_DIR = os.path.join(os.path.dirname(__file__), "ui")
 MAX_JSON = 64 * 1024
 MAX_JPEG = 400 * 1024
 MAX_SDP = 32 * 1024
+REMOTE_UPLOAD_MAX = 500 * 10 ** 6     # a video sent in through the tunnel (the internet door): small; the Wi-Fi's own limit is bigger
+REMOTE_UPLOAD_HOUR = 1500 * 10 ** 6    # and no more than this per address per hour (the Wi-Fi's is far bigger)
+WATCH_PATHS = {"/watch", "/watch.html", "/vendor/program.js", "/vendor/hls.min.js"}   # not offered through the tunnel yet (each viewer would pull the Pi's whole upload)
 READ_TIMEOUT_S = 60       # a client that stalls mid-request is dropped; a phone's long-poll is answered long before this
 GUEST_ID = re.compile(r"guest-[a-z0-9]{4,16}")
 CSP = ("default-src 'self'; script-src 'self' 'unsafe-inline'; style-src 'self' 'unsafe-inline'; img-src 'self' data: blob:; "
@@ -94,13 +97,14 @@ def make_handler(app):
                 return self._send(code, obj)
             if path == "/film/upload/start":
                 b = self._json()
-                if not app.film_code_ok(b.get("code")):
+                if not self._code_ok(b.get("code")):
                     return self._send(403, {"error": "code"})
                 if up is None:
                     return self._send(503, {"error": "uploads are off: no recording drive is set on the Pi"})
-                code, obj = up.start(ip, str(b.get("name", ""))[:200], b.get("size"))
+                kw = {"max_file": REMOTE_UPLOAD_MAX, "per_ip": REMOTE_UPLOAD_HOUR} if self._via_tunnel() else {}
+                code, obj = up.start(ip, str(b.get("name", ""))[:200], b.get("size"), **kw)
                 return self._send(code, obj)
-            if not app.film_code_ok((q.get("code") or [None])[0]):
+            if not self._code_ok((q.get("code") or [None])[0]):
                 return refuse(403, {"error": "code"})
             if up is None:
                 return refuse(503, {"error": "uploads are off: no recording drive is set on the Pi"})
@@ -116,9 +120,52 @@ def make_handler(app):
         def _tls(self) -> bool:
             return isinstance(self.connection, ssl.SSLSocket)
 
+        def _csrf_refused(self) -> bool:
+            """A page on another site, opened on a device on this LAN, must not be able to flip the control room's switches (now including the
+            public door). Control posts must be JSON (a cross-site page can't send that without a preflight, which this server never answers),
+            and a browser that says the request is cross-site, or from another origin, is refused. The phones' app is not a browser and is exempt."""
+            if self.headers.get("Sec-Fetch-Site") == "cross-site":
+                self._body(MAX_JPEG); self._send(403, {"error": "cross-site"}); return True
+            origin = self.headers.get("Origin")
+            if origin and urllib.parse.urlsplit(origin).netloc != (self.headers.get("Host") or ""):
+                self._body(MAX_JPEG); self._send(403, {"error": "cross-site"}); return True
+            if (self.headers.get("Content-Type") or "").split(";")[0].strip().lower() != "application/json":
+                self._body(MAX_JPEG); self._send(415, {"error": "json only"}); return True
+            return False
+
+        def _code_ok(self, code, aid=None) -> bool:
+            return app.film_code_ok(code, remote=self._via_tunnel(), admitted=bool(aid) and app.guest_admitted(str(aid), self._ip()))
+
+        def _gate(self, path: str) -> bool:
+            """True when the request is refused here (and the answer sent). The plain door never serves anything that came through a tunnel
+            (if cloudflared were ever pointed at :80 the control room would be public). Through the tunnel: nothing while the public
+            switch is off, no watching yet, and no chunked bodies (this server reads a length, so a chunked body would desync the connection)."""
+            if not self._tls():
+                if self.headers.get("CF-Ray") or self.headers.get("CF-Connecting-IP") is not None:
+                    self.close_connection = True
+                    self._send(403, {"error": "not here"}); return True
+                return False
+            if self.headers.get("Transfer-Encoding"):
+                self.close_connection = True
+                self._send(400, {"error": "chunked bodies are not accepted"}, extra={"Connection": "close"}); return True
+            if not self._via_tunnel():
+                return False
+            was = self.close_connection
+            self.close_connection = True                      # a refusal does not wait for an unread body
+            if not app.public_open():
+                self._send(503, {"error": "closed", "closed": True}); return True
+            if path in WATCH_PATHS or path.startswith("/program/"):
+                self._send(403, {"error": "not offered here"}); return True
+            self.close_connection = was
+            return False
+
         def _via_tunnel(self) -> bool:
-            """Did this request come in through the tunnel (so the caller is on the internet, not on the show's Wi-Fi)?"""
-            return self._ip() != self.client_address[0]
+            """Did this request come in through the tunnel (so the caller is on the internet, not on the show's Wi-Fi)? Yes when the
+            connection is from a trusted tunnel address (cloudflared, on this machine) and carries a Cloudflare header, whatever its
+            value: a missing or odd address must not turn it into a Wi-Fi request."""
+            if self.client_address[0] not in getattr(app, "trusted_proxies", ("127.0.0.1", "::1")):
+                return False
+            return self.headers.get("CF-Ray") is not None or self.headers.get("CF-Connecting-IP") is not None
 
         def _ip(self) -> str:
             """Who is really calling. Behind a tunnel (cloudflared on this machine) every guest comes from the tunnel's own address, so
@@ -193,6 +240,8 @@ def make_handler(app):
             path = self.path.split("?")[0]
             if path == "/" and (self.headers.get("Host") or "").split(":")[0].lower() == "watch.lan":
                 path = "/watch"                     # http://watch.lan is the guests' page; host.local is the control room
+            if self._gate(path):
+                return
             if self._tls() and path not in TLS_GET and not re.fullmatch(r"/program/[\w\-]+\.(m3u8|ts)", path):
                 return self._send(404, {"error": "not found"})        # the guests' door: no control room, photos or settings
             self._csp = path in ("/video", "/video.html", "/film", "/film.html", "/join", "/join.html", "/watch", "/watch.html", "/film/send", "/film/send.html")
@@ -244,8 +293,10 @@ def make_handler(app):
                     data = fh.read()
                 return self._send(200, data, "application/vnd.apple.mpegurl" if m.group(2) == "m3u8" else "video/mp2t")
             if path == "/film/upload/status":
+                if self._tls() and limited("status", self._ip(), 60):
+                    return self._send(429, {"error": "slow down"}, extra={"Retry-After": "10"})
                 q = urllib.parse.parse_qs(self.path.partition("?")[2])
-                if not app.film_code_ok((q.get("code") or [None])[0]):
+                if not self._code_ok((q.get("code") or [None])[0]):
                     return self._send(403, {"error": "code"})
                 up = getattr(app, "uploads", None)
                 if up is None:
@@ -257,6 +308,8 @@ def make_handler(app):
             if path == "/api/shows":
                 return self._send(200, {"shows": app.past_shows()})
             if path == "/api/addresses":
+                if self._via_tunnel():                           # the internet sees paths only: no LAN address, no code, nothing about who is filming
+                    return self._send(200, {"watch": [], "video": ["/video"], "join": ["/film"], "webrtc": False})
                 port = self.server.server_address[1]
                 code = "" if self._tls() else (app.s.get("film_code") or "")      # the code is for the control room, never served to the guests' door
                 watch = net.watch_urls(getattr(app, "public_port", None) or port, net.local_ips())
@@ -302,6 +355,10 @@ def make_handler(app):
         # --- POST
         def do_POST(self):
             path, _, query = self.path.partition("?")
+            if self._gate(path):
+                return
+            if not self._tls() and path.startswith("/api/") and not path.startswith("/api/phone/") and self._csrf_refused():
+                return
             try:
                 if self._tls():
                     ip = self._ip()
@@ -320,7 +377,7 @@ def make_handler(app):
                         raise ValueError("id required")
                     if self._tls() and not (GUEST_ID.fullmatch(str(r["id"])) and r.get("guest") is True):
                         return self._send(403, {"error": "guests only"})   # no posing as a real phone from the guests' door
-                    if (self._tls() or r.get("guest") is True) and not app.film_code_ok(r.get("code")):
+                    if (self._tls() or r.get("guest") is True) and not self._code_ok(r.get("code"), r.get("id")):
                         return self._send(403, {"error": "code"})
                     r.pop("code", None)
                     r["remote"] = self._via_tunnel()                           # decided here, whatever the page says
@@ -332,7 +389,7 @@ def make_handler(app):
                         raise ValueError("id required")
                     if self._tls() and not (GUEST_ID.fullmatch(str(r["id"])) and r.get("guest") is True):
                         return self._send(403, {"error": "guests only"})
-                    if (self._tls() or r.get("guest") is True) and not app.film_code_ok(r.get("code")):
+                    if (self._tls() or r.get("guest") is True) and not self._code_ok(r.get("code"), r.get("id")):
                         return self._send(403, {"error": "code"})
                     r.pop("code", None)
                     r["remote"] = self._via_tunnel()
@@ -344,7 +401,7 @@ def make_handler(app):
                     m = re.search(r"(?:^|&)id=([\w\-]+)", query)
                     if not m or not GUEST_ID.fullmatch(m.group(1)):
                         raise ValueError("bad guest id")
-                    if not app.film_code_ok(self._code(query)):
+                    if not self._code_ok(self._code(query), m.group(1)):
                         return self._send(403, {"error": "code"})
                     return self._send(200, {"ok": app.guest_leave(m.group(1))})
                 if path == "/join/whip":             # a guest's camera offer, passed on to MediaMTX (no second certificate there)
@@ -352,7 +409,7 @@ def make_handler(app):
                     m = re.search(r"(?:^|&)id=([\w\-]+)", query)
                     if not m or not GUEST_ID.fullmatch(m.group(1)):
                         raise ValueError("bad guest id")
-                    if not app.film_code_ok(self._code(query)):
+                    if not self._code_ok(self._code(query), m.group(1)):
                         return self._send(403, {"error": "code"})
                     if not app.guest_ok(m.group(1)):
                         return self._send(403, {"error": "not in the show"})
@@ -372,7 +429,7 @@ def make_handler(app):
                     data = self._body(MAX_JPEG)
                     if self._tls() and not GUEST_ID.fullmatch(m.group(1)):
                         return self._send(403, {"error": "guests only"})
-                    if (self._tls() or GUEST_ID.fullmatch(m.group(1))) and not app.film_code_ok(self._code(query)):
+                    if (self._tls() or GUEST_ID.fullmatch(m.group(1))) and not self._code_ok(self._code(query), m.group(1)):
                         return self._send(403, {"error": "code"})
                     if not data.startswith(b"\xff\xd8"):
                         raise ValueError("not a jpeg")
@@ -445,8 +502,14 @@ def make_handler(app):
                     app.set_test_tvs(bool(body["on"]))
                 elif path == "/api/guests_open":
                     app.set_guests_open(bool(body["on"]))
+                elif path == "/api/public":
+                    if body["on"] and self._pin_denied(body):          # opening the door to the internet asks for the PIN; closing it never does
+                        return
+                    app.set_public(bool(body["on"]))
                 elif path == "/api/film_code":
-                    app.set_film_code(bool(body["on"]))
+                    if app.public_open() and body["on"] and self._pin_denied(body):   # changing the code while the door is open is the same decision
+                        return
+                    app.set_film_code(bool(body["on"]), str(body.get("value") or ""))
                 elif path == "/api/quiet_rotate":
                     app.set_quiet_rotate(bool(body["on"]))
                 elif path == "/api/interval":

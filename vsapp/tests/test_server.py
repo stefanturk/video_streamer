@@ -22,7 +22,9 @@ class ServerTests(unittest.TestCase):
 
     def call(self, path, body=None, raw=None, method=None, headers=None):
         data = raw if raw is not None else (json.dumps(body).encode() if body is not None else None)
-        req = urllib.request.Request(self.base + path, data=data, method=method or ("POST" if data is not None else "GET"), headers=headers or {})
+        hdrs = {"Content-Type": "application/json"} if (body is not None and raw is None) else {}
+        hdrs.update(headers or {})
+        req = urllib.request.Request(self.base + path, data=data, method=method or ("POST" if data is not None else "GET"), headers=hdrs)
         try:
             with urllib.request.urlopen(req, timeout=5) as r:
                 return r.status, r.read(), r.headers
@@ -371,6 +373,46 @@ class ServerTests(unittest.TestCase):
         self.assertTrue(go and all(u.endswith("/video") for u in go))
         self.assertFalse(any("watch.lan" in u for u in go))                                  # that name only ever shows the picture
 
+    def test_the_plain_door_refuses_anything_that_came_through_a_tunnel(self):
+        for h in ({"CF-Ray": "abc123"}, {"CF-Connecting-IP": "203.0.113.5"}):
+            for path in ("/", "/state", "/api/files"):
+                self.assertEqual((path, 403), (path, self.call(path, headers=h)[0]))
+            self.assertEqual(403, self.call("/api/guests_open", {"on": True}, headers=h)[0])
+        self.assertEqual(200, self.call("/state")[0])                                       # the same pages straight on the LAN are fine
+
+    def test_the_ipad_turns_the_public_door_on_and_off(self):
+        self.app.pin_set("1234")
+        self.assertIs(False, self.js("/state")[1]["public_open"])
+        code, r = self.js("/api/public", {"on": True, "pin": "1234"})
+        self.assertEqual(200, code); self.assertTrue(r["state"]["public_open"]); self.assertTrue(self.app.s["film_code"])
+        self.assertTrue(self.js("/state")[1]["public_open"])
+        self.assertFalse(self.js("/api/public", {"on": False})[1]["state"]["public_open"])      # off never asks for the PIN
+
+    def test_opening_the_public_door_needs_the_operator_pin_and_closing_it_never_does(self):
+        code, r = self.js("/api/public", {"on": True})
+        self.assertEqual((403, "pin_needed"), (code, r["error"])); self.assertFalse(self.app.public_open())
+        self.app.pin_set("1234")
+        self.assertEqual(403, self.call("/api/public", {"on": True, "pin": "9999"})[0]); self.assertFalse(self.app.public_open())
+        self.assertEqual(200, self.call("/api/public", {"on": True, "pin": "1234"})[0]); self.assertTrue(self.app.public_open())
+        self.assertEqual(200, self.call("/api/public", {"on": False})[0]); self.assertFalse(self.app.public_open())
+
+    def test_changing_the_code_while_the_public_door_is_open_needs_the_pin(self):
+        self.app.pin_set("1234"); self.app.set_public(True)
+        self.assertEqual(403, self.call("/api/film_code", {"on": True, "value": "newword"})[0]); self.assertNotEqual("newword", self.app.s["film_code"])
+        self.assertEqual(200, self.call("/api/film_code", {"on": True, "value": "newword", "pin": "1234"})[0])
+        self.assertEqual(400, self.call("/api/film_code", {"on": True, "value": "bad code", "pin": "1234"})[0])
+        self.app.set_public(False)
+        self.assertEqual(200, self.call("/api/film_code", {"on": True, "value": "again"})[0])   # public closed: no PIN needed
+
+    def test_a_web_page_on_the_lan_cannot_flip_switches_from_another_site(self):
+        self.assertEqual(415, self.call("/api/guests_open", raw=b'{"on": false}', headers={"Content-Type": "text/plain"})[0])
+        self.assertEqual(415, self.call("/api/guests_open", raw=b'{"on": false}')[0])           # no content type at all
+        self.assertEqual(403, self.call("/api/guests_open", {"on": False}, headers={"Sec-Fetch-Site": "cross-site"})[0])
+        self.assertEqual(403, self.call("/api/guests_open", {"on": False}, headers={"Origin": "http://evil.example"})[0])
+        self.assertTrue(self.app.s["guests_open"])
+        self.assertEqual(200, self.call("/api/guests_open", {"on": False}, headers={"Origin": self.base})[0])   # the iPad's own page is fine
+        self.assertEqual(200, self.call("/api/phone/report", raw=b'{"id":"a","model":"Pixel"}', headers={"Content-Type": "text/plain"})[0])   # the phones' app is exempt
+
     def test_video_is_the_one_page_a_qr_code_points_at(self):
         code, body, h = self.call("/video")
         self.assertEqual(200, code); self.assertIn("text/html", h["Content-Type"])
@@ -527,8 +569,9 @@ class JoinServerTests(unittest.TestCase):
     # --- behind a tunnel every guest arrives from the tunnel's own address: the real one comes in a header, believed only from it
     def test_guests_behind_a_tunnel_are_limited_one_by_one(self):
         self.app.whip_per_min = 2
-        self.app.report({"id": "guest-ab12", "guest": True}, "127.0.0.1")
-        def whip(ip): return self.call("/join/whip?id=guest-ab12", b"v=0", "application/sdp", {"CF-Connecting-IP": ip})[0]
+        self.open_public()
+        self.app.report({"id": "guest-ab12", "guest": True, "remote": True}, "127.0.0.1")
+        def whip(ip): return self.call("/join/whip?id=guest-ab12&code=ilovetone", b"v=0", "application/sdp", {"CF-Connecting-IP": ip})[0]
         self.assertEqual([201, 201, 429], [whip("203.0.113.5"), whip("203.0.113.5"), whip("203.0.113.5")])
         self.assertEqual(201, whip("203.0.113.9"))                                          # a different guest still gets in
 
@@ -541,7 +584,8 @@ class JoinServerTests(unittest.TestCase):
 
     def test_a_guest_cannot_claim_to_be_on_the_wifi_to_dodge_the_internet_cap(self):
         self.app.guest_max_remote = 1
-        post = lambda gid, ip: self.call("/api/phone/report", json.dumps({"id": gid, "guest": True, "remote": False}).encode(), headers={"CF-Connecting-IP": ip})
+        self.open_public()
+        post = lambda gid, ip: self.call("/api/phone/report", json.dumps({"id": gid, "guest": True, "remote": False, "code": "ilovetone"}).encode(), headers={"CF-Connecting-IP": ip})
         self.assertTrue(json.loads(post("guest-aa11", "203.0.113.1")[1])["ok"])
         self.assertTrue(json.loads(post("guest-bb22", "203.0.113.2")[1]).get("full"))      # said "remote: false", but came through the tunnel
 
@@ -550,11 +594,124 @@ class JoinServerTests(unittest.TestCase):
         r = json.loads(self.call("/api/phone/report", json.dumps({"id": "guest-aa11", "guest": True, "remote": True}).encode())[1])
         self.assertTrue(r["ok"])                                                           # claimed remote, but no tunnel header: it is on the Wi-Fi
 
-    def test_a_malformed_forwarded_address_is_not_believed(self):
-        self.app.whip_per_min = 1
-        self.app.report({"id": "guest-ab12", "guest": True}, "127.0.0.1")
-        codes = [self.call("/join/whip?id=guest-ab12", b"v=0", "application/sdp", {"CF-Connecting-IP": f"not an ip {i}"})[0] for i in range(3)]
+    def open_public(self, code="ilovetone"):
+        self.app.set_film_code(True, code); self.app.set_public(True)
+
+    def tunnel(self, path, data=None, ctype="application/json", ip="203.0.113.7"):
+        return self.call(path, data, ctype, {"CF-Connecting-IP": ip})
+
+    # --- Stage 0: the public door is a switch, needs a code, and carries the guest pages only
+    def test_with_the_public_door_off_every_tunnel_request_is_refused_and_the_wifi_is_not(self):
+        for path in ("/film", "/video", "/api/addresses", "/health", "/watch"):
+            self.assertEqual((path, 503), (path, self.tunnel(path)[0]))
+        self.assertEqual(503, self.tunnel("/api/phone/report", json.dumps({"id": "guest-aa11", "guest": True}).encode())[0])
+        self.assertEqual(503, self.tunnel("/join/whip?id=guest-aa11", b"v=0", "application/sdp")[0])
+        for path in ("/film", "/video", "/api/addresses", "/watch"):
+            self.assertEqual((path, 200), (path, self.call(path)[0]))                     # straight on the Wi-Fi: unaffected
+
+    def test_the_public_door_open_but_no_code_set_lets_nobody_in(self):
+        self.app.s["public_open"] = True; self.app.s["film_code"] = ""
+        r = self.tunnel("/api/phone/report", json.dumps({"id": "guest-aa11", "guest": True}).encode())
+        self.assertEqual(403, r[0])
+        self.assertEqual(403, self.tunnel("/join/whip?id=guest-aa11", b"v=0", "application/sdp")[0])
+        self.assertEqual(200, self.call("/api/phone/report", json.dumps({"id": "guest-bb22", "guest": True}).encode())[0])   # the Wi-Fi still can
+
+    def test_through_the_tunnel_the_right_code_gets_a_guest_in_and_a_wrong_one_does_not(self):
+        self.open_public()
+        ok = self.tunnel("/api/phone/report", json.dumps({"id": "guest-aa11", "guest": True, "code": "ilovetone"}).encode())
+        self.assertEqual(200, ok[0]); self.assertTrue(json.loads(ok[1])["ok"])
+        self.assertEqual(403, self.tunnel("/api/phone/report", json.dumps({"id": "guest-bb22", "guest": True, "code": "nope"}).encode())[0])
+
+    def test_watching_is_not_offered_through_the_tunnel_yet(self):
+        self.open_public()
+        for path in ("/watch", "/watch.html", "/vendor/program.js", "/vendor/hls.min.js", "/program/index.m3u8", "/program/seg1.ts"):
+            self.assertEqual((path, 403), (path, self.tunnel(path)[0]))
+        self.assertEqual(200, self.call("/watch")[0]); self.assertEqual(200, self.call("/vendor/program.js")[0])
+
+    def test_addresses_through_the_tunnel_are_relative_and_say_nothing_about_the_lan(self):
+        self.open_public(); self.app.join_urls = ["https://host.local/film"]
+        code, body = self.tunnel("/api/addresses")
+        self.assertEqual(200, code)
+        r = json.loads(body); text = body.decode()
+        self.assertNotIn("192.168", text); self.assertNotIn("host.local", text); self.assertNotIn("ilovetone", text)
+        self.assertNotIn("filming", r); self.assertEqual(["/film"], r["join"]); self.assertEqual(["/video"], r["video"])
+
+    def test_a_video_sent_through_the_tunnel_is_small_and_one_on_the_wifi_is_not(self):
+        calls = []
+        class Up:
+            def start(self, ip, name, size, max_file=None, per_ip=None): calls.append((max_file, per_ip)); return 201, {"token": "t"}
+        self.app.uploads = Up(); self.open_public()
+        body = lambda: json.dumps({"name": "a.mp4", "size": 10, "code": "ilovetone"}).encode()
+        self.assertEqual(201, self.tunnel("/film/upload/start", body())[0]); self.assertEqual(201, self.call("/film/upload/start", body())[0])
+        self.assertEqual([(500 * 10 ** 6, 1500 * 10 ** 6), (None, None)], calls)
+
+    def test_a_stranger_guessing_through_the_tunnel_locks_the_tunnel_but_not_the_wifi_or_guests_already_in(self):
+        self.open_public()
+        self.assertTrue(json.loads(self.tunnel("/api/phone/report", json.dumps({"id": "guest-in11", "guest": True, "code": "ilovetone"}).encode())[1])["ok"])
+        for i in range(30):
+            self.tunnel("/api/phone/report", json.dumps({"id": "guest-aa11", "guest": True, "code": f"g{i}"}).encode(), ip=f"203.0.113.{i}")
+        wifi = self.call("/api/phone/report", json.dumps({"id": "guest-cc33", "guest": True, "code": "ilovetone"}).encode())
+        self.assertEqual(200, wifi[0])                                                      # the Wi-Fi still works
+        again = self.tunnel("/api/phone/poll?wait=0", json.dumps({"id": "guest-in11", "guest": True, "code": "ilovetone"}).encode())
+        self.assertEqual(200, again[0])                                                     # a guest already in keeps going
+        stranger = self.tunnel("/api/phone/report", json.dumps({"id": "guest-dd44", "guest": True, "code": "ilovetone"}).encode(), ip="203.0.113.99")
+        self.assertEqual(403, stranger[0])                                                  # a new one from the internet waits
+
+    # Every route the guests' door serves must be classified here. Adding a route to TLS_GET/TLS_POST without saying who may call it fails this.
+    PAGES = {"/video", "/video.html", "/film", "/film.html", "/join", "/join.html", "/film/send", "/film/send.html", "/vendor/filmcam.js",
+             "/apple-touch-icon.png", "/api/addresses", "/health"}                        # no code needed to load (they are pages and harmless data)
+    WATCHING = {"/watch", "/watch.html", "/vendor/program.js", "/vendor/hls.min.js"}      # refused through the tunnel for now
+    NEEDS_CODE_GET = {"/film/upload/status"}
+    NEEDS_CODE_POST = {"/api/phone/report", "/api/phone/poll", "/api/phone/snapshot", "/join/whip", "/join/leave",
+                       "/film/upload/start", "/film/upload/chunk"}
+
+    def test_every_guest_door_route_is_classified(self):
+        from vsapp.server import TLS_GET, TLS_POST
+        self.assertEqual(set(), set(TLS_GET) - self.PAGES - self.WATCHING - self.NEEDS_CODE_GET, "unclassified GET route")
+        self.assertEqual(set(), set(TLS_POST) - self.NEEDS_CODE_POST, "unclassified POST route")
+
+    def test_nothing_that_needs_the_code_works_through_the_tunnel_without_it(self):
+        self.open_public()
+        guest = {"id": "guest-aa11", "guest": True}
+        cases = [("/api/phone/report", guest), ("/api/phone/poll?wait=0", guest), ("/film/upload/start", {"name": "a.mp4", "size": 10}),
+                 ("/join/whip?id=guest-aa11", b"v=0"), ("/join/leave?id=guest-aa11", b"{}"), ("/api/phone/snapshot?id=guest-aa11", b"\xff\xd8x")]
+        for path, body in cases:
+            for extra in ("", "&code=wrong" if "?" in path else "?code=wrong"):
+                data = body if isinstance(body, bytes) else json.dumps({**body, **({"code": "wrong"} if extra else {})}).encode()
+                ctype = "application/sdp" if "whip" in path else ("image/jpeg" if "snapshot" in path else "application/json")
+                code = self.tunnel(path + (extra if isinstance(body, bytes) else ""), data, ctype)[0]
+                self.assertEqual((path, extra, 403), (path, extra, code))
+        for path in self.NEEDS_CODE_GET:
+            self.assertEqual((path, 403), (path, self.tunnel(path + "?token=x")[0]))
+        try:
+            code = self.tunnel("/film/upload/chunk?token=x&offset=0&code=wrong", b"data", "application/octet-stream")[0]
+        except OSError:
+            code = 403                                       # hung up on the unread body: refused
+        self.assertEqual(403, code)
+
+    def test_a_tunnel_request_with_a_bad_or_missing_address_header_is_still_a_tunnel_request(self):
+        # cloudflared is the only thing on this machine that talks to :443: a Cloudflare header, whatever its value, means "through the tunnel"
+        for h in ({"CF-Connecting-IP": "not an ip"}, {"CF-Connecting-IP": "127.0.0.1"}, {"CF-Ray": "abc-LAX"}, {"CF-Connecting-IP": ""}):
+            code = self.call("/api/phone/report", json.dumps({"id": "guest-aa11", "guest": True}).encode(), headers=h)[0]
+            self.assertEqual((str(h), 503), (str(h), code))                           # public door off: closed, not waved through as the Wi-Fi
+
+    def test_a_bad_header_is_rate_limited_by_the_peer_not_trusted(self):
+        self.open_public(); self.app.whip_per_min = 1
+        self.app.report({"id": "guest-ab12", "guest": True, "remote": True}, "127.0.0.1")
+        codes = [self.call("/join/whip?id=guest-ab12&code=ilovetone", b"v=0", "application/sdp", {"CF-Connecting-IP": f"not an ip {i}"})[0] for i in range(3)]
         self.assertIn(429, codes)
+
+    def test_the_wifi_host_name_trick_cannot_reach_the_watch_page_through_the_tunnel(self):
+        self.open_public()
+        self.assertEqual(403, self.call("/", None, "application/json", {"CF-Connecting-IP": "203.0.113.7", "Host": "watch.lan"})[0])
+
+    def test_a_chunked_body_is_refused_on_the_guest_door(self):
+        import http.client
+        conn = http.client.HTTPSConnection("127.0.0.1", self.srv.server_address[1], context=self.ctx, timeout=5)
+        conn.putrequest("POST", "/api/phone/report"); conn.putheader("Transfer-Encoding", "chunked"); conn.putheader("Content-Type", "application/json")
+        conn.endheaders(); conn.send(b"2\r\n{}\r\n0\r\n\r\n")
+        r = conn.getresponse()
+        self.assertEqual(400, r.status); self.assertEqual("close", (r.getheader("Connection") or "").lower())
 
     def test_a_guest_cannot_pose_as_a_real_phone_through_the_guest_door(self):
         for path in ("/api/phone/report", "/api/phone/poll?wait=0"):

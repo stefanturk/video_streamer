@@ -4,4 +4,4 @@
 # Not on the iPad on purpose: run it from the Mac after checking the files saved.   tools/purge_recordings.sh [server]
 set -eu
 S="${1:-http://host.local}"
-curl -sf -X POST "$S/api/purge" -d '{}' >/dev/null && echo "purge sent; each phone logs 'purge: deleted N recordings'"
+curl -sf -X POST "$S/api/purge" -H 'Content-Type: application/json' -d '{}' >/dev/null && echo "purge sent; each phone logs 'purge: deleted N recordings'"

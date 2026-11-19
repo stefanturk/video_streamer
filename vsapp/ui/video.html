@@ -41,6 +41,7 @@ const local = /^(localhost|[\w-]+\.lan|\d+\.\d+\.\d+\.\d+)$/i.test(location.host
 function here(u, path, code) {                  // keep the address this page was opened on, so each device lands on a door it can reach
   const x = new URL(u);
   x.hostname = location.hostname;
+  if (!local) { x.protocol = "https:"; x.port = ""; }       // off the show network it is always https on the normal port (the tunnel)
   if (path) x.pathname = path;                  // http://watch.lan is "/" on that name; on any other host the page is /watch
   if (code) x.search = "?code=" + encodeURIComponent(code);        // else keep what the Pi gave (its own code, on the show network)
   else if (path) x.search = "";
@@ -50,9 +51,10 @@ let addr = null;
 function open_(code) {
   $("gate").style.display = "none"; $("choices").style.display = "block";
   const r = addr || {};
-  if (r.join && r.join.length) { $("film").href = here(r.join[0], null, code); $("film").classList.remove("off"); }
+  if (r.join && r.join.length) { $("film").href = here(r.join[0].startsWith("/") ? "https://x" + r.join[0] : r.join[0], r.join[0].startsWith("/") ? r.join[0] : null, code); $("film").classList.remove("off"); }
   else $("note").textContent = "Filming isn't open here right now.";
-  if (r.watch && r.watch.length) { $("watch").href = here(r.watch[0], "/watch", code); $("watch").classList.remove("off"); }
+  if (!local) $("watch").querySelector("small").textContent = "not open online yet: watch on the show Wi-Fi";
+  else if (r.watch && r.watch.length) { $("watch").href = here(r.watch[0], "/watch", code); $("watch").classList.remove("off"); }
 }
 fetch("/api/addresses").then(r => r.json()).then(r => {
   addr = r;

@@ -1498,6 +1498,91 @@ class GuestTests(unittest.TestCase):
         self.assertTrue(self.app.report({**guest("guest-n0"), "remote": True}, "1.2.3.4")["ok"])
         self.assertFalse(self.app.report({**guest("guest-n1"), "remote": True}, "1.2.3.4")["ok"])
 
+    # --- the public door (steezysound through a tunnel): a master switch, off by default; a code is always needed through it
+    def test_the_public_door_is_closed_on_a_fresh_install(self):
+        self.assertFalse(self.app.public_open()); self.assertIs(False, self.app.state()["public_open"])
+
+    def test_turning_the_public_door_on_makes_a_code_and_keeps_an_existing_one(self):
+        self.app.set_public(True)
+        code = self.app.s["film_code"]; self.assertGreaterEqual(len(code), 6); self.assertTrue(self.app.public_open())
+        self.app.set_public(False); self.app.set_public(True)
+        self.assertEqual(code, self.app.s["film_code"])
+        self.app.set_film_code(True, "ilovetone"); self.assertEqual("ilovetone", self.app.s["film_code"])
+
+    def test_the_public_switch_survives_a_restart(self):
+        self.app.set_public(True)
+        again = App(self.path, FakeEngine(), Registry(now=lambda: self.t[0]), FakeAudio(), assets_dir=os.path.join(self.dir, "assets"),
+                    now=lambda: self.t[0], srt_base=9000)
+        self.assertTrue(again.public_open())
+
+    def test_turning_it_off_drops_internet_guests_and_only_them(self):
+        self.app.report(guest("guest-wifi"), "1.2.3.4")
+        self.app.report({**guest("guest-net1"), "remote": True}, "1.2.3.4")
+        self.app.set_public(True); self.app.set_public(False)
+        self.assertTrue(self.app.guest_ok("guest-wifi")); self.assertFalse(self.app.guest_ok("guest-net1"))
+        self.assertNotIn("guest-net1", [a["id"] for a in self.app.state()["angles"]])
+        self.assertIn("guest-wifi", [a["id"] for a in self.app.state()["angles"]])
+
+    def test_no_code_set_means_open_on_the_wifi_but_closed_through_the_tunnel(self):
+        self.app.s["film_code"] = ""
+        self.assertTrue(self.app.film_code_ok(None)); self.assertTrue(self.app.film_code_ok("x"))
+        self.assertFalse(self.app.film_code_ok(None, remote=True)); self.assertFalse(self.app.film_code_ok("anything", remote=True))
+
+    def test_a_long_or_odd_code_is_just_wrong(self):
+        self.app.set_film_code(True, "ilovetone")
+        self.assertFalse(self.app.film_code_ok("x" * 5000)); self.assertFalse(self.app.film_code_ok("ilovetone" + "z" * 60))
+        self.assertTrue(self.app.film_code_ok("ilovetone"))
+
+    def test_too_many_wrong_codes_from_the_internet_lock_the_internet_for_five_minutes(self):
+        self.app.set_film_code(True, "ilovetone")
+        for i in range(30):
+            self.assertFalse(self.app.film_code_ok(f"guess{i}", remote=True))
+        self.assertFalse(self.app.film_code_ok("ilovetone", remote=True)); self.assertTrue(self.app.state()["code_locked"])
+        self.t[0] += 301
+        self.assertTrue(self.app.film_code_ok("ilovetone", remote=True)); self.assertFalse(self.app.state()["code_locked"])
+
+    def test_the_lockout_never_touches_the_wifi_or_a_guest_already_in(self):
+        self.app.set_film_code(True, "ilovetone")
+        for i in range(60):
+            self.app.film_code_ok(f"guess{i}", remote=True)
+        self.assertTrue(self.app.code_locked())
+        self.assertTrue(self.app.film_code_ok("ilovetone"))                              # the Wi-Fi: unaffected
+        self.assertTrue(self.app.film_code_ok("ilovetone", remote=True, admitted=True))  # a guest already in keeps polling
+        self.assertFalse(self.app.film_code_ok("wrong", remote=True, admitted=True))
+        self.assertFalse(self.app.film_code_ok("ilovetone", remote=True))                # a stranger is still out
+
+    def test_wrong_codes_on_the_wifi_never_lock_anyone(self):
+        self.app.set_film_code(True, "ilovetone")
+        for i in range(200):
+            self.assertFalse(self.app.film_code_ok(f"old{i}"))                           # stale pages after a code change
+        self.assertFalse(self.app.code_locked()); self.assertTrue(self.app.film_code_ok("ilovetone", remote=True))
+
+    def test_a_new_code_or_closing_the_public_door_clears_the_lock(self):
+        self.app.set_film_code(True, "ilovetone"); self.app.set_public(True)
+        for i in range(30):
+            self.app.film_code_ok(f"g{i}", remote=True)
+        self.assertTrue(self.app.code_locked())
+        self.app.set_film_code(True, "newword"); self.assertFalse(self.app.code_locked())
+        for i in range(30):
+            self.app.film_code_ok(f"g{i}", remote=True)
+        self.app.set_public(False); self.assertFalse(self.app.code_locked())
+
+    def test_a_code_is_letters_digits_and_underscore_only(self):
+        for bad in ("a b", "x&y", "caf\u00e9", "a" * 65, "a=b", "../x"):
+            with self.assertRaises(ValueError):
+                self.app.set_film_code(True, bad)
+        self.app.set_film_code(True, "Ilove_Tone9"); self.assertEqual("Ilove_Tone9", self.app.s["film_code"])
+
+    def test_no_code_while_the_public_door_is_open_closes_the_door_too(self):
+        self.app.set_public(True); self.app.report({**guest("guest-net1"), "remote": True}, "1.2.3.4")
+        self.app.set_film_code(False)
+        self.assertFalse(self.app.public_open()); self.assertFalse(self.app.guest_ok("guest-net1"))
+
+    def test_right_codes_never_lock_anything(self):
+        self.app.set_film_code(True, "ilovetone")
+        for _ in range(200):
+            self.assertTrue(self.app.film_code_ok("ilovetone"))
+
     def test_a_guest_kept_out_cannot_feature(self):
         self.app.report(guest(), "1.2.3.4")
         self.app.set_angle("guest-ab12", {"enabled": False})

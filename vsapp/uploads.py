@@ -66,14 +66,15 @@ class GuestUploads:
         return os.path.join(self.dir, token + ".part")
 
     # --- the three calls ---------------------------------------------------------------------------
-    def start(self, ip: str, name: str, size) -> Tuple[int, dict]:
+    def start(self, ip: str, name: str, size, max_file: Optional[int] = None, per_ip: Optional[int] = None) -> Tuple[int, dict]:
         bad = self._ready()
         if bad:
             return bad
         if not isinstance(size, int) or isinstance(size, bool) or size <= 0:
             return 400, {"error": "size must be a positive number"}
-        if size > self.max_file:
-            return 413, {"error": f"too big: the limit is {self.max_file // 10 ** 9 or 1} GB per video"}
+        cap = min(self.max_file, max_file) if max_file else self.max_file       # a smaller cap can be given per call (the internet door)
+        if size > cap:
+            return 413, {"error": f"too big: the limit is {cap // 10 ** 9 or 1} GB per video" if cap >= 10 ** 9 else f"too big: the limit is {cap // 10 ** 6} MB per video"}
         with self.lock:
             self._expire()
             for t in [t for t, u in self.up.items() if u["ip"] == ip]:       # one open upload per address: a new start replaces the old
@@ -82,7 +83,7 @@ class GuestUploads:
             if len(self.up) >= self.max_active:
                 return 429, {"error": "the Pi is receiving other videos: try again in a minute"}
             used = sum(b for t, b in self.ip_log.get(ip, []) if self.now() - t < 3600)
-            if used + size > self.per_ip:
+            if used + size > (min(self.per_ip, per_ip) if per_ip else self.per_ip):
                 return 429, {"error": "that is a lot from this phone: try again later"}
             reserved = sum(u["size"] - u["got"] for u in self.up.values())
             if self.free(self.root) - reserved - size < self.floor:

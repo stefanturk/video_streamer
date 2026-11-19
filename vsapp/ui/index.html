@@ -660,6 +660,12 @@ function qrSvg(url){
 function qrCard(title, sub, url){
   return `<div class="qrcard"><div class="qrtitle">${esc(title)}</div><div class="qr">${qrSvg(url)}</div><div class="qrurl">${esc(url)}</div><div class="hint">${sub}</div></div>`;
 }
+function soundLine(){
+  const x = S.sound || {};
+  if (!x.on) return "Off: the program has no sound (start vsapp with --show-audio to mux the desk in).";
+  if (!x.source) return "On, but nothing is arriving from the lights: check the mixer's USB (or the aux) on the Pi. Silence goes out meanwhile.";
+  return "On: " + (x.source === "desk" ? "mixer channels 1+2" : "the aux input") + ", slow auto gain at " + (x.gain_db >= 0 ? "+" : "") + x.gain_db + " dB. It plays on the TVs and to everyone watching.";
+}
 async function openWatch(){
   showSheet(`<h2>Stream</h2><div class="hint">Point a phone camera at the code.</div>
     <div id="qrs" class="qrs"><div class="hint">…</div></div><div id="addrs"></div>
@@ -668,6 +674,10 @@ async function openWatch(){
     <label style="margin-top:14px">TVs</label>
     <div class="row"><button class="btn" id="testtv" ${S.live ? "disabled" : ""}>${S.test_tvs ? "Stop the test pattern" : "Test the TVs"}</button></div>
     <div class="hint">${S.live ? "Switch to Logo first: the test pattern replaces the program." : "Puts colour bars and a clock on every screen for up to a minute, to check cables, overscan and which screen is which."}</div>
+    <label style="margin-top:14px">Show sound</label>
+    <div class="hint" id="sndline">${soundLine()}</div>
+    ${S.sound && S.sound.on ? `<div class="row" style="align-items:center;gap:10px"><span style="width:110px">Sound later by</span><input type="range" id="snddelay" min="0" max="1500" step="20" value="${S.sound.delay_ms}" style="flex:1"><b id="snddelayv" style="width:70px;text-align:right">${S.sound.delay_ms} ms</b></div>
+    <div class="hint">The cameras reach the TVs about half a second after the room. Clap in front of a camera and move this until the clap and the picture land together.</div>` : ""}
     <label style="margin-top:14px">Filming</label>
     <div class="seg" id="g_open" style="display:flex"><button data-v="1" class="${S.guests_open && S.film_code ? "on" : ""}">Open, with the code</button><button data-v="0" class="${S.guests_open && S.film_code ? "" : "on"}">Closed</button></div>
     <div class="hint">${S.film_code ? `The code is <b>${esc(S.film_code)}</b>; the QR above carries it, so scanning it is all a guest needs. <button class="btn" id="f_set" style="padding:2px 10px">Change</button>` : "Opening it makes a code; the QR carries it."} Closed: new guests see "Wait for the show to begin" and join by themselves when you open it; anyone filming carries on.</div>
@@ -684,6 +694,8 @@ async function openWatch(){
       `<div style="display:flex;justify-content:space-between;align-items:center;margin:4px 0"><span>${esc(new Date(x.ended_at * 1000).toLocaleString([], {weekday: "short", hour: "numeric", minute: "2-digit"}))} · ${fmtDur(x.report.seconds)}</span><button class="btn" data-i="${i}">Report</button></div>`).join("");
     $("#pastshows").onclick = e => { const b = e.target.closest("button[data-i]"); if (b) openReport(list[+b.dataset.i].report); };
   }).catch(() => {});
+  const sd = $("#snddelay");
+  if (sd) { let t = 0; sd.oninput = () => { $("#snddelayv").textContent = sd.value + " ms"; clearTimeout(t); t = setTimeout(() => api("/api/audio_delay", {ms: +sd.value}).catch(() => {}), 200); }; }
   $("#testtv").onclick = () => api("/api/test_tvs", {on: !S.test_tvs}).then(() => setTimeout(openWatch, 300));
   // who is filming from a link right now, with a Block button each (a blocked guest stays on screen but is never put on air)
   const guests = (S.angles || []).filter(x => x.guest);

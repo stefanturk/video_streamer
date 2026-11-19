@@ -58,7 +58,7 @@ Wants=network-online.target
 [Service]
 User=stefan
 WorkingDirectory=/home/stefan/video_streamer
-ExecStart=/usr/bin/python3 -u -m vsapp --port 9200 --also-port 80 --srt-base 9100 --hdmi pi --lights http://127.0.0.1:9000/state --hls-dir /run/video_lan/hls --webrtc-srt srt://127.0.0.1:8890 --tls-port 443
+ExecStart=/usr/bin/python3 -u -m vsapp --port 9200 --also-port 80 --srt-base 9100 --hdmi pi --lights http://127.0.0.1:9000/state --hls-dir /run/video_lan/hls --webrtc-srt srt://127.0.0.1:8890 --tls-port 443 --show-audio 9410
 Restart=always
 RestartSec=3
 # glibc gives each thread its own malloc arena; with ~32 threads that crept from 120 to 220+ MB in 12 min on the Pi.

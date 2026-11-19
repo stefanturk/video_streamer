@@ -54,7 +54,7 @@ WATCHER_ID = re.compile(r"w-[a-z0-9]{6,16}")
 AWAY_HIDE_S = 120.0       # a phone from last time that has not come this long after power-up leaves the strip, without a word
 MISSED_SHOWS_FORGET = 3   # shows in a row without a phone, then it is forgotten
 DEFAULTS = {"show": False, "live": False, "show_started": None, "output": "hdmi", "control": "auto", "band": None, "interval": 6.0, "silence_s": 4.0, "snapshot_every": 30,
-            "size": "1080p", "angles": {}, "backdrop_set": {}, "auto_backdrop": True, "watch_access": "off", "film_code": "", "guests_open": True, "public_open": False,
+            "size": "1080p", "angles": {}, "backdrop_set": {}, "auto_backdrop": True, "watch_access": "off", "audio_delay_ms": 500, "film_code": "", "guests_open": True, "public_open": False,
             "keep_recordings": True,    # kept for old settings files: Stop show never deletes anything any more
             "pin_hash": "", "pin_salt": "", "mac_url": "", "mac_key": "", "auto_collect": True, "target": ""}   # the operator PIN (salted PBKDF2): deleting anything asks for it
 PIN_RE = re.compile(r"\d{4,8}")
@@ -104,6 +104,9 @@ class App:
         self.director = Director(interval=self.s["interval"], start_timeout=6.0, retry_after=10.0, now=now)  # real phones: SRT handshake + keyframe can take 3-5 s
         self.director.set_mode(self.s["control"])
         self.director.set_auto_backdrop(self.s.get("auto_backdrop", True))
+        relay = getattr(engine, "show_audio", None)
+        if relay is not None:
+            relay.set_delay(self.s.get("audio_delay_ms", 500))
         self._decision = None
         self._picked: Optional[str] = None
         self._silent = False
@@ -1331,6 +1334,24 @@ class App:
             self.log("backdrop_set", n=len(ids))
             self.changed.notify_all()
 
+    def set_audio_delay(self, ms) -> int:
+        """How late the show's sound plays, to line it up with the cameras (which arrive about half a second behind the room)."""
+        if isinstance(ms, bool) or not isinstance(ms, (int, float)) or not (0 <= ms <= 3000):
+            raise ValueError("delay must be 0-3000 ms")
+        with self.lock:
+            self.s["audio_delay_ms"] = int(ms); self._save()
+            relay = getattr(self.engine, "show_audio", None)
+            if relay is not None:
+                relay.set_delay(int(ms))
+            self.changed.notify_all()
+            return int(ms)
+
+    def _sound_state(self) -> dict:
+        relay = getattr(self.engine, "show_audio", None)
+        if relay is None:
+            return {"on": False, "delay_ms": self.s.get("audio_delay_ms", 500)}
+        return dict(relay.status(), on=True)
+
     def set_threshold(self, value) -> float:
         """The quiet threshold, shared with the lights: it IS their silence line (one number, one detector, both iPads)."""
         if isinstance(value, bool) or not isinstance(value, (int, float)) or not (1 <= value <= 32767):
@@ -1437,7 +1458,7 @@ class App:
                                  "in_set": x["id"] in self._backdrop_set()} for x in assets_mod.sources(self.assets, self.s["band"])],
                     "backdrop": {"set": self._backdrop_set(), "current": (q or {}).get("id"), "on": bool(self._bd_on)},
                     "auto_backdrop": bool(self.s.get("auto_backdrop", True)),
-                    "watch_access": self.s.get("watch_access", "off"), "watchers": self.watchers(),
+                    "watch_access": self.s.get("watch_access", "off"), "watchers": self.watchers(), "sound": self._sound_state(),
                     "engine": st, "on_air": st.get("current"), "on_air_name": self._name_of(st.get("current")),
                     "audio": {"online": bool(getattr(self.audio, "online", True)), "levels": levels, "no_signal": no_signal,
                               "silent": self.silence.silent, "meter": getattr(self.audio, "meter", None)},

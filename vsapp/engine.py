@@ -114,7 +114,114 @@ def webrtc_cmd(srt_base: str, path: str = "program", ffmpeg: str = "ffmpeg") -> 
         url = shlex.quote(f"{srt_base.rstrip('/')}?pkt_size=1316")
     else:
         url = shlex.quote(f"{srt_base.rstrip('/')}?streamid=publish:{path}&pkt_size=1316&latency=20000")
-    return f"{ffmpeg} -hide_banner -nostdin -loglevel error -fflags +genpts -f mpegts -i - -c copy -f mpegts {url}"
+    # WebRTC has no AAC: the show's sound goes on as Opus (a program without sound just has nothing to convert)
+    return f"{ffmpeg} -hide_banner -nostdin -loglevel error -fflags +genpts -f mpegts -i - -c:v copy -c:a libopus -b:a 128k -ar 48000 -f mpegts {url}"
+
+
+def mux_cmd(ffmpeg: str, audio_fd: int) -> str:
+    """The switcher's program (video only, continuous timestamps) on stdin + the show's sound (48 kHz stereo s16, paced by the
+    Relay) on `audio_fd` -> one TS with both on stdout. The video is copied; the sound becomes AAC behind a safety limiter.
+    Interleaving is capped at 0.5 s so a hiccup on one side never holds the other back for long."""
+    return (f"{ffmpeg} -hide_banner -nostdin -loglevel error -fflags +genpts+nobuffer -f mpegts -i pipe:0 "
+            f"-f s16le -ar 48000 -ac 2 -i pipe:{audio_fd} -map 0:v -map 1:a -c:v copy "
+            f"-af alimiter=limit=0.97:level=false -c:a aac -b:a 160k -max_interleave_delta 500000 -flush_packets 1 "
+            f"-muxdelay 0 -muxpreload 0 -f mpegts pipe:1")
+
+
+class AudioMux:
+    """Sits between the switcher and the sinks when the show has sound: video in (write), the Relay's sound in through a pipe,
+    the muxed TS out to `out`. Restarts its ffmpeg if it dies; never blocks the switcher (a full queue drops)."""
+
+    def __init__(self, relay, ffmpeg: str, out: Callable[[bytes], None]):
+        self.relay, self.ffmpeg, self.out = relay, ffmpeg, out
+        self.q: "queue.Queue" = queue.Queue(maxsize=400)
+        self.stop = threading.Event()
+        self.proc: Optional[subprocess.Popen] = None
+        self.restarts = 0
+        self.dropped = 0
+
+    def start(self):
+        self.stop.clear()
+        threading.Thread(target=self._run, daemon=True).start()
+
+    def close(self):
+        self.stop.set()
+        p = self.proc
+        if p and p.poll() is None:
+            try:
+                p.stdin.close()
+            except OSError:
+                pass
+            try:
+                p.wait(timeout=2)
+            except subprocess.TimeoutExpired:
+                p.kill()
+
+    def write(self, data: bytes):
+        try:
+            self.q.put_nowait(data)
+        except queue.Full:
+            self.dropped += 1
+
+    def _run(self):
+        while not self.stop.is_set():
+            r, w = os.pipe()
+            try:
+                self.proc = subprocess.Popen(shlex.split(mux_cmd(self.ffmpeg, r)), stdin=subprocess.PIPE, stdout=subprocess.PIPE,
+                                             stderr=subprocess.DEVNULL, pass_fds=(r,))
+            except OSError:
+                os.close(r); os.close(w); time.sleep(1.0); continue
+            os.close(r)
+            done = threading.Event()
+            threading.Thread(target=self._read, args=(self.proc, done), daemon=True).start()
+            threading.Thread(target=self._sound, args=(w, done), daemon=True).start()
+            try:
+                while not self.stop.is_set() and not done.is_set() and self.proc.poll() is None:
+                    try:
+                        data = self.q.get(timeout=0.5)
+                    except queue.Empty:
+                        continue
+                    self.proc.stdin.write(data); self.proc.stdin.flush()
+            except (BrokenPipeError, OSError, ValueError):
+                pass
+            done.set()
+            if self.stop.is_set():
+                try:
+                    self.proc.stdin.close()
+                except OSError:
+                    pass
+                try:
+                    self.proc.wait(timeout=3)
+                except subprocess.TimeoutExpired:
+                    self.proc.kill()
+                return
+            if self.proc.poll() is None:
+                self.proc.kill()
+            self.restarts += 1
+            time.sleep(1.0)
+
+    def _read(self, proc, done: threading.Event):
+        while True:
+            chunk = proc.stdout.read1(65536) if hasattr(proc.stdout, "read1") else proc.stdout.read(65536)
+            if not chunk:
+                break
+            self.out(chunk)
+        done.set()
+
+    def _sound(self, w: int, done: threading.Event):
+        def write(b):
+            if done.is_set():
+                raise BrokenPipeError
+            os.write(w, b)
+        try:
+            self.relay.pump(write, done)
+        except OSError:
+            pass
+        finally:
+            try:
+                os.close(w)
+            except OSError:
+                pass
 
 
 def port_open(host: str, port: int, timeout: float = 0.3) -> bool:
@@ -142,7 +249,7 @@ class Engine:
                  stream_cmd: Optional[str] = None, dead_after: float = 2.0, log: Callable = lambda *a: None,
                  sim_files: Optional[Dict[str, str]] = None, sim_start_delay: float = 0.4, srt_latency_ms: int = 120,
                  hls_dir: Optional[str] = None, hls_ffmpeg: str = "ffmpeg", webrtc_srt: Optional[str] = None,
-                 webrtc_ready: Optional[Callable[[], bool]] = None, recorder=None):
+                 webrtc_ready: Optional[Callable[[], bool]] = None, recorder=None, show_audio=None):
         self.ffmpeg_cmd, self.log = ffmpeg_cmd, log
         self.sim_files = sim_files or {}            # dev: a phone angle that replays a .ts file instead of listening on SRT
         self.sim_start_delay = sim_start_delay      # dev: how long a sim phone takes to start sending once told
@@ -168,6 +275,8 @@ class Engine:
         self._main: Optional[threading.Thread] = None
         self.frames_in = 0
         self.last_key: Dict[str, bytes] = {}        # usb angle -> its latest keyframe (PAT/PMT + packets): the tile photo is decoded from it
+        self.show_audio = show_audio                # showaudio.Relay or None: the show's sound, muxed into the program
+        self.mux = AudioMux(show_audio, hls_ffmpeg, self._fan) if show_audio is not None else None
         self.recorder = recorder                    # vsswitch.record.Recorder or None: the bytes of every GUEST stream are tapped to it (phones are not: their 4K stays on the phone)
 
     def record_start(self, show_id: str) -> str:
@@ -284,11 +393,15 @@ class Engine:
     # --- running ----------------------------------------------------------------------------
     def start(self):
         self._running.set()
+        if self.mux:
+            self.mux.start()
         self._main = threading.Thread(target=self._loop, daemon=True); self._main.start()
         self.set_output(self.output)
 
     def stop(self):
         self._running.clear()
+        if self.mux:
+            self.mux.close()
         for n in list(self._stops):
             self._stop_source(n)
         for s in self.sinks.values():
@@ -334,6 +447,12 @@ class Engine:
                 pkts = self.sw.on_frame(name, f)
             if pkts:
                 data = b"".join(pkts)
-                for key, s in self.sinks.items():
-                    if s.thread is not None:
-                        s.write(data)
+                if self.mux:
+                    self.mux.write(data)              # the sound joins in the mux, which then feeds the sinks
+                else:
+                    self._fan(data)
+
+    def _fan(self, data: bytes):
+        for key, s in self.sinks.items():
+            if s.thread is not None:
+                s.write(data)

@@ -1,0 +1,155 @@
+"""The show's sound (2026-11-19): stage_lighting owns the desk's USB audio and hands channels 1+2 (or its aux dongle) to us as UDP
+packets on 127.0.0.1:9410. The Relay turns them into one steady 48 kHz stereo stream, paced by our clock, with silence when
+nothing comes (so the program never waits for sound), a delay to line the sound up with the cameras' lag, and a really slow AGC
+so it sits near full scale whatever level the desk sends. Stdlib only: audioop does the per-sample work in C (fine on the Pi)."""
+import audioop
+import math
+import socket
+import struct
+import threading
+import time
+from typing import Callable, Optional
+
+RATE = 48000
+BLOCK = 960                 # frames per output block: 20 ms
+FRAME_BYTES = 4             # stereo int16
+HEADER = struct.Struct("<4sIIBB")
+PORT = 9410
+SOURCES = {1: "desk", 2: "aux"}
+
+
+def packet(seq: int, rate: int, ch: int, src: int, pcm: bytes) -> bytes:
+    """What stage_lighting's VideoTap sends (used by the tests)."""
+    return HEADER.pack(b"VST1", seq & 0xFFFFFFFF, rate, ch, src) + pcm
+
+
+class Agc:
+    """A really slow automatic gain: it creeps toward `target_db` (RMS) by at most `up_db_s` a second and comes down by
+    `down_db_s`, never past `max_gain_db`, and holds still in silence (below `gate_db`) so the room noise between songs is not
+    pumped up. A block that would clip is turned down at once (and the gain with it), so nothing ever passes `ceiling`."""
+
+    def __init__(self, target_db: float = -14.0, max_gain_db: float = 30.0, min_gain_db: float = -20.0, up_db_s: float = 0.5,
+                 down_db_s: float = 3.0, gate_db: float = -55.0, ceiling: float = 0.97):
+        self.target_db, self.max_gain_db, self.min_gain_db = target_db, max_gain_db, min_gain_db
+        self.up_db_s, self.down_db_s, self.gate_db, self.ceiling = up_db_s, down_db_s, gate_db, ceiling
+        self.gain_db = 0.0
+
+    def process(self, pcm: bytes) -> bytes:
+        if not pcm:
+            return pcm
+        frames = len(pcm) // FRAME_BYTES
+        dt = frames / RATE
+        rms = audioop.rms(pcm, 2)
+        level = 20 * math.log10(rms / 32767.0) if rms > 0 else -120.0
+        if level > self.gate_db:
+            want = max(self.min_gain_db, min(self.max_gain_db, self.target_db - level))
+            if want > self.gain_db:
+                self.gain_db = min(want, self.gain_db + self.up_db_s * dt)
+            else:
+                self.gain_db = max(want, self.gain_db - self.down_db_s * dt)
+        g = 10 ** (self.gain_db / 20.0)
+        pk = audioop.max(pcm, 2)
+        if pk * g > self.ceiling * 32767:
+            g = self.ceiling * 32767 / pk
+            self.gain_db = 20 * math.log10(g)
+        if abs(g - 1.0) < 1e-4:
+            return pcm
+        return audioop.mul(pcm, 2, g)
+
+
+class Relay:
+    """Packets in (feed), steady 20 ms blocks out (next_block). Holds `delay_ms` of sound before playing, drops any backlog past
+    delay + 250 ms (a hiccup must not leave the sound late for the rest of the night), and plays silence when it runs dry."""
+
+    SLACK_MS = 250
+
+    def __init__(self, delay_ms: int = 500, agc: bool = True):
+        self.delay_ms = max(0, int(delay_ms))
+        self.agc = Agc() if agc else None
+        self.buf = bytearray()
+        self.primed = False
+        self.lock = threading.Lock()
+        self._ratecv = {}
+        self.source = ""
+        self.last_packet = 0.0
+        self.packets = 0
+
+    def _bytes(self, ms: float) -> int:
+        return int(RATE * ms / 1000.0) * FRAME_BYTES
+
+    def buffered_ms(self) -> float:
+        return len(self.buf) / FRAME_BYTES / RATE * 1000.0
+
+    def set_delay(self, ms: int):
+        ms = max(0, min(3000, int(ms)))
+        with self.lock:
+            d = self._bytes(ms) - self._bytes(self.delay_ms)
+            if d > 0:
+                self.buf[:0] = bytes(d)                     # later: a little silence now
+            elif d < 0:
+                del self.buf[:min(-d, len(self.buf))]       # sooner: skip ahead
+            self.delay_ms = ms
+
+    def feed(self, data: bytes):
+        if len(data) < HEADER.size:
+            return
+        magic, _seq, rate, ch, src = HEADER.unpack(data[:HEADER.size])
+        pcm = data[HEADER.size:]
+        if magic != b"VST1" or not (8000 <= rate <= 96000) or ch not in (1, 2) or len(pcm) % (2 * ch):
+            return
+        if ch == 1:
+            pcm = audioop.tostereo(pcm, 2, 1, 1)
+        if rate != RATE:
+            pcm, self._ratecv[rate] = audioop.ratecv(pcm, 2, 2, rate, RATE, self._ratecv.get(rate))
+        with self.lock:
+            if not self.primed:
+                self.buf += bytes(self._bytes(self.delay_ms))
+                self.primed = True
+            self.buf += pcm
+            over = len(self.buf) - self._bytes(self.delay_ms + self.SLACK_MS)
+            if over > 0:
+                over -= over % FRAME_BYTES
+                del self.buf[:over]
+            self.source = SOURCES.get(src, "")
+            self.last_packet = time.monotonic()
+            self.packets += 1
+
+    def next_block(self) -> bytes:
+        need = BLOCK * FRAME_BYTES
+        with self.lock:
+            out = bytes(self.buf[:need]); del self.buf[:need]
+            if len(out) < need:
+                self.primed = False                         # ran dry: the next sound waits its delay again
+                out += bytes(need - len(out))
+        return self.agc.process(out) if self.agc else out
+
+    def status(self) -> dict:
+        age = time.monotonic() - self.last_packet if self.last_packet else None
+        return {"source": self.source if age is not None and age < 2.0 else "", "buffered_ms": round(self.buffered_ms()),
+                "delay_ms": self.delay_ms, "gain_db": round(self.agc.gain_db, 1) if self.agc else 0.0}
+
+    # --- threads (the Pi) ---------------------------------------------------------------------
+    def listen(self, port: int = PORT, stop: Optional[threading.Event] = None):
+        """Receive the lights' packets until `stop`."""
+        s = socket.socket(socket.AF_INET, socket.SOCK_DGRAM)
+        s.setsockopt(socket.SOL_SOCKET, socket.SO_REUSEADDR, 1)
+        s.bind(("127.0.0.1", port)); s.settimeout(0.5)
+        while stop is None or not stop.is_set():
+            try:
+                self.feed(s.recv(65536))
+            except socket.timeout:
+                continue
+            except OSError:
+                time.sleep(0.2)
+
+    def pump(self, write: Callable[[bytes], None], stop: threading.Event):
+        """Write one block every 20 ms by our own clock (catching up after a stall, never racing ahead), until `stop` or `write` fails."""
+        t = time.monotonic()
+        while not stop.is_set():
+            write(self.next_block())
+            t += BLOCK / RATE
+            lag = time.monotonic() - t
+            if lag > 0.5:
+                t = time.monotonic()                        # a long stall: start again from now rather than burst
+            elif lag < 0:
+                time.sleep(-lag)

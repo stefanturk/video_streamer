@@ -575,6 +575,8 @@ def make_handler(app):
                     if app.public_open() and body["on"] and self._pin_denied(body):   # changing the code while the door is open is the same decision
                         return
                     app.set_film_code(bool(body["on"]), str(body.get("value") or ""))
+                elif path == "/api/audio_delay":
+                    app.set_audio_delay(body.get("ms"))
                 elif path == "/api/threshold":
                     app.set_threshold(body.get("value"))
                 elif path == "/api/auto_backdrop":

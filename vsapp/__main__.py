@@ -24,8 +24,9 @@ HERE = os.path.dirname(os.path.dirname(os.path.abspath(__file__)))
 MPV_BASE = "mpv --no-terminal --really-quiet --profile=low-latency --untimed --no-cache --demuxer-lavf-o=fflags=+nobuffer --fs --keep-open=no"
 HDMI_PRESETS = {
     "mac": MPV_BASE + " -",
-    "pi": MPV_BASE + " --vo=gpu --gpu-context=drm --hwdec=auto -",
-    "pi2": MPV_BASE + " --vo=gpu --gpu-context=drm --drm-connector=1 --hwdec=auto -",
+    # the sound goes out of the same HDMI port, named outright: on "auto" mpv could pick the mixer's own USB playback
+    "pi": MPV_BASE + " --vo=gpu --gpu-context=drm --hwdec=auto --audio-device=alsa/hdmi:CARD=vc4hdmi0,DEV=0 --audio-buffer=0.15 -",
+    "pi2": MPV_BASE + " --vo=gpu --gpu-context=drm --drm-connector=1 --hwdec=auto --audio-device=alsa/hdmi:CARD=vc4hdmi1,DEV=0 --audio-buffer=0.15 -",
 }
 
 
@@ -42,6 +43,7 @@ def main(argv=None):
     ap.add_argument("--settings", default=None, help="default: settings.json here (with --sim: in the sim dir)")
     ap.add_argument("--assets", default=os.path.join(HERE, "assets"))
     ap.add_argument("--srt-base", type=int, default=9000, help="first SRT port; one per angle")
+    ap.add_argument("--show-audio", type=int, default=0, metavar="PORT", help="mux the show's sound (stage_lighting's tap, UDP on 127.0.0.1:PORT, 9410) into the program; 0 = off")
     ap.add_argument("--lights", default="http://127.0.0.1:9000/state", help="stage_lighting /state (mixer levels)")
     ap.add_argument("--hdmi-cmd", default=None, help="player that reads MPEG-TS on stdin, e.g. 'mpv --vo=drm -'")
     ap.add_argument("--hdmi", choices=sorted(HDMI_PRESETS), help="use a low-latency mpv preset for the HDMI output")
@@ -91,8 +93,14 @@ def main(argv=None):
     if a.record_dir:
         from vsswitch.record import Recorder
         recorder = Recorder(os.path.expanduser(a.record_dir), floor_bytes=int(a.record_floor_gb * 1e9), allow_root=a.record_allow_root)
+    relay = None
+    if a.show_audio:
+        import threading as _th
+        from vsapp.showaudio import Relay
+        relay = Relay()
+        _th.Thread(target=relay.listen, args=(a.show_audio,), daemon=True).start()
     engine = Engine(recorder=recorder, ffmpeg_cmd=ffmpeg_cmd, hdmi_cmd=hdmi_cmd, stream_cmd=a.stream_cmd, sim_files=sim_files, srt_latency_ms=a.srt_latency,
-                    hls_dir=a.hls_dir or default_hls_dir(), webrtc_srt=a.webrtc_srt)
+                    hls_dir=a.hls_dir or default_hls_dir(), webrtc_srt=a.webrtc_srt, show_audio=relay)
     engine.start()
     app = App(settings, engine, Registry(), audio, assets_dir=assets_dir, srt_base=a.srt_base if not a.sim else 9300)
     if a.record_dir:

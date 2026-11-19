@@ -2118,3 +2118,29 @@ class AccessSwitchTests(unittest.TestCase):
             except ValueError:
                 break
         self.assertLessEqual(self.app.state()["watchers"]["count"], 200)
+
+
+class ShowSoundSettingTests(unittest.TestCase):
+    def setUp(self):
+        from vsapp.showaudio import Relay
+        self.dir = tempfile.mkdtemp()
+        self.eng = FakeEngine(); self.eng.show_audio = Relay()
+        self.path = os.path.join(self.dir, "s.json")
+        self.app = App(self.path, self.eng, Registry(), FakeAudio(), assets_dir=self.dir)
+
+    def test_the_delay_reaches_the_relay_is_remembered_and_shown(self):
+        self.app.set_audio_delay(800)
+        self.assertEqual(800, self.eng.show_audio.delay_ms)
+        self.assertEqual(800, self.app.state()["sound"]["delay_ms"]); self.assertTrue(self.app.state()["sound"]["on"])
+        eng2 = FakeEngine(); from vsapp.showaudio import Relay; eng2.show_audio = Relay()
+        App(self.path, eng2, Registry(), FakeAudio(), assets_dir=self.dir)
+        self.assertEqual(800, eng2.show_audio.delay_ms)
+
+    def test_a_silly_delay_is_refused(self):
+        for bad in (-1, 5000, "x", None, True):
+            with self.assertRaises(ValueError):
+                self.app.set_audio_delay(bad)
+
+    def test_without_sound_the_state_says_off(self):
+        app = App(os.path.join(self.dir, "t.json"), FakeEngine(), Registry(), FakeAudio(), assets_dir=self.dir)
+        self.assertFalse(app.state()["sound"]["on"])

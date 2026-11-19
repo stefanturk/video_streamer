@@ -48,13 +48,13 @@ class SinkReadyTests(unittest.TestCase):
 class WebrtcTests(unittest.TestCase):
     def test_webrtc_feed_copies_the_program_to_mediamtx_over_srt(self):
         c = webrtc_cmd("srt://127.0.0.1:8890", "program")
-        self.assertIn("-c copy", c); self.assertIn("-f mpegts", c)
+        self.assertIn("-c:v copy", c); self.assertIn("-f mpegts", c)
         self.assertIn("srt://127.0.0.1:8890?streamid=publish:program", c)
 
     def test_webrtc_cmd_over_local_udp_for_the_mac(self):
         # the Mac's Homebrew ffmpeg has no libsrt: MediaMTX takes the program as UDP MPEG-TS there instead
         c = webrtc_cmd("udp://127.0.0.1:8891", "program")
-        self.assertIn("-c copy", c); self.assertIn("-f mpegts", c)
+        self.assertIn("-c:v copy", c); self.assertIn("-f mpegts", c)
         self.assertIn("udp://127.0.0.1:8891?pkt_size=1316", c)
         self.assertNotIn("streamid", c)
 

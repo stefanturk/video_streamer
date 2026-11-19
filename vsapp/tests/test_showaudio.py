@@ -1,0 +1,164 @@
+import array
+import math
+import struct
+import unittest
+
+from vsapp.showaudio import Agc, Relay, packet, RATE, BLOCK
+
+
+def tone(db, frames, f=440.0, rate=RATE, ch=2):
+    amp = 32767 * 10 ** (db / 20.0)
+    a = array.array("h")
+    for i in range(frames):
+        v = int(amp * math.sin(2 * math.pi * f * i / rate))
+        a.extend([v] * ch)
+    return a.tobytes()
+
+
+def rms_db(pcm):
+    a = array.array("h", pcm)
+    if not a:
+        return -120.0
+    r = math.sqrt(sum(x * x for x in a) / len(a))
+    return 20 * math.log10(max(r, 1e-9) / 32767)
+
+
+def peak(pcm):
+    a = array.array("h", pcm)
+    return max(abs(x) for x in a) if a else 0
+
+
+class AgcTests(unittest.TestCase):
+    """2026-11-19: a really slow AGC that brings the desk's two channels close to full scale whatever level they arrive at."""
+    def run_for(self, agc, pcm_block, seconds):
+        out = b""
+        for _ in range(int(seconds * RATE / BLOCK)):
+            out = agc.process(pcm_block)
+        return out
+
+    def test_a_quiet_band_is_brought_up_slowly(self):
+        agc = Agc()
+        blk = tone(-40, BLOCK)
+        first = agc.process(blk)
+        self.assertLess(rms_db(first) - (-43), 3)                     # no jump at the start (sine RMS = peak - 3 dB)
+        after5 = self.run_for(agc, blk, 5)
+        self.assertLess(rms_db(after5), -25)                          # slow: still well under the target after 5 s
+        after60 = self.run_for(agc, blk, 60)
+        self.assertGreater(rms_db(after60), -20)                      # and near it after a minute
+
+    def test_a_loud_band_is_brought_down_and_never_clips(self):
+        agc = Agc()
+        blk = tone(-1, BLOCK)
+        for _ in range(int(20 * RATE / BLOCK)):
+            out = agc.process(blk)
+            self.assertLessEqual(peak(out), int(32767 * 0.98))
+        self.assertLess(rms_db(out), -10)
+
+    def test_silence_does_not_pump_the_gain_up(self):
+        agc = Agc()
+        self.run_for(agc, tone(-20, BLOCK), 30)
+        g = agc.gain_db
+        self.run_for(agc, b"\x00" * (BLOCK * 4), 60)
+        self.assertAlmostEqual(g, agc.gain_db, delta=1.0)
+
+    def test_the_gain_has_a_ceiling(self):
+        agc = Agc()
+        self.run_for(agc, tone(-70, BLOCK), 300)
+        self.assertLessEqual(agc.gain_db, agc.max_gain_db + 0.01)
+
+
+class RelayTests(unittest.TestCase):
+    """The lights' packets become one steady 48 kHz stereo stream: silence when nothing comes, so the show never waits for sound."""
+    def test_with_nothing_arriving_it_gives_silence_of_the_right_size(self):
+        r = Relay(delay_ms=0)
+        b = r.next_block()
+        self.assertEqual(BLOCK * 4, len(b)); self.assertEqual(0, peak(b))
+
+    def test_desk_packets_come_out_in_order_after_the_delay(self):
+        r = Relay(delay_ms=40, agc=False)
+        pcm = tone(-6, BLOCK)
+        for i in range(10):
+            r.feed(packet(i, 48000, 2, 1, pcm))
+        out = [r.next_block() for _ in range(12)]
+        self.assertEqual(0, peak(out[0]))                                          # the first 40 ms are the delay
+        self.assertEqual(0, peak(out[1]))
+        self.assertGreater(peak(out[3]), 10000)
+
+    def test_the_aux_dongle_mono_at_44k1_becomes_48k_stereo(self):
+        r = Relay(delay_ms=0, agc=False)
+        mono = tone(-6, 441, rate=44100, ch=1)
+        for i in range(20):
+            r.feed(packet(i, 44100, 1, 2, mono))
+        got = sum(len(r.next_block()) for _ in range(9))
+        self.assertEqual(9 * BLOCK * 4, got)
+        self.assertGreater(r.buffered_ms(), 0)
+        self.assertEqual("aux", r.source)
+
+    def test_a_backlog_is_dropped_so_the_sound_stays_in_time(self):
+        r = Relay(delay_ms=100, agc=False)
+        pcm = tone(-6, BLOCK)
+        for i in range(500):                                                       # 4 s arrive at once (a hiccup)
+            r.feed(packet(i, 48000, 2, 1, pcm))
+        self.assertLessEqual(r.buffered_ms(), 100 + 250)
+
+    def test_junk_packets_are_ignored(self):
+        r = Relay(delay_ms=0)
+        for junk in (b"", b"VST1", b"XXXX" + b"\x00" * 30, packet(1, 12345678, 2, 1, b"\x00" * 8), packet(1, 48000, 9, 1, b"\x00" * 8)):
+            r.feed(junk)
+        self.assertEqual(0, r.buffered_ms())
+
+
+import json
+import os
+import shutil
+import subprocess
+import tempfile
+import threading
+import time
+
+from vsswitch.tests.test_core import FFMPEG, FFPROBE
+
+
+class MuxCommandTests(unittest.TestCase):
+    def test_the_mux_copies_the_video_and_adds_the_sound_as_aac_with_a_limiter(self):
+        from vsapp.engine import mux_cmd
+        c = mux_cmd("ffmpeg", 7)
+        self.assertIn("-i pipe:0", c); self.assertIn("-f s16le -ar 48000 -ac 2 -i pipe:7", c)
+        self.assertIn("-map 0:v -map 1:a", c); self.assertIn("-c:v copy", c); self.assertIn("-c:a aac", c); self.assertIn("alimiter", c)
+
+    def test_the_webrtc_sink_turns_the_sound_into_opus(self):
+        from vsapp.engine import webrtc_cmd
+        c = webrtc_cmd("srt://127.0.0.1:8890")
+        self.assertIn("-c:v copy", c); self.assertIn("-c:a libopus", c)
+
+
+@unittest.skipUnless(FFMPEG and FFPROBE, "ffmpeg needed")
+class AudioMuxTests(unittest.TestCase):
+    """The real thing on a short clip: the switcher's video in, the relay's sound in, one TS out with both."""
+    def setUp(self):
+        self.dir = tempfile.mkdtemp(); self.addCleanup(shutil.rmtree, self.dir, True)
+        self.clip = os.path.join(self.dir, "v.ts")
+        subprocess.run([FFMPEG, "-v", "error", "-y", "-f", "lavfi", "-i", "testsrc2=s=320x180:r=30", "-t", "3", "-c:v", "libx264", "-g", "30",
+                        "-bf", "0", "-pix_fmt", "yuv420p", "-f", "mpegts", self.clip], check=True)
+
+    def test_the_program_comes_out_with_video_and_sound(self):
+        from vsapp.engine import AudioMux
+        relay = Relay(delay_ms=0)
+        out = bytearray(); lock = threading.Lock()
+        def got(b):
+            with lock:
+                out.extend(b)
+        mux = AudioMux(relay, FFMPEG, got); mux.start()
+        pcm = tone(-12, BLOCK)
+        data = open(self.clip, "rb").read()
+        step = len(data) // 30
+        for i in range(30):                                       # the clip, at about real time, with sound arriving alongside
+            mux.write(data[i * step:(i + 1) * step])
+            for k in range(3):
+                relay.feed(packet(i * 3 + k, 48000, 2, 1, tone(-12, 1600)))
+            time.sleep(0.1)
+        time.sleep(1.5); mux.close()
+        p = os.path.join(self.dir, "out.ts"); open(p, "wb").write(bytes(out))
+        r = subprocess.run([FFPROBE, "-v", "error", "-show_entries", "stream=codec_type,codec_name", "-of", "json", p], capture_output=True, text=True)
+        kinds = {(s["codec_type"], s["codec_name"]) for s in json.loads(r.stdout or "{}").get("streams", [])}
+        self.assertIn(("video", "h264"), kinds); self.assertIn(("audio", "aac"), kinds)

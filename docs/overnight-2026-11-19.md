@@ -7,7 +7,7 @@ Rules: TDD; full suite green before commit; deploy only when the Pi is in logo m
 - [x] 2 Guest flow (d8b08b2; not deployed yet: Pi in Stream mode)
 - [x] 3 Backdrop tile + auto-backdrop + meter (4c40f66; Band A loop bounced on the Mac, goes to the Pi with the next pi_install)
 - [x] 4 Phones learning + grid (779f3c8)
-- [ ] 5 Watching/Filming switches + viewers
+- [x] 5 Watching/Filming switches + viewers (eceafc6)
 - [ ] 6 Show audio
 
 ## Log
@@ -26,3 +26,7 @@ Rules: TDD; full suite green before commit; deploy only when the Pi is in logo m
 - 00:30 item 4 committed 779f3c8. Python 705 passed 1 skipped. Playwright: 2 away tiles grey, hidden after 2 min with "Phones not here (2)", no scroll with 7 tiles, drag p0 after p3 saved, Forget button shows.
 - Found + fixed while testing: the ".offline" banner CSS also matched offline phone tiles and hid them (NOT CONNECTED tiles never showed).
 - Deploy still skipped: Pi in Stream mode at 00:30.
+- 00:55 item 5 committed eceafc6. Python 713 passed 1 skipped. Playwright: off-network menu with watching open (Watch on, Film needs code), code typed -> both links carry it; watching off -> only the code box; control room badge 👁 2, roster names, switches post.
+- Ruling: "Filming: Closed" keeps the existing guests_open flag (those filming carry on); "Open" always ensures a code. The old "no code on the Wi-Fi" state is no longer offered but still works if settings already have it (no code yet) - cost: an old settings file stays code-free until Filming is re-opened.
+- Ruling: watching with the code through the tunnel = ?code= once, then an HttpOnly Secure cookie (HMAC of the code) for the player's requests; changing the code invalidates it.
+- Deploy still skipped: Pi in Stream mode at 00:55.

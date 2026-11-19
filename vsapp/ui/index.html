@@ -50,7 +50,7 @@ button{font:inherit;color:inherit;border:0;background:none;cursor:pointer}
 .ready{border-radius:8px;padding:6px 10px;font-weight:700;font-size:13px;display:none;background:#1b1b1b;border:1px solid #2a2a2a;color:#cfcfcf}
 .ready .fixbtn{background:#262626;border-radius:6px;padding:0 9px;margin:0 3px;font-weight:800}
 .ready.ok{display:block;color:#8fd19e}.ready.no{display:block;border-color:#7a3a1a;color:#ffb27a}.ready span{display:inline-block;margin:2px 10px 2px 0}
-.offline{background:var(--bad);color:#fff;text-align:center;padding:6px;border-radius:8px;font-weight:700;display:none}
+#offline{background:var(--bad);color:#fff;text-align:center;padding:6px;border-radius:8px;font-weight:700;display:none}
 
 /* ── program ── */
 .prog{flex:1 1 auto;min-height:180px;display:flex;justify-content:center}
@@ -82,6 +82,7 @@ button{font:inherit;color:inherit;border:0;background:none;cursor:pointer}
 .bdpick{position:relative;border:2px solid #2a3040;border-radius:10px;background:#151922;color:#ddd;padding:0;overflow:hidden;aspect-ratio:16/10;text-align:left}
 .bdpick img{width:100%;height:100%;object-fit:cover;opacity:.55}.bdpick span{position:absolute;left:8px;bottom:6px;font-weight:700}.bdpick small{display:block;font-weight:400;opacity:.7}
 .bdpick.on{border-color:#f2b84b}.bdpick.on img{opacity:1}.bdpick.on::after{content:"✓";position:absolute;right:8px;top:4px;color:#f2b84b;font-weight:800;font-size:20px}
+.grip{cursor:grab;color:#666;padding:0 6px 0 0;font-size:16px;touch-action:none;user-select:none}.tile.dragging{opacity:.6;outline:2px dashed #f2b84b}
 .strip{flex:0 0 auto;max-height:42vh;overflow-y:auto;display:grid;grid-template-columns:repeat(auto-fill,minmax(190px,1fr));gap:10px;padding:3px;touch-action:pan-y}
 .tile{position:relative;background:var(--panel);border:3px solid transparent;border-radius:10px;overflow:hidden;transition:border-color .12s,box-shadow .12s,opacity .12s;touch-action:none}
 .tile .shot{position:relative;aspect-ratio:16/9;background:#050505}
@@ -105,6 +106,8 @@ button{font:inherit;color:inherit;border:0;background:none;cursor:pointer}
 .tile.trouble{animation:tflash .7s ease-in-out infinite alternate}
 @keyframes tflash{from{box-shadow:0 0 0 2px #ff3b3b,0 0 10px 2px rgba(255,59,59,.5)}to{box-shadow:0 0 0 4px #ff3b3b,0 0 26px 8px rgba(255,59,59,.9)}}
 .tile.offline .shot img{display:none}.tile.offline .shot{background:#0b0b0b}.tile.offline .none{display:none!important}
+.tile.away{opacity:.45}.tile.away .shot img,.tile.away .none{display:none!important}
+.tile.away .shot::before{content:"NOT HERE YET";position:absolute;inset:0;display:flex;align-items:center;justify-content:center;color:#9aa0ad;font-size:13px;font-weight:800;letter-spacing:2px}
 .tile.offline .shot::before{content:"NOT CONNECTED";position:absolute;inset:0;display:flex;align-items:center;justify-content:center;color:#c9a0a0;font-size:13px;font-weight:800;letter-spacing:2px}
 .tile.failed .shot::after{content:"didn't start";position:absolute;inset:auto 0 0 0;background:rgba(90,10,14,.85);color:#fff;font-size:11px;font-weight:800;text-align:center;padding:3px;letter-spacing:1px;text-transform:uppercase}
 .ring{position:absolute;right:8px;bottom:8px;width:22px;height:22px;border-radius:50%;border:3px solid rgba(255,255,255,.25);border-top-color:#fff;display:none;animation:spin .8s linear infinite}
@@ -333,9 +336,15 @@ addEventListener("keydown", e => {
 });
 // Hide offline: phones that are not connected leave the strip (remembered on this device)
 let hideOffline = false; try { hideOffline = localStorage.getItem("vs_hide_offline") === "1"; } catch (e) {}
-function paintHide(){ const b = $("#hidebtn"), n = (S && S.angles || []).filter(a => !a.guest && (!a.phone || a.phone.offline)).length;
+let showAway = false;           // the phones from last time that have not come (hidden by themselves after 2 min): shown on request
+function paintHide(){
+  const all = (S && S.angles) || [], away = all.filter(a => a.hidden).length, n = all.filter(a => !a.guest && (a.away || (a.phone && a.phone.offline))).length, b = $("#hidebtn");
+  if (away && !hideOffline) { b.classList.toggle("go", showAway); b.textContent = showAway ? "Hide phones not here" : "Phones not here (" + away + ")"; b.style.display = ""; return; }
   b.classList.toggle("go", hideOffline); b.textContent = hideOffline ? "Show offline" + (n ? " (" + n + ")" : "") : "Hide offline"; b.style.display = n || hideOffline ? "" : "none"; }
-$("#hidebtn").onclick = () => { hideOffline = !hideOffline; try { localStorage.setItem("vs_hide_offline", hideOffline ? "1" : "0"); } catch (e) {} render(); paintHide(); };
+$("#hidebtn").onclick = () => {
+  if ((S.angles || []).some(a => a.hidden) && !hideOffline) showAway = !showAway;
+  else { hideOffline = !hideOffline; try { localStorage.setItem("vs_hide_offline", hideOffline ? "1" : "0"); } catch (e) {} }
+  render(); paintHide(); };
 // Back: like "last channel", the camera that was on before this one; again returns
 function goBack(){ api("/api/back", {}).then(() => toast("Back")).catch(() => {}); }      // key B (no button since 2026-11-19)
 // Panic: the logo on the TVs right now, and nothing changes until you tap a camera (the same as tapping the Logo tile)
@@ -404,14 +413,54 @@ function bindPress(el, id){
   el.addEventListener("pointercancel", up(false));
   el.addEventListener("contextmenu", e => e.preventDefault());
 }
+// ── drag a tile by its ⠿ grip to move it (a press anywhere else is still tap / hold-to-show)
+let dragging = null;
+function bindDrag(el, grip){
+  grip.addEventListener("pointerdown", e => { e.stopPropagation(); e.preventDefault(); dragging = el; el.classList.add("dragging"); });
+  grip.addEventListener("click", e => e.stopPropagation());
+}
+// the moves and the let-go are followed on the whole page: the finger leaves the little grip at once
+document.addEventListener("pointermove", e => {
+  if (!dragging) return;
+  const over = document.elementFromPoint(e.clientX, e.clientY), t = over && over.closest(".tile[data-id]");
+  if (!t || t === dragging) return;
+  const r = t.getBoundingClientRect(), after = e.clientX > r.left + r.width / 2;
+  $("#strip").insertBefore(dragging, after ? t.nextSibling : t);
+});
+const dragEnd = () => {
+  if (!dragging) return;
+  const el = dragging; dragging = null; el.classList.remove("dragging");
+  const ids = [...$("#strip").querySelectorAll(".tile[data-id]")].map(x => x.dataset.id);
+  $("#strip").dataset.order = ids.join(",");
+  api("/api/order", {ids}).catch(() => toast("Could not save the order"));
+};
+document.addEventListener("pointerup", dragEnd); document.addEventListener("pointercancel", dragEnd);
+// ── shrink to fit: tiles get smaller so every one fits the strip without scrolling, down to 120 px wide; past that it scrolls
+function fitStrip(){
+  const st = $("#strip"), n = [...st.children].filter(x => x.classList.contains("tile") && x.style.display !== "none").length;
+  if (!n) return;
+  const W = st.clientWidth - 6, H = window.innerHeight * 0.42 - 6, gap = 10, foot = 34;
+  let best = null;
+  for (let cols = 1; cols <= Math.max(1, Math.floor((W + gap) / (120 + gap))); cols++) {
+    const w = Math.min(340, (W - gap * (cols - 1)) / cols), rows = Math.ceil(n / cols);
+    if (w < 120) break;
+    if (rows * (w * 9 / 16 + foot) + gap * (rows - 1) <= H) { best = cols; break; }
+  }
+  const cols = best || Math.max(1, Math.floor((W + gap) / (120 + gap)));      // nothing fits: smallest tiles, and it scrolls
+  const v = best ? `repeat(${cols}, minmax(0, ${Math.floor(Math.min(340, (W - gap * (cols - 1)) / cols))}px))` : `repeat(${cols}, minmax(120px, 1fr))`;
+  if (st.style.gridTemplateColumns !== v) st.style.gridTemplateColumns = v;
+}
+addEventListener("resize", () => { if (S) fitStrip(); });
 function ensureTile(a){
   let t = tiles[a.id]; if (t) return t;
   const el = document.createElement("div");
   el.className = "tile";
   el.innerHTML = `<div class="shot"><div class="none">no photo yet</div><img alt="" hidden><div class="badges"></div>
       <div class="warns"></div><div class="ring"></div><button class="gear" aria-label="settings">⚙︎</button></div>
-    <div class="foot"><div class="name"></div><div class="bat"></div></div>`;
+    <div class="foot"><span class="grip" title="Drag to move this tile">⠿</span><div class="name"></div><div class="bat"></div></div>`;
+  el.dataset.id = a.id;
   $(".gear", el).addEventListener("click", e => { e.stopPropagation(); openSheet(a.id); });
+  bindDrag(el, $(".grip", el));
   bindPress(el, a.id);
   $("#strip").appendChild(el);
   return tiles[a.id] = {el, img:$("img", el), snapTs:null};
@@ -423,7 +472,9 @@ function renderTile(a, d){
   el.classList.toggle("off", !a.enabled);
   const off = !!(a.phone && a.phone.offline);
   el.classList.toggle("offline", off);
-  el.style.display = hideOffline && (off || (!a.phone && !a.guest)) ? "none" : "";      // silent now, or not heard from yet           // "Hide offline": only what you can use
+  el.classList.toggle("away", !!a.away);
+  // a phone from last time that has not come 2 min after power-up hides by itself (a.hidden); "Hide offline" also tucks away the silent ones
+  el.style.display = (a.hidden && !showAway) || (hideOffline && (off || a.away)) ? "none" : "";
   el.classList.toggle("failed", !!a.failed && !off && !a.guest);       // "didn't start" says nothing about a phone we cannot hear, or a guest
   const air = S.airtime && S.airtime[a.id];
   const model = a.phone && a.phone.model && !a.guest ? String(a.phone.model).replace(/^Pixel\s*/i, "") : "";    // "Pixel 7a" -> "7a"
@@ -443,7 +494,7 @@ function renderTile(a, d){
     if (t.snapTs !== ts) { t.snapTs = ts; t.img.src = "/snapshot/" + encodeURIComponent(a.id) + ".jpg?t=" + ts; t.img.hidden = false; $(".none", el).style.display = "none"; }
   }
   const b = $(".bat", el);
-  if (!p) { b.textContent = ""; $(".warns", el).innerHTML = `<span class="chip">${a.kind === "usb" ? "waiting for the camera's picture" : "waiting for this phone"}</span>`; return; }
+  if (!p) { b.textContent = ""; $(".warns", el).innerHTML = a.kind === "usb" ? `<span class="chip">waiting for the camera's picture</span>` : ""; return; }   // a phone: the grey "NOT HERE YET" says it
   if (a.kind === "usb") {                       // a camera on a cable: no battery, Wi-Fi or tilt; and unplugging it is not a fault
     b.textContent = off ? "no picture" : "wired camera"; b.className = "bat"; $(".warns", el).innerHTML = ""; return;
   }
@@ -581,6 +632,12 @@ function render(){
   const ids = new Set(S.angles.map(a => a.id));
   for (const id of Object.keys(tiles)) if (!ids.has(id)) { tiles[id].el.remove(); delete tiles[id]; }
   S.angles.forEach(a => renderTile(a, d));
+  const orderKey = S.angles.map(a => a.id).join(",");
+  if (orderKey !== $("#strip").dataset.order && !dragging) {              // the saved order (a drag, or another iPad's drag)
+    $("#strip").dataset.order = orderKey;
+    S.angles.forEach(a => $("#strip").appendChild(tiles[a.id].el));
+  }
+  fitStrip();
   let empty = $("#emptymsg");
   if (!S.angles.length && !empty) { empty = document.createElement("div"); empty.id = "emptymsg"; empty.className = "empty";
     empty.textContent = "No phones yet. Open the video_streamer app on a phone on this Wi-Fi: it appears here by itself."; $("#strip").prepend(empty); }
@@ -846,7 +903,7 @@ function openSheet(id){
       <button data-v="0">Off</button><button data-v="10">10 s</button><button data-v="30">30 s</button><button data-v="60">1 min</button></div>
     <div class="hint">While this page is open, tiles get a new photo every second.</div>
     <label>Stream</label>
-    <div class="row"><button class="btn" id="s_enable"></button><button class="btn go" id="s_done" style="margin-left:auto">Done</button></div>
+    <div class="row"><button class="btn" id="s_enable"></button>${a.kind === "phone" && (a.away || (a.phone && a.phone.offline)) ? `<button class="btn" id="s_forget" style="color:var(--bad)">Forget this phone</button>` : ""}<button class="btn go" id="s_done" style="margin-left:auto">Done</button></div>
     <div class="hint">Kept out: it keeps recording, and Auto and Smart never pick it, but a tap still puts it on.</div>`);
   const sh = $("#sheet");
   $("#s_name").onchange = e => api("/api/angle", {id, name:e.target.value});
@@ -856,6 +913,8 @@ function openSheet(id){
     api("/api/cmd", {id, cmd:"zoom", value:+b.dataset.z}).then(() => updateSheetLive()); updateSheetLive(); };
   $("#s_enable").onclick = () => api("/api/angle", {id, enabled:!S.angles.find(x => x.id === id).enabled});
   $("#s_done").onclick = closeSheet;
+  const fg = $("#s_forget");
+  if (fg) fg.onclick = () => { if (confirm("Forget " + a.name + "? It comes back as new if it ever connects again.")) api("/api/angle", {id, forget: true}).then(() => { closeSheet(); toast("Forgotten"); }).catch(() => toast("It is connected: it can't be forgotten now")); };
   updateSheetLive(true);
 }
 function updateSheetLive(force){

@@ -1972,3 +1972,95 @@ class SharedThresholdTests(unittest.TestCase):
             with self.assertRaises(ValueError):
                 self.app.set_threshold(bad)
         self.assertEqual([], self.sent)
+
+
+class VenuePhonesTests(unittest.TestCase):
+    """2026-11-19: the rig learns which phones are at the venue each power-up. Last time's phones come back grey ("not here yet")
+    with their settings, hide after 2 minutes without a word, and are forgotten after 3 shows in a row without them."""
+    def setUp(self):
+        self.dir = tempfile.mkdtemp()
+        self.t = [1000.0]
+        self.path = os.path.join(self.dir, "settings.json")
+        self.boot()
+        self.app.report(rep("a", model="Pixel 8a"), "1.2.3.4"); self.app.report(rep("b", model="Pixel 7a"), "1.2.3.4")
+        self.app.set_angle("b", {"audio_channels": [3, 4]})
+
+    def boot(self):
+        """A power-up: a new App and an empty registry on the same settings file."""
+        self.eng = FakeEngine()
+        self.app = App(self.path, self.eng, Registry(now=lambda: self.t[0]), FakeAudio(), assets_dir=os.path.join(self.dir, "assets"),
+                       now=lambda: self.t[0], srt_base=9000)
+
+    def angle(self, aid):
+        return [x for x in self.app.state()["angles"] if x["id"] == aid][0]
+
+    def show(self, *present):
+        self.app.start_show()
+        for _ in range(3):
+            self.t[0] += 1
+            for p in present:
+                self.app.report(rep(p), "1.2.3.4")
+        self.app.stop_show()
+
+    def test_after_a_power_up_last_times_phones_are_grey_not_here_yet_with_their_settings(self):
+        self.boot()
+        b = self.angle("b")
+        self.assertTrue(b["away"]); self.assertFalse(b["hidden"]); self.assertEqual([3, 4], b["audio_channels"])
+        self.app.report(rep("b"), "1.2.3.4")
+        self.assertFalse(self.angle("b")["away"])
+
+    def test_one_that_has_not_come_two_minutes_after_power_up_is_hidden(self):
+        self.boot()
+        self.t[0] += 119; self.assertFalse(self.angle("b")["hidden"])
+        self.t[0] += 2; self.assertTrue(self.angle("b")["hidden"])
+
+    def test_the_ready_check_does_not_complain_about_phones_not_here_this_time(self):
+        self.boot()
+        self.app.report(rep("a"), "1.2.3.4")
+        self.assertNotIn("Pixel 7a: not connected", self.app.readiness()["problems"])
+
+    def test_a_phone_that_came_this_time_and_dropped_is_still_named(self):
+        self.t[0] += 60
+        self.assertIn("Pixel 7a: not connected", self.app.readiness()["problems"])
+
+    def test_with_none_here_yet_the_ready_check_says_so_once(self):
+        self.boot()
+        p = self.app.readiness()["problems"]
+        self.assertIn("no phones connected yet", p); self.assertFalse([x for x in p if "not connected" in x and ":" in x])
+
+    def test_three_shows_in_a_row_without_a_phone_forget_it_but_one_visit_resets_the_count(self):
+        self.boot(); self.show("a"); self.show("a")
+        self.boot(); self.show("a", "b")                  # it came back: the count starts again
+        self.boot(); self.show("a"); self.show("a")
+        self.assertIn("b", [x["id"] for x in self.app.state()["angles"]])
+        self.show("a")
+        self.assertNotIn("b", [x["id"] for x in self.app.state()["angles"]])
+        self.assertIn("a", [x["id"] for x in self.app.state()["angles"]])
+
+    def test_guests_and_the_usb_camera_are_never_counted(self):
+        self.boot()
+        for _ in range(4):
+            self.show("a", "b")
+        self.assertEqual({"a", "b"}, {x["id"] for x in self.app.state()["angles"] if x["kind"] == "phone"})
+
+
+class TileOrderTests(unittest.TestCase):
+    """Drag a tile to reorder: the iPad sends the whole order; unknown ids are refused, ones it left out keep their place after."""
+    def setUp(self):
+        self.dir = tempfile.mkdtemp()
+        self.app = App(os.path.join(self.dir, "s.json"), FakeEngine(), Registry(), FakeAudio(), assets_dir=self.dir)
+        for p in ("a", "b", "c"):
+            self.app.report(rep(p), "1.2.3.4")
+
+    def order(self):
+        return [x["id"] for x in self.app.state()["angles"]]
+
+    def test_the_new_order_sticks(self):
+        self.app.set_order(["c", "a", "b"])
+        self.assertEqual(["c", "a", "b"], self.order())
+
+    def test_left_out_ones_go_after_and_unknown_ones_are_refused(self):
+        self.app.set_order(["b"])
+        self.assertEqual("b", self.order()[0])
+        with self.assertRaises(ValueError):
+            self.app.set_order(["b", "zz"])

@@ -12,7 +12,7 @@ from vsapp.server import serve
 from vsapp.tests.test_app import FakeAudio, FakeEngine
 
 POSTS = ["/api/pick", "/api/hold", "/api/release", "/api/zoom", "/api/zoom/move", "/api/zoom/off", "/api/purge", "/api/keep", "/api/source",
-         "/api/interval", "/api/show", "/api/control", "/api/output", "/api/band", "/api/angle", "/api/cmd", "/api/auto_backdrop", "/api/backdrop_set", "/api/threshold",
+         "/api/interval", "/api/show", "/api/control", "/api/output", "/api/band", "/api/angle", "/api/cmd", "/api/auto_backdrop", "/api/backdrop_set", "/api/threshold", "/api/order",
          "/api/film_code", "/api/phone/report", "/api/phone/poll", "/api/phone/snapshot?id=x", "/join/whip?id=guest-abcd", "/join/leave?id=guest-abcd",
          "/film/upload/start", "/film/upload/chunk", "/film/upload/chunk?token=x&offset=0", "/film/upload/chunk?token=x&offset=-1", "/api/pin/set",
          "/api/pin/login", "/api/delete", "/api/collect", "/api/mac", "/api/auto_collect", "/api/stop_collect"]

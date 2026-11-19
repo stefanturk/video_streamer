@@ -47,6 +47,8 @@ GUEST_IDLE_S = 300.0   # ...or a phone lying still this long that nobody feature
 GUEST_FORGET_S = 10.0  # a guest page silent this long is gone: its tile goes (a live page polls every 4 s)
 GUEST_READ = "rtsp://127.0.0.1:8554"   # where the engine reads a guest's camera (MediaMTX; path = the guest's id)
 
+AWAY_HIDE_S = 120.0       # a phone from last time that has not come this long after power-up leaves the strip, without a word
+MISSED_SHOWS_FORGET = 3   # shows in a row without a phone, then it is forgotten
 DEFAULTS = {"show": False, "live": False, "show_started": None, "output": "hdmi", "control": "auto", "band": None, "interval": 6.0, "silence_s": 4.0, "snapshot_every": 30,
             "size": "1080p", "angles": {}, "backdrop_set": {}, "auto_backdrop": True, "film_code": "", "guests_open": True, "public_open": False,
             "keep_recordings": True,    # kept for old settings files: Stop show never deletes anything any more
@@ -90,6 +92,8 @@ class App:
         self.assets_dir, self.now, self.srt_base = assets_dir, now, srt_base
         self.log_path = log_path or os.path.join(os.path.dirname(os.path.abspath(settings_path)), "showlog.jsonl")
         self.lock = threading.RLock()
+        self._boot_t = now()                      # this power-up: phones not heard from since are "not here yet"
+        self._show_seen: set = set()              # phones heard from during the current show (missed-show count)
         self.changed = threading.Condition(self.lock)        # long-polls wait on this
         self.s = self._load()
         self.director = Director(interval=self.s["interval"], start_timeout=6.0, retry_after=10.0, now=now)  # real phones: SRT handshake + keyframe can take 3-5 s
@@ -228,6 +232,8 @@ class App:
                 return {"ok": False, "full": True, "stream": False, "record": False, "snapshot_every": 60, "commands": [],
                         "featured": False, "on_air": False}
             a = self._ensure_angle(aid, r.get("model"))
+            if self.s["show"]:
+                self._show_seen.add(aid)
             cmds = self.registry.report(r)
             if self.s.get("auto_collect", True) and not self._streaming() and r.get("recording") is False:
                 try:
@@ -611,6 +617,18 @@ class App:
             self._decide()
             self.changed.notify_all()
 
+    def set_order(self, ids):
+        """The tile order, from a drag on the iPad: these first, in this order; any left out keep their order after them."""
+        with self.lock:
+            ids = [str(i) for i in (ids or [])]
+            if any(i not in self.s["angles"] for i in ids) or len(set(ids)) != len(ids):
+                raise ValueError("unknown or repeated angle")
+            rest = [aid for aid, _ in sorted(self.s["angles"].items(), key=lambda kv: kv[1].get("order", 0)) if aid not in ids]
+            for n, aid in enumerate(ids + rest):
+                self.s["angles"][aid]["order"] = n
+            self._save()
+            self.changed.notify_all()
+
     def command(self, aid: str, cmd: dict):
         if cmd.get("cmd") not in COMMANDS:
             raise ValueError("unknown command")
@@ -747,6 +765,7 @@ class App:
     def start_show(self):
         with self.lock:
             self.s["show"] = True; self._save()
+            self._show_seen = {aid for aid in self.s["angles"] if (self.registry.age(aid) or 1e9) <= OFFLINE_S}
             self._airtime = {}; self._air_t = 0.0
             t0 = self.now()
             self._show_t0, self._show_t1, self._cuts, self._bat_min = t0, None, 0, {}
@@ -797,9 +816,30 @@ class App:
         t0 = self._show_t0 if self._show_t0 is not None else (self.s.get("show_started") if self.s.get("show") else None)
         return time.strftime("%Y%m%d-%H%M%S", time.localtime(t0)) if isinstance(t0, (int, float)) else None
 
+    def _count_missed_shows(self):
+        """At Stop show: a phone that was not here for the whole show counts one missed show; one that came resets to 0. Three in a
+        row and it is forgotten (2026-11-19: the rig learns which phones are at the venue, so a phone never brought again stops
+        appearing). Guests and the USB camera are never counted."""
+        gone = []
+        for aid, a in self.s["angles"].items():
+            if a.get("guest") or a.get("usb"):
+                continue
+            if aid in self._show_seen:
+                a["missed_shows"] = 0
+            else:
+                a["missed_shows"] = int(a.get("missed_shows", 0)) + 1
+                if a["missed_shows"] >= MISSED_SHOWS_FORGET:
+                    gone.append(aid)
+        for aid in gone:
+            self._drop_guest(aid)
+            self.log("forgot", angle=aid, why="missed shows")
+        self._show_seen = set()
+
     def stop_show(self):
         """Explicit stop by the operator: tell every phone to stop recording, once."""
         with self.lock:
+            if self.s["show"]:
+                self._count_missed_shows()
             self.s["show"] = False; self._save()
             if self._show_t0 is not None and self._show_t1 is None:
                 self._show_t1 = self.now()
@@ -1335,13 +1375,15 @@ class App:
                     v["alerts"] = []                  # a camera on a cable has no battery, Wi-Fi or tilt, and unplugging it is not a fault
                 if v:
                     n_alerts += len(v["alerts"])
+                away = v is None and not a.get("guest") and not a.get("usb")     # a phone from last time, not here (yet) this power-up
                 angles.append({"id": aid, "name": a["name"], "kind": "guest" if a.get("guest") else "usb" if a.get("usb") else "phone", "port": a["port"],
                                "guest": bool(a.get("guest")), "remote": bool(a.get("remote")), "unlimited": bool(a.get("unlimited")),
                                "audio_channels": a["audio_channels"], "enabled": a.get("enabled", True),
                                "snapshot_every": a.get("snapshot_every", self.s["snapshot_every"]),
                                "phone": v, "live": aid in live, "on_air": st.get("current") == aid,
                                "streaming": self._want_stream(aid), "failed": bool(self._decision and aid in self._decision.failed),
-                               "featured": self._featured(aid)})
+                               "featured": self._featured(aid),
+                               "away": away, "hidden": away and self.now() - self._boot_t >= AWAY_HIDE_S})
             levels, no_signal = self._last_audio
             q = self._quiet()
             return {"show": self.s["show"], "live": self._streaming(), "mode": self._mode(), "output": self.s["output"], "control": self.s["control"], "band": self.s["band"], "bands": sorted(self.assets),
@@ -1450,7 +1492,9 @@ class App:
     def readiness(self) -> dict:
         """Is the rig fit to start? Names every problem with the phone it belongs to (guests and kept-out phones don't count)."""
         problems: List[str] = []
-        phones = [(aid, a) for aid, a in self.s["angles"].items() if not a.get("guest") and not a.get("usb") and a.get("enabled", True)]
+        # only phones that came this power-up: one from last time that has not shown up is not a problem (2026-11-19)
+        phones = [(aid, a) for aid, a in self.s["angles"].items() if not a.get("guest") and not a.get("usb") and a.get("enabled", True)
+                  and self.registry.view(aid, False, "idle") is not None]
         if not phones:
             problems.append("no phones connected yet")
         for aid, a in sorted(phones, key=lambda kv: kv[1].get("order", 0)):

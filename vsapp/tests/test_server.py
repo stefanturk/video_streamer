@@ -403,8 +403,8 @@ class ServerTests(unittest.TestCase):
 
     def test_the_ipad_can_forget_a_phone_that_is_gone(self):
         self.app.report({"id": "pixel-old", "model": "Old"}, "1.2.3.4")
-        self.assertEqual(200, self.call("/api/angle", {"id": "pixel-old", "forget": True})[0])
-        self.assertIn("pixel-old", [a["id"] for a in self.app.state()["angles"]])             # still calling: it is online, so it stays
+        self.assertEqual(400, self.call("/api/angle", {"id": "pixel-old", "forget": True})[0])
+        self.assertIn("pixel-old", [a["id"] for a in self.app.state()["angles"]])             # still calling: it is online, so it stays (and the iPad is told)
         self.app.registry.age = lambda aid: 10 ** 6                                          # silent for a long time
         self.assertEqual(200, self.call("/api/angle", {"id": "pixel-old", "forget": True})[0])
         self.assertNotIn("pixel-old", [a["id"] for a in self.app.state()["angles"]])

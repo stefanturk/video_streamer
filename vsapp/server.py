@@ -549,9 +549,15 @@ def make_handler(app):
                     app.set_output(str(body["mode"]))
                 elif path == "/api/band":
                     app.set_band(body.get("band") or None)
+                elif path == "/api/order":
+                    ids = body.get("ids")
+                    if not isinstance(ids, list) or len(ids) > 64:
+                        raise ValueError("bad ids")
+                    app.set_order(ids)
                 elif path == "/api/angle":
                     if body.get("forget"):
-                        app.forget_angle(str(body["id"]))                 # only a phone that is gone; an online one stays
+                        if not app.forget_angle(str(body["id"])):        # only a phone that is gone; an online one stays
+                            raise ValueError("that phone is connected (or is a guest or the USB camera)")
                     else:
                         app.set_angle(str(body["id"]), {k: v for k, v in body.items() if k != "id"})
                 elif path == "/api/cmd":

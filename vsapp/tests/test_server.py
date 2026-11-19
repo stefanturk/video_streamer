@@ -380,6 +380,14 @@ class ServerTests(unittest.TestCase):
             self.assertEqual(403, self.call("/api/guests_open", {"on": True}, headers=h)[0])
         self.assertEqual(200, self.call("/state")[0])                                       # the same pages straight on the LAN are fine
 
+    def test_the_ipad_can_forget_a_phone_that_is_gone(self):
+        self.app.report({"id": "pixel-old", "model": "Old"}, "1.2.3.4")
+        self.assertEqual(200, self.call("/api/angle", {"id": "pixel-old", "forget": True})[0])
+        self.assertIn("pixel-old", [a["id"] for a in self.app.state()["angles"]])             # still calling: it is online, so it stays
+        self.app.registry.age = lambda aid: 10 ** 6                                          # silent for a long time
+        self.assertEqual(200, self.call("/api/angle", {"id": "pixel-old", "forget": True})[0])
+        self.assertNotIn("pixel-old", [a["id"] for a in self.app.state()["angles"]])
+
     def test_the_ipad_turns_the_public_door_on_and_off(self):
         self.app.pin_set("1234")
         self.assertIs(False, self.js("/state")[1]["public_open"])

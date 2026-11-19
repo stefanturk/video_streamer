@@ -394,6 +394,19 @@ class App:
             if (self.registry.age(aid) or 0.0) > GUEST_FORGET_S:
                 self._drop_guest(aid)
 
+    def forget_angle(self, aid: str) -> bool:
+        """Take a phone that is gone for good off the list (a test phone, a lost one). Never one that is calling in, a guest or the USB camera."""
+        with self.lock:
+            a = self.s["angles"].get(aid)
+            if a is None or a.get("guest") or a.get("usb"):
+                return False
+            age = self.registry.age(aid)
+            if age is not None and age <= OFFLINE_S:
+                return False
+            self._drop_guest(aid)                         # the same clean-up a guest gets: the engine, the registry, the director, the saved settings
+            self._save(); self.changed.notify_all()
+            return True
+
     def guest_leave(self, aid: str) -> bool:
         """The guest closed their page (sendBeacon): their tile and any Feature me go now. Only ever a guest, never a phone."""
         with self.lock:

@@ -545,7 +545,10 @@ def make_handler(app):
                 elif path == "/api/band":
                     app.set_band(body.get("band") or None)
                 elif path == "/api/angle":
-                    app.set_angle(str(body["id"]), {k: v for k, v in body.items() if k != "id"})
+                    if body.get("forget"):
+                        app.forget_angle(str(body["id"]))                 # only a phone that is gone; an online one stays
+                    else:
+                        app.set_angle(str(body["id"]), {k: v for k, v in body.items() if k != "id"})
                 elif path == "/api/cmd":
                     app.command(str(body["id"]), {k: v for k, v in body.items() if k != "id"})
                 else:

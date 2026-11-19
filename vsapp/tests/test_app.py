@@ -1255,6 +1255,38 @@ def guest(pid="guest-ab12", **kw):
     r.update(kw); return r
 
 
+class ForgetPhoneTests(unittest.TestCase):
+    """A phone that is gone for good (a test phone, a lost one) can be taken off the list; one that is online, a guest or the USB camera cannot."""
+    def setUp(self):
+        self.dir = tempfile.mkdtemp(); self.t = [1000.0]
+        self.eng = FakeEngine()
+        self.path = os.path.join(self.dir, "s.json")
+        self.app = App(self.path, self.eng, Registry(now=lambda: self.t[0]), FakeAudio(), assets_dir=os.path.join(self.dir, "assets"),
+                       now=lambda: self.t[0], srt_base=9000)
+        self.app.report(rep("a"), "1.2.3.4"); self.app.report(rep("b"), "1.2.3.4")
+
+    def test_an_offline_phone_can_be_forgotten_and_stays_forgotten(self):
+        self.t[0] += 600; self.app.report(rep("a"), "1.2.3.4")                # "a" keeps calling; "b" has been silent for ten minutes
+        self.assertTrue(self.app.forget_angle("b"))
+        self.assertEqual(["a"], [x["id"] for x in self.app.state()["angles"]])
+        with open(self.path) as fh:
+            self.assertEqual(["a"], list(json.load(fh)["angles"]))
+
+    def test_a_phone_that_is_online_is_not_forgotten(self):
+        self.assertFalse(self.app.forget_angle("b"))
+        self.assertEqual(2, len(self.app.state()["angles"]))
+
+    def test_guests_the_usb_camera_and_strangers_are_not_forgotten_this_way(self):
+        self.app.report(guest("guest-ab12"), "1.2.3.4")
+        self.assertFalse(self.app.forget_angle("guest-ab12")); self.assertFalse(self.app.forget_angle("usb")); self.assertFalse(self.app.forget_angle("nobody"))
+
+    def test_the_port_of_a_forgotten_phone_is_free_for_the_next_one(self):
+        self.t[0] += 600; self.app.report(rep("a"), "1.2.3.4")
+        port = self.app.s["angles"]["b"]["port"]; self.app.forget_angle("b")
+        self.app.report(rep("c"), "1.2.3.4")
+        self.assertEqual(port, self.app.s["angles"]["c"]["port"])
+
+
 class AddressReplyTests(unittest.TestCase):
     """The Pi tells each phone every address it answers on, so a phone that has connected once can find the Pi on either network."""
     def setUp(self):

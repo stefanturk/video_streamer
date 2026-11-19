@@ -36,5 +36,45 @@ class JoinTests(unittest.TestCase):
         self.assertIn("10.0.0.9", text)
 
 
+class AddressTests(unittest.TestCase):
+    ADDR = ("2: eth0    inet 192.168.8.161/24 brd 192.168.8.255 scope global dynamic noprefixroute eth0\n"
+            "3: wlan0    inet 192.168.68.77/24 brd 192.168.68.255 scope global dynamic noprefixroute wlan0\n"
+            "4: docker0    inet 172.17.0.1/16 scope global docker0\n")
+
+    def test_every_real_interface_address_is_found_and_the_default_route_one_is_first(self):
+        from vsapp.net import parse_ips
+        self.assertEqual(["192.168.8.161", "192.168.68.77"], parse_ips(self.ADDR, "eth0"))
+        self.assertEqual(["192.168.68.77", "192.168.8.161"], parse_ips(self.ADDR, "wlan0"))
+        self.assertEqual(["192.168.8.161", "192.168.68.77"], parse_ips(self.ADDR, None))
+
+    def test_container_bridges_and_loopback_are_not_offered(self):
+        from vsapp.net import parse_ips
+        self.assertNotIn("172.17.0.1", parse_ips(self.ADDR, "eth0"))
+        self.assertEqual([], parse_ips("1: lo    inet 127.0.0.1/8 scope host lo\n", None))
+
+    def test_a_new_address_is_added_to_the_certificate_without_dropping_the_old_ones(self):
+        import subprocess, tempfile
+        from vsapp.net import ensure_cert
+        d = tempfile.mkdtemp()
+        cert, _ = ensure_cert(d, ["192.168.8.161"])
+        ensure_cert(d, ["192.168.68.77"])                           # the Pi joined a second network
+        text = subprocess.run(["openssl", "x509", "-in", cert, "-noout", "-text"], capture_output=True, text=True).stdout
+        self.assertIn("192.168.8.161", text); self.assertIn("192.168.68.77", text)
+
+    def test_going_back_to_a_known_address_does_not_make_a_new_certificate(self):
+        import os, tempfile
+        from vsapp.net import ensure_cert
+        d = tempfile.mkdtemp()
+        cert, _ = ensure_cert(d, ["192.168.8.161"]); ensure_cert(d, ["192.168.68.77"]); t = os.path.getmtime(cert)
+        ensure_cert(d, ["192.168.8.161"])                           # back on the first network only
+        self.assertEqual(t, os.path.getmtime(cert))
+
+    def test_the_certificate_also_names_the_pi_s_own_mdns_name(self):
+        import subprocess, tempfile
+        from vsapp.net import ensure_cert
+        cert, _ = ensure_cert(tempfile.mkdtemp(), ["10.0.0.5"], hostname="raspberrypi")
+        self.assertIn("DNS:raspberrypi.local", subprocess.run(["openssl", "x509", "-in", cert, "-noout", "-text"], capture_output=True, text=True).stdout)
+
+
 if __name__ == "__main__":
     unittest.main()

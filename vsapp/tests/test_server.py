@@ -421,6 +421,20 @@ class ServerTests(unittest.TestCase):
         self.assertIn("Content-Security-Policy", h)                                         # a guest page: same strict policy as /film
         self.assertEqual(200, self.call("/video.html")[0])
 
+    def test_addresses_follow_the_network_the_pi_is_on_now(self):
+        import vsapp.net as net
+        self.app.tls_port = 443
+        old = net.local_ips
+        try:
+            net.local_ips = lambda: ["192.168.8.161"]
+            first = self.js("/api/addresses")[1]
+            net.local_ips = lambda: ["192.168.8.161", "192.168.68.77"]       # the Pi joined a second Wi-Fi after it started
+            second = self.js("/api/addresses")[1]
+        finally:
+            net.local_ips = old
+        self.assertNotIn("https://192.168.68.77/film", first["join"]); self.assertIn("https://192.168.68.77/film", second["join"])
+        self.assertTrue(any("192.168.68.77" in u for u in second["watch"])); self.assertTrue(any("192.168.68.77" in u for u in second["video"]))
+
     def test_addresses_have_no_join_link_until_guests_can_join(self):
         self.assertEqual([], self.js("/api/addresses")[1]["join"])
         self.app.join_urls = ["https://host.local/film"]

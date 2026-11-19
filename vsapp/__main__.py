@@ -4,6 +4,7 @@ On the Pi:   python3 -m vsapp --settings /home/pi/video_streamer/settings.json -
 On the Mac:  python3 -m vsapp --sim        (fake phones, fake band, no Pi needed)"""
 import argparse
 import os
+import socket
 import signal
 import subprocess
 import sys
@@ -117,7 +118,7 @@ def main(argv=None):
     if a.tls_port:
         ips = [ip for ip in net.local_ips() if not ip.startswith("127.")]
         try:
-            cert, key = net.ensure_cert(os.path.dirname(os.path.abspath(settings)), ips)
+            cert, key = net.ensure_cert(os.path.dirname(os.path.abspath(settings)), ips, hostname=socket.gethostname().split('.')[0])
             extra.append(serve_tls(app, a.tls_port, cert, key))
             app.tls_port, app.join_urls = a.tls_port, net.join_urls(a.tls_port, ips)
             print(f"guests join at {app.join_urls[0]}", flush=True)

@@ -136,27 +136,35 @@ def make_handler(app):
         def _code_ok(self, code, aid=None) -> bool:
             return app.film_code_ok(code, remote=self._via_tunnel(), admitted=bool(aid) and app.guest_admitted(str(aid), self._ip()))
 
+        def _refuse(self, code: int, obj: dict, extra=None) -> bool:
+            """Answer a refusal. A small body is read first so the client is not cut off mid-send (it would see a reset, not the answer);
+            a big or odd one just closes the connection."""
+            try:
+                if int(self.headers.get("Content-Length") or 0) > 0:
+                    self._body(MAX_JPEG)
+            except (ValueError, OSError):
+                pass
+            self.close_connection = True
+            self._send(code, obj, extra={"Connection": "close", **(extra or {})})
+            return True
+
         def _gate(self, path: str) -> bool:
             """True when the request is refused here (and the answer sent). The plain door never serves anything that came through a tunnel
             (if cloudflared were ever pointed at :80 the control room would be public). Through the tunnel: nothing while the public
             switch is off, no watching yet, and no chunked bodies (this server reads a length, so a chunked body would desync the connection)."""
             if not self._tls():
                 if self.headers.get("CF-Ray") or self.headers.get("CF-Connecting-IP") is not None:
-                    self.close_connection = True
-                    self._send(403, {"error": "not here"}); return True
+                    return self._refuse(403, {"error": "not here"})
                 return False
             if self.headers.get("Transfer-Encoding"):
                 self.close_connection = True
                 self._send(400, {"error": "chunked bodies are not accepted"}, extra={"Connection": "close"}); return True
             if not self._via_tunnel():
                 return False
-            was = self.close_connection
-            self.close_connection = True                      # a refusal does not wait for an unread body
             if not app.public_open():
-                self._send(503, {"error": "closed", "closed": True}); return True
+                return self._refuse(503, {"error": "closed", "closed": True})
             if path in WATCH_PATHS or path.startswith("/program/"):
-                self._send(403, {"error": "not offered here"}); return True
-            self.close_connection = was
+                return self._refuse(403, {"error": "not offered here"})
             return False
 
         def _via_tunnel(self) -> bool:
@@ -312,9 +320,11 @@ def make_handler(app):
                     return self._send(200, {"watch": [], "video": ["/video"], "join": ["/film"], "webrtc": False})
                 port = self.server.server_address[1]
                 code = "" if self._tls() else (app.s.get("film_code") or "")      # the code is for the control room, never served to the guests' door
-                watch = net.watch_urls(getattr(app, "public_port", None) or port, net.local_ips())
+                ips = net.local_ips()                                           # asked now: the Pi may have joined another network since it started
+                watch = net.watch_urls(getattr(app, "public_port", None) or port, ips)
+                joins = net.join_urls(app.tls_port, ips) if getattr(app, "tls_port", None) else (getattr(app, "join_urls", None) or [])
                 return self._send(200, {"watch": watch, "video": [u[:-6] + "/video" + (f"?code={code}" if code else "") for u in watch if u.endswith("/watch")],
-                                        "join": [u + (f"?code={code}" if code else "") for u in (getattr(app, "join_urls", None) or [])],
+                                        "join": [u + (f"?code={code}" if code else "") for u in joins],
                                         "webrtc": "webrtc" in (getattr(app.engine, "sinks", None) or {}),
                                         "filming": app.filming_ip(self._ip())})   # this client is a phone in the show
             m = re.fullmatch(r"/source/(logos|loops)/([\w \-][\w .\-]*)\.jpg", urllib.parse.unquote(path))

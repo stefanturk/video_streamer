@@ -63,6 +63,8 @@ data class UplinkReply(
     val collect: List<CollectItem>? = null,
     /** The rig is streaming (Streaming or Recording mode). null = old server. Feature me follows this, not the record wish. */
     val live: Boolean? = null,
+    /** Every address the Pi answers on (one per network it is on, plus its names), as base URLs. null = old server. Kept, so the phone can find the Pi on either network. */
+    val addresses: List<String>? = null,
 )
 
 const val FEATURE_GRACE_MS = 3_000L
@@ -102,6 +104,7 @@ fun parseReply(body: String): UplinkReply? = try {
         live = if (j.has("live") && !j.isNull("live")) j.optBoolean("live") else null,
         onAir = if (j.has("on_air") && !j.isNull("on_air")) j.optBoolean("on_air") else null,
         collect = j.optJSONArray("collect")?.let { arr -> (0 until arr.length()).mapNotNull { parseCollectItem(arr.optJSONObject(it)) } },
+        addresses = j.optJSONArray("addresses")?.let { arr -> (0 until arr.length()).map { arr.optString(it).trim() }.filter { it.isNotEmpty() } },
     )
 } catch (e: Exception) { null }
 
@@ -219,9 +222,70 @@ fun phoneStatus(recording: Boolean, recSeconds: Long, connected: Boolean, everCo
 /** The urgent card shown only when host.local cannot be reached (null = fine, show nothing). */
 fun controlRoomWarning(connected: Boolean, everConnected: Boolean, recording: Boolean): String? = when {
     connected -> null
-    !everConnected -> "NO CONTROL ROOM\nSwitch this phone to travel router Wi-Fi"
-    recording -> "LOST THE CONTROL ROOM\nStill recording. Switch to travel router Wi-Fi"
-    else -> "LOST THE CONTROL ROOM\nSwitch to travel router Wi-Fi"
+    !everConnected -> "NO CONTROL ROOM\nCan't reach the Pi. Check this phone's Wi-Fi"
+    recording -> "LOST THE CONTROL ROOM\nStill recording. Check this phone's Wi-Fi"
+    else -> "LOST THE CONTROL ROOM\nCheck this phone's Wi-Fi"
+}
+
+const val MAX_SERVERS = 8
+
+private val PRIVATE_V4 = Regex("""^(10\.\d+\.\d+\.\d+|192\.168\.\d+\.\d+|172\.(1[6-9]|2\d|3[01])\.\d+\.\d+)$""")
+
+/** A host a learned address may use: a private network address, or a name that only exists on a local network. The Pi is trusted to teach us where
+ *  it lives, but never a public address (a venue's router could be sitting there). */
+fun isLocalHost(host: String?): Boolean =
+    host != null && (PRIVATE_V4.matches(host) || host.endsWith(".lan") || host.endsWith(".local"))
+
+/** A base URL we can try. What was typed gets http:// put in front when it has no scheme; what the Pi taught us must also be a local host. */
+private fun cleanServer(s: String?, learned: Boolean = false): String? {
+    var t = s?.trim()?.trimEnd('/') ?: return null
+    if (t.isEmpty() || t.contains(' ')) return null
+    if (!learned && !t.contains("://")) t = "http://$t"
+    if (!(t.startsWith("http://") || t.startsWith("https://"))) return null
+    if (learned && !isLocalHost(try { java.net.URI(t).host } catch (e: Exception) { null })) return null
+    return t
+}
+
+/** The addresses to try for the control room, in order: the one that worked last, the one typed in Settings (or the default), then every address the Pi
+ *  has told us. No repeats, at most MAX_SERVERS. */
+fun candidateServers(typed: String, lastGood: String?, learned: List<String>): List<String> =
+    (listOf(cleanServer(lastGood), cleanServer(typed)) + learned.map { cleanServer(it, learned = true) }).filterNotNull().distinct().take(MAX_SERVERS)
+
+/** What the phone remembers of the Pi's addresses: what the Pi says now replaces the old list (a network it has left stops being tried); an old
+ *  server, or a Pi that names no address at all, changes nothing. */
+fun mergeLearned(old: List<String>, fresh: List<String>?): List<String> {
+    val clean = fresh?.mapNotNull { cleanServer(it, learned = true) }?.distinct()?.take(MAX_SERVERS)
+    return if (clean.isNullOrEmpty()) old else clean
+}
+
+/** One request to one address: what the server answered. */
+class PostResult(val code: Int, val body: ByteArray?)
+
+/** Try the addresses in order. null from [attempt] = could not connect, so go on to the next. Anything a server answered (even an HTTP error, or a
+ *  failure after the request was sent, code -1) ends the round: the request is never sent again to another address. Only a 2xx makes an address "the one that works". */
+fun tryInOrder(candidates: List<String>, attempt: (String) -> PostResult?, onGood: (String) -> Unit): PostResult? {
+    for (base in candidates) {
+        val r = attempt(base) ?: continue
+        if (r.code in 200..299) onGood(base)
+        return r
+    }
+    return null
+}
+
+/** The control room's address book: tries what worked last, then what was typed, then what the Pi taught us, and survives restarts (the store). */
+class ServerBook(private val typed: () -> String, private val store: KeyValueStore) {
+    private fun learned() = store.get("srv|addrs").orEmpty().split("\n").filter { it.isNotBlank() }
+    /** The last address that answered, unless the typed address has been changed since (a new Settings entry wins). */
+    private fun lastGood(): String? = store.get("srv|good")?.takeIf { it.isNotBlank() && store.get("srv|typed") == typed() }
+
+    fun candidates(): List<String> = candidateServers(typed(), lastGood(), learned())
+    fun worked(base: String) { store.put("srv|good", base); store.put("srv|typed", typed()) }
+    fun learn(fresh: List<String>?) {
+        val merged = mergeLearned(learned(), fresh).joinToString("\n")
+        if (merged != store.get("srv|addrs").orEmpty()) store.put("srv|addrs", merged)
+    }
+    /** The phone moved to another Wi-Fi: forget which address worked, try the preferred one first again. What it learned stays. */
+    fun networkChanged() { store.put("srv|good", "") }
 }
 
 /** A big "plug me in" message for a phone that is running down off the charger (null = nothing to say). */

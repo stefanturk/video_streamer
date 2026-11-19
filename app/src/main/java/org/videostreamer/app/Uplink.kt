@@ -73,6 +73,9 @@ class Uplink(private val ctx: Context, private val host: UplinkHost, private val
     private var lastRecWant: Boolean? = null
     @Volatile private var featurePressedAt = 0L
     private val store: KeyValueStore = PrefsStore(ctx)
+    private val book = ServerBook(baseUrl, store)
+    /** The phone changed Wi-Fi: try the preferred address first again. */
+    fun networkChanged() = book.networkChanged()
     private val offload = OffloadManager(ctx, store, gate = { uploadGate() })
     @Volatile private var filesCache: List<SavedFile> = emptyList()
     private var filesAtMs = 0L
@@ -158,6 +161,7 @@ class Uplink(private val ctx: Context, private val host: UplinkHost, private val
 
     /** Act on a reply (from the long-poll, or the quick report a Feature me press sends). */
     @Synchronized private fun handle(reply: UplinkReply) {
+        reply.addresses?.let { book.learn(it) }                   // every address the Pi answers on: next time on another Wi-Fi we know where to look
         val f = featureAfterReply(RigHub.featured.value, reply.featured, System.currentTimeMillis(), featurePressedAt)
         if (f != RigHub.featured.value) { Log.i(TAG, "host.local: featured=$f"); RigHub.featured.value = f }
         if (reply.record != RigHub.showOn.value) RigHub.showOn.value = reply.record
@@ -244,19 +248,37 @@ class Uplink(private val ctx: Context, private val host: UplinkHost, private val
 
     @Volatile private var lastCode = 0
 
+    /** Try the addresses in order (what worked last, what was typed, what the Pi taught us). Only a connection that fails moves on to the next one;
+     *  once a server has answered, that is the answer. The first gets the usual 3 s to connect, the rest 1.5 s. */
     private fun post(path: String, body: ByteArray, type: String, readTimeoutMs: Int = 5000): ByteArray? {
-        val c = URL(baseUrl().trimEnd('/') + path).openConnection() as HttpURLConnection
-        return try {
-            c.requestMethod = "POST"; c.doOutput = true; c.connectTimeout = 3000; c.readTimeout = readTimeoutMs
+        var first = true
+        val r = tryInOrder(book.candidates(), { base ->
+            val ms = if (first) 3000 else 1500; first = false
+            postTo(base, path, body, type, readTimeoutMs, ms)
+        }, { book.worked(it) })
+        if (r == null && !path.contains("snapshot")) lastCode = -1
+        return r?.body
+    }
+
+    /** null = could not connect (nothing was sent). Otherwise the server answered: code and body (null body on an HTTP error); code -1 = it failed after we sent. */
+    private fun postTo(base: String, path: String, body: ByteArray, type: String, readTimeoutMs: Int, connectMs: Int): PostResult? {
+        val c = try { URL(base.trimEnd('/') + path).openConnection() as HttpURLConnection } catch (e: Exception) { Log.d(TAG, "post $path: ${e.message}"); return null }
+        try {
+            c.requestMethod = "POST"; c.doOutput = true; c.connectTimeout = connectMs; c.readTimeout = readTimeoutMs
             c.setRequestProperty("Content-Type", type); c.setFixedLengthStreamingMode(body.size)
+            c.connect()
+        } catch (e: Exception) { Log.d(TAG, "post $base$path: ${e.message}"); c.disconnect(); return null }
+        return try {
             c.outputStream.use { it.write(body) }
             val code = c.responseCode
             if (!path.contains("snapshot")) lastCode = code
-            if (code in 200..299) c.inputStream.use { it.readBytes() } else null
-        } catch (e: Exception) { Log.d(TAG, "post $path: ${e.message}"); if (!path.contains("snapshot")) lastCode = -1; null } finally { c.disconnect() }
+            PostResult(code, if (code in 200..299) c.inputStream.use { it.readBytes() } else null)
+        } catch (e: Exception) {
+            Log.d(TAG, "post $base$path: ${e.message}"); if (!path.contains("snapshot")) lastCode = -1; PostResult(-1, null)
+        } finally { c.disconnect() }
     }
 
     companion object { const val TAG = "VSUplink" }
 }
 
-object BuildConfigVersion { const val NAME = "0.21" }
+object BuildConfigVersion { const val NAME = "0.25" }      // keep in step with versionName in app/build.gradle.kts

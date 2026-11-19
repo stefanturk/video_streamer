@@ -143,7 +143,7 @@ class RigService : LifecycleService() {
         val req = NetworkRequest.Builder().addTransportType(NetworkCapabilities.TRANSPORT_WIFI)
             .removeCapability(NetworkCapabilities.NET_CAPABILITY_INTERNET).build()
         val cb = object : ConnectivityManager.NetworkCallback() {
-            override fun onAvailable(n: Network) { cm.bindProcessToNetwork(n); Log.i(TAG, "using wifi $n") }
+            override fun onAvailable(n: Network) { cm.bindProcessToNetwork(n); uplink?.networkChanged(); Log.i(TAG, "using wifi $n") }
             override fun onLost(n: Network) { if (cm.boundNetworkForProcess == n) cm.bindProcessToNetwork(null); Log.w(TAG, "wifi lost $n") }
         }
         try { cm.requestNetwork(req, cb); wifiCallback = cb } catch (e: Exception) { Log.e(TAG, "wifi request: ${e.message}") }

@@ -1255,6 +1255,49 @@ def guest(pid="guest-ab12", **kw):
     r.update(kw); return r
 
 
+class AddressReplyTests(unittest.TestCase):
+    """The Pi tells each phone every address it answers on, so a phone that has connected once can find the Pi on either network."""
+    def setUp(self):
+        import vsapp.net as net
+        self.net, self.real = net, net.local_ips
+        self.calls = [0]
+        def fake():
+            self.calls[0] += 1
+            return ["192.168.8.161", "192.168.68.53"]
+        net.local_ips = fake                                          # only the addresses are needed (no Wi-Fi name lookups under the app's lock)
+        self.addCleanup(lambda: setattr(net, "local_ips", self.real))
+        self.dir = tempfile.mkdtemp(); self.t = [1000.0]
+        self.app = App(os.path.join(self.dir, "s.json"), FakeEngine(), Registry(now=lambda: self.t[0]), FakeAudio(), assets_dir=os.path.join(self.dir, "assets"),
+                       now=lambda: self.t[0], srt_base=9000)
+        self.app.host_name = "raspberrypi"
+
+    def addresses(self):
+        return self.app.report(rep("a"), "192.168.8.161")["addresses"]
+
+    def test_every_network_the_pi_is_on_and_its_names_are_in_the_reply(self):
+        self.app.public_port = 80
+        self.assertEqual(["http://192.168.8.161", "http://192.168.68.53", "http://host.local", "http://raspberrypi.local"], self.addresses())
+
+    def test_a_port_other_than_80_is_part_of_the_address(self):
+        self.app.public_port = None; self.app.http_port = 9200
+        got = self.addresses()
+        self.assertEqual(["http://192.168.8.161:9200", "http://192.168.68.53:9200"], got[:2])
+
+    def test_the_networks_are_asked_about_at_most_every_ten_seconds(self):
+        self.addresses(); self.addresses(); self.assertEqual(1, self.calls[0])
+        self.t[0] += 11; self.addresses(); self.assertEqual(2, self.calls[0])
+
+    def test_a_network_joined_later_shows_up_in_the_next_reply(self):
+        self.addresses()
+        self.net.local_ips = lambda: ["192.168.8.161"]
+        self.t[0] += 11
+        self.assertNotIn("http://192.168.68.53", self.addresses())
+
+    def test_guests_are_not_told_the_pi_s_addresses(self):
+        self.app.start_show()
+        self.assertNotIn("addresses", self.app.report({"id": "guest-ab12", "guest": True, "model": "Ana"}, "1.2.3.4"))
+
+
 class GuestTests(unittest.TestCase):
     """0.19c: a browser on /join is a 'phone' that only films (no 4K file); its camera reaches us through MediaMTX."""
     def setUp(self):

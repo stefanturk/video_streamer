@@ -6,12 +6,14 @@ import json
 import os
 import re
 import secrets
+import socket
 import subprocess
 import threading
 import time
 from typing import Callable, Dict, List, Optional
 
 from . import assets as assets_mod
+from . import net
 from .collect import Collector
 from vsswitch.durable import write_atomic
 from .maclink import MacLink
@@ -101,6 +103,7 @@ class App:
         self._feature_said: Dict[str, bool] = {}  # each phone's last Feature me button state (a change is a press)
         self.guest_max_local, self.guest_max_remote = GUEST_MAX_LOCAL, GUEST_MAX_REMOTE   # the director can change these
         self._code_fails: List[float] = []; self._code_lock_until = -1e9; self._code_lock = threading.Lock()
+        self._addr_cache: Optional[tuple] = None; self.host_name = socket.gethostname().split('.')[0]
         self._viewer_t = -1e9                     # when an iPad last fetched /state
         self._early: Dict[str, float] = {}        # when a poll last answered early because the phone disagreed
         self._want_since: Dict[str, float] = {}   # when each phone was first asked to stream (alert grace)
@@ -416,8 +419,23 @@ class App:
         return {"ok": True, "stream_to": f"{server_ip}:{a['port']}", "stream": self._want_stream(aid), "record": self._want_record(a, aid), "live": self._streaming(), "size": self.s["size"],
                 "srt_latency_ms": int(getattr(self.engine, "srt_latency_ms", 120)),
                 "snapshot_every": self._photo_every(a), "commands": cmds, "featured": self._featured(aid),
-                "on_air": self._picked == aid,
+                "on_air": self._picked == aid, "addresses": self._addresses(),
                 "collect": self.collector.state_for(aid, bool(self.s["show"]), server_ip)}           # on the TVs now, whoever put it there: the phone shows FEATURED
+
+    def _addresses(self) -> List[str]:
+        """Every address this Pi answers on, as base URLs: one per network it is on now, then its names. The phones keep them and try each one
+        after a network change. Asked of the system at most every 10 s (each phone polls every few seconds)."""
+        now = self.now()
+        if self._addr_cache is not None and now - self._addr_cache[0] < 10.0:
+            return list(self._addr_cache[1])
+        web = getattr(self, "public_port", None) or getattr(self, "http_port", None) or 9200
+        suffix = "" if web == 80 else f":{web}"
+        out = [f"http://{ip}{suffix}" for ip in net.local_ips()]          # just the addresses: this runs under the app's lock, so no nmcli name lookups
+        for name in ("host.local", f"{self.host_name}.local" if self.host_name else ""):
+            if name:
+                out.append(f"http://{name}{suffix}")
+        self._addr_cache = (now, out)
+        return list(out)
 
     def _featured(self, aid: str) -> bool:
         return aid in self.director.featured()

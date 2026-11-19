@@ -187,10 +187,10 @@ class MainActivity : Activity() {
     }
 
     private fun editDestination() {
-        val server = EditText(this).apply { hint = "http://host.local"; setSingleLine(); setText(prefs().getString("server", RigService.DEFAULT_SERVER)) }
+        val server = EditText(this).apply { hint = "http://host.local or the Pi's address"; setSingleLine(); setText(prefs().getString("server", RigService.DEFAULT_SERVER)) }
         val box = LinearLayout(this).apply { orientation = LinearLayout.VERTICAL; setPadding(40, 10, 40, 0); addView(TextView(context).apply { text = "host.local address" }); addView(server) }
         AlertDialog.Builder(this).setTitle("Settings").setView(box)
-            .setPositiveButton("Save") { _, _ -> prefs().edit().putString("server", server.text.toString().trim().ifEmpty { RigService.DEFAULT_SERVER }).apply(); refresh() }
+            .setPositiveButton("Save") { _, _ -> prefs().edit().putString("server", server.text.toString().trim().ifEmpty { RigService.DEFAULT_SERVER }).apply(); RigHub.uplink?.networkChanged(); refresh() }
             .setNegativeButton("Cancel", null).show()
     }
 

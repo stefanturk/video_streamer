@@ -111,6 +111,7 @@ def main(argv=None):
         app.add_store(tid.strip(), url.strip(), key)
     if app.uploads:
         app.uploads.sweep()                    # stray .part files left by a restart
+    app.http_port = a.port
     app.public_port = a.public_port or (80 if 80 in a.also_port else None)
     app.guest_read, app.whip_base, app.mtx_api = a.guest_read, a.whip, a.mtx_api
     srv = serve(app, a.port)

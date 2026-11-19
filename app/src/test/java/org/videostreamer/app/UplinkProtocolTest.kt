@@ -290,9 +290,9 @@ class UplinkProtocolTest {
 
     @Test fun noControlRoomIsAnUrgentWarningOnlyWhenThereIsNoContact() {
         assertNull(controlRoomWarning(connected = true, everConnected = true, recording = true))
-        assertEquals("NO CONTROL ROOM\nSwitch this phone to travel router Wi-Fi", controlRoomWarning(false, false, false))
-        assertEquals("LOST THE CONTROL ROOM\nStill recording. Switch to travel router Wi-Fi", controlRoomWarning(false, true, true))
-        assertEquals("LOST THE CONTROL ROOM\nSwitch to travel router Wi-Fi", controlRoomWarning(false, true, false))
+        assertEquals("NO CONTROL ROOM\nCan't reach the Pi. Check this phone's Wi-Fi", controlRoomWarning(false, false, false))
+        assertEquals("LOST THE CONTROL ROOM\nStill recording. Check this phone's Wi-Fi", controlRoomWarning(false, true, true))
+        assertEquals("LOST THE CONTROL ROOM\nCheck this phone's Wi-Fi", controlRoomWarning(false, true, false))
     }
 
     @Test fun lowBatteryOffTheChargerAsksToBePluggedIn() {

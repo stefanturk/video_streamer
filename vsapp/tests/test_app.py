@@ -2064,3 +2064,57 @@ class TileOrderTests(unittest.TestCase):
         self.assertEqual("b", self.order()[0])
         with self.assertRaises(ValueError):
             self.app.set_order(["b", "zz"])
+
+
+class AccessSwitchTests(unittest.TestCase):
+    """2026-11-19: two switches. Filming: Closed / Open, and open always means with the code (the QR carries it), everywhere.
+    Watching from the internet: Off / Code / Open (the Wi-Fi can always watch)."""
+    def setUp(self):
+        self.dir = tempfile.mkdtemp(); self.t = [1000.0]
+        self.path = os.path.join(self.dir, "s.json")
+        self.app = App(self.path, FakeEngine(), Registry(now=lambda: self.t[0]), FakeAudio(), assets_dir=self.dir, now=lambda: self.t[0])
+
+    def test_opening_filming_always_brings_a_code(self):
+        self.app.s["film_code"] = ""
+        self.app.set_film_access(True)
+        self.assertTrue(self.app.state()["guests_open"]); self.assertTrue(self.app.state()["film_code"])
+        code = self.app.state()["film_code"]
+        self.app.set_film_access(False)
+        self.assertFalse(self.app.state()["guests_open"]); self.assertEqual(code, self.app.state()["film_code"])   # kept for next time
+
+    def test_watch_access_is_off_code_or_open_and_remembered(self):
+        self.assertEqual("off", self.app.state()["watch_access"])
+        self.app.set_watch_access("open")
+        app2 = App(self.path, FakeEngine(), Registry(), FakeAudio(), assets_dir=self.dir)
+        self.assertEqual("open", app2.state()["watch_access"])
+        with self.assertRaises(ValueError):
+            self.app.set_watch_access("maybe")
+
+    def test_what_the_menu_page_is_told(self):
+        self.app.set_film_access(True); self.app.set_watch_access("open")
+        self.assertEqual({"watch": "open", "film": "code"}, self.app.access(remote=False))
+        self.assertEqual({"watch": "off", "film": "off"}, self.app.access(remote=True))          # the public door is off
+        self.app.set_public(True)
+        self.assertEqual({"watch": "open", "film": "code"}, self.app.access(remote=True))
+        self.app.set_watch_access("off"); self.app.set_film_access(False)
+        self.assertEqual({"watch": "open", "film": "off"}, self.app.access(remote=False))          # the Wi-Fi can always watch
+        self.assertEqual({"watch": "off", "film": "off"}, self.app.access(remote=True))
+
+    def test_watchers_are_counted_with_their_names_and_drop_off_when_they_stop(self):
+        self.app.watcher_hello("w-aaaa1111", "Ana", remote=False)
+        self.app.watcher_hello("w-bbbb2222", "", remote=True)
+        w = self.app.state()["watchers"]
+        self.assertEqual(2, w["count"]); self.assertEqual({("Ana", False), ("Someone", True)}, {(x["name"], x["remote"]) for x in w["list"]})
+        self.t[0] += 10; self.app.watcher_hello("w-aaaa1111", "Ana", remote=False)
+        self.t[0] += 8
+        self.assertEqual(["Ana"], [x["name"] for x in self.app.state()["watchers"]["list"]])
+
+    def test_a_watcher_id_must_look_like_one_and_there_is_a_ceiling(self):
+        with self.assertRaises(ValueError):
+            self.app.watcher_hello("../x", "A", remote=False)
+        for i in range(300):
+            try:
+                self.app.watcher_hello("w-%08d" % i, "A", remote=True)
+            except ValueError:
+                break
+        self.assertLessEqual(self.app.state()["watchers"]["count"], 200)

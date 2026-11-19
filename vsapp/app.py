@@ -47,10 +47,14 @@ GUEST_IDLE_S = 300.0   # ...or a phone lying still this long that nobody feature
 GUEST_FORGET_S = 10.0  # a guest page silent this long is gone: its tile goes (a live page polls every 4 s)
 GUEST_READ = "rtsp://127.0.0.1:8554"   # where the engine reads a guest's camera (MediaMTX; path = the guest's id)
 
+WATCH_ACCESS = ("off", "code", "open")   # watching from the internet; the Wi-Fi can always watch
+WATCHER_S = 15.0          # a watch page says hello every 5 s; silent this long and it no longer counts
+WATCHERS_MAX = 200
+WATCHER_ID = re.compile(r"w-[a-z0-9]{6,16}")
 AWAY_HIDE_S = 120.0       # a phone from last time that has not come this long after power-up leaves the strip, without a word
 MISSED_SHOWS_FORGET = 3   # shows in a row without a phone, then it is forgotten
 DEFAULTS = {"show": False, "live": False, "show_started": None, "output": "hdmi", "control": "auto", "band": None, "interval": 6.0, "silence_s": 4.0, "snapshot_every": 30,
-            "size": "1080p", "angles": {}, "backdrop_set": {}, "auto_backdrop": True, "film_code": "", "guests_open": True, "public_open": False,
+            "size": "1080p", "angles": {}, "backdrop_set": {}, "auto_backdrop": True, "watch_access": "off", "film_code": "", "guests_open": True, "public_open": False,
             "keep_recordings": True,    # kept for old settings files: Stop show never deletes anything any more
             "pin_hash": "", "pin_salt": "", "mac_url": "", "mac_key": "", "auto_collect": True, "target": ""}   # the operator PIN (salted PBKDF2): deleting anything asks for it
 PIN_RE = re.compile(r"\d{4,8}")
@@ -94,6 +98,7 @@ class App:
         self.lock = threading.RLock()
         self._boot_t = now()                      # this power-up: phones not heard from since are "not here yet"
         self._show_seen: set = set()              # phones heard from during the current show (missed-show count)
+        self._watchers: Dict[str, dict] = {}      # watch pages: id -> {name, remote, at}
         self.changed = threading.Condition(self.lock)        # long-polls wait on this
         self.s = self._load()
         self.director = Director(interval=self.s["interval"], start_timeout=6.0, retry_after=10.0, now=now)  # real phones: SRT handshake + keyframe can take 3-5 s
@@ -1197,6 +1202,46 @@ class App:
             self._test_until = self.now() + TEST_PATTERN_S
             self._decide()
 
+    def set_film_access(self, on: bool):
+        """Filming: Closed (new guests wait for it; those filming carry on) or Open, and open always means with the code, which the
+        QR carries (2026-11-19). One is made when there is none."""
+        with self.lock:
+            if on and not self.s.get("film_code"):
+                self.s["film_code"] = secrets.token_hex(3)[:6]
+            self.s["guests_open"] = bool(on); self._save(); self.changed.notify_all()
+
+    def set_watch_access(self, v: str):
+        """Watching from the internet (through the public door): off, with the code, or open to anyone with the link."""
+        if v not in WATCH_ACCESS:
+            raise ValueError("watching is off, code or open")
+        with self.lock:
+            self.s["watch_access"] = v; self._save(); self.changed.notify_all()
+
+    def access(self, remote: bool) -> dict:
+        """What the Film/Watch menu page is told: can it offer Watch (open / code / off) and Film (code / off)."""
+        if remote and not self.public_open():
+            return {"watch": "off", "film": "off"}
+        film = "code" if self.s.get("guests_open", True) else "off"
+        watch = self.s.get("watch_access", "off") if remote else "open"
+        return {"watch": watch, "film": film}
+
+    def watcher_hello(self, wid: str, name: str, remote: bool):
+        """A watch page is open (it says so every 5 s). Its name is the one the guest gave on the menu page."""
+        if not WATCHER_ID.fullmatch(str(wid or "")):
+            raise ValueError("bad watcher id")
+        with self.lock:
+            t = self.now()
+            self._watchers = {k: v for k, v in self._watchers.items() if t - v["at"] < WATCHER_S}
+            if wid not in self._watchers and len(self._watchers) >= WATCHERS_MAX:
+                raise ValueError("too many watchers")
+            clean = "".join(c for c in str(name or "") if c not in "<>&\"'`\\")[:24].strip()
+            self._watchers[wid] = {"name": clean or "Someone", "remote": bool(remote), "at": t}
+
+    def watchers(self) -> dict:
+        t = self.now()
+        live = [v for v in self._watchers.values() if t - v["at"] < WATCHER_S]
+        return {"count": len(live), "list": sorted(({"name": v["name"], "remote": v["remote"]} for v in live), key=lambda x: x["name"].lower())}
+
     def set_guests_open(self, on: bool):
         """Close the film link to new guests (those already in carry on) or open it again."""
         with self.lock:
@@ -1392,6 +1437,7 @@ class App:
                                  "in_set": x["id"] in self._backdrop_set()} for x in assets_mod.sources(self.assets, self.s["band"])],
                     "backdrop": {"set": self._backdrop_set(), "current": (q or {}).get("id"), "on": bool(self._bd_on)},
                     "auto_backdrop": bool(self.s.get("auto_backdrop", True)),
+                    "watch_access": self.s.get("watch_access", "off"), "watchers": self.watchers(),
                     "engine": st, "on_air": st.get("current"), "on_air_name": self._name_of(st.get("current")),
                     "audio": {"online": bool(getattr(self.audio, "online", True)), "levels": levels, "no_signal": no_signal,
                               "silent": self.silence.silent, "meter": getattr(self.audio, "meter", None)},

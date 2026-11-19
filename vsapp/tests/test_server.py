@@ -681,11 +681,41 @@ class JoinServerTests(unittest.TestCase):
         self.assertEqual(200, ok[0]); self.assertTrue(json.loads(ok[1])["ok"])
         self.assertEqual(403, self.tunnel("/api/phone/report", json.dumps({"id": "guest-bb22", "guest": True, "code": "nope"}).encode())[0])
 
-    def test_watching_is_not_offered_through_the_tunnel_yet(self):
+    def test_watching_through_the_tunnel_follows_the_watch_switch(self):
         self.open_public()
-        for path in ("/watch", "/watch.html", "/vendor/program.js", "/vendor/hls.min.js", "/program/index.m3u8", "/program/seg1.ts"):
+        paths = ("/watch", "/watch.html", "/vendor/program.js", "/vendor/hls.min.js", "/program/index.m3u8")
+        for path in paths:                                                              # off (the default)
             self.assertEqual((path, 403), (path, self.tunnel(path)[0]))
-        self.assertEqual(200, self.call("/watch")[0]); self.assertEqual(200, self.call("/vendor/program.js")[0])
+        self.assertEqual(200, self.call("/watch")[0]); self.assertEqual(200, self.call("/vendor/program.js")[0])   # the Wi-Fi always can
+        self.app.set_watch_access("open")
+        for path in paths[:4]:
+            self.assertEqual((path, 200), (path, self.tunnel(path)[0]))
+        self.assertNotEqual(403, self.tunnel("/program/index.m3u8")[0])
+
+    def test_watching_with_the_code_needs_it_once_then_a_cookie_carries_it(self):
+        self.open_public(); self.app.set_watch_access("code")
+        self.assertEqual(403, self.tunnel("/watch")[0])
+        self.assertEqual(403, self.tunnel("/watch?code=nope")[0])
+        req = urllib.request.Request(self.base + "/watch?code=ilovetone", headers={"CF-Connecting-IP": "203.0.113.7"})
+        with urllib.request.urlopen(req, timeout=5, context=self.ctx) as r:
+            self.assertEqual(200, r.status); cookie = r.headers.get("Set-Cookie", "")
+        self.assertIn("vs_watch=", cookie); self.assertIn("HttpOnly", cookie); self.assertIn("Secure", cookie)
+        jar = cookie.split(";")[0]
+        self.assertNotEqual(403, self.call("/program/index.m3u8", None, "application/json", {"CF-Connecting-IP": "203.0.113.7", "Cookie": jar})[0])
+        self.assertEqual(403, self.call("/program/index.m3u8", None, "application/json", {"CF-Connecting-IP": "203.0.113.7", "Cookie": "vs_watch=forged"})[0])
+
+    def test_the_menu_page_asks_what_is_open(self):
+        self.open_public(); self.app.set_watch_access("open"); self.app.set_film_access(False)
+        self.assertEqual({"watch": "open", "film": "off"}, json.loads(self.tunnel("/api/access")[1]))
+        self.assertEqual({"watch": "open", "film": "off"}, json.loads(self.call("/api/access")[1]))
+
+    def test_a_watcher_says_hello_from_the_wifi_or_the_internet(self):
+        self.open_public(); self.app.set_watch_access("open")
+        self.assertEqual(200, self.call("/api/watch/hello", json.dumps({"id": "w-aaaa1111", "name": "Ana"}).encode())[0])
+        self.assertEqual(200, self.tunnel("/api/watch/hello", json.dumps({"id": "w-bbbb2222", "name": "Bo"}).encode())[0])
+        self.assertEqual({("Ana", False), ("Bo", True)}, {(x["name"], x["remote"]) for x in self.app.state()["watchers"]["list"]})
+        self.app.set_watch_access("off")
+        self.assertEqual(403, self.tunnel("/api/watch/hello", json.dumps({"id": "w-cccc3333", "name": "Cy"}).encode())[0])
 
     def test_addresses_through_the_tunnel_are_relative_and_say_nothing_about_the_lan(self):
         self.open_public(); self.app.join_urls = ["https://host.local/film"]
@@ -718,8 +748,9 @@ class JoinServerTests(unittest.TestCase):
 
     # Every route the guests' door serves must be classified here. Adding a route to TLS_GET/TLS_POST without saying who may call it fails this.
     PAGES = {"/video", "/video.html", "/film", "/film.html", "/join", "/join.html", "/film/send", "/film/send.html", "/vendor/filmcam.js",
-             "/apple-touch-icon.png", "/api/addresses", "/health"}                        # no code needed to load (they are pages and harmless data)
-    WATCHING = {"/watch", "/watch.html", "/vendor/program.js", "/vendor/hls.min.js"}      # refused through the tunnel for now
+             "/apple-touch-icon.png", "/api/addresses", "/health", "/api/access"}         # no code needed to load (they are pages and harmless data)
+    WATCHING = {"/watch", "/watch.html", "/vendor/program.js", "/vendor/hls.min.js"}      # through the tunnel only as the Watching switch says
+    WATCH_POST = {"/api/watch/hello"}                                                     # the same: refused through the tunnel while Watching is off
     NEEDS_CODE_GET = {"/film/upload/status"}
     NEEDS_CODE_POST = {"/api/phone/report", "/api/phone/poll", "/api/phone/snapshot", "/join/whip", "/join/leave",
                        "/film/upload/start", "/film/upload/chunk"}
@@ -727,7 +758,7 @@ class JoinServerTests(unittest.TestCase):
     def test_every_guest_door_route_is_classified(self):
         from vsapp.server import TLS_GET, TLS_POST
         self.assertEqual(set(), set(TLS_GET) - self.PAGES - self.WATCHING - self.NEEDS_CODE_GET, "unclassified GET route")
-        self.assertEqual(set(), set(TLS_POST) - self.NEEDS_CODE_POST, "unclassified POST route")
+        self.assertEqual(set(), set(TLS_POST) - self.NEEDS_CODE_POST - self.WATCH_POST, "unclassified POST route")
 
     def test_nothing_that_needs_the_code_works_through_the_tunnel_without_it(self):
         self.open_public()

@@ -1,4 +1,6 @@
 """HTTP for host.local: phone uplink, iPad API, snapshots, static UI. Stdlib http.server, like stage_lighting."""
+import hashlib
+import hmac
 import http.client
 import ipaddress
 import json
@@ -18,14 +20,14 @@ MAX_JPEG = 400 * 1024
 MAX_SDP = 32 * 1024
 REMOTE_UPLOAD_MAX = 500 * 10 ** 6     # a video sent in through the tunnel (the internet door): small; the Wi-Fi's own limit is bigger
 REMOTE_UPLOAD_HOUR = 1500 * 10 ** 6    # and no more than this per address per hour (the Wi-Fi's is far bigger)
-WATCH_PATHS = {"/watch", "/watch.html", "/vendor/program.js", "/vendor/hls.min.js"}   # not offered through the tunnel yet (each viewer would pull the Pi's whole upload)
+WATCH_PATHS = {"/watch", "/watch.html", "/vendor/program.js", "/vendor/hls.min.js"}   # through the tunnel only as the Watching switch allows (2026-11-19)
 READ_TIMEOUT_S = 60       # a client that stalls mid-request is dropped; a phone's long-poll is answered long before this
 GUEST_ID = re.compile(r"guest-[a-z0-9]{4,16}")
 CSP = ("default-src 'self'; script-src 'self' 'unsafe-inline'; style-src 'self' 'unsafe-inline'; img-src 'self' data: blob:; "
        "media-src 'self' blob: mediastream:; worker-src blob:; connect-src *; frame-ancestors 'self'; base-uri 'none'; form-action 'self'")
 # What the guests' https door serves: the guest pages and what they need, nothing of the control room.
-TLS_GET = {"/video", "/video.html", "/film", "/film.html", "/join", "/join.html", "/watch", "/watch.html", "/api/addresses", "/health", "/vendor/hls.min.js", "/vendor/program.js", "/vendor/filmcam.js", "/apple-touch-icon.png", "/film/upload/status", "/film/send", "/film/send.html"}
-TLS_POST = {"/api/phone/report", "/api/phone/poll", "/api/phone/snapshot", "/join/whip", "/join/leave", "/film/upload/start", "/film/upload/chunk"}
+TLS_GET = {"/video", "/video.html", "/film", "/film.html", "/join", "/join.html", "/watch", "/watch.html", "/api/addresses", "/health", "/vendor/hls.min.js", "/vendor/program.js", "/vendor/filmcam.js", "/apple-touch-icon.png", "/film/upload/status", "/film/send", "/film/send.html", "/api/access"}
+TLS_POST = {"/api/phone/report", "/api/phone/poll", "/api/phone/snapshot", "/join/whip", "/join/leave", "/film/upload/start", "/film/upload/chunk", "/api/watch/hello"}
 
 
 def make_handler(app):
@@ -164,7 +166,33 @@ def make_handler(app):
             if not app.public_open():
                 return self._refuse(503, {"error": "closed", "closed": True})
             if path in WATCH_PATHS or path.startswith("/program/"):
-                return self._refuse(403, {"error": "not offered here"})
+                if not self._watch_ok():
+                    return self._refuse(403, {"error": "not offered here"})
+            return False
+
+        def _watch_cookie(self) -> str:
+            """Proof that this browser gave the show code once (so the player's own requests, which carry no code, get through)."""
+            c = (app.s.get("film_code") or "").encode()
+            return hmac.new(c, b"vs-watch", hashlib.sha256).hexdigest()[:32] if c else ""
+
+        def _watch_ok(self) -> bool:
+            """Watching through the tunnel: as the Watching switch says. With "code" the first page needs ?code=, then a cookie carries it."""
+            mode = app.access(remote=True)["watch"]
+            if mode == "open":
+                return True
+            if mode != "code":
+                return False
+            q = urllib.parse.parse_qs(urllib.parse.urlsplit(self.path).query)
+            if (q.get("code") or [None])[0] is not None:
+                if self._code_ok((q.get("code") or [None])[0]):
+                    self._cookie = "vs_watch=%s; Path=/; HttpOnly; Secure; SameSite=Lax; Max-Age=43200" % self._watch_cookie()
+                    return True
+                return False
+            want = self._watch_cookie()
+            for part in (self.headers.get("Cookie") or "").split(";"):
+                k, _, v = part.strip().partition("=")
+                if k == "vs_watch" and want and hmac.compare_digest(v.encode(), want.encode()):
+                    return True
             return False
 
         def _via_tunnel(self) -> bool:
@@ -205,6 +233,8 @@ def make_handler(app):
                 self.send_header("Content-Security-Policy", CSP)
             for k, v in (extra or {}).items():
                 self.send_header(k, v)
+            if getattr(self, "_cookie", None):
+                self.send_header("Set-Cookie", self._cookie); self._cookie = None
             self.end_headers()
             self.wfile.write(body)
 
@@ -245,6 +275,7 @@ def make_handler(app):
 
         # --- GET
         def do_GET(self):
+            self._cookie = None
             path = self.path.split("?")[0]
             if path == "/" and (self.headers.get("Host") or "").split(":")[0].lower() == "watch.lan":
                 path = "/watch"                     # http://watch.lan is the guests' page; host.local is the control room
@@ -315,6 +346,8 @@ def make_handler(app):
                 return self._send(200, app.files_view())
             if path == "/api/shows":
                 return self._send(200, {"shows": app.past_shows()})
+            if path == "/api/access":                 # the Film/Watch menu page: what to offer
+                return self._send(200, app.access(remote=self._via_tunnel()))
             if path == "/api/addresses":
                 if self._via_tunnel():                           # the internet sees paths only: no LAN address, no code, nothing about who is filming
                     return self._send(200, {"networks": [], "watch": [], "video": ["/video"], "join": ["/film"], "webrtc": False})
@@ -416,6 +449,13 @@ def make_handler(app):
                     app.note_client(str(r["id"]), self._ip())
                     m = re.search(r"(?:^|&)wait=([\d.]+)", query)
                     return self._send(200, app.poll(r, self.connection.getsockname()[0], float(m.group(1)) if m else 4.0))
+                if path == "/api/watch/hello":         # a watch page is open (every 5 s): the control room counts watchers
+                    remote = self._via_tunnel()
+                    if remote and app.access(remote=True)["watch"] == "off":
+                        self._body(MAX_JSON); return self._send(403, {"error": "watching is off"})
+                    b = self._json()
+                    app.watcher_hello(str(b.get("id") or ""), str(b.get("name") or ""), remote)
+                    return self._send(200, {"ok": True})
                 if path == "/join/leave":            # sendBeacon from a closing guest page
                     self._body(MAX_JSON)             # read the body before any refusal: an unread body makes the close reset the answer
                     m = re.search(r"(?:^|&)id=([\w\-]+)", query)
@@ -524,7 +564,9 @@ def make_handler(app):
                 elif path == "/api/test_tvs":
                     app.set_test_tvs(bool(body["on"]))
                 elif path == "/api/guests_open":
-                    app.set_guests_open(bool(body["on"]))
+                    app.set_film_access(bool(body["on"]))
+                elif path == "/api/watch_access":
+                    app.set_watch_access(str(body.get("value")))
                 elif path == "/api/public":
                     if body["on"] and self._pin_denied(body):          # opening the door to the internet asks for the PIN; closing it never does
                         return

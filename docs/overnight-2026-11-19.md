@@ -6,7 +6,7 @@ Rules: TDD; full suite green before commit; deploy only when the Pi is in logo m
 - [x] 1 Quick fixes (6904154, APK 0.26 in dist/; NOT deployed: Pi was in Stream mode at 23:13)
 - [x] 2 Guest flow (d8b08b2; not deployed yet: Pi in Stream mode)
 - [x] 3 Backdrop tile + auto-backdrop + meter (4c40f66; Band A loop bounced on the Mac, goes to the Pi with the next pi_install)
-- [ ] 4 Phones learning + grid
+- [x] 4 Phones learning + grid (779f3c8)
 - [ ] 5 Watching/Filming switches + viewers
 - [ ] 6 Show audio
 
@@ -23,3 +23,6 @@ Rules: TDD; full suite green before commit; deploy only when the Pi is in logo m
 - Ruling: Auto backdrop defaults ON in every mode, so Manual now shows the backdrop in the quiet (it did not before) - matches the owner's "in manual, if auto backdrop is on" - if wrong, he turns the button off.
 - Ruling: Band A's .ts was bounced in place (no original needed); 60 s -> 120 s, 31 -> 65 MB.
 - Deploy still skipped: Pi in Stream mode at 00:05.
+- 00:30 item 4 committed 779f3c8. Python 705 passed 1 skipped. Playwright: 2 away tiles grey, hidden after 2 min with "Phones not here (2)", no scroll with 7 tiles, drag p0 after p3 saved, Forget button shows.
+- Found + fixed while testing: the ".offline" banner CSS also matched offline phone tiles and hid them (NOT CONNECTED tiles never showed).
+- Deploy still skipped: Pi in Stream mode at 00:30.

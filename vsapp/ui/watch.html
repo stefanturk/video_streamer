@@ -42,6 +42,12 @@ function store(k, val) { try { if (val === undefined) return localStorage.getIte
 if (linkName) store("vs_guest_name", linkName);
 const menuBtn = document.getElementById("menu");
 if (embedded) menuBtn.style.display = "none";
+// say hello every 5 s so the control room can count who is watching (and show the name they gave on the menu page)
+let wid = store("vs_watch_id");
+if (!/^w-[a-z0-9]{6,16}$/.test(wid)) { wid = "w-" + Array.from(crypto.getRandomValues(new Uint8Array(10)), b => "abcdefghijklmnopqrstuvwxyz0123456789"[b % 36]).join(""); store("vs_watch_id", wid); }
+function hello() { if (embedded || document.visibilityState === "hidden") return;
+  fetch("/api/watch/hello", {method: "POST", headers: {"Content-Type": "application/json"}, body: JSON.stringify({id: wid, name: store("vs_guest_name")}), cache: "no-store"}).catch(() => {}); }
+hello(); setInterval(hello, 5000); document.addEventListener("visibilitychange", hello);
 menuBtn.onclick = () => { const q = new URLSearchParams(); if (qs.get("code")) q.set("code", qs.get("code")); if (store("vs_guest_name")) q.set("name", store("vs_guest_name"));
   location.href = "/video" + (q.toString() ? "?" + q : ""); };
 

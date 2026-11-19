@@ -51,7 +51,7 @@ function here(u, path, code) {                  // keep the address this page wa
   else if (path) x.search = "";
   return x.toString();
 }
-let addr = null, lastCode = "";
+let addr = null, lastCode = "", access = null;
 // The name is asked once, here, and never again (2026-11-19): kept on this phone and handed to /film and /watch in the link, because
 // those can be another origin (https, or another address) with their own storage.
 function store(k, v) { try { if (v === undefined) return localStorage.getItem(k) || ""; localStorage.setItem(k, v); } catch (e) { return ""; } }
@@ -67,16 +67,23 @@ function open_(code) {
   $("hi").innerHTML = "Hi " + who().replace(/[&<>"]/g, c => "&#" + c.charCodeAt(0) + ";") + " · <a href='#' id='rename'>change</a>";
   $("rename").onclick = e => { e.preventDefault(); $("nm").value = who(); store("vs_guest_name", ""); open_(lastCode); };
   const r = addr || {};
-  if (r.join && r.join.length) { $("film").href = withName(here(r.join[0].startsWith("/") ? "https://x" + r.join[0] : r.join[0], r.join[0].startsWith("/") ? r.join[0] : null, code)); $("film").classList.remove("off"); }
+  const acc = access || {watch: local ? "open" : "off", film: "code"};
+  if (!local && !code && acc.watch !== "open") { $("choices").style.display = "none"; $("gate").style.display = "block"; return; }
+  if (acc.film === "off") $("note").textContent = "Filming opens when the show begins. You can open Film now: it joins by itself.";
+  if (!local && !code) { $("film").classList.add("off"); $("film").querySelector("small").textContent = "needs the show code: enter it below"; $("gate").style.display = "block"; }
+  else if (r.join && r.join.length) { $("film").querySelector("small").textContent = "add your phone as a camera"; $("film").href = withName(here(r.join[0].startsWith("/") ? "https://x" + r.join[0] : r.join[0], r.join[0].startsWith("/") ? r.join[0] : null, code)); $("film").classList.remove("off"); }
   else $("note").textContent = "Filming isn't open here right now.";
-  if (!local) $("watch").querySelector("small").textContent = "not open online yet: watch on the show Wi-Fi";
+  if (!local) {
+    if (acc.watch === "off") $("watch").querySelector("small").textContent = "not open online: watch on the show Wi-Fi";
+    else { $("watch").href = withName(location.origin + "/watch" + (code ? "?code=" + encodeURIComponent(code) : "")); $("watch").classList.remove("off"); }
+  }
   else if (r.watch && r.watch.length) { $("watch").href = withName(here(r.watch[0], "/watch", code)); $("watch").classList.remove("off"); }
 }
 $("who").onsubmit = e => { e.preventDefault(); const n = $("nm").value.trim().slice(0, 40); if (!n) return; store("vs_guest_name", n); open_(lastCode); };
-fetch("/api/addresses").then(r => r.json()).then(r => {
+fetch("/api/access").then(r => r.json()).then(a => { access = a; }).catch(() => {}).then(() => fetch("/api/addresses")).then(r => r.json()).then(r => {
   addr = r;
   const fromQr = new URLSearchParams(location.search).get("code") || "";
-  if (local || fromQr) return open_(fromQr);
+  if (local || fromQr || (access && access.watch === "open")) { if (!local && !fromQr) $("gate").onsubmit = e => { e.preventDefault(); open_($("pw").value.trim()); }; return open_(fromQr); }
   $("gate").style.display = "block";
   $("gate").onsubmit = e => { e.preventDefault(); open_($("pw").value.trim()); };
 }).catch(() => { $("note").textContent = "Couldn't reach the show. Check you are on the right Wi-Fi."; });

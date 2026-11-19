@@ -15,7 +15,9 @@
   #msg small { display: block; margin-top: 8px; font-weight: 400; font-size: 13px; color: #444; }
   #fs { position: fixed; right: 14px; bottom: 14px; padding: 8px 12px; border-radius: 8px; border: 1px solid #222; background: #0d0d0d; color: #777;
         font: 13px -apple-system, system-ui, sans-serif; opacity: 0; transition: opacity .3s; }
-  body:hover #fs, body.touched #fs { opacity: 1; }
+  #menu { position: fixed; left: 14px; top: 14px; padding: 8px 12px; border-radius: 8px; border: 1px solid #222; background: #0d0d0d; color: #999;
+          font: 13px -apple-system, system-ui, sans-serif; opacity: 0; transition: opacity .3s; }
+  body:hover #fs, body.touched #fs, body:hover #menu, body.touched #menu { opacity: 1; }
   #anyway { position: fixed; left: 50%; top: 62%; transform: translateX(-50%); padding: 10px 16px; border-radius: 10px; border: 1px solid #333;
             background: #151515; color: #bbb; font: 600 15px -apple-system, system-ui, sans-serif; display: none; }
 </style>
@@ -25,6 +27,7 @@
 <div id="msg">host.local<small>waiting for the show…</small></div>
 <button id="anyway">Watch anyway</button>
 <button id="fs" onclick="full()">Full screen</button>
+<button id="menu">← Menu</button>
 <script src="/vendor/hls.min.js"></script>
 <script src="/vendor/program.js"></script>
 <script>
@@ -33,6 +36,14 @@
 const v = document.getElementById("v"), msg = document.getElementById("msg");
 const embedded = new URLSearchParams(location.search).has("embed");
 if (embedded) document.getElementById("fs").style.display = "none";
+// The guest's name comes in the link from the menu page (/video), never asked here. Back to the menu keeps it and the code.
+const qs = new URLSearchParams(location.search), linkName = (qs.get("name") || "").trim().slice(0, 40);
+function store(k, val) { try { if (val === undefined) return localStorage.getItem(k) || ""; localStorage.setItem(k, val); } catch (e) { return ""; } }
+if (linkName) store("vs_guest_name", linkName);
+const menuBtn = document.getElementById("menu");
+if (embedded) menuBtn.style.display = "none";
+menuBtn.onclick = () => { const q = new URLSearchParams(); if (qs.get("code")) q.set("code", qs.get("code")); if (store("vs_guest_name")) q.set("name", store("vs_guest_name"));
+  location.href = "/video" + (q.toString() ? "?" + q : ""); };
 
 function show(text) {
   if (text === null) { msg.style.opacity = 0; return; }

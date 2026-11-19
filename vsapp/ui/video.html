@@ -18,6 +18,7 @@
   a.off { opacity: .4; pointer-events: none; }
   form { margin: 18px 0; } input { font-size: 20px; padding: 14px; border-radius: 12px; border: 1px solid #343a4a; background: #151922; color: #fff; width: 62%; }
   form button { font-size: 20px; padding: 14px 18px; border-radius: 12px; border: 0; background: #8b5cf6; color: #fff; font-weight: 700; margin-left: 6px; }
+  #who { margin: 0 0 18px; } #who input { width: 70%; } #hi { color: #8a8d98; margin: -16px 0 18px; } #hi a { color: #ccc; }
   #note { color: #8a8d98; font-size: 14px; margin-top: 22px; min-height: 1.2em; }
 </style>
 </head>
@@ -27,7 +28,10 @@
   <p class="sub">Join the show with your phone, or just watch it.</p>
   <form id="gate" style="display:none"><input id="pw" type="password" placeholder="password" autocomplete="off" autocapitalize="none">
     <button type="submit">Go</button></form>
+  <form id="who" style="display:none"><input id="nm" maxlength="40" placeholder="Your name" autocomplete="nickname" autocapitalize="words">
+    <button type="submit">OK</button></form>
   <div id="choices" style="display:none">
+    <p id="hi"></p>
     <a id="film" class="big film off" href="#">🎥 Film<small>add your phone as a camera</small></a>
     <a id="watch" class="big watch off" href="#">📺 Watch<small>the live picture</small></a>
   </div>
@@ -47,15 +51,28 @@ function here(u, path, code) {                  // keep the address this page wa
   else if (path) x.search = "";
   return x.toString();
 }
-let addr = null;
+let addr = null, lastCode = "";
+// The name is asked once, here, and never again (2026-11-19): kept on this phone and handed to /film and /watch in the link, because
+// those can be another origin (https, or another address) with their own storage.
+function store(k, v) { try { if (v === undefined) return localStorage.getItem(k) || ""; localStorage.setItem(k, v); } catch (e) { return ""; } }
+const linkName = (new URLSearchParams(location.search).get("name") || "").trim().slice(0, 40);
+if (linkName) store("vs_guest_name", linkName);
+const who = () => store("vs_guest_name");
+function withName(u) { if (!who() || u === "#") return u; const x = new URL(u); x.searchParams.set("name", who()); return x.toString(); }
 function open_(code) {
-  $("gate").style.display = "none"; $("choices").style.display = "block";
+  lastCode = code;
+  $("gate").style.display = "none";
+  if (!who()) { $("who").style.display = "block"; $("choices").style.display = "none"; setTimeout(() => $("nm").focus(), 50); return; }
+  $("who").style.display = "none"; $("choices").style.display = "block";
+  $("hi").innerHTML = "Hi " + who().replace(/[&<>"]/g, c => "&#" + c.charCodeAt(0) + ";") + " · <a href='#' id='rename'>change</a>";
+  $("rename").onclick = e => { e.preventDefault(); $("nm").value = who(); store("vs_guest_name", ""); open_(lastCode); };
   const r = addr || {};
-  if (r.join && r.join.length) { $("film").href = here(r.join[0].startsWith("/") ? "https://x" + r.join[0] : r.join[0], r.join[0].startsWith("/") ? r.join[0] : null, code); $("film").classList.remove("off"); }
+  if (r.join && r.join.length) { $("film").href = withName(here(r.join[0].startsWith("/") ? "https://x" + r.join[0] : r.join[0], r.join[0].startsWith("/") ? r.join[0] : null, code)); $("film").classList.remove("off"); }
   else $("note").textContent = "Filming isn't open here right now.";
   if (!local) $("watch").querySelector("small").textContent = "not open online yet: watch on the show Wi-Fi";
-  else if (r.watch && r.watch.length) { $("watch").href = here(r.watch[0], "/watch", code); $("watch").classList.remove("off"); }
+  else if (r.watch && r.watch.length) { $("watch").href = withName(here(r.watch[0], "/watch", code)); $("watch").classList.remove("off"); }
 }
+$("who").onsubmit = e => { e.preventDefault(); const n = $("nm").value.trim().slice(0, 40); if (!n) return; store("vs_guest_name", n); open_(lastCode); };
 fetch("/api/addresses").then(r => r.json()).then(r => {
   addr = r;
   const fromQr = new URLSearchParams(location.search).get("code") || "";

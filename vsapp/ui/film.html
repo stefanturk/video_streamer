@@ -20,6 +20,8 @@
   .pill { position: absolute; left: 10px; top: 10px; padding: 5px 10px; border-radius: 999px; font: 700 13px var(--font); letter-spacing: .05em;
           background: rgba(0,0,0,.6); color: var(--dim); text-transform: uppercase; }
   .pill.air { background: var(--air); color: #fff; }
+  .menu { position: absolute; left: 10px; top: 10px; z-index: 5; height: 40px; padding: 0 14px; border-radius: 20px; border: 0; background: rgba(0,0,0,.55);
+          color: #fff; font: 600 15px var(--font); }
   .flip { position: absolute; right: 10px; top: 10px; width: 44px; height: 44px; border-radius: 50%; border: 0; background: rgba(0,0,0,.55);
           color: #fff; font-size: 20px; display: none; }
   .turn { position: absolute; inset: 0; display: none; align-items: center; justify-content: center; flex-direction: column; gap: 8px;
@@ -66,6 +68,7 @@
   <video id="v" autoplay muted playsinline></video>
   <div class="pill" id="pill">not filming</div>
   <button class="flip" id="flip" aria-label="Switch camera">⟲</button>
+  <button class="menu" id="menu">← Menu</button>
   <div class="turn" id="turn"><b>📱</b>Turn your phone sideways<small style="color:var(--dim);font-weight:400">the show is wide, like a TV</small></div>
 </div>
 <div class="panel">
@@ -99,7 +102,10 @@ if (!id || !/^guest-[a-z0-9]{4,16}$/.test(id)) {
 // A show can need a code (the QR link carries ?code=...): sent with every call so strangers' pages are refused
 const code = new URLSearchParams(location.search).get("code") || "", cq = code ? "&code=" + encodeURIComponent(code) : "";
 if (code) $("#sendlink").href = "/film/send?code=" + encodeURIComponent(code);
-const nameBox = $("#name"); nameBox.value = store("vs_guest_name") || "";
+const nameBox = $("#name"), linkName = (new URLSearchParams(location.search).get("name") || "").trim().slice(0, 40);
+if (linkName) store("vs_guest_name", linkName);
+nameBox.value = store("vs_guest_name") || "";
+if (nameBox.value) nameBox.style.display = "none";                 // asked once, on the menu page: never again here
 nameBox.addEventListener("input", () => { store("vs_guest_name", nameBox.value.trim()); kick(); });
 
 let stream = null, camTrack = null, facing = "environment", pc = null, sender = null, sendState = "off";
@@ -234,13 +240,23 @@ function tick() { if (!cvTrack) return; drawCrop(); syncCanvas(); if (cvTrack) c
 
 $("#start").onclick = async () => {
   if (!window.isSecureContext || !navigator.mediaDevices) { msg.innerHTML = "This page needs <b>https</b>. Open the link from the QR code again."; return; }
-  const motionAsk = typeof DeviceMotionEvent !== "undefined" && DeviceMotionEvent.requestPermission ? DeviceMotionEvent.requestPermission() : null;
-  moved = false; booted = false; fresh = true; last = null; say("hello");                           // any other film tab on this phone lets go of the camera first
-  await new Promise(r => setTimeout(r, 700));
-  try { await camera(); } catch (e) {
-    msg.innerHTML = e && (e.name === "NotReadableError" || e.name === "AbortError" || e.name === "TrackStartError")
-      ? "<b>Your camera is busy.</b> Close the host.local app or your other camera tab, then try again."
-      : "<b>No camera.</b> Allow the camera for this page (the aA or ⓘ next to the address), then try again."; return;
+  // iPhone (2026-11-19): the camera is asked for first, inside the tap. Waiting 0.7 s for other tabs before asking made iOS forget the
+  // tap, so nothing happened at all. Another tab still lets go when it hears "hello"; if the camera was busy we ask once more after.
+  const busy = e => e && (e.name === "NotReadableError" || e.name === "AbortError" || e.name === "TrackStartError");
+  let cam;
+  try { cam = camera(); } catch (e) { cam = Promise.reject(e); }
+  let motionAsk = null;
+  try { motionAsk = typeof DeviceMotionEvent !== "undefined" && DeviceMotionEvent.requestPermission ? DeviceMotionEvent.requestPermission().catch(() => "denied") : null; } catch (e) {}
+  moved = false; booted = false; fresh = true; last = null; say("hello");                           // any other film tab on this phone lets go of the camera
+  try { await cam; } catch (e) {
+    let err = e;
+    if (busy(e)) { await new Promise(r => setTimeout(r, 900)); try { await camera(); err = null; } catch (e2) { err = e2; } }
+    if (err) {
+      msg.innerHTML = busy(err) ? "<b>Your camera is busy.</b> Close the host.local app or your other camera tab, then try again."
+        : err && err.name === "NotAllowedError" ? "<b>No camera.</b> Allow the camera for this page (the aA or ⓘ next to the address), then try again."
+        : "<b>The camera didn't start</b> (" + String((err && (err.name || err.message)) || err).replace(/[<>&]/g, "") + "). Reload the page and try again.";
+      msg.style.display = "block"; return;
+    }
   }
   sensors(motionAsk);
   await findUltra();                                     // camera names are only readable once the camera is allowed
@@ -295,6 +311,8 @@ const flowing = () => sendState === "on" && performance.now() - flowAt < 2500;
 
 // --- closing the page takes this guest off the control room straight away (no "didn't start" tile left behind) ---
 function leave() { if (moved) return; try { navigator.sendBeacon("/join/leave?id=" + encodeURIComponent(id) + cq, new Blob([""], {type: "text/plain"})); } catch (e) {} }
+$("#menu").onclick = () => { leave(); if (stream) stream.getTracks().forEach(t => t.stop()); if (pc) { try { pc.close(); } catch (e) {} } moved = true; location.href = menuUrl(); };
+function menuUrl() { const q = new URLSearchParams(); if (code) q.set("code", code); if (store("vs_guest_name")) q.set("name", store("vs_guest_name")); return "/video" + (q.toString() ? "?" + q : ""); }
 addEventListener("pagehide", leave);
 
 // --- talk to the show: long-poll like the phones ---

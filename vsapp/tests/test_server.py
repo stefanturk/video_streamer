@@ -351,6 +351,25 @@ class ServerTests(unittest.TestCase):
             self.assertIn(needle, page)
         self.assertNotIn("recorded", page.lower().split("booted && !stream")[1].split("\n")[0])    # the guest is never told about the recording
 
+    def page(self, name):
+        return open(os.path.join(os.path.dirname(__file__), "..", "ui", name), "r").read()
+
+    def test_the_chooser_asks_the_name_once_and_hands_it_on(self):
+        p = self.page("video.html")
+        self.assertIn('id="who"', p); self.assertIn("vs_guest_name", p)
+        self.assertIn("name=", p)                                        # carried to /film and /watch (another origin: https)
+
+    def test_film_and_watch_take_the_name_from_the_link_and_have_a_way_back_to_the_menu(self):
+        for name in ("film.html", "watch.html"):
+            p = self.page(name)
+            self.assertIn('get("name")', p, name); self.assertIn('id="menu"', p, name); self.assertIn("/video", p, name)
+        self.assertIn("leave()", self.page("film.html").split('$("#menu").onclick')[1].split("\n")[0])    # frees the guest's place first
+
+    def test_the_film_page_asks_for_the_camera_inside_the_tap_before_any_wait(self):
+        start = self.page("film.html").split('$("#start").onclick')[1].split("\n};")[0]
+        self.assertLess(start.index("getUserMedia") if "getUserMedia" in start else start.index("camera("), start.index("setTimeout") if "setTimeout" in start else 10 ** 9)
+        self.assertNotIn("await new Promise(r => setTimeout(r, 700));\n  try { await camera(); }", start)
+
     def test_shared_program_player_is_served_and_used_by_both_pages(self):
         code, body, h = self.call("/vendor/program.js")
         self.assertEqual(code, 200); self.assertIn("javascript", h["Content-Type"])

@@ -231,6 +231,15 @@ class ServerTests(unittest.TestCase):
         self.assertFalse(self.js("/state")[1]["guests_open"])
         self.assertEqual(200, self.js("/api/guests_open", {"on": True})[0])
 
+    def test_mode_endpoint_switches_between_logo_streaming_and_recording(self):
+        self.assertEqual("logo", self.js("/state")[1]["mode"])
+        self.assertEqual(200, self.js("/api/mode", {"mode": "stream"})[0])
+        st = self.js("/state")[1]; self.assertEqual(("stream", False), (st["mode"], st["show"]))
+        self.assertEqual(200, self.js("/api/mode", {"mode": "record"})[0])
+        self.assertEqual("record", self.js("/state")[1]["mode"])
+        self.assertEqual(400, self.js("/api/mode", {"mode": "party"})[0])
+        self.js("/api/show", {"on": False}); self.assertEqual("logo", self.js("/state")[1]["mode"])
+
     def test_past_shows_endpoint(self):
         self.assertEqual({"shows": []}, self.js("/api/shows")[1])
 

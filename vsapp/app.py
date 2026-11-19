@@ -42,7 +42,7 @@ GUEST_IDLE_S = 300.0   # ...or a phone lying still this long that nobody feature
 GUEST_FORGET_S = 10.0  # a guest page silent this long is gone: its tile goes (a live page polls every 4 s)
 GUEST_READ = "rtsp://127.0.0.1:8554"   # where the engine reads a guest's camera (MediaMTX; path = the guest's id)
 
-DEFAULTS = {"show": False, "show_started": None, "output": "hdmi", "control": "auto", "band": None, "interval": 6.0, "silence_s": 4.0, "snapshot_every": 30,
+DEFAULTS = {"show": False, "live": False, "show_started": None, "output": "hdmi", "control": "auto", "band": None, "interval": 6.0, "silence_s": 4.0, "snapshot_every": 30,
             "size": "1080p", "angles": {}, "quiet_source": {}, "quiet_rotate": False, "film_code": "", "guests_open": True,
             "keep_recordings": True,    # kept for old settings files: Stop show never deletes anything any more
             "pin_hash": "", "pin_salt": "", "mac_url": "", "mac_key": "", "auto_collect": True, "target": ""}   # the operator PIN (salted PBKDF2): deleting anything asks for it
@@ -211,7 +211,7 @@ class App:
                         "featured": False, "on_air": False}
             a = self._ensure_angle(aid, r.get("model"))
             cmds = self.registry.report(r)
-            if self.s.get("auto_collect", True) and not self.s["show"] and r.get("recording") is False:
+            if self.s.get("auto_collect", True) and not self._streaming() and r.get("recording") is False:
                 try:
                     self.collector.request(aid)       # between shows a phone that is not recording hands over what it has (when the Mac is there)
                 except ValueError:
@@ -228,7 +228,7 @@ class App:
             follows = bool(r.get("follows_record"))     # 0.17+: obeys the reply's `record` state, so the rec_* commands are noise
             if follows:
                 cmds = [c for c in cmds if c.get("cmd") not in ("rec_start", "rec_stop")]
-            if self.s["show"] and aid not in self._leveled:
+            if self._streaming() and aid not in self._leveled:
                 self._leveled.add(aid)                # "this is level" at the start of each show, and for a late joiner
                 cmds = cmds + [{"cmd": "level"}]
             if not follows and self._want_record(a, aid) and r.get("recording") is False \
@@ -275,14 +275,14 @@ class App:
             if r.get("fresh"):
                 self._booted.pop(aid, None)               # they tapped Start again: a new clip, a new place
             elif aid in self._booted:
-                return {"ok": False, "booted": True, "guest": True, "show": bool(self.s["show"]), "commands": []}
+                return {"ok": False, "booted": True, "guest": True, "show": self._streaming(), "commands": []}
             a = self.s["angles"].get(aid)
             if a is None:
                 if not self.s.get("guests_open", True):
-                    return {"ok": False, "closed": True, "guest": True, "show": bool(self.s["show"]), "commands": []}
+                    return {"ok": False, "closed": True, "guest": True, "show": self._streaming(), "commands": []}
                 active = [g for g in self._guests() if self.registry.age(g) is not None and self.registry.age(g) <= CONTACT_S]
                 if len(active) >= GUEST_MAX:
-                    return {"ok": False, "full": True, "guest": True, "show": bool(self.s["show"]), "commands": []}
+                    return {"ok": False, "full": True, "guest": True, "show": self._streaming(), "commands": []}
                 a = {"name": "Guest", "port": None, "audio_channels": [], "enabled": True, "order": 1000 + len(self.s["angles"]),
                      "guest": True}
                 self.s["angles"][aid] = a
@@ -294,7 +294,7 @@ class App:
             if self.s["show"]:
                 self._guest_names[aid] = a["name"]
             cmds = self.registry.report(r)            # status + tile photo age; the camera commands (zoom, crop...) go to the guest
-            if self.s["show"] and aid not in self._leveled:
+            if self._streaming() and aid not in self._leveled:
                 self._leveled.add(aid)                # "this is level" at the start of each show, like a phone (the page's tipped warning)
                 cmds = cmds + [{"cmd": "level"}]
             f = bool(r.get("feature"))
@@ -302,7 +302,7 @@ class App:
                 self._feature_said[aid] = f
                 if not f:
                     self.director.feature(aid, False)
-                elif a.get("enabled", True) and self.s["show"] and self.now() >= self._guest_wait.get(aid, 0.0):
+                elif a.get("enabled", True) and self._streaming() and self.now() >= self._guest_wait.get(aid, 0.0):
                     self.director.feature(aid, True)
                     self._guest_feat[aid] = self.now()
                     self.log("feature", angle=aid, on=True)
@@ -311,7 +311,7 @@ class App:
                 self._booted[aid] = why
                 self.log("guest_boot", angle=aid, why=why)
                 self._drop_guest(aid)
-                return {"ok": False, "booted": True, "guest": True, "show": bool(self.s["show"]), "commands": []}
+                return {"ok": False, "booted": True, "guest": True, "show": self._streaming(), "commands": []}
             self._decide()
             return self._guest_reply(aid, cmds)
 
@@ -332,7 +332,7 @@ class App:
         a, t = self.s["angles"][aid], self.now()
         feat = self._featured(aid)
         line = self.director.featured()
-        return {"ok": True, "guest": True, "show": bool(self.s["show"]), "featured": feat,
+        return {"ok": True, "guest": True, "show": self._streaming(), "featured": feat,
                 "air_s": int(self._airtime.get(aid, 0.0)),               # seconds on the big screen this show: the thank-you
                 "ahead": line.index(aid) if aid in line else None,      # how many others pressed Feature me before this guest
                 "feature_left": round(max(0.0, self._guest_feat.get(aid, t) + self.s["interval"] - t), 1) if feat and not a.get("unlimited") else 0,
@@ -399,7 +399,7 @@ class App:
         a = self.s["angles"][aid]
         if a.get("guest"):
             return self._guest_reply(aid, cmds)
-        return {"ok": True, "stream_to": f"{server_ip}:{a['port']}", "stream": self._want_stream(aid), "record": self._want_record(a, aid), "size": self.s["size"],
+        return {"ok": True, "stream_to": f"{server_ip}:{a['port']}", "stream": self._want_stream(aid), "record": self._want_record(a, aid), "live": self._streaming(), "size": self.s["size"],
                 "srt_latency_ms": int(getattr(self.engine, "srt_latency_ms", 120)),
                 "snapshot_every": self._photo_every(a), "commands": cmds, "featured": self._featured(aid),
                 "on_air": self._picked == aid,
@@ -472,8 +472,12 @@ class App:
             return False
         return self._decision is not None and aid in self._decision.streaming
 
+    def _streaming(self) -> bool:
+        """Phones and guests stream: while recording (the show) or in the stream-only mode. Recording is `show` alone."""
+        return bool(self.s["show"]) or bool(self.s.get("live"))
+
     def _may_stream(self, aid: str, a: dict) -> bool:
-        return bool(self.s["show"]) and self.s["output"] != "neither"
+        return self._streaming() and self.s["output"] != "neither"
 
     def _available(self) -> List[str]:
         out = []
@@ -496,7 +500,7 @@ class App:
         if z is not None:                             # a tap or a feature ended the zoom: that phone drops its crop now
             self._crop(z, 1.0, 0.0)
         self._rotate_quiet(d.logo)
-        if self._test_until and (self.s["show"] or self.now() >= self._test_until):
+        if self._test_until and (self._streaming() or self.now() >= self._test_until):
             self._test_until = 0.0                    # the show started, or a minute passed: the test pattern ends by itself
         if self._test_until:
             self.engine.set_override(TEST_PATTERN)
@@ -620,6 +624,31 @@ class App:
                     self.log("pi_record_off", why=self._pi_rec_why)
             self._decide()
             self.changed.notify_all()                 # every phone hears record=true now, not at its next poll
+
+    def _mode(self) -> str:
+        return "record" if self.s["show"] else "stream" if self.s.get("live") else "logo"
+
+    def set_mode(self, mode: str):
+        """The three-way switch: "logo" (nothing streams), "stream" (phones and guests stream, nothing records anywhere), "record" (the
+        show: streams and records). Leaving "record" is a normal Stop show, so the report and the phones' last files behave as ever."""
+        if mode not in ("logo", "stream", "record"):
+            raise ValueError("bad mode")
+        if mode == "record":
+            with self.lock:
+                self.s["live"] = False; self._save()
+            if not self.s["show"]:
+                self.start_show()
+            return
+        if self.s["show"]:
+            self.stop_show()
+        with self.lock:
+            on = mode == "stream"
+            if bool(self.s.get("live")) != on:
+                self.s["live"] = on; self._save()
+                self._leveled = set()
+                self.log("mode", mode=mode)
+                self._decide()
+                self.changed.notify_all()             # every phone hears stream on/off now, not at its next poll
 
     def show_tag(self) -> Optional[str]:
         """The current show's name (its start time, like its recording folders), else the last one's; None before any show this run."""
@@ -779,6 +808,8 @@ class App:
             return f"{getattr(self.mac, 'label', '') or 'the destination'} is not ready: plug in the drive or start the helper"
         if self.s["show"]:
             return "a show is on: files move after Stop show"
+        if self.s.get("live"):
+            return "streaming is on: files move once it is back to Logo"
         if (last.get("thermal") or 0) >= 3:
             return "too hot: let it cool down"
         return ""
@@ -947,8 +978,8 @@ class App:
             if not on:
                 self._test_until = 0.0
                 self._decide(); return
-            if self.s["show"]:
-                raise ValueError("stop the show first: the test pattern replaces the program")
+            if self._streaming():
+                raise ValueError("switch to Logo first: the test pattern replaces the program")
             path = os.path.join(os.path.dirname(os.path.abspath(self.path)), "testpattern.ts")
             if not os.path.isfile(path):
                 try:
@@ -1075,7 +1106,7 @@ class App:
             n_alerts = 0
             for aid, a in sorted(self.s["angles"].items(), key=lambda kv: kv[1].get("order", 0)):
                 overdue = self._want_stream(aid) and self.now() - self._want_since.get(aid, self.now()) > STREAM_GRACE_S
-                v = self.registry.view(aid, overdue, "record_stream" if self.s["show"] else "idle")
+                v = self.registry.view(aid, overdue, "record_stream" if self.s["show"] else "stream" if self._streaming() else "idle")
                 if v:
                     n_alerts += len(v["alerts"])
                 angles.append({"id": aid, "name": a["name"], "kind": "guest" if a.get("guest") else "phone", "port": a["port"],
@@ -1087,7 +1118,7 @@ class App:
                                "featured": self._featured(aid)})
             levels, no_signal = self._last_audio
             q = self._quiet()
-            return {"show": self.s["show"], "output": self.s["output"], "control": self.s["control"], "band": self.s["band"], "bands": sorted(self.assets),
+            return {"show": self.s["show"], "live": self._streaming(), "mode": self._mode(), "output": self.s["output"], "control": self.s["control"], "band": self.s["band"], "bands": sorted(self.assets),
                     "has_logo": self._quiet() is not None, "angles": angles,
                     "sources": [{"id": x["id"], "kind": x["kind"], "name": x["name"], "quiet": x["id"] == (q or {}).get("id")}
                                 for x in assets_mod.sources(self.assets, self.s["band"])],

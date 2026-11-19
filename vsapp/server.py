@@ -429,6 +429,8 @@ def make_handler(app):
                     app.set_interval(float(body["seconds"]))
                 elif path == "/api/show":
                     app.start_show() if body.get("on") else app.stop_show()
+                elif path == "/api/mode":
+                    app.set_mode(str(body.get("mode", "")))
                 elif path == "/api/control":
                     app.set_control(str(body["mode"]))
                 elif path == "/api/output":

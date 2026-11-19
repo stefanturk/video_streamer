@@ -152,7 +152,7 @@ def alerts_for(r: dict, age: float, want_stream: bool, phone_mode: str = "record
         else:
             add("tipped", "bad", f"tipped over? ({abs(tilt):.0f} deg off)")
     err = r.get("error")
-    if phone_mode != "idle" and r.get("recording") is False:
+    if phone_mode not in ("idle", "stream") and r.get("recording") is False:
         add("recording", "bad" if err else "warn", f"not recording: {err}" if err else "not recording")
         err = None                                  # the reason is already on the line above
     if want_stream and (r.get("streaming") is False or r.get("stream_ok") is False):

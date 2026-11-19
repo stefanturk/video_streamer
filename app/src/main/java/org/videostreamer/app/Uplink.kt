@@ -161,6 +161,7 @@ class Uplink(private val ctx: Context, private val host: UplinkHost, private val
         val f = featureAfterReply(RigHub.featured.value, reply.featured, System.currentTimeMillis(), featurePressedAt)
         if (f != RigHub.featured.value) { Log.i(TAG, "host.local: featured=$f"); RigHub.featured.value = f }
         if (reply.record != RigHub.showOn.value) RigHub.showOn.value = reply.record
+        if (reply.live != RigHub.liveOn.value) RigHub.liveOn.value = reply.live
         reply.onAir?.let { if (it != RigHub.onAir.value) RigHub.onAir.value = it }
         snapEverySec = reply.snapshotEvery
         reply.size?.let { host.wantSize(it) }

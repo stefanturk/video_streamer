@@ -89,6 +89,70 @@ class AppTests(unittest.TestCase):
         self.app.set_angle("a", {"phone_mode": "record"})                           # 0.18: no Record only / Idle any more
         self.assertTrue(self.app.report(rep("a"), "1.2.3.4")["stream"])
 
+    # --- rig mode: logo / stream (nothing records) / record (the show) ------------------------------------------------------------
+    def test_mode_is_logo_until_told_and_the_state_says_which(self):
+        self.assertEqual(self.app.state()["mode"], "logo")
+        self.app.set_mode("stream"); st = self.app.state()
+        self.assertEqual((st["mode"], st["live"], st["show"]), ("stream", True, False))
+        self.app.set_mode("record"); st = self.app.state()
+        self.assertEqual((st["mode"], st["show"]), ("record", True))
+        with self.assertRaises(ValueError): self.app.set_mode("party")
+
+    def test_streaming_mode_streams_but_never_tells_a_phone_to_record_and_the_pi_does_not_record(self):
+        self.app.set_mode("stream")
+        r = self.app.report(rep("a", recording=False), "1.2.3.4")
+        self.assertTrue(r["stream"]); self.assertFalse(r["record"]); self.assertTrue(r["live"])
+        self.assertNotIn("record_start", [c[0] for c in self.eng.calls])
+        self.assertNotIn("not recording", [a["text"] for a in self.app.state()["angles"][0]["phone"]["alerts"]])
+
+    def test_logo_mode_wants_no_stream_and_the_phone_reply_says_not_live(self):
+        r = self.app.report(rep("a"), "1.2.3.4")
+        self.assertFalse(r["stream"]); self.assertFalse(r["live"])
+
+    def test_recording_mode_is_the_show_and_streams_too(self):
+        self.app.set_mode("record")
+        r = self.app.report(rep("a"), "1.2.3.4")
+        self.assertTrue(r["stream"]); self.assertTrue(r["record"])
+        self.assertIn("record_start", [c[0] for c in self.eng.calls])
+
+    def test_recording_to_streaming_stops_recording_but_keeps_streaming_and_logo_stops_both(self):
+        self.app.set_mode("record"); self.app.report(rep("a"), "1.2.3.4")
+        self.app.set_mode("stream")
+        r = self.app.report(rep("a"), "1.2.3.4")
+        self.assertTrue(r["stream"]); self.assertFalse(r["record"])
+        self.assertIn("record_stop", [c[0] for c in self.eng.calls])
+        self.app.set_mode("logo")
+        r = self.app.report(rep("a"), "1.2.3.4")
+        self.assertFalse(r["stream"]); self.assertFalse(r["record"]); self.assertFalse(self.app.state()["live"])
+
+    def test_logo_to_recording_clears_the_stream_only_flag_so_stopping_returns_to_logo(self):
+        self.app.set_mode("stream"); self.app.set_mode("record"); self.app.stop_show()
+        self.assertEqual(self.app.state()["mode"], "logo")
+
+    def test_the_mode_survives_a_restart(self):
+        self.app.set_mode("stream")
+        again = App(self.path, FakeEngine(), Registry(now=lambda: self.t[0]), FakeAudio(), assets_dir=os.path.join(self.dir, "assets"),
+                    now=lambda: self.t[0], srt_base=9000)
+        self.assertEqual(again.state()["mode"], "stream")
+
+    def test_the_old_show_calls_still_work(self):
+        self.app.start_show(); self.assertEqual(self.app.state()["mode"], "record")
+        self.app.stop_show(); self.assertEqual(self.app.state()["mode"], "logo")
+
+    def test_a_camera_can_be_put_on_air_while_streaming_only(self):
+        self.app.report(rep("a"), "1.2.3.4")
+        self.app.set_mode("stream"); self.app.report(rep("a"), "1.2.3.4")
+        self.app.pick("a")
+        self.assertEqual(self.app.state()["on_air"], "a")
+
+    def test_nothing_is_collected_from_a_phone_while_streaming(self):
+        self.app.mac = self._Mac()
+        self.app.set_mode("stream")
+        self.assertEqual([], self.app.report(rep("a", recording=False, streaming=True, files=self._files(1)), "1.2.3.4")["collect"])
+        self.app.set_mode("logo")
+        got = self.app.report(rep("a", recording=False, streaming=False, files=self._files(1)), "1.2.3.4")["collect"]
+        self.assertEqual(1, len(got))
+
     def _cmds(self, pid, **kw):
         return [c["cmd"] for c in self.app.report(rep(pid, **kw), "1.2.3.4")["commands"] if c["cmd"] != "level"]
 

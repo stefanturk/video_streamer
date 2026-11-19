@@ -156,6 +156,7 @@ class MainActivity : Activity() {
             sc.launch { RigHub.featured.collect { refresh() } }
             sc.launch { RigHub.onAir.collect { refresh() } }
             sc.launch { RigHub.showOn.collect { refresh() } }
+            sc.launch { RigHub.liveOn.collect { refresh() } }
         }
         gate.poke(System.currentTimeMillis())
         getSystemService(android.hardware.SensorManager::class.java).let { sm ->
@@ -227,7 +228,7 @@ class MainActivity : Activity() {
         blackout.visibility = if (still && !needsAttention) View.VISIBLE else View.GONE
         window.attributes = window.attributes.also { it.screenBrightness = screenBrightnessFor(still, needsAttention) }
         val feat = RigHub.featured.value
-        val canFeature = featureAvailable(connected, RigHub.showOn.value, feat)
+        val canFeature = featureAvailable(connected, RigHub.showOn.value, feat, RigHub.liveOn.value)
         featureBtn.isEnabled = canFeature
         featureBtn.text = when {
             feat -> "★ FEATURED\ntap to stop"

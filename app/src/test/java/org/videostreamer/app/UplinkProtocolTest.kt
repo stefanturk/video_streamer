@@ -47,6 +47,18 @@ class UplinkProtocolTest {
         assertTrue(featureAvailable(connected = false, showOn = false, featured = true))     // already featured: it can always be switched off
     }
 
+    @Test fun featureMeWorksWhileStreamingOnlyEvenThoughNothingIsRecording() {
+        assertTrue(featureAvailable(connected = true, showOn = false, featured = false, live = true))     // Streaming mode: no show, but live
+        assertFalse(featureAvailable(connected = true, showOn = false, featured = false, live = false))   // Logo mode
+        assertFalse(featureAvailable(connected = false, showOn = false, featured = false, live = true))   // still needs the travel router Wi-Fi
+    }
+
+    @Test fun theReplyCarriesWhetherTheRigIsLive() {
+        val r = parseReply("""{"ok":true,"stream":true,"record":false,"live":true,"snapshot_every":30,"commands":[]}""")
+        assertEquals(true, r?.live); assertEquals(false, r?.record)
+        assertEquals(null, parseReply("""{"ok":true,"stream":false,"snapshot_every":30,"commands":[]}""")?.live)
+    }
+
     @Test fun theReplyCarriesWhetherAShowIsOn() {
         assertEquals(true, parseReply("""{"stream":true,"record":true,"commands":[]}""")!!.record)
         assertEquals(false, parseReply("""{"stream":false,"record":false,"commands":[]}""")!!.record)

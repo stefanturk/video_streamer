@@ -222,6 +222,11 @@ class FilesInReportsTests(unittest.TestCase):
         self.assertEqual([], self.reg.view("p1", True)["uploads"])
         self.reg.report(report(files="nope")); self.assertEqual([], self.reg.files_of("p1"))
 
+    def test_streaming_only_mode_never_complains_about_not_recording(self):
+        r = report(recording=False)
+        self.assertIn("recording", kinds(alerts_for(r, 1, True, "record_stream")))
+        self.assertNotIn("recording", kinds(alerts_for(r, 1, True, "stream")))
+
     def test_names_are_plain_file_names_only(self):
         self.reg.report(report(files=[self.f(name="../../etc/passwd"), self.f(id=2, name="a" * 500 + ".mp4"), self.f(id=3, name="ok.mp4")]))
         names = [x["name"] for x in self.reg.files_of("p1")]

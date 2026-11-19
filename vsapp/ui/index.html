@@ -33,6 +33,8 @@ button{font:inherit;color:inherit;border:0;background:none;cursor:pointer}
 .seg button{padding:0 13px;min-height:38px;border-radius:7px;color:var(--dim);font-weight:700;font-size:12px;letter-spacing:1px;text-transform:uppercase}
 .seg button.on{background:#e0e0e0;color:#080808}
 .seg button:disabled{opacity:.3}
+#modeseg button.on[data-m=stream]{background:#2f7a43;color:#fff}
+#modeseg button.on[data-m=record]{background:#c0282d;color:#fff}
 .btn.on{background:#3a2f00;border-color:#f5c400;color:#f5c400}
 .btn{background:var(--panel2);border:1px solid var(--line);border-radius:10px;min-height:40px;padding:0 14px;font-weight:700;font-size:12px;letter-spacing:1px;text-transform:uppercase}
 .btn.go{background:#1d3a24;border-color:#2c5c37;color:#bff5cf}
@@ -160,7 +162,7 @@ button{font:inherit;color:inherit;border:0;background:none;cursor:pointer}
 
 <div class="top">
   <span class="pill warn" id="rigpill" hidden></span>
-  <button class="btn go" id="showbtn" style="min-width:128px">Start show</button>
+  <div class="seg" id="modeseg"><button data-m="logo">Logo</button><button data-m="stream">Stream</button><button data-m="record">Record</button></div>
   <div class="seg" id="ctl"><button data-v="manual">Manual</button><button data-v="auto">Auto</button><button data-v="smart" id="smartbtn">Smart</button></div>
   <div class="every" id="every"><button data-d="-1" aria-label="faster">−</button><b id="everytxt">every 6 s</b><button data-d="1" aria-label="slower">+</button></div>
   <div class="spacer"></div>
@@ -247,7 +249,7 @@ function openReport(r){
 // can (Android and some others; iPad Safari has no vibrate, so there the flash is the signal). No sound.
 let troubleSeen = null;
 function troubleSet(st){                       // "phoneId:kind" for every red alert of a connected-or-lost phone, only while the show runs
-  const out = new Set(); if (!st || !st.show) return out;
+  const out = new Set(); if (!st || !st.live) return out;
   for (const a of st.angles || []) { if (a.guest || !a.phone) continue;
     for (const x of a.phone.alerts || []) if (x.level === "bad" || x.kind === "contact") out.add(a.id + ":" + x.kind); }
   return out;
@@ -288,9 +290,12 @@ function fmtMin(m){ if (m == null) return ""; if (m >= 120) return (m/60).toFixe
 const esc = t => String(t).replace(/[&<>"]/g, c => ({"&":"&amp;","<":"&lt;",">":"&gt;",'"':"&quot;"}[c]));
 
 // ── top bar
-$("#showbtn").onclick = () => {
-  if (!S.show) return api("/api/show", {on:true}).then(() => toast("Show started: every phone records"));
-  if (confirm("Stop the show? Every phone stops recording.")) api("/api/show", {on:false}).then(() => toast("Show stopped"));
+const MODE_TOAST = {logo: "Logo: nothing streams", stream: "Streaming: nothing is recorded", record: "Recording: every phone records"};
+$("#modeseg").onclick = e => {
+  const b = e.target.closest("button[data-m]"); if (!b || !S) return;
+  const m = b.dataset.m; if (m === (S.mode || "logo")) return;
+  if (S.mode === "record" && !confirm("Stop recording? Every phone stops recording" + (m === "stream" ? " (streaming goes on)." : " and streaming stops."))) return;
+  api("/api/mode", {mode: m}).then(() => toast(MODE_TOAST[m]));
 };
 $("#ctl").onclick = e => { const b = e.target.closest("button"); if (b && !b.disabled) api("/api/control", {mode:b.dataset.v}); };
 $("#every").onclick = e => {
@@ -339,7 +344,7 @@ function setProgram(want, why){
   const scr = $("#screen"), ring = $("#zring");
   let timer = null, zoomed = false, pid = null;
   scr.addEventListener("pointerdown", e => {
-    if (pid !== null || !S || !S.show) return;
+    if (pid !== null || !S || !S.live) return;
     pid = e.pointerId; try { scr.setPointerCapture(pid); } catch (_) {}
     const r = scr.getBoundingClientRect();
     const x = Math.min(1, Math.max(0, (e.clientX - r.left) / r.width)), y = Math.min(1, Math.max(0, (e.clientY - r.top) / r.height));
@@ -468,7 +473,7 @@ function render(){
   if (!S) return;
   const d = S.director || {};
   // top bar
-  const sb = $("#showbtn"); sb.textContent = S.show ? "Stop show" : "Start show"; sb.className = "btn " + (S.show ? "stop" : "go");
+  for (const b of document.querySelectorAll("#modeseg button")) b.classList.toggle("on", b.dataset.m === (S.mode || "logo"));
   for (const b of $("#ctl").children) b.classList.toggle("on", b.dataset.v === S.control);
   const smart = $("#smartbtn"); smart.disabled = !S.smart_ok && S.control !== "smart";
   smart.title = S.smart_ok ? "follow whoever is playing (mixer channels)" : "needs the mixer multitrack levels and mixer channels set on the angles";
@@ -476,15 +481,15 @@ function render(){
   $("#every").classList.toggle("off", S.control === "manual");
   // program
   const onLogo = S.on_air === "logo";
-  const live = S.show;
+  const live = S.live;
   $("#screen").classList.toggle("air", live && !!S.on_air);
   const tag = $("#airtag");
   if (S.test_tvs) { tag.className = "tag logo"; tag.textContent = "test pattern on the TVs"; }
-  else if (!S.show) { tag.className = "tag logo"; tag.textContent = "between shows"; }
+  else if (!S.live) { tag.className = "tag logo"; tag.textContent = "between shows"; }
   else if (onLogo) { tag.className = "tag logo"; tag.textContent = "logo"; }
   else if (d.held && (d.featured || []).includes(d.held)) { tag.className = "tag hold"; tag.textContent = "featured"; }
   else if (d.held) { tag.className = "tag hold"; tag.textContent = "hold"; }
-  else { tag.className = "tag air"; tag.textContent = "on air"; }
+  else { tag.className = "tag air"; tag.textContent = S.show ? "on air" : "on air · not recording"; }
   $("#airname").textContent = live ? (S.on_air_name || "") : "";
   const nt = $("#nexttag");
   if (!live) nt.innerHTML = "";
@@ -542,8 +547,8 @@ async function openWatch(){
     <div id="roster"></div>
     <div id="pastshows"></div>
     <label style="margin-top:14px">TVs</label>
-    <div class="row"><button class="btn" id="testtv" ${S.show ? "disabled" : ""}>${S.test_tvs ? "Stop the test pattern" : "Test the TVs"}</button></div>
-    <div class="hint">${S.show ? "Stop the show first: the test pattern replaces the program." : "Puts colour bars and a clock on every screen for up to a minute, to check cables, overscan and which screen is which."}</div>
+    <div class="row"><button class="btn" id="testtv" ${S.live ? "disabled" : ""}>${S.test_tvs ? "Stop the test pattern" : "Test the TVs"}</button></div>
+    <div class="hint">${S.live ? "Switch to Logo first: the test pattern replaces the program." : "Puts colour bars and a clock on every screen for up to a minute, to check cables, overscan and which screen is which."}</div>
     <label style="margin-top:14px">Film link</label>
     <div class="seg" id="g_open" style="display:flex"><button data-v="1" class="${S.guests_open ? "on" : ""}">Open</button><button data-v="0" class="${S.guests_open ? "" : "on"}">Closed to new guests</button></div>
     <label style="margin-top:14px">Who can film</label>

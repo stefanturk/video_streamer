@@ -61,6 +61,8 @@ data class UplinkReply(
     val onAir: Boolean? = null,
     /** The files the Pi wants uploaded now, as state (one at a time). null = old server: do nothing. */
     val collect: List<CollectItem>? = null,
+    /** The rig is streaming (Streaming or Recording mode). null = old server. Feature me follows this, not the record wish. */
+    val live: Boolean? = null,
 )
 
 const val FEATURE_GRACE_MS = 3_000L
@@ -72,7 +74,8 @@ fun featureAfterReply(want: Boolean, featured: Boolean?, nowMs: Long, pressedAtM
 
 /** May the Feature me button be pressed? Only with the control room reachable and a show on (a press would go nowhere). Once featured it
  *  can always be let go. showOn = the Pi's record wish (it follows the show); null = an old server, so leave the button alone. */
-fun featureAvailable(connected: Boolean, showOn: Boolean?, featured: Boolean): Boolean = featured || (connected && showOn != false)
+fun featureAvailable(connected: Boolean, showOn: Boolean?, featured: Boolean, live: Boolean? = null): Boolean =
+    featured || (connected && (live ?: showOn) != false)
 
 const val DEFAULT_SRT_LATENCY_MS = 200
 const val POLL_WAIT_S = 4
@@ -96,6 +99,7 @@ fun parseReply(body: String): UplinkReply? = try {
         srtLatencyMs = j.optInt("srt_latency_ms", DEFAULT_SRT_LATENCY_MS).coerceIn(60, 2000),
         record = if (j.has("record") && !j.isNull("record")) j.optBoolean("record") else null,
         featured = if (j.has("featured") && !j.isNull("featured")) j.optBoolean("featured") else null,
+        live = if (j.has("live") && !j.isNull("live")) j.optBoolean("live") else null,
         onAir = if (j.has("on_air") && !j.isNull("on_air")) j.optBoolean("on_air") else null,
         collect = j.optJSONArray("collect")?.let { arr -> (0 until arr.length()).mapNotNull { parseCollectItem(arr.optJSONObject(it)) } },
     )

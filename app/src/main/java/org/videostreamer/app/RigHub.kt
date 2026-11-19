@@ -30,6 +30,8 @@ object RigHub {
     val onAir = MutableStateFlow(false)
     /** The Pi says a show is on (its record wish follows the show). null = not heard yet, or an old server. */
     val showOn = MutableStateFlow<Boolean?>(null)
+    /** The Pi says the rig is streaming (Streaming or Recording mode). null = not heard yet, or an old server. */
+    val liveOn = MutableStateFlow<Boolean?>(null)
     @Volatile var uplink: Uplink? = null
     @Volatile var camera: RigCamera? = null
     @Volatile var service: RigService? = null

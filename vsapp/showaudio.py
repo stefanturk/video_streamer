@@ -106,8 +106,8 @@ class Relay:
                 self.buf += bytes(self._bytes(self.delay_ms))
                 self.primed = True
             self.buf += pcm
-            over = len(self.buf) - self._bytes(self.delay_ms + self.SLACK_MS)
-            if over > 0:
+            if len(self.buf) > self._bytes(self.delay_ms + self.SLACK_MS):
+                over = len(self.buf) - self._bytes(self.delay_ms)        # a backlog: skip back to the set delay in one jump
                 over -= over % FRAME_BYTES
                 del self.buf[:over]
             self.source = SOURCES.get(src, "")

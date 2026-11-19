@@ -101,6 +101,17 @@ class RelayTests(unittest.TestCase):
             r.feed(packet(i, 48000, 2, 1, pcm))
         self.assertLessEqual(r.buffered_ms(), 100 + 250)
 
+    def test_after_a_backlog_the_sound_is_back_at_the_set_delay_not_at_the_limit(self):
+        r = Relay(delay_ms=500, agc=False)
+        pcm = tone(-6, BLOCK)                                         # 20 ms a packet
+        i, was = 0, -1.0
+        while r.buffered_ms() > was and i < 1000:                     # a start-up backlog builds up to the limit...
+            was = r.buffered_ms(); r.feed(packet(i, 48000, 2, 1, pcm)); i += 1
+        self.assertLess(abs(r.buffered_ms() - 500), 30)               # ...and drops straight back to the set delay
+        for k in range(200):                                          # then in step with the pump it stays there
+            r.feed(packet(i + k, 48000, 2, 1, pcm)); r.next_block()
+        self.assertLess(abs(r.buffered_ms() - 500), 30)
+
     def test_junk_packets_are_ignored(self):
         r = Relay(delay_ms=0)
         for junk in (b"", b"VST1", b"XXXX" + b"\x00" * 30, packet(1, 12345678, 2, 1, b"\x00" * 8), packet(1, 48000, 9, 1, b"\x00" * 8)):

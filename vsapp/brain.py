@@ -26,6 +26,26 @@ def silent_for_from_state(obj) -> Optional[float]:
     return float(v)
 
 
+METER_MAX = 20000     # the lights' LEVEL_METER_MAX: the same scale, so the two iPads draw the same picture
+
+
+def meter_from_state(obj) -> Optional[dict]:
+    """stage_lighting /state -> what its kick/snare meter shows: the two levels and the silence line (sound_floor, the one
+    threshold Auto Dim and our auto backdrop both use), in raw int16 peak units. None when this lights build doesn't say."""
+    if not isinstance(obj, dict):
+        return None
+    try:
+        kick, floor = obj.get("audio_kick_level_raw"), obj.get("audio_sound_floor", obj.get("audio_gate"))
+        if kick is None or floor is None or isinstance(kick, (bool, str)) or isinstance(floor, (bool, str)):
+            return None
+        snare = obj.get("audio_snare_level_raw") or 0
+        sf = silent_for_from_state(obj)
+        return {"kick": int(round(float(kick))), "snare": int(round(float(snare))), "floor": int(round(float(floor))),
+                "source": str(obj.get("audio_source") or ""), "silent_for": sf, "max": METER_MAX}
+    except (TypeError, ValueError):
+        return None
+
+
 class AutoDim:
     """The quiet logo, timed exactly like the lights' Auto Dim (stage_lighting parts/01_tap_tempo.py AUDIO_DIM_*), from the
     same `audio_silent_for` number, so the logo comes up with the lights' Pulse and leaves when they wake.

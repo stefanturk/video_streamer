@@ -1055,60 +1055,63 @@ class AppTests(unittest.TestCase):
         d = os.path.join(self.dir, "assets", band, "loops"); os.makedirs(d, exist_ok=True)
         p = os.path.join(d, name); open(p, "wb").write(b"v"); return p
 
-    def test_logos_and_videos_are_source_tiles_and_the_first_logo_is_the_quiet_source(self):
+    def test_logos_and_videos_are_listed_and_the_backdrop_set_starts_as_every_logo(self):
         logo = self._logo(); self._video(); self.app.reload_assets(); self.app.set_band("Band A")
-        src = self.app.state()["sources"]
+        st = self.app.state()
         self.assertEqual([("logos/logo.ts", "logo", True), ("loops/backdrop.ts", "video", False)],
-                         [(x["id"], x["kind"], x["quiet"]) for x in src])
+                         [(x["id"], x["kind"], x["in_set"]) for x in st["sources"]])
+        self.assertEqual(["logos/logo.ts"], st["backdrop"]["set"])
         self.assertEqual(logo, self.eng.defined["logo"][2])
 
-    def test_tapping_a_source_puts_it_on_and_makes_it_the_quiet_source(self):
+    def test_the_backdrop_set_is_chosen_per_band_needs_one_and_is_remembered(self):
         self._logo(); vid = self._video(); self.app.reload_assets(); self.app.set_band("Band A")
-        self.app.start_show()
-        self.app.pick_source("loops/backdrop.ts")
+        self.app.set_backdrop_set(["loops/backdrop.ts"])
+        self.assertEqual(["loops/backdrop.ts"], self.app.state()["backdrop"]["set"])
+        with self.assertRaises(ValueError):
+            self.app.set_backdrop_set([])
+        with self.assertRaises(ValueError):
+            self.app.set_backdrop_set(["loops/nope.ts"])
+        app2 = App(self.path, self.eng, Registry(), self.audio, assets_dir=os.path.join(self.dir, "assets"), now=lambda: self.t[0])
+        self.assertEqual(["loops/backdrop.ts"], app2.state()["backdrop"]["set"])
         self.assertEqual(vid, self.eng.defined["logo"][2])
-        self.assertEqual("logo", self.eng.last("override"))                         # on air now, pinned like the logo tile
-        self.assertTrue([x for x in self.app.state()["sources"] if x["id"] == "loops/backdrop.ts"][0]["quiet"])
-        App(self.path, self.eng, Registry(), self.audio, assets_dir=os.path.join(self.dir, "assets"), now=lambda: self.t[0])
-        self.assertEqual(vid, self.eng.defined["logo"][2])                          # remembered per band
 
     def _quiet_ticks(self, seconds):
         for _ in range(int(seconds)):
             self.t[0] += 1; self.app.report(rep("a"), "1.2.3.4"); self.app.report(rep("b"), "1.2.3.4"); self.app.tick()
 
-    def test_with_rotation_on_the_quiet_screen_cycles_through_the_logos_and_videos(self):
-        logo = self._logo(); vid = self._video(); self.app.reload_assets(); self.app.set_band("Band A")
+    def test_each_time_the_backdrop_comes_on_it_picks_one_from_the_set_and_stays_on_it(self):
+        logo = self._logo(); vid = self._video(); self._video(name="b2.ts"); self.app.reload_assets(); self.app.set_band("Band A")
+        self.app.set_backdrop_set(["logos/logo.ts", "loops/backdrop.ts", "loops/b2.ts"])
         self._quiet_with_a_phone()
-        self.app.set_quiet_rotate(True)
-        self.assertTrue(self.app.state()["quiet_rotate"])
-        seen = []
-        for _ in range(4):
-            self._quiet_ticks(7); seen.append(self.eng.defined["logo"][2])
-        self.assertEqual({logo, vid}, set(seen))                                    # it visited both
-        self.assertNotEqual(seen[0], seen[1])                                       # and moved on each time
-        self.assertEqual("logo", self.eng.last("override"))                         # still the quiet screen on air
+        picks = []
+        for _ in range(8):
+            first = self.eng.defined["logo"][2]
+            self._quiet_ticks(20)
+            self.assertEqual(first, self.eng.defined["logo"][2])           # stays on the one it picked through the quiet
+            picks.append(first)
+            self.audio.v = ([0.3] * 4, False); self.audio.silent_for = 0.0; self._quiet_ticks(3)     # music
+            self.audio.v = ([0.0] * 4, True); self.audio.silent_for = None; self._quiet_ticks(8)      # quiet again
+        self.assertTrue(all(picks[i] != picks[i + 1] for i in range(len(picks) - 1)))  # never the same one twice running
+        self.assertGreaterEqual(len(set(picks)), 2)
 
-    def test_without_rotation_the_quiet_screen_stays_on_the_chosen_source(self):
-        logo = self._logo(); self._video(); self.app.reload_assets(); self.app.set_band("Band A")
-        self._quiet_with_a_phone(); self._quiet_ticks(20)
-        self.assertEqual(logo, self.eng.defined["logo"][2]); self.assertFalse(self.app.state()["quiet_rotate"])
+    def test_tapping_the_backdrop_tile_puts_it_on_now(self):
+        self._logo(); self.app.reload_assets(); self.app.set_band("Band A")
+        self.app.start_show()
+        self.app.pick("logo")
+        self.assertEqual("logo", self.eng.last("override"))
 
-    def test_rotation_ends_when_the_music_is_back_and_the_chosen_source_returns(self):
-        logo = self._logo(); self._video(); self.app.reload_assets(); self.app.set_band("Band A")
-        self._quiet_with_a_phone(); self.app.set_quiet_rotate(True); self._quiet_ticks(7)
-        self.assertNotEqual(logo, self.eng.defined["logo"][2])
-        self.audio.v = ([0.3] * 4, False); self.audio.silent_for = 0.0; self._quiet_ticks(3)
-        self.assertEqual(logo, self.eng.defined["logo"][2])
-
-    def test_rotation_setting_is_remembered(self):
-        self.app.set_quiet_rotate(True)
-        app2 = App(self.path, self.eng, Registry(), self.audio, assets_dir=self.dir, now=lambda: 0)
-        self.assertTrue(app2.state()["quiet_rotate"])
+    def test_auto_backdrop_is_its_own_switch_and_remembered(self):
+        self._quiet_with_a_phone()
+        self.assertTrue(self.app.state()["auto_backdrop"])
+        self.app.set_auto_backdrop(False); self._quiet_ticks(2)
+        self.assertIsNone(self.eng.last("override"))
+        app2 = App(self.path, self.eng, Registry(), self.audio, assets_dir=os.path.join(self.dir, "assets"), now=lambda: self.t[0])
+        self.assertFalse(app2.state()["auto_backdrop"])
 
     def test_unknown_source_is_refused(self):
         self._logo(); self.app.reload_assets(); self.app.set_band("Band A")
         with self.assertRaises(ValueError):
-            self.app.pick_source("loops/nope.ts")
+            self.app.set_backdrop_set(["loops/nope.ts"])
 
     def test_the_logo_follows_the_lights_silent_for_like_auto_dim(self):
         self._logo(); self.app.reload_assets(); self.app.set_band("Band A")
@@ -1129,12 +1132,11 @@ class AppTests(unittest.TestCase):
         self.assertIsNone(self.eng.last("override"))
         self.assertEqual(self.eng.last("pick"), "b")
 
-    def test_manual_keeps_the_camera_on_through_the_quiet(self):
+    def test_manual_with_auto_backdrop_shows_the_backdrop_in_the_quiet(self):
         self._quiet_with_a_phone()
-        self.app.set_control("manual")
-        self.assertIsNone(self.eng.last("override"))
-        self.assertFalse(self.app.state()["auto_logo"])
-        self.assertFalse(hasattr(self.app, "set_auto_logo"))      # no switch any more: it is part of auto and smart
+        self.app.set_control("manual"); self._quiet_ticks(2)
+        self.assertEqual("logo", self.eng.last("override"))
+        self.assertTrue(self.app.state()["auto_logo"])
 
     def test_tapping_the_logo_puts_it_on_even_with_music(self):
         self._logo(); self.app.reload_assets(); self.app.set_band("Band A")
@@ -1947,3 +1949,26 @@ class OnAirMeansStreamingTests(unittest.TestCase):
         self.app.set_mode("record")
         with self.assertRaises(ValueError):
             self.app.collect("a")
+
+
+class SharedThresholdTests(unittest.TestCase):
+    """The video's quiet threshold IS the lights' silence line: setting it here sets it on the lights."""
+    def setUp(self):
+        self.dir = tempfile.mkdtemp()
+        self.audio = FakeAudio(); self.audio.meter = {"kick": 900, "snare": 300, "floor": 5000, "source": "mixer", "silent_for": 0.0, "max": 20000}
+        self.sent = []
+        self.audio.set_floor = lambda v: (self.sent.append(v), float(v))[1]
+        self.app = App(os.path.join(self.dir, "s.json"), FakeEngine(), Registry(), self.audio, assets_dir=self.dir)
+
+    def test_the_state_carries_the_lights_meter(self):
+        self.assertEqual(900, self.app.state()["audio"]["meter"]["kick"])
+
+    def test_setting_the_threshold_sends_it_to_the_lights(self):
+        self.assertEqual(6000.0, self.app.set_threshold(6000))
+        self.assertEqual([6000], self.sent)
+
+    def test_a_silly_threshold_is_refused(self):
+        for bad in (-1, 0, 40000, "x", None):
+            with self.assertRaises(ValueError):
+                self.app.set_threshold(bad)
+        self.assertEqual([], self.sent)

@@ -4,6 +4,7 @@ import hashlib
 import hmac
 import json
 import os
+import random
 import re
 import secrets
 import socket
@@ -47,7 +48,7 @@ GUEST_FORGET_S = 10.0  # a guest page silent this long is gone: its tile goes (a
 GUEST_READ = "rtsp://127.0.0.1:8554"   # where the engine reads a guest's camera (MediaMTX; path = the guest's id)
 
 DEFAULTS = {"show": False, "live": False, "show_started": None, "output": "hdmi", "control": "auto", "band": None, "interval": 6.0, "silence_s": 4.0, "snapshot_every": 30,
-            "size": "1080p", "angles": {}, "quiet_source": {}, "quiet_rotate": False, "film_code": "", "guests_open": True, "public_open": False,
+            "size": "1080p", "angles": {}, "backdrop_set": {}, "auto_backdrop": True, "film_code": "", "guests_open": True, "public_open": False,
             "keep_recordings": True,    # kept for old settings files: Stop show never deletes anything any more
             "pin_hash": "", "pin_salt": "", "mac_url": "", "mac_key": "", "auto_collect": True, "target": ""}   # the operator PIN (salted PBKDF2): deleting anything asks for it
 PIN_RE = re.compile(r"\d{4,8}")
@@ -93,6 +94,7 @@ class App:
         self.s = self._load()
         self.director = Director(interval=self.s["interval"], start_timeout=6.0, retry_after=10.0, now=now)  # real phones: SRT handshake + keyframe can take 3-5 s
         self.director.set_mode(self.s["control"])
+        self.director.set_auto_backdrop(self.s.get("auto_backdrop", True))
         self._decision = None
         self._picked: Optional[str] = None
         self._silent = False
@@ -157,8 +159,9 @@ class App:
         self._usb_dev: Optional[str] = None
         self._usb_snap_at = 0.0
         self._usb_snapping = False
-        self._rot_id: Optional[str] = None        # quiet-screen rotation: the source on now (None = the chosen one)
-        self._rot_at = 0.0
+        self._bd_id: Optional[str] = None         # the backdrop on now: picked at random from the set each time it comes on
+        self._bd_on = False
+        self._rand = random.Random()
         self._guest_feat: Dict[str, float] = {}   # guest -> when its Feature me started (it lasts one interval)
         self._guest_wait: Dict[str, float] = {}   # guest -> when it may press Feature me again
         self.reload_assets()
@@ -544,7 +547,11 @@ class App:
         z = self.director.take_unzoom()
         if z is not None:                             # a tap or a feature ended the zoom: that phone drops its crop now
             self._crop(z, 1.0, 0.0)
-        self._rotate_quiet(d.logo)
+        if d.logo and not self._bd_on:                # the backdrop is coming on: pick one from the set, and stay on it
+            self._bd_on = True
+            self._pick_backdrop()
+        elif not d.logo:
+            self._bd_on = False
         if self._test_until and (self._streaming() or self.now() >= self._test_until):
             self._test_until = 0.0                    # the show started, or a minute passed: the test pattern ends by itself
         if self._test_until:
@@ -1096,13 +1103,34 @@ class App:
         self.assets = assets_mod.scan(self.assets_dir)
         self._sync_logo()
 
+    def _backdrop_set(self) -> List[str]:
+        """The band's chosen backdrops (logos and loop videos), like the lights' Favorites. Never empty while the band has any:
+        nothing chosen yet = every logo (or every source when it has no logo)."""
+        src = [x["id"] for x in assets_mod.sources(self.assets, self.s["band"])]
+        got = [i for i in (self.s.get("backdrop_set") or {}).get(self.s["band"] or "", []) if i in src]
+        if got:
+            return got
+        logos = [x["id"] for x in assets_mod.sources(self.assets, self.s["band"]) if x["kind"] == "logo"]
+        return logos or src
+
     def _quiet(self) -> Optional[dict]:
-        """The source shown when the band is quiet (and between shows): the one picked for this band, else its first logo.
-        With rotation on, while the quiet screen is on air it is whichever source the rotation is at."""
+        """The backdrop source: the one picked when it last came on, else the first of the set."""
         src = assets_mod.sources(self.assets, self.s["band"])
-        want = self._rot_id or (self.s.get("quiet_source") or {}).get(self.s["band"] or "")
-        return next((x for x in src if x["id"] == want), None) or next((x for x in src if x["kind"] == "logo"), None) \
-            or (src[0] if src else None)
+        bset = self._backdrop_set()
+        want = self._bd_id if self._bd_id in bset else (bset[0] if bset else None)
+        return next((x for x in src if x["id"] == want), None) or (src[0] if src else None)
+
+    def _pick_backdrop(self):
+        """A random one of the set, never the one shown last time when there is a choice (2026-11-19)."""
+        bset = self._backdrop_set()
+        if not bset:
+            return
+        pool = [i for i in bset if i != self._bd_id] or bset
+        new = self._rand.choice(pool)
+        if new != self._bd_id or self._quiet() is None or self._quiet()["id"] != new:
+            self._bd_id = new
+            self._sync_logo()
+            self.log("backdrop", source=new)
 
     def _ffmpeg_test_clip(self, path: str):
         """A looping test pattern clip (colour bars, grid, moving clock) made once with ffmpeg."""
@@ -1201,46 +1229,45 @@ class App:
                 self.log("code", locked=True)
             return False
 
-    def set_quiet_rotate(self, on: bool):
-        """The quiet screen steps through all the band's logos and videos, one per auto-change time, instead of staying on one."""
+    def set_backdrop_set(self, ids):
+        """The backdrops this band can show (at least one). If the one on now is taken out, another from the set comes on."""
         with self.lock:
-            self.s["quiet_rotate"] = bool(on); self._save()
-            if not on and self._rot_id is not None:
-                self._rot_id = None; self._sync_logo()
+            src = [x["id"] for x in assets_mod.sources(self.assets, self.s["band"])]
+            ids = [str(i) for i in (ids or [])]
+            if not ids or any(i not in src for i in ids):
+                raise ValueError("pick at least one of this band's backdrops")
+            self.s.setdefault("backdrop_set", {})[self.s["band"] or ""] = list(dict.fromkeys(ids)); self._save()
+            if self._bd_id not in ids:
+                self._bd_id = None
+                if self._bd_on:
+                    self._pick_backdrop()
+                else:
+                    self._sync_logo()
+            self.log("backdrop_set", n=len(ids))
             self.changed.notify_all()
 
-    def _rotate_quiet(self, on_air: bool):
-        """Called from _decide with whether the quiet screen is on air now. Steps to the next source each interval; when the
-        quiet screen goes off air the chosen source is back for next time."""
-        if not self.s.get("quiet_rotate") or not on_air:
-            if self._rot_id is not None:
-                self._rot_id = None; self._sync_logo()
-            self._rot_at = 0.0
-            return
-        src = [x["id"] for x in assets_mod.sources(self.assets, self.s["band"])]
-        if len(src) < 2:
-            return
-        t = self.now()
-        if self._rot_at == 0.0:
-            self._rot_at = t                           # just went on air: show the chosen source for one interval first
-            return
-        if t - self._rot_at >= self.s["interval"]:
-            cur = self._quiet()["id"] if self._quiet() else src[0]
-            self._rot_id = src[(src.index(cur) + 1) % len(src)] if cur in src else src[0]
-            self._rot_at = t
-            self._sync_logo()
-            self.log("quiet", source=self._rot_id)
+    def set_threshold(self, value) -> float:
+        """The quiet threshold, shared with the lights: it IS their silence line (one number, one detector, both iPads)."""
+        if isinstance(value, bool) or not isinstance(value, (int, float)) or not (1 <= value <= 32767):
+            raise ValueError("threshold must be 1-32767")
+        setter = getattr(self.audio, "set_floor", None)
+        if setter is None:
+            raise ValueError("the lights are not connected")
+        try:
+            got = setter(value)
+        except Exception as e:
+            raise ValueError("the lights did not take it: %s" % (e,))
+        self.log("threshold", value=got)
+        return got
 
-    def pick_source(self, sid: str):
-        """Tap on a logo or video tile: it goes on air now (until a camera is tapped) and becomes the quiet source."""
+    def set_auto_backdrop(self, on: bool):
+        """The Auto-backdrop switch: the backdrop comes on by itself in the quiet, in every mode (like the lights' Auto Dim)."""
         with self.lock:
-            if sid not in [x["id"] for x in assets_mod.sources(self.assets, self.s["band"])]:
-                raise ValueError("no such source for this band")
-            self.s.setdefault("quiet_source", {})[self.s["band"]] = sid; self._save()
-            self._sync_logo()
-            self.director.tap(LOGO)
-            self.log("source", source=sid)
+            self.s["auto_backdrop"] = bool(on); self._save()
+            self.director.set_auto_backdrop(bool(on))
+            self.log("auto_backdrop", on=bool(on))
             self._decide()
+            self.changed.notify_all()
 
     def _sync_logo(self):
         q = self._quiet()
@@ -1319,12 +1346,14 @@ class App:
             q = self._quiet()
             return {"show": self.s["show"], "live": self._streaming(), "mode": self._mode(), "output": self.s["output"], "control": self.s["control"], "band": self.s["band"], "bands": sorted(self.assets),
                     "has_logo": self._quiet() is not None, "angles": angles,
-                    "sources": [{"id": x["id"], "kind": x["kind"], "name": x["name"], "quiet": x["id"] == (q or {}).get("id")}
-                                for x in assets_mod.sources(self.assets, self.s["band"])],
+                    "sources": [{"id": x["id"], "kind": x["kind"], "name": x["name"], "quiet": x["id"] == (q or {}).get("id"),
+                                 "in_set": x["id"] in self._backdrop_set()} for x in assets_mod.sources(self.assets, self.s["band"])],
+                    "backdrop": {"set": self._backdrop_set(), "current": (q or {}).get("id"), "on": bool(self._bd_on)},
+                    "auto_backdrop": bool(self.s.get("auto_backdrop", True)),
                     "engine": st, "on_air": st.get("current"), "on_air_name": self._name_of(st.get("current")),
                     "audio": {"online": bool(getattr(self.audio, "online", True)), "levels": levels, "no_signal": no_signal,
-                              "silent": self.silence.silent},
-                    "alert_count": n_alerts, "server_time": self.now(), "interval": self.s["interval"], "size": self.s["size"], "auto_logo": self.director.auto_logo, "quiet_rotate": bool(self.s.get("quiet_rotate")), "film_code": self.s.get("film_code") or "", "guests_open": bool(self.s.get("guests_open", True)), "public_open": self.public_open(), "code_locked": self.code_locked(), "rig": self.rig_health(), "test_tvs": bool(self._test_until), "ready": self.readiness(), "report": self.show_report(),
+                              "silent": self.silence.silent, "meter": getattr(self.audio, "meter", None)},
+                    "alert_count": n_alerts, "server_time": self.now(), "interval": self.s["interval"], "size": self.s["size"], "auto_logo": self.director.auto_logo, "film_code": self.s.get("film_code") or "", "guests_open": bool(self.s.get("guests_open", True)), "public_open": self.public_open(), "code_locked": self.code_locked(), "rig": self.rig_health(), "test_tvs": bool(self._test_until), "ready": self.readiness(), "report": self.show_report(),
                     "airtime": {k: round(v, 1) for k, v in self._airtime.items()}, "keep_recordings": self.s["keep_recordings"], "pin_set": self.pin_is_set(), "pi_record": self._pi_record_state(), "auto_collect": bool(self.s.get("auto_collect", True)), "storage": self._storage_badge(), "mac": (self.mac.public() if self.mac and hasattr(self.mac, "public") else None), "targets": self.targets_view(), "target": self.s.get("target") if self.s.get("target") in self.targets else next((k for k, v in self.targets.items() if v is self.mac), ""), "webrtc": "webrtc" in (getattr(self.engine, "sinks", None) or {}),
                     "director": self.director.status(), "photo_every": self._photo_every({}), "smart_ok": self.picker is not None and bool(levels)}
 

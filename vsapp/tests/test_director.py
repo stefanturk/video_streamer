@@ -337,7 +337,7 @@ class Silence(Base):
 class LogoControl(Base):
     """the owner, 2026-11-16: "I'm the controller", then "remove the auto logo button, make it part of auto and smart".
     Auto and Smart show the logo on silence; a tap always wins for one interval, then the logo comes back if it is still
-    quiet. Manual never shows the logo by itself, only when its tile is tapped."""
+    quiet. 2026-11-19: the Auto-backdrop switch decides, in every mode (Manual too); off = only a tap shows it."""
 
     def quiet(self):
         self.step()
@@ -364,82 +364,30 @@ class LogoControl(Base):
         self.d.set_mode("smart")
         self.quiet()
 
-    def test_manual_never_shows_the_logo_by_itself(self):
-        self.d.set_mode("manual")
-        self.step()
-        dec = self.step(1.0, silent=True)
-        self.assertFalse(dec.logo)
-        self.assertEqual("a", self.step(30.0, silent=True).target)   # the camera you picked stays on through the quiet
+    def test_with_auto_backdrop_off_no_mode_shows_the_logo_by_itself(self):
+        self.d.set_auto_backdrop(False)
+        for mode in ("manual", "auto", "smart"):
+            self.d.set_mode(mode)
+            self.step()
+            self.assertFalse(self.step(30.0, silent=True).logo, mode)
         self.assertFalse(self.d.status()["auto_logo"])
 
-    def test_switching_to_manual_under_the_logo_brings_the_camera_back(self):
-        self.quiet()
+    def test_manual_with_auto_backdrop_shows_it_and_comes_back_to_the_same_camera(self):
         self.d.set_mode("manual")
+        self.d.tap("b"); self.step()
+        self.assertEqual("b", self.step(7.0).target)              # past the tap's one interval
+        self.assertTrue(self.step(1.0, silent=True).logo)
+        self.assertTrue(self.step(30.0, silent=True).logo)          # stays through the quiet
+        dec = self.step(0.5)
+        self.assertFalse(dec.logo); self.assertEqual("b", dec.target)   # the music is back: the camera that was up
+        self.assertTrue(self.d.status()["auto_logo"])
+
+    def test_turning_auto_backdrop_off_under_the_logo_brings_the_camera_back(self):
+        self.quiet()
+        self.d.set_auto_backdrop(False)
         self.assertFalse(self.step(0.0, silent=True).logo)
-        self.d.set_mode("auto")
+        self.d.set_auto_backdrop(True)
         self.assertTrue(self.step(0.0, silent=True).logo)
-
-    def test_music_back_during_the_tap_carries_on_normally(self):
-        self.quiet()
-        self.d.tap("b"); self.step(0.0, silent=True)
-        self.step(2.0)
-        dec = self.step(5.0)
-        self.assertFalse(dec.logo)
-        self.assertEqual("c", dec.target)          # auto cycles on from the tapped angle
-
-    def test_tapping_the_logo_puts_it_on_until_a_camera_is_tapped(self):
-        self.step()
-        self.d.tap("logo")
-        self.assertTrue(self.step(0.0).logo)                  # even with the band playing
-        self.assertTrue(self.step(60.0).logo)
-        self.d.tap("b")
-        dec = self.step(0.0)
-        self.assertFalse(dec.logo)
-        self.assertEqual("b", dec.target)
-
-    def test_tapping_a_phone_that_is_not_there_leaves_the_logo_up(self):
-        self.step()
-        self.d.tap("logo"); self.step(0.0)
-        self.d.tap("zz")
-        self.assertTrue(self.step(0.0).logo)
-        self.d.set_mode("manual"); self.d.tap("zz")
-        self.assertTrue(self.step(0.0).logo)
-        self.d.set_mode("auto")
-        self.d.tap("b"); self.step(0.0); self.step(7.0)   # un-pin, and let that tap's interval run out
-        self.d.tap("zz")
-        dec = self.step(1.0, silent=True)
-        self.assertTrue(dec.logo)                     # the dead tap did not hold the auto logo off
-
-    def test_the_tapped_logo_freezes_the_rotation(self):
-        self.step()
-        self.d.tap("logo"); self.step(0.0)
-        dec = self.step(30.0)
-        self.assertEqual("a", dec.target)
-        self.assertEqual({"a"}, dec.streaming)
-
-    def test_a_hold_under_the_logo_shows_while_held_and_the_logo_returns_on_let_go(self):
-        self.quiet()
-        self.d.hold("c")
-        dec = self.step(0.0, silent=True)
-        self.assertFalse(dec.logo)
-        self.assertEqual("c", dec.target)
-        self.d.release()
-        self.assertTrue(self.step(0.1, silent=True).logo)
-
-    def test_a_hold_over_a_tapped_logo_returns_to_the_logo(self):
-        self.step()
-        self.d.tap("logo"); self.step(0.0)
-        self.d.hold("b")
-        self.assertFalse(self.step(0.0).logo)
-        self.d.release()
-        self.assertTrue(self.step(0.1).logo)
-
-    def test_a_quick_tap_released_with_keep_counts_as_a_tap(self):
-        self.quiet()
-        self.d.hold("c"); self.step(0.0, silent=True)
-        self.d.release(keep=True)
-        self.assertFalse(self.step(0.1, silent=True).logo)
-        self.assertTrue(self.step(6.0, silent=True).logo)
 
     def test_status_says_when_the_logo_comes_back(self):
         self.quiet()

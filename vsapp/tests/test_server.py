@@ -161,10 +161,12 @@ class ServerTests(unittest.TestCase):
         code, body, h = self.call("/source/loops/backdrop.jpg")
         self.assertEqual((200, b"\xff\xd8jpg", "image/jpeg"), (code, body, h["Content-Type"]))
         self.assertEqual(404, self.call("/source/../../etc/passwd.jpg")[0])
-        code, r = self.js("/api/source", {"id": "loops/backdrop.ts"})
+        code, r = self.js("/api/backdrop_set", {"ids": ["loops/backdrop.ts"]})
         self.assertEqual(200, code)
-        self.assertTrue(r["state"]["sources"][0]["quiet"])
-        self.assertEqual(400, self.js("/api/source", {"id": "loops/nope.ts"})[0])
+        self.assertTrue(r["state"]["sources"][0]["in_set"])
+        self.assertEqual(400, self.js("/api/backdrop_set", {"ids": ["loops/nope.ts"]})[0])
+        self.assertEqual(400, self.js("/api/backdrop_set", {"ids": []})[0])
+        self.assertEqual(404, self.js("/api/source", {"id": "loops/backdrop.ts"})[0])       # one Backdrop tile now (2026-11-19)
 
     def test_phone_report_roundtrip_gives_stream_target_and_commands(self):
         self.js("/api/phone/report", {"id": "a", "model": "Pixel 7a", "battery_pct": 50})
@@ -249,8 +251,8 @@ class ServerTests(unittest.TestCase):
         self.assertEqual(404, self.js("/api/set_minutes", {"minutes": 75})[0])
 
     def test_quiet_rotation_switch(self):
-        self.assertEqual(200, self.js("/api/quiet_rotate", {"on": True})[0])
-        self.assertTrue(self.js("/state")[1]["quiet_rotate"])
+        self.assertEqual(200, self.js("/api/auto_backdrop", {"on": False})[0])
+        self.assertFalse(self.js("/state")[1]["auto_backdrop"])
 
     def test_release_of_one_finger(self):
         self.js("/api/show", {"on": True})

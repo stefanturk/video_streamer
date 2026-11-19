@@ -25,6 +25,56 @@ def make_clip(src: str, out: str, seconds: float = 10.0, ffmpeg: str = "ffmpeg",
     return out
 
 
+def _probe_seconds(path: str, ffmpeg: str) -> float:
+    ffprobe = os.path.join(os.path.dirname(ffmpeg), "ffprobe") if os.path.dirname(ffmpeg) else "ffprobe"
+    r = subprocess.run([ffprobe, "-v", "error", "-show_entries", "format=duration", "-of", "csv=p=0", path], capture_output=True, text=True, check=True)
+    return float(r.stdout.strip())
+
+
+def _probe_bitrate(path: str, ffmpeg: str) -> str:
+    """The clip's own video bitrate (so the reversed half looks the same); 4M when it can't be read."""
+    ffprobe = os.path.join(os.path.dirname(ffmpeg), "ffprobe") if os.path.dirname(ffmpeg) else "ffprobe"
+    try:
+        r = subprocess.run([ffprobe, "-v", "error", "-show_entries", "format=bit_rate", "-of", "csv=p=0", path], capture_output=True, text=True, check=True)
+        return str(max(500_000, int(r.stdout.strip())))
+    except Exception:
+        return "4M"
+
+
+def boomerang(clip: str, ffmpeg: str = "ffmpeg", seg_s: float = 5.0) -> bool:
+    """Make a loop video play forward then backward (2026-11-19), in place, so its loop never jumps back to the start. Reversing
+    needs every frame of a piece in memory, so it goes in `seg_s` pieces (5 s of 1080p is about 0.5 GB), joined in reverse order.
+    A `<clip>.bounce` marker says it is done; a second call does nothing and returns False."""
+    marker = clip + ".bounce"
+    if os.path.exists(marker):
+        return False
+    import shutil
+    import tempfile
+    total, rate = _probe_seconds(clip, ffmpeg), _probe_bitrate(clip, ffmpeg)
+    enc = ["-an", "-c:v", "libx264", "-preset", "veryfast", "-profile:v", "high", "-g", str(FPS), "-keyint_min", str(FPS), "-sc_threshold", "0",
+           "-bf", "0", "-b:v", rate, "-maxrate", rate, "-bufsize", rate, "-pix_fmt", "yuv420p", "-r", str(FPS)]
+    tmp = tempfile.mkdtemp(prefix="boomerang-", dir=os.path.dirname(os.path.abspath(clip)))
+    try:
+        parts, t, i = [], 0.0, 0
+        while t < total - 1e-3:
+            out = os.path.join(tmp, "r%04d.ts" % i)
+            subprocess.run([ffmpeg, "-v", "error", "-y", "-ss", "%.3f" % t, "-t", "%.3f" % min(seg_s, total - t), "-i", clip,
+                            "-vf", "reverse"] + enc + ["-f", "mpegts", out], check=True)
+            parts.append(out); t += seg_s; i += 1
+        lst = os.path.join(tmp, "list.txt")
+        with open(lst, "w") as f:
+            for p in [clip] + parts[::-1]:
+                f.write("file '%s'\n" % os.path.abspath(p).replace("'", "'\\''"))
+        joined = os.path.join(tmp, "joined.ts")
+        # one re-encode of the whole thing: the forward and reversed pieces share one clean timeline and keyframe rhythm
+        subprocess.run([ffmpeg, "-v", "error", "-y", "-f", "concat", "-safe", "0", "-i", lst] + enc + ["-f", "mpegts", joined], check=True)
+        os.replace(joined, clip)
+        open(marker, "w").write("forward then backward\n")
+        return True
+    finally:
+        shutil.rmtree(tmp, True)
+
+
 def scan(root: str) -> Dict[str, Dict[str, List[str]]]:
     """{band: {"logos": [paths], "loops": [paths]}} from the assets folder."""
     out: Dict[str, Dict[str, List[str]]] = {}

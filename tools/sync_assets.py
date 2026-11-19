@@ -67,12 +67,10 @@ def main():
     ap.add_argument("--band", required=True)
     ap.add_argument("--assets", default=os.path.join(HERE, "assets"))
     ap.add_argument("--seconds", type=float, default=60, help="length of each video loop")
-    ap.add_argument("paths", nargs="+")
+    ap.add_argument("paths", nargs="*", help="new logos/videos (none: just make the existing loops play forward then backward)")
     a = ap.parse_args()
     band_dir = os.path.join(a.assets, a.band)
-    todo = plan(a.paths, band_dir)
-    if not todo:
-        print("nothing new"); return
+    todo = plan(a.paths, band_dir) if a.paths else []
     for src, out in todo:
         os.makedirs(os.path.dirname(out), exist_ok=True)
         print(f"{os.path.basename(src)} -> {os.path.relpath(out, a.assets)}", flush=True)
@@ -82,7 +80,22 @@ def main():
             subprocess.run(A.clip_cmd(src, out + ".part"), check=True)
         os.replace(out + ".part", out)
         thumb(out)
+    bounced = bounce_loops(band_dir)
+    if not todo and not bounced:
+        print("nothing new"); return
     print("done: run tools/pi_install.sh to copy them to the Pi")
+
+
+def bounce_loops(band_dir: str, ffmpeg: str = "ffmpeg") -> list:
+    """Every loop video plays forward then backward (2026-11-19). Already-done ones carry a .bounce marker and are left alone."""
+    loops = os.path.join(band_dir, "loops"); done = []
+    for f in sorted(os.listdir(loops)) if os.path.isdir(loops) else []:
+        p = os.path.join(loops, f)
+        if f.endswith(".ts") and not os.path.exists(p + ".bounce"):
+            print(f"{f}: forward then backward…", flush=True)
+            if A.boomerang(p, ffmpeg):
+                done.append(p)
+    return done
 
 
 if __name__ == "__main__":

@@ -53,3 +53,29 @@ class AssetTests(unittest.TestCase):
 
 if __name__ == "__main__":
     unittest.main()
+
+
+@unittest.skipUnless(FFMPEG and FFPROBE, "ffmpeg needed")
+class BoomerangTests(unittest.TestCase):
+    """2026-11-19: loop videos play forward then backward, so the loop never visibly jumps back to the start."""
+    def setUp(self):
+        self.dir = tempfile.mkdtemp(); self.addCleanup(shutil.rmtree, self.dir, True)
+        self.clip = os.path.join(self.dir, "loop.ts")
+        subprocess.run([FFMPEG, "-v", "error", "-y", "-f", "lavfi", "-i", "testsrc2=s=320x180:r=30", "-t", "3", "-c:v", "libx264", "-g", "30",
+                        "-bf", "0", "-pix_fmt", "yuv420p", "-f", "mpegts", self.clip], check=True)
+
+    def dur(self, p):
+        r = subprocess.run([FFPROBE, "-v", "error", "-select_streams", "v:0", "-count_frames", "-show_entries", "stream=nb_read_frames",
+                            "-of", "csv=p=0", p], capture_output=True, text=True, check=True)
+        return int(r.stdout.split()[0])
+
+    def test_the_loop_becomes_forward_then_backward_about_twice_as_long(self):
+        n = self.dur(self.clip)
+        assets.boomerang(self.clip, seg_s=1.0)
+        m = self.dur(self.clip)
+        self.assertGreaterEqual(m, 2 * n - 3); self.assertLessEqual(m, 2 * n)
+
+    def test_doing_it_twice_does_not_double_it_again(self):
+        assets.boomerang(self.clip, seg_s=1.0); m = self.dur(self.clip)
+        self.assertFalse(assets.boomerang(self.clip, seg_s=1.0))
+        self.assertEqual(m, self.dur(self.clip))

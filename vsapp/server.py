@@ -516,8 +516,11 @@ def make_handler(app):
                         if self._pin_denied(body):
                             return
                     app.set_keep_recordings(bool(body["on"]))
-                elif path == "/api/source":
-                    app.pick_source(str(body["id"]))
+                elif path == "/api/backdrop_set":
+                    ids = body.get("ids")
+                    if not isinstance(ids, list) or len(ids) > 200:
+                        raise ValueError("bad ids")
+                    app.set_backdrop_set(ids)
                 elif path == "/api/test_tvs":
                     app.set_test_tvs(bool(body["on"]))
                 elif path == "/api/guests_open":
@@ -530,8 +533,10 @@ def make_handler(app):
                     if app.public_open() and body["on"] and self._pin_denied(body):   # changing the code while the door is open is the same decision
                         return
                     app.set_film_code(bool(body["on"]), str(body.get("value") or ""))
-                elif path == "/api/quiet_rotate":
-                    app.set_quiet_rotate(bool(body["on"]))
+                elif path == "/api/threshold":
+                    app.set_threshold(body.get("value"))
+                elif path == "/api/auto_backdrop":
+                    app.set_auto_backdrop(bool(body["on"]))
                 elif path == "/api/interval":
                     app.set_interval(float(body["seconds"]))
                 elif path == "/api/show":

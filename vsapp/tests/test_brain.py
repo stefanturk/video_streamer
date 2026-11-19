@@ -122,3 +122,18 @@ class ParseTests(unittest.TestCase):
 
 if __name__ == "__main__":
     unittest.main()
+
+
+class MeterFromLightsTests(unittest.TestCase):
+    """2026-11-19: the control room draws the lights' kick/snare meter and its silence line (shared threshold)."""
+    def test_kick_snare_and_the_threshold_come_through(self):
+        from vsapp.brain import meter_from_state
+        m = meter_from_state({"audio_kick_level_raw": 1200.4, "audio_snare_level_raw": 800, "audio_sound_floor": 5000,
+                              "audio_gate": 5000, "audio_source": "mixer", "audio_silent_for": 2.5})
+        self.assertEqual({"kick": 1200, "snare": 800, "floor": 5000, "source": "mixer", "silent_for": 2.5, "max": 20000}, m)
+
+    def test_an_old_or_broken_lights_state_gives_none(self):
+        from vsapp.brain import meter_from_state
+        self.assertIsNone(meter_from_state({}))
+        self.assertIsNone(meter_from_state("x"))
+        self.assertIsNone(meter_from_state({"audio_kick_level_raw": "loud", "audio_sound_floor": 5000}))

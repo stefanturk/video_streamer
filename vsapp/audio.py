@@ -6,7 +6,7 @@ import time
 import urllib.request
 from typing import Callable, List, Optional, Tuple
 
-from .brain import parse_lights_state, silent_for_from_state
+from .brain import meter_from_state, parse_lights_state, silent_for_from_state
 
 Audio = Tuple[List[float], Optional[bool]]
 
@@ -17,7 +17,7 @@ class LightsAudio:
 
     def __init__(self, url: str = "http://127.0.0.1:9000/state", now: Callable[[], float] = time.time, stale_s: float = 3.0):
         self.url, self.now, self.stale_s = url, now, stale_s
-        self._val: Audio = ([], None); self._at = 0.0; self._sf: Optional[float] = None
+        self._val: Audio = ([], None); self._at = 0.0; self._sf: Optional[float] = None; self._meter: Optional[dict] = None
         self._stop = threading.Event()
 
     def start(self):
@@ -35,7 +35,7 @@ class LightsAudio:
         try:
             with urllib.request.urlopen(self.url, timeout=1.5) as r:
                 obj = json.loads(r.read())
-                self._val, self._sf = parse_lights_state(obj), silent_for_from_state(obj)
+                self._val, self._sf, self._meter = parse_lights_state(obj), silent_for_from_state(obj), meter_from_state(obj)
                 self._at = self.now()
         except Exception:
             pass
@@ -46,6 +46,22 @@ class LightsAudio:
     @property
     def online(self) -> bool:
         return self.now() - self._at <= self.stale_s
+
+    @property
+    def meter(self) -> Optional[dict]:
+        """The lights' kick/snare meter and silence line, or None (stale, or an older lights build)."""
+        return self._meter if self.online else None
+
+    def set_floor(self, value: float) -> float:
+        """Move the lights' silence line (the threshold Auto Dim and our auto backdrop share). Returns what the lights took."""
+        url = self.url.rsplit("/", 1)[0] + "/mic_lights"
+        req = urllib.request.Request(url, data=json.dumps({"sound_floor": float(value)}).encode(), method="POST",
+                                     headers={"Content-Type": "application/json"})
+        with urllib.request.urlopen(req, timeout=3.0) as r:
+            got = json.loads(r.read()).get("sound_floor")
+        if self._meter is not None and got is not None:
+            self._meter = dict(self._meter, floor=int(round(float(got))))
+        return float(got if got is not None else value)
 
     @property
     def silent_for(self) -> Optional[float]:

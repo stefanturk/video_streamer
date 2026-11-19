@@ -72,6 +72,16 @@ button{font:inherit;color:inherit;border:0;background:none;cursor:pointer}
 .meters.silent i{background:#444}
 
 /* ── angle tiles ── */
+.qmeter{position:relative;width:86px;height:30px;border-radius:8px;background:#151922;border:1px solid #2a3040;cursor:pointer;overflow:hidden;flex:0 0 auto}
+.qmeter i{position:absolute;left:0;height:11px;background:#7bd88f;transition:width .15s}.qmeter i#qk{top:4px}.qmeter i.sn{top:15px;background:#59a8ff}
+.qmeter em{position:absolute;top:0;bottom:0;width:2px;background:#f2b84b}.qmeter.quiet{border-color:#f2b84b}.qmeter.dead{opacity:.35}
+#abbtn.on{background:#f2b84b;color:#111}
+.qrow{display:flex;align-items:center;gap:8px;margin:6px 0}.qrow b{width:48px;font-size:13px}.qbar{position:relative;flex:1;height:18px;background:#151922;border-radius:6px;overflow:hidden}
+.qbar i{position:absolute;left:0;top:0;bottom:0;background:#7bd88f}.qbar i.sn{background:#59a8ff}.qbar em{position:absolute;top:-40px;bottom:-40px;width:3px;background:#f2b84b}
+.bdgrid{display:grid;grid-template-columns:repeat(auto-fill,minmax(150px,1fr));gap:8px;margin-top:10px}
+.bdpick{position:relative;border:2px solid #2a3040;border-radius:10px;background:#151922;color:#ddd;padding:0;overflow:hidden;aspect-ratio:16/10;text-align:left}
+.bdpick img{width:100%;height:100%;object-fit:cover;opacity:.55}.bdpick span{position:absolute;left:8px;bottom:6px;font-weight:700}.bdpick small{display:block;font-weight:400;opacity:.7}
+.bdpick.on{border-color:#f2b84b}.bdpick.on img{opacity:1}.bdpick.on::after{content:"✓";position:absolute;right:8px;top:4px;color:#f2b84b;font-weight:800;font-size:20px}
 .strip{flex:0 0 auto;max-height:42vh;overflow-y:auto;display:grid;grid-template-columns:repeat(auto-fill,minmax(190px,1fr));gap:10px;padding:3px;touch-action:pan-y}
 .tile{position:relative;background:var(--panel);border:3px solid transparent;border-radius:10px;overflow:hidden;transition:border-color .12s,box-shadow .12s,opacity .12s;touch-action:none}
 .tile .shot{position:relative;aspect-ratio:16/9;background:#050505}
@@ -164,6 +174,8 @@ button{font:inherit;color:inherit;border:0;background:none;cursor:pointer}
   <span class="pill warn" id="rigpill" hidden></span>
   <div class="seg" id="modeseg"><button data-m="logo">Logo</button><button data-m="stream">Stream</button><button data-m="record">Record</button></div>
   <div class="seg" id="ctl"><button data-v="manual">Manual</button><button data-v="auto">Auto</button><button data-v="smart" id="smartbtn">Smart</button></div>
+  <button class="btn" id="abbtn" title="Auto backdrop: the backdrop comes on by itself when the band goes quiet, like the lights' Auto Dim">Auto backdrop</button>
+  <div class="qmeter" id="qmeter" title="Quiet meter"><i id="qk"></i><i id="qs" class="sn"></i><em id="qline"></em></div>
   <div class="every" id="every"><button data-d="-1" aria-label="faster">−</button><b id="everytxt">every 6 s</b><button data-d="1" aria-label="slower">+</button></div>
   <div class="spacer"></div>
   <button class="btn" id="hidebtn" title="Tuck away phones that are not connected">Hide offline</button>
@@ -295,6 +307,8 @@ $("#modeseg").onclick = e => {
   if (S.mode === "record" && !confirm("Stop recording? Every phone stops recording" + (m === "stream" ? " (streaming goes on)." : " and streaming stops."))) return;
   api("/api/mode", {mode: m}).then(() => toast(MODE_TOAST[m]));
 };
+$("#abbtn").onclick = () => api("/api/auto_backdrop", {on: !S.auto_backdrop}).then(() => toast(S.auto_backdrop ? "Auto backdrop off" : "Auto backdrop on: the backdrop comes on in the quiet"));
+$("#qmeter").onclick = () => openMeter();
 $("#ctl").onclick = e => { const b = e.target.closest("button"); if (b && !b.disabled) api("/api/control", {mode:b.dataset.v}); };
 $("#every").onclick = e => {
   const b = e.target.closest("button"); if (!b || !S) return;
@@ -444,31 +458,75 @@ function renderTile(a, d){
   b.className = "bat " + (p.charging ? "ok" : p.battery_pct < 10 ? "bad" : p.battery_pct < 20 ? "warn" : "");
     + p.alerts.map(x => `<span class="chip ${x.level}">${esc(x.text)}</span>`).join("");
 }
-// ── source tiles: the band's logos and videos. Tap = on the TVs now and it becomes the "quiet" source.
+// ── the Backdrop tile (2026-11-19): ONE tile for the band's logos and loop videos, like the lights' Favorites. Tap = on the TVs
+// now. Each time it comes on it picks one of the chosen set at random and stays on it. ⚙ = choose the set (and the band).
 function renderSources(){
-  const want = S.band ? S.sources : [];
   const box = $("#sources") || (() => { const e = document.createElement("div"); e.id = "sources"; e.style.display = "contents"; $("#strip").appendChild(e); return e; })();
   if (box.nextSibling) $("#strip").appendChild(box);
-  const key = S.band + "|" + want.map(x => x.id).join(",");
+  const bd = S.backdrop || {set: [], current: null}, cur = (S.sources || []).find(x => x.id === bd.current);
+  const key = S.band + "|" + (bd.current || "") + "|" + bd.set.length;
   if (box.dataset.key !== key) {
     box.dataset.key = key;
-    const list = want.length ? want : [{id:"", kind:"logo", name: S.band ? "no logo: black" : "choose a band"}];
-    box.innerHTML = list.map((x, i) => `<div class="tile logo src" data-id="${esc(x.id)}"><div class="shot">
-        ${x.id ? `<img alt="" src="/source/${esc(x.id.replace(/\.ts$/, ""))}.jpg" onerror="this.remove()">` : ""}
-        <span class="lname">${esc(x.name)}</span>${i === 0 ? `<button class="gear" aria-label="choose the band">⚙︎</button>` : ""}
+    box.innerHTML = `<div class="tile logo src" id="bdtile"><div class="shot">
+        ${cur ? `<img alt="" src="/source/${esc(cur.id.replace(/\.ts$/, ""))}.jpg" onerror="this.remove()">` : ""}
+        <span class="lname">${esc(S.band ? (cur ? cur.name : "no logo: black") : "choose a band")}</span><button class="gear" aria-label="choose the backdrops">⚙︎</button>
         <div class="badges"></div></div>
-      <div class="foot"><div class="name">${x.kind === "video" ? "Video" : "Logo"}</div><div class="bat"></div></div></div>`).join("");
-    box.querySelectorAll(".src").forEach(el => el.onclick = e => {
-      if (e.target.closest(".gear") || !el.dataset.id) return openBands();
-      api("/api/source", {id: el.dataset.id}).then(() => toast("On the TVs now. Also plays when the band is quiet."));
-    });
+      <div class="foot"><div class="name">Backdrop</div><div class="bat"></div></div></div>`;
+    $("#bdtile").onclick = e => {
+      if (e.target.closest(".gear") || !S.band) return openBackdrops();
+      api("/api/pick", {angle: "logo"}).then(() => toast("Backdrop on the TVs. Tap a camera to bring it back.")).catch(() => toast("This band has no backdrop"));
+    };
   }
-  box.querySelectorAll(".src").forEach(el => {
-    const x = want.find(y => y.id === el.dataset.id), quiet = !!(x && x.quiet);
-    el.classList.toggle("air", quiet && S.on_air === "logo");
-    $(".bat", el).textContent = quiet ? (S.auto_logo ? "plays when quiet" : "tap to play (manual)") : "tap to play";
-    $(".badges", el).innerHTML = quiet && S.on_air === "logo" ? `<span class="b air">ON AIR</span>` : "";
-  });
+  const el = $("#bdtile"), on = S.on_air === "logo";
+  el.classList.toggle("air", on);
+  $(".bat", el).textContent = bd.set.length + " in the mix" + (S.auto_backdrop ? " · auto" : "");
+  $(".badges", el).innerHTML = on ? `<span class="b air">ON AIR</span>` : "";
+}
+function openBackdrops(){
+  const src = S.sources || [], chosen = new Set((S.backdrop || {}).set || []);
+  showSheet(`<h2>Backdrop</h2><div class="hint">Pick the ones it may show. Each time the backdrop comes on (a tap, or the quiet with Auto backdrop on) it picks one of these at random and stays on it.</div>
+    <div class="bdgrid" id="bdgrid">${src.map(x => `<button class="bdpick ${chosen.has(x.id) ? "on" : ""}" data-id="${esc(x.id)}">
+        <img alt="" src="/source/${esc(x.id.replace(/\.ts$/, ""))}.jpg" onerror="this.remove()"><span>${esc(x.name)}<small>${x.kind === "video" ? "video" : "logo"}</small></span></button>`).join("") || `<div class="hint">This band has no logos or videos yet.</div>`}</div>
+    <label style="margin-top:14px">Band</label>
+    <div class="row" id="bands">${(S.bands || []).map(b => `<button class="btn ${b === S.band ? "go" : ""}" data-b="${esc(b)}">${esc(b)}</button>`).join("")}</div>
+    <div class="row" style="margin-top:14px"><button class="btn" style="margin-left:auto" onclick="closeSheet()">Done</button></div>`);
+  $("#bdgrid").onclick = e => {
+    const b = e.target.closest(".bdpick"); if (!b) return;
+    const ids = [...$("#bdgrid").querySelectorAll(".bdpick.on")].map(x => x.dataset.id), id = b.dataset.id;
+    const next = b.classList.contains("on") ? ids.filter(x => x !== id) : ids.concat(id);
+    if (!next.length) return toast("Keep at least one");
+    api("/api/backdrop_set", {ids: next}).then(() => b.classList.toggle("on")).catch(() => {});
+  };
+  $("#bands").onclick = e => { const b = e.target.closest("button"); if (b) api("/api/band", {band: b.dataset.b}).then(closeSheet); };
+}
+// ── the quiet meter: the lights' own kick/snare levels against their silence line, which is also ours (one threshold).
+function renderMeter(){
+  const m = S.audio && S.audio.meter, el = $("#qmeter"); if (!el) return;
+  el.classList.toggle("dead", !m);
+  if (!m) { el.title = "The lights are not sending levels"; $("#qk").style.width = $("#qs").style.width = "0"; return; }
+  const pc = v => Math.max(0, Math.min(100, v / m.max * 100)) + "%";
+  $("#qk").style.width = pc(m.kick); $("#qs").style.width = pc(m.snare); $("#qline").style.left = pc(m.floor);
+  el.classList.toggle("quiet", !!(S.audio && S.audio.silent));
+  el.title = "Kick " + m.kick + " · Snare " + m.snare + " · quiet below " + m.floor;
+  const big = $("#qbig");
+  if (big) { $("#qbk").style.width = pc(m.kick); $("#qbs").style.width = pc(m.snare); $("#qbline").style.left = $("#qbline2").style.left = pc(m.floor); $("#qbnow").textContent = "now " + Math.max(m.kick, m.snare) + " · quiet below " + m.floor + (S.audio.silent ? " · QUIET" : ""); }
+}
+// the lights' slider curve (cubed: most of the useful range is under 5000)
+const thToSlider = v => Math.round(Math.cbrt(Math.max(0, v) / 20000) * 1000), sliderToTh = x => Math.max(1, Math.round(Math.pow(x / 1000, 3) * 20000));
+function openMeter(){
+  const m = (S.audio && S.audio.meter) || {floor: 5000, max: 20000};
+  showSheet(`<h2>Auto backdrop</h2><div class="hint">The backdrop comes on when the band goes quiet, the same moment the lights dim. Quiet means kick and snare both under the amber line. The line is shared with the lights: moving it here moves it there.</div>
+    <div class="seg" id="abseg" style="display:flex;margin-top:10px"><button data-v="1" class="${S.auto_backdrop ? "on" : ""}">Auto backdrop on</button><button data-v="0" class="${S.auto_backdrop ? "" : "on"}">Off</button></div>
+    <div id="qbig" style="margin-top:14px"><div class="qrow"><b>Kick</b><div class="qbar"><i id="qbk"></i><em id="qbline"></em></div></div>
+      <div class="qrow"><b>Snare</b><div class="qbar"><i id="qbs" class="sn"></i><em id="qbline2"></em></div></div>
+      <div class="hint" id="qbnow"></div></div>
+    <label style="margin-top:12px">Quiet below</label><input type="range" id="qslider" min="1" max="1000" value="${thToSlider(m.floor)}" style="width:100%">
+    <div class="row" style="margin-top:14px"><button class="btn" style="margin-left:auto" onclick="closeSheet()">Done</button></div>`);
+  $("#abseg").onclick = e => { const b = e.target.closest("button"); if (b) api("/api/auto_backdrop", {on: b.dataset.v === "1"}).then(() => $("#abseg").querySelectorAll("button").forEach(x => x.classList.toggle("on", x === b))); };
+  let t = 0;
+  $("#qslider").oninput = e => { const v = sliderToTh(+e.target.value); if (S.audio && S.audio.meter) S.audio.meter.floor = v; renderMeter();
+    clearTimeout(t); t = setTimeout(() => api("/api/threshold", {value: v}).catch(() => toast("The lights did not take it")), 150); };
+  renderMeter();
 }
 
 function render(){
@@ -527,7 +585,8 @@ function render(){
   if (!S.angles.length && !empty) { empty = document.createElement("div"); empty.id = "emptymsg"; empty.className = "empty";
     empty.textContent = "No phones yet. Open the video_streamer app on a phone on this Wi-Fi: it appears here by itself."; $("#strip").prepend(empty); }
   if (S.angles.length && empty) empty.remove();
-  renderSources();
+  renderSources(); renderMeter();
+  $("#abbtn").classList.toggle("on", !!S.auto_backdrop);
   if (!render.deep) { render.deep = true; const mm = location.hash.match(/settings=([\w.-]+)/); if (mm && S.angles.some(a => a.id === mm[1])) openSheet(mm[1]); }
   if (sheetId) updateSheetLive();
 }
@@ -768,16 +827,7 @@ async function pinnedPost(path, body){            // a control that asks for the
   return r;
 }
 async function deleteWithPin(body){ return (await pinnedPost("/api/delete", body)).ok; }
-function openBands(){
-  showSheet(`<h2>Band</h2><div class="hint">Its logos and videos become tiles. The one you tap last also plays whenever the band is quiet and between shows.</div>
-    <div class="row" id="bands" style="margin-top:12px">${S.bands.map(b => `<button class="btn ${b === S.band ? "go" : ""}" data-b="${esc(b)}">${esc(b)}</button>`).join("")}</div>
-    <label style="margin-top:14px">When it is quiet</label>
-    <div class="seg" id="q_rot" style="display:flex"><button data-v="0" class="${S.quiet_rotate ? "" : "on"}">One screen</button><button data-v="1" class="${S.quiet_rotate ? "on" : ""}">Rotate all</button></div>
-    <div class="hint">Rotate all: the quiet screen steps through every logo and video, one per auto-change time.</div>
-    <div class="row" style="margin-top:14px"><button class="btn" style="margin-left:auto" onclick="closeSheet()">Done</button></div>`);
-  $("#q_rot").onclick = e => { const b = e.target.closest("button"); if (!b) return; api("/api/quiet_rotate", {on: b.dataset.v === "1"}).then(() => { $("#q_rot").querySelectorAll("button").forEach(x => x.classList.toggle("on", x === b)); }); };
-  $("#bands").onclick = e => { const b = e.target.closest("button"); if (b) api("/api/band", {band:b.dataset.b}).then(closeSheet); };
-}
+function openBands(){ openBackdrops(); }
 let lensWant = null;
 function openSheet(id){
   sheetId = id; const a = S.angles.find(x => x.id === id);

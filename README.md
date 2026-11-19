@@ -32,6 +32,7 @@ The app on the Pi (or the Mac) that receives every phone, cuts between them and 
 | Do this | Command |
 |---|---|
 | Run the whole thing on the Mac with real phones (SRT in Docker, MediaMTX, https film link) | `tools/mac_show.sh` |
+| The Mac app (Steezy Studio installs it): your Pi or this Mac, no Terminal or Docker; data in `~/Library/Application Support/Video Streamer` (put band folders in its `assets/`), log `~/Library/Logs/video_streamer.log` | `./make_app.sh`, see `mac/launcher.py` |
 | Run it with fake phones, nothing else needed | `python3 -m vsapp --sim --port 9301` |
 | Pi tests | `python3 -m pytest -q vsapp` |
 | Phone app tests | `./build_android.sh test` |

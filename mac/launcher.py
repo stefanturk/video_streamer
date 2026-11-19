@@ -1,0 +1,221 @@
+#!/usr/bin/env python3
+"""Video Streamer as a Mac app: a window around the same control room the Pi runs (host.local).
+
+It opens on the shared Steezy start page (pi_or_mac.py, the same one Stage Lighting uses): it looks for
+a Pi running Video Streamer (the address used last, then host.local and host.local:9200).
+  - "Use the Pi" shows the Pi's control room in the window and runs nothing on this Mac.
+  - "Run on this Mac" runs the show here: the phones stream SRT to this Mac (ports 9100+), the
+    control room is on http://localhost:9200 (other devices: http://<this Mac's address>:9200).
+  - No Pi found: run here, or "Connect to my Pi..." with your own Pi's address (remembered).
+
+Running here is tools/mac_show.sh without Terminal or Docker: the Steezy Studio engine's ffmpeg has
+SRT built in. MediaMTX (bundled by make_app.sh when it could fetch it) gives the near-live preview and
+lets guests film from their phones' browsers; without it the preview falls back to HLS and guests can't
+film. The Mac stays awake while the show runs here (caffeinate). Nothing in vsapp/ is Mac-specific.
+
+Settings, band logos and loops (assets/), the guests' certificate and the HLS segments live in
+~/Library/Application Support/Video Streamer, never in the app (a signed bundle is read-only).
+Log: ~/Library/Logs/video_streamer.log.
+
+    python3 launcher.py               the window (what the app runs)
+    python3 launcher.py --serve       only the server (the window starts this itself)
+"""
+from __future__ import annotations
+
+import os
+import signal
+import socket
+import subprocess
+import sys
+import threading
+import time
+import urllib.error
+import urllib.request
+
+APP_NAME = "Video Streamer"
+HOST = "127.0.0.1"
+PORT = 9200                     # the Pi answers on 80 (and 9200): the Mac never pretends to be host.local
+SRT_BASE = 9100                 # phones stream here, one UDP port per phone
+TLS_PORT = 9443                 # the guests' camera page (https; 443 on the Pi)
+LIGHTS = "http://127.0.0.1:9100/state"      # Stage Lighting's Mac app, when it runs on this Mac too
+PI_ADDRESSES = ["host.local", "host.local:9200"]
+HERE = os.path.dirname(os.path.abspath(__file__))
+LOG = os.path.expanduser("~/Library/Logs/video_streamer.log")
+ENGINE_BIN = os.path.expanduser("~/Library/Application Support/Steezy Studio/engine/bin")
+
+
+def data_dir() -> str:
+    return os.environ.get("VIDEO_STREAMER_DATA") or os.path.expanduser("~/Library/Application Support/Video Streamer")
+
+
+def with_engine_path(env: dict, engine_bin: str = ENGINE_BIN) -> dict:
+    """The Studio engine's ffmpeg/ffprobe first (they have SRT; Homebrew's don't), then Homebrew, then the rest."""
+    env = dict(env)
+    env["PATH"] = ":".join([engine_bin, "/opt/homebrew/bin", "/usr/local/bin", env.get("PATH") or "/usr/bin:/bin"])
+    return env
+
+
+def mediamtx_paths(res: str = HERE) -> tuple:
+    return os.path.join(res, "mediamtx", "mediamtx"), os.path.join(res, "mediamtx", "mediamtx-mac.yml")
+
+
+def server_args(data: str, mediamtx: bool) -> list:
+    a = ["--port", str(PORT), "--srt-base", str(SRT_BASE), "--settings", os.path.join(data, "settings.json"),
+         "--assets", os.path.join(data, "assets"), "--hls-dir", os.path.join(data, "hls"), "--lights", LIGHTS]
+    if mediamtx:                # MediaMTX relays the program (WebRTC preview) and the guests' cameras
+        a += ["--webrtc-srt", "udp://127.0.0.1:8891", "--tls-port", str(TLS_PORT)]
+    return a
+
+
+def _exit_with_parent(parent_pid: int) -> None:
+    """The show must not outlive its window: SIGTERM ourselves (vsapp shuts down cleanly on it)."""
+    def watch():
+        while True:
+            time.sleep(1.0)
+            if os.getppid() != parent_pid:
+                os.kill(os.getpid(), signal.SIGTERM)
+                time.sleep(8)
+                os._exit(0)
+    threading.Thread(target=watch, daemon=True).start()
+
+
+def serve() -> None:
+    """The child: MediaMTX (if bundled), then vsapp's own main() with the Mac's arguments."""
+    data = data_dir()
+    for sub in ("assets", "hls"):
+        os.makedirs(os.path.join(data, sub), exist_ok=True)
+    sys.pycache_prefix = os.path.join(data, "pycache")         # the bundle stays untouched
+    os.environ.update(with_engine_path(os.environ))
+    _exit_with_parent(os.getppid())
+    mtx_bin, mtx_conf = mediamtx_paths()
+    mtx = None
+    if os.access(mtx_bin, os.X_OK):
+        try:
+            mtx = subprocess.Popen([mtx_bin, mtx_conf], stdout=open(os.path.join(data, "mediamtx.log"), "ab"),
+                                   stderr=subprocess.STDOUT, cwd=data)
+        except OSError as e:
+            print("MediaMTX could not start (%s): no near-live preview, guests can't film" % e, flush=True)
+    sys.path.insert(0, HERE)
+    os.chdir(data)
+    try:
+        from vsapp.__main__ import main as vsapp_main
+        vsapp_main(server_args(data, mediamtx=mtx is not None))
+    finally:
+        if mtx is not None and mtx.poll() is None:
+            mtx.terminate()
+            try:
+                mtx.wait(timeout=5)
+            except subprocess.TimeoutExpired:
+                mtx.kill()
+
+
+def port_busy(port: int) -> bool:
+    """Something already answers on this port (an old tools/mac_show.sh, another copy of the app)."""
+    try:
+        with socket.create_connection((HOST, port), timeout=0.5):
+            return True
+    except OSError:
+        return False
+
+
+def wait_until_up(child, port: int = PORT, seconds: float = 40.0) -> bool:
+    end = time.time() + seconds
+    while time.time() < end:
+        if child.poll() is not None:
+            return False
+        try:
+            urllib.request.urlopen("http://%s:%d/state" % (HOST, port), timeout=1.0)
+            return True
+        except urllib.error.HTTPError:
+            return True
+        except Exception:
+            time.sleep(0.4)
+    return False
+
+
+def log_tail(lines: int = 6) -> str:
+    try:
+        with open(LOG, errors="replace") as f:
+            return "".join(f.readlines()[-lines:]).strip()
+    except OSError:
+        return ""
+
+
+def show_problem(text: str) -> None:
+    script = 'display dialog "%s" with title "%s" buttons {"OK"} default button 1 with icon caution' % (
+        text.replace('"', "'")[:900], APP_NAME)
+    try:
+        subprocess.run(["osascript", "-e", script], capture_output=True, timeout=300)
+    except (OSError, subprocess.SubprocessError):
+        pass
+
+
+def _shared():
+    """The Steezy start page: beside this file in the app, or in the neighbouring steezy_studio folder."""
+    try:
+        import pi_or_mac
+    except ImportError:
+        sys.path.insert(0, os.path.join(HERE, "..", "..", "steezy_studio", "build"))
+        import pi_or_mac
+    return pi_or_mac
+
+
+class Local:
+    """The show on this Mac, started at most once however often "Run on this Mac" is pressed."""
+
+    def __init__(self, popen=subprocess.Popen, wait=None, port_busy=port_busy):
+        self.popen, self.wait, self.child, self.awake = popen, wait or wait_until_up, None, None
+        self.port_busy = port_busy
+
+    def __call__(self) -> tuple:
+        if self.child is None or self.child.poll() is not None:
+            # Never trust a port someone else holds: our server would fail to start while the
+            # "is it up?" check got its answer from the other one.
+            if self.port_busy(PORT):
+                return False, ("Something else on this Mac is already using port %d (an old tools/mac_show.sh, "
+                               "or %s open twice?). Close it and press Run on this Mac again." % (PORT, APP_NAME))
+            os.makedirs(data_dir(), exist_ok=True)
+            self.child = self.popen([sys.executable, "-u", os.path.abspath(__file__), "--serve"])
+        if not self.wait(self.child):
+            return False, "%s could not start.\n\n%s\n\nFull log: %s" % (APP_NAME, log_tail(), LOG)
+        if self.awake is None and self.popen is subprocess.Popen:
+            try:                    # no sleep (screen or Wi-Fi) while the show runs here; ends with this process
+                self.awake = subprocess.Popen(["caffeinate", "-dimsu", "-w", str(os.getpid())])
+            except OSError:
+                pass
+        return True, "http://%s:%d/" % (HOST, PORT)
+
+    def stop(self) -> None:
+        for p, grace in ((self.child, 10), (self.awake, 2)):
+            if p is not None and p.poll() is None:
+                p.terminate()
+                try:
+                    p.wait(timeout=grace)
+                except subprocess.TimeoutExpired:
+                    p.kill()
+
+
+def make_start(run_here, opener=urllib.request.urlopen):
+    P = _shared()
+    return P.Start(APP_NAME, data_dir(), PI_ADDRESSES,
+                   lambda url: P.looks_like(url, P.video_state, opener=opener), run_here, "the show")
+
+
+def main(argv: list) -> int:
+    if argv and argv[0] == "--serve":
+        serve()
+        return 0
+    local = Local()
+    try:
+        import webview                     # imported late so the helpers above work without it
+        start = make_start(local)
+        start.attach(webview.create_window(APP_NAME, html=_shared().page(APP_NAME), js_api=start,
+                                           width=1280, height=860, min_size=(800, 560)))
+        webview.start()
+    finally:
+        local.stop()
+    return 0
+
+
+if __name__ == "__main__":
+    sys.exit(main(sys.argv[1:]))

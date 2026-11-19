@@ -40,6 +40,7 @@ The app on the Pi (or the Mac) that receives every phone, cuts between them and 
 | Browser checks (headless Chrome, fake camera; need `tools/mac_show.sh` running) | `python3 tools/film_test.py`, `tools/coexist_test.py`, `tools/film_reconnect_test.py` |
 | Read-only look at the Pi before a deploy | `tools/pi_preflight.sh` |
 | Deploy to the Pi (restarts only video_streamer and video_mediamtx) | `tools/pi_install.sh`, steps in `docs/pi-deploy-0.20.md` |
+| From HomeNet (the house Wi-Fi): lights `http://192.168.68.53:9000`, mixer `http://192.168.68.53:8200` (the Pi relays it to 192.168.8.200) | relay: `tools/pi_mixer_relay.sh`; firewall: `tools/pi_firewall.sh` (type keep), check with `tools/pi_firewall_check.sh` |
 
 Keys in the control room: 1-9 cut to that camera, B back, L logo now, M / A / S manual / auto / smart.
 More: `docs/ideas.md` (what else would help), `docs/big-plans.md` (real domains, security and what each route exposes),

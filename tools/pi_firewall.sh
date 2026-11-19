@@ -1,17 +1,23 @@
 #!/bin/bash
 # Put the Wi-Fi-side firewall on the Pi. Run it yourself from the Mac's Terminal (it asks for the Pi's password once, for sudo).
 #   tools/pi_firewall.sh            test tools/pi_nftables.conf for 90 s; type  keep  to make it permanent, anything else (or nothing) undoes it
-#   tools/pi_firewall.sh remove     take it off again (run from the travel router side: SSH is closed to the Wi-Fi once the firewall is on)
+#   tools/pi_firewall.sh remove     take it off again (works from HomeNet too, through the router hop)
 # Only wlan0 (HomeNet etc.) is filtered; the wired travel router side is never touched, so this can't lock you out of the Pi.
 set -eu
 HERE="$(cd "$(dirname "$0")" && pwd)"
 PI="${PI:-stefan@192.168.8.161}"
+PISSH="${PISSH:-$HOME/Desktop/Python/stage_lighting/scripts/pissh.sh}"
+# On the travel router Wi-Fi the Pi's wired address answers directly; from HomeNet go through the router hop
+# (pissh.sh). The hop has no terminal, which is fine: sudo needs no password on the Pi and "read" still reads the answer.
+on_pi() {
+  if nc -z -G 3 "${PI#*@}" 22 >/dev/null 2>&1; then ssh -t "$PI" "$1"; else "$PISSH" "$1"; fi
+}
 if [ "${1:-}" = "remove" ]; then
-  ssh -t "$PI" "sudo /usr/sbin/nft delete table inet vs_wifi_guard 2>/dev/null || true; sudo rm -f /etc/nftables.d/vs_wifi_guard.nft; echo removed; sudo /usr/sbin/nft list tables"
+  on_pi "sudo /usr/sbin/nft delete table inet vs_wifi_guard 2>/dev/null || true; sudo rm -f /etc/nftables.d/vs_wifi_guard.nft; echo removed; sudo /usr/sbin/nft list tables"
   exit 0
 fi
 CONF_B="$(base64 < "$HERE/pi_nftables.conf")"
-ssh -t "$PI" "set -e
+on_pi "set -e
 NFT=/usr/sbin/nft
 [ -x \$NFT ] || sudo apt-get install -y nftables
 echo '$CONF_B' | base64 -d > /tmp/vs_wifi_guard.nft

@@ -3,7 +3,7 @@
 # CHANGES THE PI: copies the code to ~/video_streamer and (re)installs the video_streamer systemd service.
 # It never touches stage_lighting's files or service. Run it only with the owner's OK.
 #
-#   tools/pi_install.sh            copy code + install/restart the service
+#   tools/pi_install.sh            copy code + install/restart the service (and the mixer relay, tools/pi_mixer_relay.sh)
 #   tools/pi_install.sh --sim      also copy the Mac's sim clips (out/sim) so the soak can run on the Pi
 #   tools/pi_install.sh --no-start copy + install the unit but leave the service stopped
 #   tools/pi_install.sh --sd-storage  also run the storage helper on the SD card (tests only: ~/vs_store, 2 GB kept free): phones send
@@ -22,7 +22,7 @@ done
 
 TAR="$(mktemp -t vsapp_pi).tgz"
 trap 'rm -f "$TAR"' EXIT
-items="vsapp vsswitch tools/soak.py tools/pi_preflight.sh tools/mac_helper.py"
+items="vsapp vsswitch tools/soak.py tools/pi_preflight.sh tools/mac_helper.py tools/mixer_relay.py"
 [ -d assets ] && items="$items assets"
 [ -x tools/mediamtx/bin/mediamtx ] && items="$items tools/mediamtx" || echo "note: no MediaMTX (run tools/fetch_mediamtx.sh): the iPad preview stays on HLS"
 [ "$SIM" = 1 ] && items="$items out/sim"
@@ -138,3 +138,6 @@ sudo systemctl enable video_streamer >/dev/null 2>&1
 if [ $START = 1 ]; then sudo systemctl restart video_streamer; sleep 3; fi
 echo \"helper_sd: \$(systemctl is-active video_helper_sd 2>/dev/null)  video_streamer: \$(systemctl is-active video_streamer)  mediamtx: \$(systemctl is-active video_mediamtx 2>/dev/null)  stage_lighting: \$(systemctl is-active stage_lighting)\"
 "
+
+# The mixer relay (HomeNet -> :8200 -> the mixer): its own small service, installed the same way every time.
+if [ $START = 1 ]; then tools/pi_mixer_relay.sh || echo "warning: the mixer relay did not install (the show itself is fine)"; fi

@@ -32,9 +32,12 @@ class WifiGuardTests(unittest.TestCase):
         self.assertTrue({8189, 5353} <= accepted("udp"))
         self.assertTrue(set(range(9100, 9132)) <= accepted("udp"))                    # SRT ports for up to 32 angles
 
-    def test_ssh_and_the_lights_are_not_open_to_the_wifi(self):
-        for port in (22, 9000):
-            self.assertNotIn(port, accepted("tcp")); self.assertNotIn(port, accepted("udp"))
+    def test_ssh_is_not_open_to_the_wifi(self):
+        self.assertNotIn(22, accepted("tcp")); self.assertNotIn(22, accepted("udp"))
+
+    def test_the_lights_and_the_mixer_relay_are_open_to_the_wifi(self):
+        # the owner, 2026-11-19: lights (9000) and the mixer (8200 -> tools/mixer_relay.py -> 192.168.8.200) from HomeNet
+        self.assertTrue({9000, 8200} <= accepted("tcp"))
 
     def test_everything_else_from_the_wifi_is_dropped_after_the_accepts(self):
         wl = [l for l in RULES if l.startswith('iifname "wlan0"')]
@@ -78,7 +81,7 @@ class WifiGuardTests(unittest.TestCase):
         self.assertGreater(sh.index("/etc/nftables.d/vs_wifi_guard.nft", keep), keep)  # ...and only installed for boot after "keep"
 
     def test_the_scripts_are_valid_shell(self):
-        for name in ("pi_firewall.sh", "pi_firewall_check.sh"):
+        for name in ("pi_firewall.sh", "pi_firewall_check.sh", "pi_mixer_relay.sh", "pi_install.sh"):
             path = os.path.join(TOOLS, name)
             self.assertEqual(0, subprocess.run(["bash", "-n", path]).returncode, name)
 

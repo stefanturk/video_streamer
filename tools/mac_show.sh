@@ -49,6 +49,9 @@ ARGS=(--docker --port 9200 --srt-base 9100 --settings out/mac/settings.json --as
 if [ -n "${RECORD_DIR:-}" ]; then      # try the Pi's recording on the Mac: RECORD_DIR=out/mac/rec tools/mac_show.sh
   mkdir -p "$RECORD_DIR"; ARGS+=(--record-dir "$RECORD_DIR" --record-allow-root --record-floor-gb 1)
 fi
+if [ -n "${WEBCAM:-}" ]; then          # the Mac's own camera as the USB camera: WEBCAM=avfoundation:0 tools/mac_show.sh
+  ARGS+=(--webcam "$WEBCAM")
+fi
 if [ -n "${HDMI:-}" ]; then
   MPV="mpv --no-terminal --really-quiet --profile=low-latency --untimed --no-cache --demuxer-lavf-o=fflags=+nobuffer --fs --fs-screen=$SCREEN --keep-open=no -"
   ARGS+=(--hdmi-cmd "$MPV")

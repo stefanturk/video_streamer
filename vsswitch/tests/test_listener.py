@@ -52,3 +52,48 @@ class PullReaderTests(unittest.TestCase):
         th.start(); time.sleep(1.0); stop.set(); th.join(2)
         self.assertGreaterEqual(len(open(count).read()), 3)
         self.assertFalse(th.is_alive())
+
+
+class WebcamTests(unittest.TestCase):
+    """A USB camera / HDMI capture dongle on the Pi (v4l2): its own H.264 is copied, never re-encoded."""
+    DEV = "/dev/v4l/by-id/usb-HDMI_3.0_USB_Camera_X-video-index0"
+
+    def test_it_asks_the_camera_for_its_own_h264_and_copies_it(self):
+        from vsswitch.run import webcam_cmd
+        argv = webcam_cmd(self.DEV, (1920, 1080), "ffmpeg")
+        self.assertEqual("ffmpeg", argv[0])
+        self.assertEqual("v4l2", argv[argv.index("-f") + 1])
+        self.assertEqual("h264", argv[argv.index("-input_format") + 1])
+        self.assertEqual("1920x1080", argv[argv.index("-video_size") + 1])
+        self.assertEqual("30", argv[argv.index("-framerate") + 1])
+        i = argv.index("-i")
+        self.assertEqual(self.DEV, argv[i + 1])
+        self.assertLess(argv.index("-input_format"), i)                 # input options come before -i
+        self.assertEqual(["-c", "copy"], argv[argv.index("-c"):argv.index("-c") + 2])
+        self.assertEqual(["-f", "mpegts", "-"], argv[-3:])
+
+    def test_4k_is_just_another_size(self):
+        from vsswitch.run import webcam_cmd
+        self.assertEqual("3840x2160", webcam_cmd(self.DEV, (3840, 2160))[webcam_cmd(self.DEV, (3840, 2160)).index("-video_size") + 1])
+
+    def test_the_mac_stand_in_encodes_the_built_in_camera(self):
+        from vsswitch.run import webcam_cmd
+        argv = webcam_cmd("avfoundation:0", (1920, 1080), "ffmpeg")
+        self.assertEqual("avfoundation", argv[argv.index("-f") + 1])
+        self.assertEqual("0", argv[argv.index("-i") + 1])
+        self.assertEqual("libx264", argv[argv.index("-c:v") + 1])
+        self.assertEqual("30", argv[argv.index("-g") + 1])              # a keyframe every second: clean cuts
+
+    def test_it_tries_again_when_the_camera_is_unplugged_and_stops_when_asked(self):
+        import os, queue, sys, tempfile, threading, time
+        from vsswitch.run import webcam_reader
+        d = tempfile.mkdtemp(); count = os.path.join(d, "n")
+        fake = os.path.join(d, "fake.py")
+        with open(fake, "w") as fh:
+            fh.write(f"open({count!r}, 'a').write('x')\n")              # like ffmpeg with no device: exits at once
+        stop = threading.Event()
+        th = threading.Thread(target=webcam_reader, args=("usb", self.DEV, (1920, 1080), f"{sys.executable} {fake}", queue.Queue(), stop),
+                              kwargs={"retry_s": 0.05}, daemon=True)
+        th.start(); time.sleep(1.0); stop.set(); th.join(2)
+        self.assertGreaterEqual(len(open(count).read()), 3)
+        self.assertFalse(th.is_alive())

@@ -13,7 +13,12 @@ from vsapp.registry import Registry
 class FakeEngine:
     def __init__(self):
         self.calls = []; self.defined = {}; self.output = "neither"
-    def define(self, name, kind, port=None, path=None): self.defined[name] = (kind, port, path); self.calls.append(("define", name))
+    sizes = None; live = None; keyframes = None; drive = False
+    def define(self, name, kind, port=None, path=None, size=None):
+        self.defined[name] = (kind, port, path); self.calls.append(("define", name))
+        if size is not None:
+            (self.sizes if self.sizes is not None else self.__dict__.setdefault("sizes", {})).update({name: tuple(size)})
+    def key_frame(self, name): return (self.keyframes or {}).get(name)
     def undefine(self, name): self.defined.pop(name, None); self.calls.append(("undefine", name))
     def set_output(self, m): self.output = m; self.calls.append(("output", m))
     def set_control(self, m): self.calls.append(("control", m))
@@ -21,7 +26,7 @@ class FakeEngine:
     def set_override(self, n): self.calls.append(("override", n))
     def set_fallback(self, n): self.calls.append(("fallback", n))
     current = None
-    def status(self): return {"current": self.current, "live": [], "output": self.output}
+    def status(self): return {"current": self.current, "live": list(self.live or []), "output": self.output}
     def set_streaming(self, names): self.calls.append(("streaming", set(names)))
     def last(self, kind): return [c for c in self.calls if c[0] == kind][-1][1]
     rec_on = False; rec_why = ""
@@ -1649,3 +1654,81 @@ class GuestTests(unittest.TestCase):
         self.app.report(guest(), "1.2.3.4")
         self.app.pick("guest-ab12")
         self.assertEqual("guest-ab12", self.eng.last("pick"))
+
+
+
+class UsbCameraTests(unittest.TestCase):
+    DEV = "/dev/v4l/by-id/usb-HDMI_3.0_USB_Camera_X-video-index0"
+
+    def setUp(self):
+        self.dir = tempfile.mkdtemp(); self.t = [1000.0]
+        self.eng = FakeEngine(); self.eng.sizes = {}; self.eng.live = []; self.eng.keyframes = {}
+        self.app = App(os.path.join(self.dir, "settings.json"), self.eng, Registry(now=lambda: self.t[0]), FakeAudio(),
+                       assets_dir=os.path.join(self.dir, "assets"), now=lambda: self.t[0], srt_base=9000)
+
+    def _tick(self, dt=0.3):
+        self.t[0] += dt; self.app.tick()
+
+    def test_not_plugged_in_means_nothing_at_all(self):
+        self.assertEqual([], self.app.state()["angles"])
+        self.assertEqual(["no phones connected yet"], [p for p in self.app.readiness()["problems"] if "phones" in p])
+
+    def test_plugging_it_in_makes_a_first_angle_at_1080p(self):
+        self.app.report(rep("p1"), "192.168.8.161")
+        self.app.usb_seen(self.DEV)
+        self.assertEqual(("usb", None, self.DEV), self.eng.defined["usb"])
+        self.assertEqual((1920, 1080), self.eng.sizes["usb"])
+        angles = self.app.state()["angles"]
+        self.assertEqual(["usb", "p1"], [a["id"] for a in angles])          # first in the tile order
+        self.assertEqual("usb", angles[0]["kind"]); self.assertEqual("USB camera", angles[0]["name"])
+
+    def test_it_is_what_goes_on_air_when_streaming_starts(self):
+        self.app.report(rep("p1"), "192.168.8.161"); self.app.usb_seen(self.DEV)
+        self.eng.live = ["usb"]; self._tick()               # the camera runs (and is in contact) before the show: Logo mode too
+        self.app.set_mode("stream")
+        self._tick(); self.app.report(rep("p1"), "192.168.8.161"); self._tick()
+        self.assertEqual("usb", self.eng.current)
+
+    def test_a_camera_with_no_picture_is_not_put_on_air(self):
+        self.app.report(rep("p1"), "192.168.8.161"); self.app.usb_seen(self.DEV)
+        self.app.set_mode("stream"); self._tick(); self.app.report(rep("p1"), "192.168.8.161"); self._tick()
+        self.assertEqual("p1", self.eng.current)
+
+    def test_4k_only_while_recording_with_the_drive(self):
+        self.app.usb_seen(self.DEV)
+        self.app.set_mode("stream"); self.assertEqual((1920, 1080), self.eng.sizes["usb"])
+        self.eng.rec_why = "no recording drive: the Pi is not recording"
+        self.app.set_mode("record"); self.assertEqual((1920, 1080), self.eng.sizes["usb"])      # nowhere to put 4K
+        self.app.set_mode("logo"); self.eng.rec_why = ""
+        self.app.set_mode("record"); self.assertEqual((3840, 2160), self.eng.sizes["usb"])
+        self.app.set_mode("stream"); self.assertEqual((1920, 1080), self.eng.sizes["usb"])
+        self.app.set_mode("record"); self.app.set_mode("logo"); self.assertEqual((1920, 1080), self.eng.sizes["usb"])
+
+    def test_plugged_in_during_a_recording_starts_at_4k(self):
+        self.app.set_mode("record")
+        self.app.usb_seen(self.DEV)
+        self.assertEqual((3840, 2160), self.eng.sizes["usb"])
+
+    def test_unplugged_it_goes_quietly(self):
+        self.app.usb_seen(self.DEV); self.app.set_mode("stream")
+        self.eng.live = ["usb"]; self._tick()
+        self.eng.live = []; self.t[0] += 60
+        v = self.app.state()
+        self.assertEqual(0, v["alert_count"]); self.assertEqual([], v["angles"][0]["phone"]["alerts"])
+        self.app.usb_gone()
+        self.assertEqual([], self.app.state()["angles"]); self.assertNotIn("usb", self.eng.defined)
+
+    def test_it_is_not_a_phone(self):
+        self.app.usb_seen(self.DEV); self.eng.live = ["usb"]; self._tick()
+        self.assertIn("no phones connected yet", self.app.readiness()["problems"])
+        self.app.set_mode("record"); self.app.set_mode("logo")
+        self.assertEqual([], self.app.registry.take("usb"))                  # no phone commands queued for a camera that never polls
+        self.assertNotIn("usb", json.load(open(os.path.join(self.dir, "settings.json")))["angles"])   # and it is not saved: plugging it in is how it comes back
+
+    def test_tile_photo_comes_from_its_own_keyframes(self):
+        self.app.usb_seen(self.DEV); self.eng.live = ["usb"]
+        self.eng.keyframes["usb"] = b"TS"
+        self.app.make_snapshot = lambda ts: b"JPEG" if ts == b"TS" else None
+        self.app.usb_snap_sync = True
+        self._tick(); self._tick(5)
+        self.assertEqual(b"JPEG", self.app.registry.get_snapshot("usb")[0])

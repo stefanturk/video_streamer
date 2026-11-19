@@ -12,7 +12,7 @@ import time
 from typing import Callable, Dict, Iterable, List, Optional, Set
 
 from vsswitch.core import Switcher
-from vsswitch.run import file_reader, listener_cmd, pull_reader, srt_reader
+from vsswitch.run import file_reader, listener_cmd, pull_reader, srt_reader, webcam_reader
 
 OUTPUTS = ("hdmi", "stream", "both", "neither")
 
@@ -167,6 +167,7 @@ class Engine:
         self._running = threading.Event()
         self._main: Optional[threading.Thread] = None
         self.frames_in = 0
+        self.last_key: Dict[str, bytes] = {}        # usb angle -> its latest keyframe (PAT/PMT + packets): the tile photo is decoded from it
         self.recorder = recorder                    # vsswitch.record.Recorder or None: the bytes of every GUEST stream are tapped to it (phones are not: their 4K stays on the phone)
 
     def record_start(self, show_id: str) -> str:
@@ -177,13 +178,19 @@ class Engine:
         if self.recorder:
             self.recorder.stop()
 
+    def key_frame(self, name: str):
+        return self.last_key.get(name)
+
     def record_status(self) -> dict:
         return self.recorder.status() if self.recorder else {"recording": False, "stopped": None, "sources": {}}
 
     # --- configuration ----------------------------------------------------------------------
-    def define(self, name: str, kind: str, port: Optional[int] = None, path: Optional[str] = None):
-        """Declare an angle. kind: phone (SRT on `port`), clip (looping TS `path`) or guest (read from the URL `path`)."""
+    def define(self, name: str, kind: str, port: Optional[int] = None, path: Optional[str] = None, size: Optional[tuple] = None):
+        """Declare an angle. kind: phone (SRT on `port`), clip (looping TS `path`), guest (read from the URL `path`) or usb (the v4l2
+        camera `path`, at `size`: a new size restarts it)."""
         new = {"kind": kind, "port": port, "path": path}
+        if size is not None:
+            new["size"] = tuple(size)
         with self.lock:
             old, self.sources[name] = self.sources.get(name), new
             self.sw.set_kind(name, "clip" if kind == "clip" else "phone")
@@ -300,6 +307,9 @@ class Engine:
             target, args = file_reader, (name, src["path"] or self.sim_files[name], _Gated(self.q, ev), ev)
         elif src["kind"] == "guest":
             target, args = pull_reader, (name, src["path"], self.pull_ffmpeg, _Gated(self.q, ev), ev, 1.0, self.recorder.tap if self.recorder else None)
+        elif src["kind"] == "usb":
+            target, args = webcam_reader, (name, src["path"], src.get("size") or (1920, 1080), self.pull_ffmpeg, _Gated(self.q, ev), ev, 1.0,
+                                           self.recorder.tap if self.recorder else None)     # the Pi has no copy of it anywhere else: it is recorded like a guest
         else:
             target, args = srt_reader, (name, src["port"], self.ffmpeg_cmd, _Gated(self.q, ev), ev, self.srt_latency_ms, None)     # a phone's 4K on the phone is its copy: the Pi records guests only
         threading.Thread(target=target, args=args, daemon=True).start()
@@ -318,6 +328,8 @@ class Engine:
             if name not in self._stops:        # a source we have since stopped
                 continue
             self.frames_in += 1
+            if f.key and (self.sources.get(name) or {}).get("kind") == "usb":
+                self.last_key[name] = b"".join(f.psi + f.packets)
             with self.lock:
                 pkts = self.sw.on_frame(name, f)
             if pkts:

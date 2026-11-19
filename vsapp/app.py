@@ -19,6 +19,7 @@ from .brain import AutoDim, SilenceDetector, SmartPicker
 from .director import MODES as CONTROLS, Director
 from .engine import OUTPUTS
 from .registry import OFFLINE_S, Registry
+from .webcam import size_for
 
 COMMANDS = ("rec_start", "rec_stop", "zoom", "snapshot", "set_snapshot_every", "level", "keyframe")
 TEST_PATTERN = "testpattern"   # engine source name of the test pattern clip ("Test the TVs")
@@ -142,6 +143,11 @@ class App:
         self._test_was_on = False
         self._test_until = 0.0                    # test pattern on the TVs until then (0 = off)
         self.make_test_clip = self._ffmpeg_test_clip
+        self.make_snapshot = self._ffmpeg_snapshot  # one keyframe of TS -> a JPEG (the USB camera's tile photo)
+        self.usb_snap_sync = False                # tests: make the photo in the tick instead of a thread
+        self._usb_dev: Optional[str] = None
+        self._usb_snap_at = 0.0
+        self._usb_snapping = False
         self._rot_id: Optional[str] = None        # quiet-screen rotation: the source on now (None = the chosen one)
         self._rot_at = 0.0
         self._guest_feat: Dict[str, float] = {}   # guest -> when its Feature me started (it lasts one interval)
@@ -181,7 +187,7 @@ class App:
             pass
 
     def _save(self):
-        s = dict(self.s, angles={k: v for k, v in self.s["angles"].items() if not v.get("guest")})   # guests come and go
+        s = dict(self.s, angles={k: v for k, v in self.s["angles"].items() if not v.get("guest") and not v.get("usb")})   # guests come and go; the camera comes back when plugged in
         write_atomic(self.path, json.dumps(s, indent=1))                  # synced: a power cut must not leave the settings (PIN, targets) empty
 
     # --- angles / phones --------------------------------------------------------------------
@@ -205,7 +211,7 @@ class App:
             return self._guest_report(r)
         with self.lock:
             aid = str(r["id"])
-            if aid not in self.s["angles"] and sum(1 for x in self.s["angles"].values() if not x.get("guest")) >= MAX_PHONES:
+            if aid not in self.s["angles"] and sum(1 for x in self.s["angles"].values() if not x.get("guest") and not x.get("usb")) >= MAX_PHONES:
                 # anything on the LAN can post a new id; each one would get an SRT listener, so there is a ceiling
                 return {"ok": False, "full": True, "stream": False, "record": False, "snapshot_every": 60, "commands": [],
                         "featured": False, "on_air": False}
@@ -520,7 +526,7 @@ class App:
                 self.log("cut", angle=d.target, held=bool(d.held))
                 warm = before is not None and d.target in before.streaming
                 self._cut_at = (d.target, self.now(), warm)
-                if before is not None and d.target in before.streaming:
+                if before is not None and d.target in before.streaming and not (self.s["angles"].get(d.target) or {}).get("usb"):
                     self.registry.queue(d.target, {"cmd": "keyframe"})     # already sending: cut on a fresh IDR, not the next GOP
                     self.changed.notify_all()
         if self._cut_at and d.landed and d.target == self._cut_at[0]:
@@ -603,6 +609,94 @@ class App:
                 self.log("zoom", angle=aid, off=True)
             self._decide()
 
+    # --- the USB camera (an HDMI capture dongle or webcam on the Pi): one more angle, first in line ---------------------------
+    def _usb_want(self) -> tuple:
+        rs = getattr(self.engine, "record_status", None)
+        recording = bool(rs().get("recording")) if rs else False
+        return size_for(bool(self.s["show"]), recording)
+
+    def _usb_resize(self):
+        """1080p, or 4K while the show is recording it on the Pi. The engine restarts the camera when the size changes."""
+        a = self.s["angles"].get("usb")
+        if a and a.get("usb"):
+            self.engine.define("usb", "usb", path=a["device"], size=self._usb_want())
+
+    def usb_seen(self, device: str):
+        """The camera is plugged in (the scanner calls this every 10 s while it is). First time: it becomes the first angle."""
+        with self.lock:
+            a = self.s["angles"].get("usb")
+            if a is None or not a.get("usb"):
+                if a is not None:
+                    return                                     # a phone called itself "usb": leave it alone
+                self.s["angles"]["usb"] = {"name": "USB camera", "port": None, "audio_channels": [], "enabled": True, "order": -1,
+                                           "usb": True, "device": device}
+                self.log("usb", on=True, device=device)
+            elif a["device"] != device:
+                a["device"] = device
+            self._usb_dev = device
+            self._usb_resize()
+            self.director.set_kept_out(self._kept_out())
+            self._rebuild_picker()
+            self.changed.notify_all()
+
+    def usb_gone(self):
+        """Unplugged for a while: its tile goes quietly (no alert); plugging it back in brings it back."""
+        with self.lock:
+            a = self.s["angles"].get("usb")
+            if not (a and a.get("usb")):
+                return
+            del self.s["angles"]["usb"]
+            self.engine.undefine("usb")
+            self.registry.forget("usb")
+            self._usb_dev = None
+            self.director.feature("usb", False)
+            self.director.set_kept_out(self._kept_out())
+            self.log("usb", on=False)
+            self._decide()
+            self.changed.notify_all()
+
+    def _usb_tick(self):
+        """While the camera is giving us a picture it is 'in contact' (that is what lets the Director pick it); and its tile photo."""
+        a = self.s["angles"].get("usb")
+        if not (a and a.get("usb")):
+            return
+        if "usb" not in set(self.engine.status().get("live", [])):
+            return
+        self.registry.report({"id": "usb", "model": "USB camera", "streaming": True})
+        kf = getattr(self.engine, "key_frame", None)
+        every = self._photo_every(a)
+        if kf is None or every <= 0 or self._usb_snapping or self.now() - self._usb_snap_at < max(2.0, every):
+            return
+        ts = kf("usb")
+        if not ts:
+            return
+        self._usb_snap_at = self.now()
+        if self.usb_snap_sync:
+            self._usb_photo(ts)
+        else:
+            self._usb_snapping = True
+            threading.Thread(target=self._usb_photo, args=(ts,), daemon=True).start()
+
+    def _usb_photo(self, ts: bytes):
+        try:
+            jpeg = self.make_snapshot(ts)
+            if jpeg:
+                self.registry.set_snapshot("usb", jpeg)
+        except Exception:
+            pass
+        finally:
+            self._usb_snapping = False
+
+    @staticmethod
+    def _ffmpeg_snapshot(ts: bytes) -> Optional[bytes]:
+        """One keyframe of MPEG-TS -> a small JPEG. Never raises: no photo this time is fine."""
+        try:
+            r = subprocess.run(["ffmpeg", "-v", "error", "-f", "mpegts", "-i", "pipe:0", "-frames:v", "1", "-vf", "scale=640:-2",
+                                "-f", "image2pipe", "-c:v", "mjpeg", "-"], input=ts, capture_output=True, timeout=15)
+            return r.stdout if r.returncode == 0 and r.stdout[:2] == b"\xff\xd8" else None
+        except (OSError, subprocess.SubprocessError):
+            return None
+
     # --- the show ---------------------------------------------------------------------------
     def start_show(self):
         with self.lock:
@@ -613,8 +707,9 @@ class App:
             self.s["show_started"] = t0; self._save()         # a restart in the middle of a show keeps its name
             self._guest_names = {g: self.s["angles"][g]["name"] for g in self._guests()}
             self._leveled = set()
-            for aid in self.s["angles"]:              # phones waiting in a long-poll get it now (others on their first report)
-                self.registry.queue(aid, {"cmd": "level"}); self._leveled.add(aid)
+            for aid, a in self.s["angles"].items():   # phones waiting in a long-poll get it now (others on their first report)
+                if not a.get("usb"):
+                    self.registry.queue(aid, {"cmd": "level"}); self._leveled.add(aid)
             self.log("show", on=True)
             self._pi_rec_why = ""
             rs = getattr(self.engine, "record_start", None)
@@ -622,6 +717,7 @@ class App:
                 self._pi_rec_why = rs(time.strftime("%Y%m%d-%H%M%S", time.localtime(t0))) or ""
                 if self._pi_rec_why:
                     self.log("pi_record_off", why=self._pi_rec_why)
+            self._usb_resize()                        # 4K if the Pi is recording it
             self._decide()
             self.changed.notify_all()                 # every phone hears record=true now, not at its next poll
 
@@ -666,8 +762,10 @@ class App:
             rstop = getattr(self.engine, "record_stop", None)
             if rstop is not None:
                 rstop()
-            for aid in self.s["angles"]:
-                self.registry.queue(aid, {"cmd": "rec_stop"})
+            for aid, a in self.s["angles"].items():
+                if not a.get("usb"):
+                    self.registry.queue(aid, {"cmd": "rec_stop"})
+            self._usb_resize()                        # back to 1080p
             self._decide()
             self.changed.notify_all()
 
@@ -1077,6 +1175,7 @@ class App:
             self._silent = bool(silent and has_logo)
             self._smart_pick = None
             self._forget_guests()
+            self._usb_tick()
             t = self.now()
             dt = t - self._air_t if self._air_t else 0.0
             self._air_t = t
@@ -1107,9 +1206,11 @@ class App:
             for aid, a in sorted(self.s["angles"].items(), key=lambda kv: kv[1].get("order", 0)):
                 overdue = self._want_stream(aid) and self.now() - self._want_since.get(aid, self.now()) > STREAM_GRACE_S
                 v = self.registry.view(aid, overdue, "record_stream" if self.s["show"] else "stream" if self._streaming() else "idle")
+                if v and a.get("usb"):
+                    v["alerts"] = []                  # a camera on a cable has no battery, Wi-Fi or tilt, and unplugging it is not a fault
                 if v:
                     n_alerts += len(v["alerts"])
-                angles.append({"id": aid, "name": a["name"], "kind": "guest" if a.get("guest") else "phone", "port": a["port"],
+                angles.append({"id": aid, "name": a["name"], "kind": "guest" if a.get("guest") else "usb" if a.get("usb") else "phone", "port": a["port"],
                                "guest": bool(a.get("guest")), "unlimited": bool(a.get("unlimited")),
                                "audio_channels": a["audio_channels"], "enabled": a.get("enabled", True),
                                "snapshot_every": a.get("snapshot_every", self.s["snapshot_every"]),
@@ -1222,7 +1323,7 @@ class App:
     def readiness(self) -> dict:
         """Is the rig fit to start? Names every problem with the phone it belongs to (guests and kept-out phones don't count)."""
         problems: List[str] = []
-        phones = [(aid, a) for aid, a in self.s["angles"].items() if not a.get("guest") and a.get("enabled", True)]
+        phones = [(aid, a) for aid, a in self.s["angles"].items() if not a.get("guest") and not a.get("usb") and a.get("enabled", True)]
         if not phones:
             problems.append("no phones connected yet")
         for aid, a in sorted(phones, key=lambda kv: kv[1].get("order", 0)):

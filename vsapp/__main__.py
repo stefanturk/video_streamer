@@ -61,6 +61,8 @@ def main(argv=None):
     ap.add_argument("--store", action="append", default=[], metavar="ID=URL,KEYFILE",
                     help="a storage helper on this Pi where phones send their 4K, e.g. pi=http://127.0.0.1:9300,/home/stefan/.video_streamer_helper/key "
                          "(repeatable; the first is the default destination)")
+    ap.add_argument("--webcam", default="", metavar="DEVICE", help="use this camera instead of looking in /dev/v4l/by-id (avfoundation:0 = the Mac's own, for tests)")
+    ap.add_argument("--no-webcam", action="store_true", help="do not look for a USB camera")
     ap.add_argument("--sim", action="store_true", help="fake phones + fake band for development")
     ap.add_argument("--sim-dir", default=os.path.join(HERE, "out", "sim"))
     ap.add_argument("--sim-phones", type=int, default=3, help="how many fake phones (1-8)")
@@ -130,6 +132,9 @@ def main(argv=None):
         for pid, name, chans in sim.angle_names(n):
             if pid in app.s["angles"] and app.s["angles"][pid]["name"] in ("Pixel 8a", "Pixel 7a"):
                 app.set_angle(pid, {"name": name, "audio_channels": chans})
+    if not a.no_webcam and not a.sim:
+        from .webcam import Scanner
+        threading.Thread(target=Scanner(app, pinned=a.webcam).run, args=(stop_cam := threading.Event(),), daemon=True).start()
     print(f"host.local on http://localhost:{a.port}  (settings: {settings})", flush=True)
     stop = threading.Event()
     signal.signal(signal.SIGTERM, lambda *_: stop.set())       # systemd / pkill: shut down cleanly (Docker listeners too)

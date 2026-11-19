@@ -423,6 +423,7 @@ function renderTile(a, d){
   if (a.streaming && !a.on_air) bad.push(`<span class="b warm">● LIVE</span>`);
   if (p && p.recording) bad.push(`<span class="b rec">● REC</span>`);
   if (a.guest) bad.push(`<span class="b guest">GUEST</span>`);
+  if (a.kind === "usb") bad.push(`<span class="b">🔌 USB</span>`);
   if (!a.enabled) bad.push(`<span class="b">${a.guest ? "BLOCKED" : "OUT OF STREAM"}</span>`);
   $(".badges", el).innerHTML = bad.join("");
   if (p && p.snapshot_age != null && !off) {
@@ -430,7 +431,10 @@ function renderTile(a, d){
     if (t.snapTs !== ts) { t.snapTs = ts; t.img.src = "/snapshot/" + encodeURIComponent(a.id) + ".jpg?t=" + ts; t.img.hidden = false; $(".none", el).style.display = "none"; }
   }
   const b = $(".bat", el);
-  if (!p) { b.textContent = ""; $(".warns", el).innerHTML = `<span class="chip">waiting for this phone</span>`; return; }
+  if (!p) { b.textContent = ""; $(".warns", el).innerHTML = `<span class="chip">${a.kind === "usb" ? "waiting for the camera's picture" : "waiting for this phone"}</span>`; return; }
+  if (a.kind === "usb") {                       // a camera on a cable: no battery, Wi-Fi or tilt; and unplugging it is not a fault
+    b.textContent = off ? "no picture" : "wired camera"; b.className = "bat"; $(".warns", el).innerHTML = ""; return;
+  }
   if (a.guest && p.battery_pct == null) {       // a browser that cannot read its battery (iPhone Safari): no battery line, but its warnings (tipped over) still show
     b.textContent = "phone browser"; b.className = "bat";
     $(".warns", el).innerHTML = (p.streaming ? "" : `<span class="chip">camera connecting…</span>`) + (p.alerts || []).map(x => `<span class="chip ${x.level}">${esc(x.text)}</span>`).join(""); return;

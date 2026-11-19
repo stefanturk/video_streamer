@@ -106,6 +106,46 @@ def pull_reader(name, url, ffmpeg_cmd, q, stop, retry_s=1.0, tap=None):
         stop.wait(retry_s)
 
 
+def webcam_cmd(device, size=(1920, 1080), ffmpeg_cmd="ffmpeg", fps=30):
+    """A USB camera or HDMI capture dongle (v4l2) that makes its own H.264: ask it for that at `size` and copy it, no re-encoding.
+    "avfoundation:0" is the Mac stand-in (the built-in camera, which has no H.264, so there we encode with a keyframe every second)."""
+    w, h = size
+    head = shlex.split(ffmpeg_cmd) + ["-hide_banner", "-nostdin", "-loglevel", "error"]
+    if device.startswith("avfoundation:"):
+        return head + ["-f", "avfoundation", "-framerate", str(fps), "-i", device.split(":", 1)[1], "-map", "0:v:0", "-c:v", "libx264",
+                       "-preset", "ultrafast", "-tune", "zerolatency", "-g", str(fps), "-pix_fmt", "yuv420p", "-flush_packets", "1", "-f", "mpegts", "-"]
+    return head + ["-f", "v4l2", "-input_format", "h264", "-video_size", f"{w}x{h}", "-framerate", str(fps), "-i", device,
+                   "-map", "0:v:0", "-c", "copy", "-flush_packets", "1", "-f", "mpegts", "-"]
+
+
+def webcam_reader(name, device, size, ffmpeg_cmd, q, stop, retry_s=1.0, tap=None):
+    """Like pull_reader, for a camera on a USB port: ffmpeg exits while it is unplugged, so try again every retry_s."""
+    argv = webcam_cmd(device, size, ffmpeg_cmd)
+    cur = [None]
+
+    def _stopper():
+        stop.wait()
+        if cur[0] is not None:
+            cur[0].kill()
+    threading.Thread(target=_stopper, daemon=True).start()
+    while not stop.is_set():
+        p = cur[0] = subprocess.Popen(argv, stdin=subprocess.DEVNULL, stdout=subprocess.PIPE, stderr=subprocess.DEVNULL)
+        if stop.is_set():
+            p.kill()
+        sp = Splitter()
+        with p.stdout:
+            while not stop.is_set():
+                data = p.stdout.read1(188 * 64) if hasattr(p.stdout, "read1") else p.stdout.read(188 * 64)
+                if not data:
+                    break
+                if tap is not None:
+                    tap(name, data)
+                for f in sp.feed(data):
+                    q.put((name, f))
+        p.kill(); p.wait()
+        stop.wait(retry_s)
+
+
 def file_reader(name, path, q, stop, loop=True):
     """Dev source: replay a .ts file in real time (loops; timestamps restart each loop, like a reconnect)."""
     while not stop.is_set():

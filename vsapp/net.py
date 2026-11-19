@@ -3,21 +3,55 @@ import os
 import re
 import socket
 import subprocess
-from typing import List, Optional, Tuple
+from typing import Callable, List, Optional, Tuple
 
 
 SKIP_IFACES = ("lo", "docker", "br-", "veth", "virbr", "tailscale", "tun")      # not a network anyone films or watches on
 
 
-def parse_ips(addr_out: str, default_dev: Optional[str]) -> List[str]:
-    """IPv4 addresses from `ip -4 -o addr show scope global`, the default-route interface's first (that is the network the Pi mostly lives on)."""
-    first: List[str] = []; rest: List[str] = []
+def parse_networks(addr_out: str, default_dev: Optional[str]) -> List[dict]:
+    """Every real IPv4 interface from `ip -4 -o addr show scope global`: [{"iface", "ip"}], the default-route interface's first
+    (that is the network the Pi mostly lives on). Container bridges and loopback are skipped."""
+    first: List[dict] = []; rest: List[dict] = []
     for line in addr_out.splitlines():
         m = re.match(r"\d+:\s+(\S+)\s+inet\s+(\d+\.\d+\.\d+\.\d+)/", line)
         if not m or m.group(1).startswith(SKIP_IFACES) or m.group(2).startswith("127."):
             continue
-        (first if m.group(1) == default_dev else rest).append(m.group(2))
+        (first if m.group(1) == default_dev else rest).append({"iface": m.group(1), "ip": m.group(2)})
     return first + rest
+
+
+def parse_ips(addr_out: str, default_dev: Optional[str]) -> List[str]:
+    return [n["ip"] for n in parse_networks(addr_out, default_dev)]
+
+
+def wifi_name(iface: str) -> str:
+    """The Wi-Fi network an interface is joined to (NetworkManager), or "" when unknown."""
+    try:
+        return subprocess.run(["nmcli", "-g", "GENERAL.CONNECTION", "dev", "show", iface], capture_output=True, text=True, timeout=3).stdout.strip()
+    except (OSError, subprocess.SubprocessError):
+        return ""
+
+
+def name_network(iface: str, ip: str, wifi: Callable[[str], str] = wifi_name) -> str:
+    """What to call a network on the iPad: its Wi-Fi name; the wired one at the show is the travel router's; otherwise the interface."""
+    if iface.startswith(("wl", "wlan")):
+        return wifi(iface) or iface
+    return "travel router" if ip.startswith("192.168.8.") else "Wired"
+
+
+def networks() -> List[dict]:
+    """[{"iface", "ip", "name"}] for every network this machine is on now (the Pi may be wired AND on a Wi-Fi), the default-route one first."""
+    try:
+        out = subprocess.run(["ip", "-4", "-o", "addr", "show", "scope", "global"], capture_output=True, text=True, timeout=3).stdout
+        route = subprocess.run(["ip", "-4", "route", "show", "default"], capture_output=True, text=True, timeout=3).stdout
+        m = re.search(r"\bdev\s+(\S+)", route)
+        got = parse_networks(out, m.group(1) if m else None)
+    except (OSError, subprocess.SubprocessError):
+        got = []
+    if not got:                                                      # no `ip` (the Mac): the old guesses, one unnamed network each
+        got = [{"iface": "", "ip": ip} for ip in local_ips()]
+    return [{**n, "name": name_network(n["iface"], n["ip"]) if n["iface"] else "This network"} for n in got]
 
 
 def local_ips() -> List[str]:

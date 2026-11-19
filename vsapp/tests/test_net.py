@@ -76,5 +76,22 @@ class AddressTests(unittest.TestCase):
         self.assertIn("DNS:raspberrypi.local", subprocess.run(["openssl", "x509", "-in", cert, "-noout", "-text"], capture_output=True, text=True).stdout)
 
 
+class NetworkListTests(unittest.TestCase):
+    ADDR = AddressTests.ADDR
+
+    def test_each_network_is_listed_with_its_interface_and_the_default_route_first(self):
+        from vsapp.net import parse_networks
+        got = parse_networks(self.ADDR, "eth0")
+        self.assertEqual([("eth0", "192.168.8.161"), ("wlan0", "192.168.68.77")], [(n["iface"], n["ip"]) for n in got])
+        self.assertEqual("wlan0", parse_networks(self.ADDR, "wlan0")[0]["iface"])
+
+    def test_networks_are_named_by_the_wifi_name_or_as_the_party_machine_when_wired_there(self):
+        from vsapp.net import name_network
+        self.assertEqual("HomeNet", name_network("wlan0", "192.168.68.77", lambda i: "HomeNet"))
+        self.assertEqual("travel router", name_network("eth0", "192.168.8.161", lambda i: ""))
+        self.assertEqual("Wired", name_network("eth0", "10.0.0.5", lambda i: ""))
+        self.assertEqual("wlan0", name_network("wlan0", "10.0.0.5", lambda i: ""))             # Wi-Fi with no name known: the interface
+
+
 if __name__ == "__main__":
     unittest.main()

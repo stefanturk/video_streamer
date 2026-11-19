@@ -435,6 +435,22 @@ class ServerTests(unittest.TestCase):
         self.assertNotIn("https://192.168.68.77/film", first["join"]); self.assertIn("https://192.168.68.77/film", second["join"])
         self.assertTrue(any("192.168.68.77" in u for u in second["watch"])); self.assertTrue(any("192.168.68.77" in u for u in second["video"]))
 
+    def test_addresses_list_each_network_with_its_own_links(self):
+        import vsapp.net as net
+        self.app.tls_port = 443; self.app.public_port = 80; self.app.s["film_code"] = "ilovetone"
+        old = net.networks
+        try:
+            net.networks = lambda: [{"iface": "eth0", "ip": "192.168.8.161", "name": "travel router"},
+                                    {"iface": "wlan0", "ip": "192.168.68.53", "name": "HomeNet"}]
+            nets = self.js("/api/addresses")[1]["networks"]
+        finally:
+            net.networks = old
+        self.assertEqual(["travel router", "HomeNet"], [n["name"] for n in nets])
+        self.assertEqual("http://host.local/video?code=ilovetone", nets[0]["video"])                    # the router's name works there
+        self.assertEqual("http://192.168.68.53/video?code=ilovetone", nets[1]["video"])                # nowhere else: the address itself
+        self.assertEqual("https://192.168.68.53/film?code=ilovetone", nets[1]["join"])
+        self.assertEqual("http://192.168.68.53/watch", nets[1]["watch"])
+
     def test_addresses_have_no_join_link_until_guests_can_join(self):
         self.assertEqual([], self.js("/api/addresses")[1]["join"])
         self.app.join_urls = ["https://host.local/film"]

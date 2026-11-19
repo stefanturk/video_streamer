@@ -317,13 +317,23 @@ def make_handler(app):
                 return self._send(200, {"shows": app.past_shows()})
             if path == "/api/addresses":
                 if self._via_tunnel():                           # the internet sees paths only: no LAN address, no code, nothing about who is filming
-                    return self._send(200, {"watch": [], "video": ["/video"], "join": ["/film"], "webrtc": False})
+                    return self._send(200, {"networks": [], "watch": [], "video": ["/video"], "join": ["/film"], "webrtc": False})
                 port = self.server.server_address[1]
                 code = "" if self._tls() else (app.s.get("film_code") or "")      # the code is for the control room, never served to the guests' door
                 ips = net.local_ips()                                           # asked now: the Pi may have joined another network since it started
                 watch = net.watch_urls(getattr(app, "public_port", None) or port, ips)
                 joins = net.join_urls(app.tls_port, ips) if getattr(app, "tls_port", None) else (getattr(app, "join_urls", None) or [])
-                return self._send(200, {"watch": watch, "video": [u[:-6] + "/video" + (f"?code={code}" if code else "") for u in watch if u.endswith("/watch")],
+                web = getattr(app, "public_port", None) or port
+                tls = getattr(app, "tls_port", None)
+                cq = f"?code={code}" if code else ""
+                nets = []
+                for n in net.networks():                                        # one entry per network the Pi is on: the iPad shows a QR for each
+                    ip = n["ip"]
+                    host = "host.local" if ip.startswith("192.168.8.") and web == 80 else ip   # the router's name works on the travel router only
+                    base = f"http://{host}" + ("" if web == 80 else f":{web}")
+                    nets.append({"name": n["name"], "ip": ip, "video": f"{base}/video{cq}", "watch": f"http://{ip}" + ("" if web == 80 else f":{web}") + "/watch",
+                                 "join": (f"https://{host}" + ("" if tls == 443 else f":{tls}") + f"/film{cq}") if tls else ""})
+                return self._send(200, {"networks": nets, "watch": watch, "video": [u[:-6] + "/video" + (f"?code={code}" if code else "") for u in watch if u.endswith("/watch")],
                                         "join": [u + (f"?code={code}" if code else "") for u in joins],
                                         "webrtc": "webrtc" in (getattr(app.engine, "sinks", None) or {}),
                                         "filming": app.filming_ip(self._ip())})   # this client is a phone in the show

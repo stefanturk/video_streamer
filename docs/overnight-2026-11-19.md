@@ -42,5 +42,6 @@ All 6 items built, tested, committed, deployed to the Pi and pushed. stage_light
 Try on the iPad: Backdrop tile + ⚙ picker; Auto backdrop button + quiet meter (tap it: slider moves the lights' line too); grey NOT HERE YET tiles, drag ⠿ to reorder; Stream sheet: Show sound row + delay slider, Filming / Watching rows, watchers list.
 Try on an iPhone: scan the QR -> name once -> Film -> Start my camera (the fix is untested on iOS) -> ← Menu -> Watch.
 Phones: APK 0.26 is in dist/ (3 states, no false FEATURED, tally frame overlay, rumble-proof dimming); install when they are on.
+Boomerang is per loop now: tools/sync_assets.py --band "Band AeBungus" --bounce "Band A" (only named loops; Band A is done).
 Sound: plug the music into desk channels 1+2 (tonight's signal was on ch 27/28), then a clap test for "Sound later by"; plug a TV in to hear HDMI sound.
 Known: hil/test_ui24_source.py has 7 failing gain/threshold checks that were failing before tonight.

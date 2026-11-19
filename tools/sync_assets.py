@@ -67,7 +67,9 @@ def main():
     ap.add_argument("--band", required=True)
     ap.add_argument("--assets", default=os.path.join(HERE, "assets"))
     ap.add_argument("--seconds", type=float, default=60, help="length of each video loop")
-    ap.add_argument("paths", nargs="*", help="new logos/videos (none: just make the existing loops play forward then backward)")
+    ap.add_argument("--bounce", action="append", default=[], metavar="NAME",
+                    help="make the loop whose file name starts with NAME play forward then backward (repeatable)")
+    ap.add_argument("paths", nargs="*", help="new logos/videos (none: just do the --bounce ones)")
     a = ap.parse_args()
     band_dir = os.path.join(a.assets, a.band)
     todo = plan(a.paths, band_dir) if a.paths else []
@@ -80,18 +82,19 @@ def main():
             subprocess.run(A.clip_cmd(src, out + ".part"), check=True)
         os.replace(out + ".part", out)
         thumb(out)
-    bounced = bounce_loops(band_dir)
+    bounced = bounce_loops(band_dir, a.bounce)
     if not todo and not bounced:
         print("nothing new"); return
     print("done: run tools/pi_install.sh to copy them to the Pi")
 
 
-def bounce_loops(band_dir: str, ffmpeg: str = "ffmpeg") -> list:
-    """Every loop video plays forward then backward (2026-11-19). Already-done ones carry a .bounce marker and are left alone."""
+def bounce_loops(band_dir: str, names=(), ffmpeg: str = "ffmpeg") -> list:
+    """The loops whose file name starts with one of `names` play forward then backward (2026-11-19: only some loops want it,
+    Band A first). Already-done ones carry a .bounce marker and are left alone."""
     loops = os.path.join(band_dir, "loops"); done = []
     for f in sorted(os.listdir(loops)) if os.path.isdir(loops) else []:
         p = os.path.join(loops, f)
-        if f.endswith(".ts") and not os.path.exists(p + ".bounce"):
+        if f.endswith(".ts") and any(f.lower().startswith(n.lower()) for n in names or ()) and not os.path.exists(p + ".bounce"):
             print(f"{f}: forward then backward…", flush=True)
             if A.boomerang(p, ffmpeg):
                 done.append(p)

@@ -54,6 +54,7 @@ RES="$APP/Contents/Resources"
 cp -R "$REPO/vsapp" "$REPO/vsswitch" "$RES/"
 rm -rf "$RES/vsapp/tests" "$RES/vsswitch/tests"
 cp "$REPO/mac/launcher.py" "$RES/launcher.py"
+cp "$REPO/tools/mac_helper.py" "$RES/mac_helper.py"        # receives the phones' files (no Pi needed)
 cp "$STEEZY/pi_or_mac.py" "$RES/pi_or_mac.py"
 find "$RES" -name __pycache__ -type d -prune -exec rm -rf {} + 2>/dev/null || true
 rm -f "$RES"/settings.json "$RES"/secrets.local.json

@@ -22,7 +22,9 @@ Log: ~/Library/Logs/video_streamer.log.
 """
 from __future__ import annotations
 
+import json
 import os
+import secrets
 import signal
 import socket
 import subprocess
@@ -42,6 +44,9 @@ PI_ADDRESSES = ["host.local", "host.local:9200"]
 HERE = os.path.dirname(os.path.abspath(__file__))
 LOG = os.path.expanduser("~/Library/Logs/video_streamer.log")
 ENGINE_BIN = os.path.expanduser("~/Library/Application Support/Steezy Studio/engine/bin")
+HELPER_PORT = 9300              # the helper that writes the phones' files to the chosen drive (tools/mac_helper.py)
+HELPER_STATE = os.path.expanduser("~/.video_streamer_helper")      # the same place tools/mac_helper.sh uses: one key, one history
+DEFAULT_DEST = os.path.expanduser("~/Movies/VideoStreamer")
 
 
 def data_dir() -> str:
@@ -59,12 +64,100 @@ def mediamtx_paths(res: str = HERE) -> tuple:
     return os.path.join(res, "mediamtx", "mediamtx"), os.path.join(res, "mediamtx", "mediamtx-mac.yml")
 
 
-def server_args(data: str, mediamtx: bool) -> list:
+def server_args(data: str, mediamtx: bool, store: str = "") -> list:
     a = ["--port", str(PORT), "--srt-base", str(SRT_BASE), "--settings", os.path.join(data, "settings.json"),
          "--assets", os.path.join(data, "assets"), "--hls-dir", os.path.join(data, "hls"), "--lights", LIGHTS]
     if mediamtx:                # MediaMTX relays the program (WebRTC preview) and the guests' cameras
         a += ["--webrtc-srt", "udp://127.0.0.1:8891", "--tls-port", str(TLS_PORT)]
+    if store:                   # where the phones' files go: the helper below, with its key file (no Pi needed)
+        a += ["--store", "mac=http://127.0.0.1:%d,%s" % (HELPER_PORT, store)]
     return a
+
+
+# --- phones only: this Mac collects their files --------------------------------------------------------------------------------
+def ensure_key(state_dir: str) -> str:
+    """The helper's key, made once (the server reads this file at start, so it must exist before the server starts)."""
+    os.makedirs(state_dir, exist_ok=True)
+    p = os.path.join(state_dir, "key")
+    try:
+        k = open(p).read().strip()
+        if k:
+            return k
+    except OSError:
+        pass
+    k = secrets.token_urlsafe(12)
+    with open(p, "w") as fh:
+        fh.write(k)
+    os.chmod(p, 0o600)
+    return k
+
+
+def collect_dest(data: str) -> str:
+    """Where this Mac puts the phones' files (the 2TB, any drive, or the Movies folder). A damaged file never blocks starting."""
+    try:
+        d = json.load(open(os.path.join(data, "collect.json"))).get("dest")
+        if isinstance(d, str) and d:
+            return d
+    except (OSError, ValueError, AttributeError):
+        pass
+    return DEFAULT_DEST
+
+
+def set_collect_dest(data: str, dest: str) -> None:
+    os.makedirs(data, exist_ok=True)
+    tmp = os.path.join(data, "collect.json.tmp")
+    with open(tmp, "w") as fh:
+        json.dump({"dest": dest}, fh)
+    os.replace(tmp, os.path.join(data, "collect.json"))
+
+
+def helper_args(dest: str, state: str, port: int = HELPER_PORT) -> list:
+    a = ["--dest", dest, "--state", state, "--port", str(port), "--label", os.path.basename(dest.rstrip("/")) or dest, "--kind", "mac"]
+    if dest.startswith("/Volumes/"):          # an external drive: if it is unplugged, write nothing (never fill this Mac's own disk instead)
+        a.append("--require-mount")
+    return a
+
+
+def advertise_cmd(port: int = PORT) -> list:
+    """Tell phones on this Wi-Fi where the control room is, by name (macOS' own dns-sd; the Android app browses for the same service)."""
+    return ["dns-sd", "-R", APP_NAME, "_videostreamer._tcp", "local", str(port)]
+
+
+def helper_script(res: str = HERE) -> str:
+    for p in (os.path.join(res, "mac_helper.py"), os.path.join(res, "..", "tools", "mac_helper.py")):
+        if os.path.isfile(p):
+            return os.path.abspath(p)
+    return os.path.abspath(os.path.join(res, "mac_helper.py"))
+
+
+class Services:
+    """The helper that receives the phones' files and the announcement of this Mac, started once, stopped with the show."""
+
+    def __init__(self, data: str, popen=subprocess.Popen, helper_script=helper_script, state: str = HELPER_STATE):
+        self.data, self.popen, self.state = data, popen, state
+        self.script = helper_script() if callable(helper_script) else helper_script
+        self.procs = []
+
+    def start(self) -> None:
+        if self.procs:
+            return
+        ensure_key(self.state)
+        quiet = dict(stdout=subprocess.DEVNULL, stderr=subprocess.DEVNULL)
+        for cmd in ([sys.executable, "-u", self.script] + helper_args(collect_dest(self.data), self.state), advertise_cmd()):
+            try:
+                self.procs.append(self.popen(cmd, **quiet))
+            except OSError as e:
+                print("could not start %s (%s)" % (cmd[0], e), flush=True)
+
+    def stop(self) -> None:
+        for p in self.procs:
+            if p.poll() is None:
+                p.terminate()
+                try:
+                    p.wait(timeout=3)
+                except subprocess.TimeoutExpired:
+                    p.kill()
+        self.procs = []
 
 
 def _exit_with_parent(parent_pid: int) -> None:
@@ -87,6 +180,8 @@ def serve() -> None:
     sys.pycache_prefix = os.path.join(data, "pycache")         # the bundle stays untouched
     os.environ.update(with_engine_path(os.environ))
     _exit_with_parent(os.getppid())
+    services = Services(data)
+    services.start()
     mtx_bin, mtx_conf = mediamtx_paths()
     mtx = None
     if os.access(mtx_bin, os.X_OK):
@@ -99,8 +194,9 @@ def serve() -> None:
     os.chdir(data)
     try:
         from vsapp.__main__ import main as vsapp_main
-        vsapp_main(server_args(data, mediamtx=mtx is not None))
+        vsapp_main(server_args(data, mediamtx=mtx is not None, store=os.path.join(HELPER_STATE, "key")))
     finally:
+        services.stop()
         if mtx is not None and mtx.poll() is None:
             mtx.terminate()
             try:

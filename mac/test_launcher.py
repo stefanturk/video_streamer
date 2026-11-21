@@ -82,6 +82,54 @@ class T(unittest.TestCase):
         ok, msg = launcher.Local(popen=lambda cmd, **kw: Dead(), wait=lambda c: False, port_busy=lambda p: False)()
         self.assertFalse(ok); self.assertIn("could not start", msg)
 
+    # --- phones only: this Mac collects their files (no Pi) ---------------------------------------------------------------
+    def test_the_helper_gets_the_chosen_drive_and_insists_it_is_mounted_when_it_is_external(self):
+        a = launcher.helper_args("/Volumes/2TB Storage/Shows", "/S", 9300)
+        val = lambda k: a[a.index(k) + 1]
+        self.assertEqual(val("--dest"), "/Volumes/2TB Storage/Shows"); self.assertEqual(val("--state"), "/S"); self.assertEqual(val("--port"), "9300")
+        self.assertIn("--require-mount", a)              # an unplugged 2TB must never make the Mac's own disk fill up instead
+        self.assertEqual(val("--kind"), "mac")
+        self.assertNotIn("--require-mount", launcher.helper_args("/Users/me/Movies/VideoStreamer", "/S", 9300))
+
+    def test_the_server_is_told_about_the_helper_and_its_key(self):
+        a = launcher.server_args(self.d, mediamtx=False, store="/S/key")
+        spec = a[a.index("--store") + 1]
+        self.assertEqual(spec, "mac=http://127.0.0.1:9300,/S/key")
+        self.assertNotIn("--store", launcher.server_args(self.d, mediamtx=False))
+
+    def test_the_helper_key_is_made_once_and_kept_private(self):
+        k1 = launcher.ensure_key(self.d); k2 = launcher.ensure_key(self.d)
+        self.assertEqual(k1, k2); self.assertGreaterEqual(len(k1), 12)
+        self.assertEqual(oct(os.stat(os.path.join(self.d, "key")).st_mode & 0o777), "0o600")
+
+    def test_the_destination_is_remembered_and_defaults_to_the_movies_folder(self):
+        self.assertTrue(launcher.collect_dest(self.d).endswith("Movies/VideoStreamer"))
+        launcher.set_collect_dest(self.d, "/Volumes/2TB Storage/Shows")
+        self.assertEqual(launcher.collect_dest(self.d), "/Volumes/2TB Storage/Shows")
+        open(os.path.join(self.d, "collect.json"), "w").write("not json")
+        self.assertTrue(launcher.collect_dest(self.d).endswith("Movies/VideoStreamer"))          # a damaged file never blocks starting
+
+    def test_the_mac_tells_phones_where_it_is_by_name(self):
+        self.assertEqual(launcher.advertise_cmd(9200), ["dns-sd", "-R", "Video Streamer", "_videostreamer._tcp", "local", "9200"])
+
+    def test_the_collecting_services_start_the_helper_and_the_announcement_and_stop_with_it(self):
+        started = []
+
+        class P:
+            def __init__(self, cmd): self.cmd, self.dead = cmd, False
+            def poll(self): return 1 if self.dead else None
+            def terminate(self): self.dead = True
+            def wait(self, timeout=None): return 0
+            def kill(self): self.dead = True
+        svc = launcher.Services(self.d, popen=lambda cmd, **kw: started.append(P(cmd)) or started[-1], helper_script="/H/mac_helper.py")
+        svc.start()
+        self.assertTrue(any("mac_helper.py" in " ".join(p.cmd) for p in started))
+        self.assertTrue(any(p.cmd[0] == "dns-sd" for p in started))
+        n = len(started); svc.start()
+        self.assertEqual(n, len(started))                    # started once however often it is called
+        svc.stop()
+        self.assertTrue(all(p.dead for p in started))
+
 
 if __name__ == "__main__":
     unittest.main()

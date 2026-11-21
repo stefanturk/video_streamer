@@ -123,4 +123,42 @@ class ServerBookTest {
         ServerBook({ "http://host.local" }, s).apply { learn(listOf("http://192.168.68.53")); worked("http://192.168.68.53") }
         assertEquals("http://192.168.68.53", ServerBook({ "http://host.local" }, s).candidates().first())
     }
+
+    @Test fun theGatewayIsReadFromTheLittleEndianIntAndropidGives() {
+        // 192.168.43.1 as WifiManager.dhcpInfo.gateway reports it: the first byte is the lowest
+        assertEquals("http://192.168.43.1:9200", candidateGatewayUrl(1 shl 24 or (43 shl 16) or (168 shl 8) or 192))
+        assertEquals("http://10.97.4.254:9200", candidateGatewayUrl((254 shl 24) or (4 shl 16) or (97 shl 8) or 10))
+        assertNull(candidateGatewayUrl(0))                                     // not on Wi-Fi
+        assertNull(candidateGatewayUrl((8 shl 24) or (8 shl 16) or (8 shl 8) or 8))   // never a public address
+    }
+
+    @Test fun discoveredControlRoomsComeAfterTheTypedAddressAndBeforeWhatThePiTaughtUs() {
+        assertEquals(listOf("http://host.local", "http://10.0.0.5:9200", "http://192.168.43.1:9200", "http://192.168.68.53"),
+            candidateServers("http://host.local", null, listOf("http://192.168.68.53"), listOf("http://10.0.0.5:9200", "http://192.168.43.1:9200")))
+    }
+
+    @Test fun whatWorkedLastStillComesFirstAndDiscoveredOnesAreNotRepeated() {
+        assertEquals(listOf("http://192.168.43.1:9200", "http://host.local"),
+            candidateServers("http://host.local", "http://192.168.43.1:9200", emptyList(), listOf("http://192.168.43.1:9200", "http://8.8.8.8:9200")))
+    }
+
+    @Test fun theBookAsksTheFindersEachTime() {
+        var found = listOf<String>()
+        val b = ServerBook({ "http://host.local" }, FakeStore(), discovered = { found })
+        assertEquals(listOf("http://host.local"), b.candidates())
+        found = listOf("http://192.168.43.1:9200")
+        assertEquals(listOf("http://host.local", "http://192.168.43.1:9200"), b.candidates())
+    }
+
+    @Test fun aPhoneThatIsAlsoTheControlRoomTalksOnlyToItself() {
+        val s = FakeStore()
+        val b = ServerBook({ "http://host.local" }, s, discovered = { listOf("http://192.168.43.1:9200") }, pinned = { "http://127.0.0.1:9200" })
+        b.learn(listOf("http://192.168.68.53")); b.worked("http://192.168.68.53")
+        assertEquals(listOf("http://127.0.0.1:9200"), b.candidates())
+    }
+
+    @Test fun nsdAnswersBecomeBaseUrls() {
+        assertEquals("http://192.168.43.1:9200", nsdUrl("192.168.43.1", 9200))
+        assertNull(nsdUrl("203.0.113.4", 9200)); assertNull(nsdUrl(null, 9200)); assertNull(nsdUrl("192.168.43.1", 0))
+    }
 }

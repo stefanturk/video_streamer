@@ -155,6 +155,8 @@ class AppTests(unittest.TestCase):
         self.app.set_mode("stream")
         self.assertEqual([], self.app.report(rep("a", recording=False, streaming=True, files=self._files(1)), "1.2.3.4")["collect"])
         self.app.set_mode("logo")
+        self.assertEqual([], self.app.report(rep("a", recording=False, streaming=False, files=self._files(1)), "1.2.3.4")["collect"])   # idle is not a go
+        self.app.collect("a")
         got = self.app.report(rep("a", recording=False, streaming=False, files=self._files(1)), "1.2.3.4")["collect"]
         self.assertEqual(1, len(got))
 
@@ -178,7 +180,7 @@ class AppTests(unittest.TestCase):
         return [{"id": i, "name": f"VS_{i}.mp4", "size": 5_000_000_000, "t": 1} for i in ids]
 
     def test_collect_rides_the_reply_as_state_until_the_mac_confirms(self):
-        self.app.mac = self._Mac(); self.app.set_auto_collect(False)
+        self.app.mac = self._Mac()
         self.app.report(rep("a", recording=False, files=self._files(1, 2)), "1.2.3.4")
         self.assertEqual([], self.app.report(rep("a", recording=False), "1.2.3.4")["collect"])
         self.app.collect("a")
@@ -190,7 +192,7 @@ class AppTests(unittest.TestCase):
 
     def test_a_new_collect_request_wakes_the_long_poll(self):
         import threading
-        self.app.mac = self._Mac(); self.app.set_auto_collect(False)
+        self.app.mac = self._Mac()
         self.app.report(rep("a", recording=False, files=self._files(1)), "1.2.3.4")
         out = []
         t = threading.Thread(target=lambda: out.append(self.app.poll(rep("a", recording=False, streaming=False, files=self._files(1)), "1.2.3.4", wait=5)))
@@ -276,7 +278,7 @@ class AppTests(unittest.TestCase):
         self.assertIn("tests only", [t for t in self.app.state()["targets"] if t["id"] == "sd"][0]["warn"])
 
     def test_switching_target_sends_files_to_the_new_helper_and_resets_the_running_upload(self):
-        pi, mac = self._two_targets(); self.app.set_auto_collect(False)
+        pi, mac = self._two_targets()
         self.app.report(rep("a", recording=False, streaming=False, files=self._files(1, 2)), "1.2.3.4"); self.app.collect("a")
         r1 = self.app.report(rep("a", recording=False, streaming=False, files=self._files(1, 2)), "1.2.3.4")["collect"]
         self.assertTrue(r1[0]["url"].startswith("http://1.2.3.4:9300/"))                    # the Pi's own helper: reached on the Pi's address
@@ -294,7 +296,6 @@ class AppTests(unittest.TestCase):
         self.assertEqual("mac", again.state()["target"])
 
     def test_no_ready_target_leaves_the_files_on_the_phone_with_a_plain_reason(self):
-        self.app.set_auto_collect(False)
         self.app.targets["pi"] = self._Target("http://127.0.0.1:9300", "Pi 2TB drive", "pi-drive", ready=False); self.app.use_target("pi")
         self.app.report(rep("a", recording=False, streaming=False, files=self._files(1)), "1.2.3.4")
         self.assertEqual([], self.app.report(rep("a", recording=False, streaming=False, files=self._files(1)), "1.2.3.4")["collect"])
@@ -305,7 +306,6 @@ class AppTests(unittest.TestCase):
         return next(x for x in self.app.files_view()["phones"] if x["id"] == pid)
 
     def test_files_view_says_where_each_file_is_and_why_a_phone_is_stuck(self):
-        self.app.set_auto_collect(False)
         self.app.report(rep("a", recording=False, streaming=False, files=self._files(1, 2, 3)), "1.2.3.4")
         v = self._view()
         self.assertEqual(["todo"] * 3, [f["state"] for f in v["files"]])
@@ -328,7 +328,7 @@ class AppTests(unittest.TestCase):
         g = self.app.files_view()["guest_videos"]; self.assertEqual(3, g["count"]); self.assertEqual(self.app.show_tag(), g["show"])
 
     def test_files_view_carries_speed_and_time_left_once_bytes_are_moving(self):
-        self.app.mac = self._Mac(); self.app.set_auto_collect(False)
+        self.app.mac = self._Mac()
         up = lambda sent: [{"id": 1, "name": "VS_1.mp4", "sent": sent, "size": 5_000_000_000, "state": "sending"}]
         self.app.report(rep("a", recording=False, streaming=False, files=self._files(1, 2), uploads=up(0)), "1.2.3.4")
         self.app.collect("a")
@@ -341,7 +341,7 @@ class AppTests(unittest.TestCase):
         self.assertEqual(round((4_900_000_000 + 5_000_000_000) / 10_000_000), round(v["eta_s"]))
 
     def test_blocked_reasons(self):
-        self.app.mac = self._Mac(); self.app.set_auto_collect(False)
+        self.app.mac = self._Mac()
         self.app.report(rep("a", recording=False, streaming=False, battery_pct=12, charging=False, files=self._files(1)), "1.2.3.4")
         self.assertEqual("", self._view()["blocked"])                                       # no battery gate: it sends, resumable, until 1%
         self.app.report(rep("a", recording=False, streaming=False, battery_pct=90, thermal=3, files=self._files(1)), "1.2.3.4")
@@ -353,12 +353,14 @@ class AppTests(unittest.TestCase):
         self.app.report(rep("a", recording=True, files=[{"id": 1, "name": "VS_1.mp4", "size": 9, "t": 1, "pending": True}]), "1.2.3.4")
         self.assertEqual("pending", self._view()["files"][0]["state"])
 
-    def test_after_the_show_a_phone_that_stopped_recording_is_collected_by_itself(self):
+    def test_after_the_show_a_phone_is_collected_only_when_the_operator_asks(self):
         self.app.mac = self._Mac()
         self.app.start_show(); self.app.report(rep("a", recording=True, files=self._files(1)), "1.2.3.4")
         self.assertEqual([], self.app.report(rep("a", recording=True, files=self._files(1)), "1.2.3.4")["collect"])    # never mid-show
         self.app.stop_show()
         self.assertEqual([], self.app.report(rep("a", recording=True, files=self._files(1)), "1.2.3.4")["collect"])    # still closing its file
+        self.assertEqual([], self.app.report(rep("a", recording=False, streaming=False, files=self._files(1)), "1.2.3.4")["collect"])  # idle is not a go
+        self.app.collect("a")
         got = self.app.report(rep("a", recording=False, streaming=False, files=self._files(1)), "1.2.3.4")["collect"]
         self.assertEqual(1, len(got))
 
@@ -366,29 +368,61 @@ class AppTests(unittest.TestCase):
         from unittest import mock
         import vsswitch.durable as durable
         with mock.patch.object(durable.os, "fsync", wraps=os.fsync) as fs:
-            self.app.set_auto_collect(False)
+            self.app.set_keep_recordings(True)
         self.assertGreaterEqual(fs.call_count, 2)                         # the file, then its folder
-        self.assertFalse(json.load(open(self.path))["auto_collect"])
+        self.assertTrue(json.load(open(self.path))["keep_recordings"])
 
-    def test_auto_collect_can_be_switched_off(self):
-        self.app.mac = self._Mac(); self.app.set_auto_collect(False)
-        self.assertFalse(self.app.state()["auto_collect"])
-        self.assertEqual([], self.app.report(rep("a", recording=False, streaming=False, files=self._files(1)), "1.2.3.4")["collect"])
+    def test_collecting_is_never_automatic(self):
+        self.app.mac = self._Mac()
+        for _ in range(3):                                           # an idle phone with files, a ready destination, any number of reports
+            self.assertEqual([], self.app.report(rep("a", recording=False, streaming=False, files=self._files(1)), "1.2.3.4")["collect"])
+        self.assertNotIn("auto_collect", self.app.state())
+        self.assertFalse(hasattr(self.app, "set_auto_collect"))     # no setting can bring it back
 
-    def test_stop_copying_cancels_every_running_and_queued_copy_and_keeps_auto_copy_off(self):
+    def test_stop_copying_cancels_every_running_and_queued_copy(self):
         self.app.mac = self._Mac()
         self.app.report(rep("a", recording=False, files=self._files(1, 2)), "1.2.3.4")
         self.app.collect("a")
         self.assertEqual(1, len(self.app.report(rep("a", recording=False, files=self._files(1, 2)), "1.2.3.4")["collect"]))
         self.app.stop_collect()
         self.assertEqual([], self.app.report(rep("a", recording=False, files=self._files(1, 2)), "1.2.3.4")["collect"])
-        self.assertFalse(self.app.state()["auto_collect"])                   # or the next report would simply queue them again
+        self.assertEqual([], self.app.report(rep("a", recording=False, files=self._files(1, 2)), "1.2.3.4")["collect"])    # and nothing queues them again
 
-    def test_switching_auto_copy_off_also_cancels_the_running_queue(self):
+    # --- what needs a hand: copy prompts for a phone short on storage, plug-in reminders for a low battery -------------------------
+    def _need(self, kind, pid="a"):
+        return next((n for n in self.app.state()["needs"] if n["id"] == pid and n["kind"] == kind), None)
+
+    def test_a_phone_short_on_storage_gets_a_copy_prompt_when_a_destination_is_ready(self):
         self.app.mac = self._Mac()
-        self.app.report(rep("a", recording=False, files=self._files(1, 2)), "1.2.3.4")
-        self.app.collect("a"); self.app.set_auto_collect(False)
-        self.assertEqual([], self.app.report(rep("a", recording=False, files=self._files(1, 2)), "1.2.3.4")["collect"])
+        self.app.report(rep("a", recording=False, streaming=False, free_gb=1.0, files=self._files(1, 2)), "1.2.3.4")
+        n = self._need("storage")
+        self.assertEqual("collect", n["action"]); self.assertTrue(n["name"])
+        self.assertEqual([], self.app.report(rep("a", recording=False, streaming=False, free_gb=1.0, files=self._files(1, 2)), "1.2.3.4")["collect"])   # asking is not copying
+
+    def test_answering_yes_to_the_prompt_is_the_ordinary_collect_button(self):
+        self.app.mac = self._Mac()
+        self.app.report(rep("a", recording=False, streaming=False, free_gb=1.0, files=self._files(1)), "1.2.3.4")
+        self.app.collect("a")
+        self.assertEqual(1, len(self.app.report(rep("a", recording=False, streaming=False, free_gb=1.0, files=self._files(1)), "1.2.3.4")["collect"]))
+
+    def test_without_a_destination_the_prompt_offers_no_button(self):
+        self.app.report(rep("a", recording=False, streaming=False, free_gb=1.0, files=self._files(1)), "1.2.3.4")
+        n = self._need("storage"); self.assertIsNone(n["action"]); self.assertIn("no destination", n["text"])
+
+    def test_a_low_battery_that_is_not_charging_is_a_plug_in_reminder(self):
+        self.app.report(rep("a", battery_pct=18, charging=False), "1.2.3.4")
+        self.assertIn("plug", self._need("charge")["text"].lower())
+
+    def test_not_now_hides_a_prompt_until_the_next_show_or_the_phone_reconnects(self):
+        self.app.mac = self._Mac()
+        self.app.report(rep("a", recording=False, streaming=False, free_gb=1.0, files=self._files(1)), "1.2.3.4")
+        self.app.snooze_need("a", "storage")
+        self.assertIsNone(self._need("storage"))
+        self.app.report(rep("a", recording=False, streaming=False, free_gb=1.0, files=self._files(1)), "1.2.3.4")
+        self.assertIsNone(self._need("storage"))                      # still hidden on the next report
+        self.app.start_show(); self.app.stop_show()
+        self.app.report(rep("a", recording=False, streaming=False, free_gb=1.0, files=self._files(1)), "1.2.3.4")
+        self.assertIsNotNone(self._need("storage"))                   # a new show brings it back
 
     def test_state_carries_the_badge_numbers(self):
         self.app.report(rep("a", recording=False, files=self._files(1, 2)), "1.2.3.4")

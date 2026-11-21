@@ -1,6 +1,6 @@
 import unittest
 
-from vsapp.registry import Registry, alerts_for
+from vsapp.registry import Registry, alerts_for, needs_for
 
 
 def report(**kw):
@@ -242,3 +242,38 @@ class FilesInReportsTests(unittest.TestCase):
         self.assertEqual(1, len(self.reg.files_of("p1")))
         self.reg.report(report(files=[]))
         self.assertEqual(0, len(self.reg.files_of("p1")))
+
+
+class NeedsTests(unittest.TestCase):
+    """What needs the operator's decision or a hand: a copy prompt for a phone short on storage, a plug-in reminder for a low battery."""
+
+    def test_a_phone_with_plenty_of_everything_needs_nothing(self):
+        self.assertEqual([], needs_for(report(battery_pct=80, charging=False, free_gb=50.0, storage_minutes_left=200), 1.0, "the Pi's drive", 3))
+
+    def test_low_storage_with_files_to_copy_and_a_destination_asks_to_copy(self):
+        n = needs_for(report(free_gb=1.0), 1.0, "PI RECORD", 4)
+        self.assertEqual(["storage"], [x["kind"] for x in n])
+        self.assertEqual("collect", n[0]["action"])
+        self.assertIn("PI RECORD", n[0]["text"]); self.assertIn("4", n[0]["text"])
+
+    def test_low_storage_by_minutes_left_asks_too(self):
+        self.assertEqual("collect", needs_for(report(storage_minutes_left=12), 1.0, "PI RECORD", 1)[0]["action"])
+
+    def test_low_storage_without_a_destination_says_so_and_offers_no_button(self):
+        n = needs_for(report(free_gb=1.0), 1.0, None, 4)
+        self.assertIsNone(n[0]["action"]); self.assertIn("no destination", n[0]["text"])
+
+    def test_low_storage_with_nothing_to_copy_just_says_free_space(self):
+        n = needs_for(report(free_gb=1.0), 1.0, "PI RECORD", 0)
+        self.assertIsNone(n[0]["action"]); self.assertIn("free", n[0]["text"])
+
+    def test_a_low_battery_that_is_not_charging_asks_to_plug_it_in(self):
+        n = needs_for(report(battery_pct=22, charging=False), 1.0, None, 0)
+        self.assertEqual(["charge"], [x["kind"] for x in n]); self.assertIn("plug", n[0]["text"].lower()); self.assertEqual("warn", n[0]["level"])
+        self.assertEqual("bad", needs_for(report(battery_pct=8, charging=False), 1.0, None, 0)[0]["level"])
+
+    def test_a_charging_phone_is_not_reminded(self):
+        self.assertEqual([], needs_for(report(battery_pct=22, charging=True), 1.0, None, 0))
+
+    def test_a_phone_we_cannot_hear_needs_nothing_here(self):
+        self.assertEqual([], needs_for(report(battery_pct=5, charging=False, free_gb=0.1), 99.0, "PI RECORD", 4))

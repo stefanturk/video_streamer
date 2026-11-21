@@ -304,6 +304,14 @@ class UplinkProtocolTest {
         assertNull(batteryNudge(9, true))                                   // on the charger: nothing to say
     }
 
+    @Test fun lowStorageAsksForTheFilesToBeCopiedOff() {
+        assertNull(storageNudge(40.0, 120)); assertNull(storageNudge(2.0, 30))        // plenty: nothing to say
+        assertEquals("LOW ON STORAGE\n12 min of recording left. Copy files off", storageNudge(5.0, 12))
+        assertEquals("STORAGE ALMOST FULL\n4 min of recording left. Copy files off", storageNudge(1.0, 4))
+        assertEquals("STORAGE ALMOST FULL\n0 min of recording left. Copy files off", storageNudge(0.1, 0))
+        assertEquals("LOW ON STORAGE\n1.5 GB left. Copy files off", storageNudge(1.5, 45))   // few GB but still some minutes by the estimate
+    }
+
     @Test fun replyCarriesWhetherThePhoneIsOnTheTvs() {
         assertEquals(true, parseReply("""{"ok":true,"stream":true,"snapshot_every":60,"commands":[],"on_air":true}""")!!.onAir)
         assertEquals(false, parseReply("""{"ok":true,"stream":false,"snapshot_every":60,"commands":[],"on_air":false}""")!!.onAir)

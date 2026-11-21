@@ -529,8 +529,8 @@ def make_handler(app):
                     if ids is not None and (not isinstance(ids, list) or len(ids) > 200 or not all(isinstance(i, int) and not isinstance(i, bool) for i in ids)):
                         raise ValueError("bad ids")
                     return self._send(200, {"ok": True, "result": app.collect(str(body["id"]), ids), "state": app.state()})
-                elif path == "/api/auto_collect":
-                    app.set_auto_collect(bool(body["on"]))
+                elif path == "/api/needs/snooze":
+                    app.snooze_need(str(body["id"]), str(body["kind"]))
                 elif path == "/api/stop_collect":
                     app.stop_collect()
                 elif path == "/api/mac":

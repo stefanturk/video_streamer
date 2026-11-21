@@ -162,6 +162,36 @@ def alerts_for(r: dict, age: float, want_stream: bool, phone_mode: str = "record
     return out
 
 
+CHARGE_PCT = 30         # a phone under this that is not charging gets a "plug it in" reminder
+LOW_FREE_GB = 2         # storage is low under this many GB (or under WARN_MIN minutes of recording left)
+
+
+def needs_for(r: dict, age: float, copy_to: Optional[str], todo: int) -> List[dict]:
+    """What needs the operator to decide or lend a hand for one phone (never automatic): copy a phone's files off when its storage
+    runs low (a button, only when a destination is ready), and plug a low battery in. `copy_to` names the ready destination (None =
+    nothing to copy to); `todo` is how many of the phone's files are not safely copied yet."""
+    if age > OFFLINE_S:
+        return []
+    out: List[dict] = []
+    pct, charging = r.get("battery_pct"), r.get("charging")
+    if pct is not None and not charging and pct < CHARGE_PCT:
+        out.append({"kind": "charge", "level": "bad" if pct < 10 else "warn", "action": None,
+                    "text": f"battery {pct}%: plug it in before the next show"})
+    free, sm = r.get("free_gb"), r.get("storage_minutes_left")
+    if (sm is not None and sm < WARN_MIN) or (free is not None and free < LOW_FREE_GB):
+        gb = f" ({free:.0f} GB left)" if free is not None else ""
+        if todo and copy_to:
+            out.append({"kind": "storage", "level": "warn", "action": "collect",
+                        "text": f"low on storage{gb}. Copy its {todo} file{'s' if todo != 1 else ''} to {copy_to} now?"})
+        elif todo:
+            out.append({"kind": "storage", "level": "warn", "action": None,
+                        "text": f"low on storage{gb}, and no destination is ready to copy its {todo} file{'s' if todo != 1 else ''} to"})
+        else:
+            out.append({"kind": "storage", "level": "warn", "action": None,
+                        "text": f"low on storage{gb}: free some space on the phone"})
+    return out
+
+
 class Registry:
     def __init__(self, now: Callable[[], float] = time.time):
         self.now = now

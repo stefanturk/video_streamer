@@ -21,7 +21,7 @@ from .maclink import MacLink
 from .brain import AutoDim, SilenceDetector, SmartPicker
 from .director import MODES as CONTROLS, Director
 from .engine import OUTPUTS
-from .registry import OFFLINE_S, Registry
+from .registry import OFFLINE_S, Registry, needs_for
 from .webcam import size_for
 
 COMMANDS = ("rec_start", "rec_stop", "zoom", "snapshot", "set_snapshot_every", "level", "keyframe")
@@ -56,7 +56,7 @@ MISSED_SHOWS_FORGET = 3   # shows in a row without a phone, then it is forgotten
 DEFAULTS = {"show": False, "live": False, "show_started": None, "output": "hdmi", "control": "auto", "band": None, "interval": 6.0, "silence_s": 4.0, "snapshot_every": 30,
             "size": "1080p", "angles": {}, "backdrop_set": {}, "auto_backdrop": True, "watch_access": "off", "audio_delay_ms": 500, "film_code": "", "guests_open": True, "public_open": False,
             "keep_recordings": True,    # kept for old settings files: Stop show never deletes anything any more
-            "pin_hash": "", "pin_salt": "", "mac_url": "", "mac_key": "", "auto_collect": True, "target": ""}   # the operator PIN (salted PBKDF2): deleting anything asks for it
+            "pin_hash": "", "pin_salt": "", "mac_url": "", "mac_key": "", "target": ""}   # the operator PIN (salted PBKDF2): deleting anything asks for it
 PIN_RE = re.compile(r"\d{4,8}")
 CODE_MAX_LEN = 64                    # a longer code is simply wrong
 CODE_RE = re.compile(r"[A-Za-z0-9_]{1,64}")
@@ -98,6 +98,7 @@ class App:
         self.lock = threading.RLock()
         self._boot_t = now()                      # this power-up: phones not heard from since are "not here yet"
         self._show_seen: set = set()              # phones heard from during the current show (missed-show count)
+        self._snoozed: set = set()                # (phone, kind) prompts the operator put off with 'Not now'
         self._watchers: Dict[str, dict] = {}      # watch pages: id -> {name, remote, at}
         self.changed = threading.Condition(self.lock)        # long-polls wait on this
         self.s = self._load()
@@ -242,12 +243,11 @@ class App:
             a = self._ensure_angle(aid, r.get("model"))
             if self.s["show"]:
                 self._show_seen.add(aid)
+            # Copying a phone's files is never automatic: it starts only from the Collect button or a "yes" to a prompt (needs_view).
+            gap = self.registry.age(aid)
+            if gap is None or gap > OFFLINE_S:
+                self._snoozed = {k for k in self._snoozed if k[0] != aid}      # a phone that came back gets its prompts again
             cmds = self.registry.report(r)
-            if self.s.get("auto_collect", True) and not self._streaming() and r.get("recording") is False:
-                try:
-                    self.collector.request(aid)       # between shows a phone that is not recording hands over what it has (when the Mac is there)
-                except ValueError:
-                    pass
             b = r.get("battery_pct")
             if self.s["show"] and isinstance(b, (int, float)) and not isinstance(b, bool):
                 self._bat_min[aid] = min(self._bat_min.get(aid, 101), int(b))      # lowest battery this show, for the report
@@ -773,6 +773,7 @@ class App:
     def start_show(self):
         with self.lock:
             self.s["show"] = True; self._save()
+            self._snoozed = set()                              # a new show brings every prompt back
             self._show_seen = {aid for aid in self.s["angles"] if (self.registry.age(aid) or 1e9) <= OFFLINE_S}
             self._airtime = {}; self._air_t = 0.0
             t0 = self.now()
@@ -973,17 +974,36 @@ class App:
                 self.changed.notify_all()
         threading.Thread(target=link.run, args=(wake,), daemon=True, name="store-link").start()
 
-    def set_auto_collect(self, on: bool):
+    def stop_collect(self):
+        """The Stop copying button: every running and queued copy is cancelled."""
         with self.lock:
-            self.s["auto_collect"] = bool(on); self._save()
-            if not on:
-                self.collector.cancel_all()                                  # "off" means off: the running queue stops too, not only new ones
+            self.collector.cancel_all()
+            self.changed.notify_all()
+        self.log("collect_stopped")
+
+    # --- what needs a hand: copy prompts for a phone short on storage, plug-in reminders for a low battery -------------------------
+    def snooze_need(self, aid: str, kind: str):
+        """'Not now': hide this prompt until the phone reconnects or the next show starts."""
+        with self.lock:
+            self._snoozed.add((str(aid), str(kind)))
             self.changed.notify_all()
 
-    def stop_collect(self):
-        """The Stop copying button: auto-copy off (or the next report would queue the files again) and every copy cancelled."""
-        self.set_auto_collect(False)
-        self.log("collect_stopped")
+    def needs_view(self) -> list:
+        out = []
+        for aid, a in sorted(self.s["angles"].items(), key=lambda kv: kv[1].get("order", 0)):
+            if a.get("guest") or a.get("usb"):
+                continue
+            last, age = self.registry.last_of(aid), self.registry.age(aid)
+            if not last or age is None:
+                continue
+            todo = sum(1 for f in self.registry.files_of(aid) if not self.collector.is_verified(aid, f))
+            copy_to = None
+            if todo and self.mac is not None and not self._blocked_reason(aid, last, age, True):
+                copy_to = getattr(self.mac, "label", "") or "the destination"
+            for n in needs_for(last, age, copy_to, todo):
+                if (aid, n["kind"]) not in self._snoozed:
+                    out.append(dict(n, id=aid, name=a["name"]))
+        return out
 
     def _blocked_reason(self, aid: str, last: dict, age, unsafe: bool) -> str:
         """Why this phone is not handing over its files right now, in words an operator can act on ('' = nothing in the way)."""
@@ -1034,7 +1054,7 @@ class App:
             return {"phones": phones, "unsafe_files": n_unsafe, "unsafe_gb": round(b_unsafe / 1e9, 1),
                     "mac": (self.mac.public() if self.mac and hasattr(self.mac, "public") else None), "pin_set": self.pin_is_set(),
                     "targets": self.targets_view(),
-                    "auto_collect": bool(self.s.get("auto_collect", True)), "show": bool(self.s["show"]),
+                    "show": bool(self.s["show"]),
                     "guest_videos": guest_videos,
                     "pi_record": self._pi_record_state()}
 
@@ -1463,7 +1483,7 @@ class App:
                     "audio": {"online": bool(getattr(self.audio, "online", True)), "levels": levels, "no_signal": no_signal,
                               "silent": self.silence.silent, "meter": getattr(self.audio, "meter", None)},
                     "alert_count": n_alerts, "server_time": self.now(), "interval": self.s["interval"], "size": self.s["size"], "auto_logo": self.director.auto_logo, "film_code": self.s.get("film_code") or "", "guests_open": bool(self.s.get("guests_open", True)), "public_open": self.public_open(), "code_locked": self.code_locked(), "rig": self.rig_health(), "test_tvs": bool(self._test_until), "ready": self.readiness(), "report": self.show_report(),
-                    "airtime": {k: round(v, 1) for k, v in self._airtime.items()}, "keep_recordings": self.s["keep_recordings"], "pin_set": self.pin_is_set(), "pi_record": self._pi_record_state(), "auto_collect": bool(self.s.get("auto_collect", True)), "storage": self._storage_badge(), "mac": (self.mac.public() if self.mac and hasattr(self.mac, "public") else None), "targets": self.targets_view(), "target": self.s.get("target") if self.s.get("target") in self.targets else next((k for k, v in self.targets.items() if v is self.mac), ""), "webrtc": "webrtc" in (getattr(self.engine, "sinks", None) or {}),
+                    "airtime": {k: round(v, 1) for k, v in self._airtime.items()}, "keep_recordings": self.s["keep_recordings"], "pin_set": self.pin_is_set(), "pi_record": self._pi_record_state(), "needs": self.needs_view(), "storage": self._storage_badge(), "mac": (self.mac.public() if self.mac and hasattr(self.mac, "public") else None), "targets": self.targets_view(), "target": self.s.get("target") if self.s.get("target") in self.targets else next((k for k, v in self.targets.items() if v is self.mac), ""), "webrtc": "webrtc" in (getattr(self.engine, "sinks", None) or {}),
                     "director": self.director.status(), "photo_every": self._photo_every({}), "smart_ok": self.picker is not None and bool(levels)}
 
     def _tcp_probe_relay(self) -> bool:

@@ -228,7 +228,11 @@ class MainActivity : Activity() {
         // drawn on its own layer above everything (2026-11-19: as the root's background the preview and side panel covered most of it)
         tally.visibility = if (connected && RigHub.onAir.value) View.VISIBLE else View.GONE
         val bm = getSystemService(android.os.BatteryManager::class.java)
-        val nudge = batteryNudge(bm.getIntProperty(android.os.BatteryManager.BATTERY_PROPERTY_CAPACITY), bm.isCharging)
+        val freeBytes = android.os.StatFs(android.os.Environment.getExternalStorageDirectory().path).availableBytes
+        val nudge = listOfNotNull(
+            batteryNudge(bm.getIntProperty(android.os.BatteryManager.BATTERY_PROPERTY_CAPACITY), bm.isCharging),
+            storageNudge(freeBytes / 1e9, storageMinutesLeft(freeBytes)),
+        ).joinToString("\n\n").ifEmpty { null }
         nudgeCard.visibility = if (nudge != null) View.VISIBLE else View.GONE
         nudge?.let { nudgeCard.text = it }
         val still = gate.isStill(System.currentTimeMillis())

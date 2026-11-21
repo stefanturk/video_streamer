@@ -298,5 +298,13 @@ fun batteryNudge(pct: Int, charging: Boolean): String? = when {
     else -> "PLUG ME IN\nBattery $pct%"
 }
 
+/** A "copy files off" message for a phone running out of room (null = plenty). Same thresholds as the control room: under 30 minutes of recording, or under 2 GB. */
+fun storageNudge(freeGb: Double, minutesLeft: Int): String? = when {
+    minutesLeft < 10 -> "STORAGE ALMOST FULL\n$minutesLeft min of recording left. Copy files off"
+    minutesLeft < 30 -> "LOW ON STORAGE\n$minutesLeft min of recording left. Copy files off"
+    freeGb < 2.0 -> "LOW ON STORAGE\n${"%.1f".format(freeGb)} GB left. Copy files off"
+    else -> null
+}
+
 /** Window brightness: nearly black when the phone has sat still (saves battery and heat on a phone on a stand), unless something needs a person to read it. -1 = the system's own level. */
 fun screenBrightnessFor(still: Boolean, needsAttention: Boolean): Float = if (still && !needsAttention) 0.01f else -1f

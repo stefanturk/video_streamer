@@ -55,7 +55,11 @@ interface UplinkHost {
  * status stays fresh. Photos go on their own thread. Falls back to the old 5 s /api/phone/report against an older server.
  * No inbound port. If the server is unreachable nothing changes on the phone: recording and an existing stream just carry on.
  */
-class Uplink(private val ctx: Context, private val host: UplinkHost, private val baseUrl: () -> String) : SensorEventListener {
+class Uplink(private val ctx: Context, private val host: UplinkHost, private val baseUrl: () -> String,
+             /** Control rooms found on this network (NSD, the Wi-Fi gateway), tried after the typed address. */
+             discovered: () -> List<String> = { emptyList() },
+             /** This phone's own control room (role Both): the only address then. */
+             pinned: () -> String? = { null }) : SensorEventListener {
     @Volatile private var running = false
     private var thread: Thread? = null
     private val trend = BatteryTrend()
@@ -73,7 +77,7 @@ class Uplink(private val ctx: Context, private val host: UplinkHost, private val
     private var lastRecWant: Boolean? = null
     @Volatile private var featurePressedAt = 0L
     private val store: KeyValueStore = PrefsStore(ctx)
-    private val book = ServerBook(baseUrl, store)
+    private val book = ServerBook(baseUrl, store, discovered, pinned)
     /** The phone changed Wi-Fi: try the preferred address first again. */
     fun networkChanged() = book.networkChanged()
     private val offload = OffloadManager(ctx, store, gate = { uploadGate() })
@@ -281,4 +285,4 @@ class Uplink(private val ctx: Context, private val host: UplinkHost, private val
     companion object { const val TAG = "VSUplink" }
 }
 
-object BuildConfigVersion { const val NAME = "0.25" }      // keep in step with versionName in app/build.gradle.kts
+object BuildConfigVersion { const val NAME = "0.27" }      // keep in step with versionName in app/build.gradle.kts

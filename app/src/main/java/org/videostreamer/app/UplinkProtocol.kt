@@ -249,10 +249,26 @@ private fun cleanServer(s: String?, learned: Boolean = false): String? {
     return t
 }
 
-/** The addresses to try for the control room, in order: the one that worked last, the one typed in Settings (or the default), then every address the Pi
- *  has told us. No repeats, at most MAX_SERVERS. */
-fun candidateServers(typed: String, lastGood: String?, learned: List<String>): List<String> =
-    (listOf(cleanServer(lastGood), cleanServer(typed)) + learned.map { cleanServer(it, learned = true) }).filterNotNull().distinct().take(MAX_SERVERS)
+/** The addresses to try for the control room, in order: the one that worked last, the one typed in Settings (or the default), then the control rooms
+ *  found on this network (a phone control room by NSD, the Wi-Fi's gateway = the hotspot phone), then every address the Pi has told us. Found ones
+ *  must be local like learned ones. No repeats, at most MAX_SERVERS. */
+fun candidateServers(typed: String, lastGood: String?, learned: List<String>, discovered: List<String> = emptyList()): List<String> =
+    (listOf(cleanServer(lastGood), cleanServer(typed)) + discovered.map { cleanServer(it, learned = true) } + learned.map { cleanServer(it, learned = true) })
+        .filterNotNull().distinct().take(MAX_SERVERS)
+
+/** The port a phone control room listens on (the Pi's own web port too). */
+const val HUB_PORT = 9200
+
+/** The Wi-Fi gateway as a control-room address. On a phone hotspot the gateway is the hotspot phone itself. Android reports the IPv4
+ *  address as a little-endian int (first byte lowest); 0 = not on Wi-Fi. Only a private address is used. */
+fun candidateGatewayUrl(gatewayInt: Int): String? {
+    if (gatewayInt == 0) return null
+    val ip = (0 until 4).joinToString(".") { ((gatewayInt ushr (8 * it)) and 0xff).toString() }
+    return if (isLocalHost(ip)) "http://$ip:$HUB_PORT" else null
+}
+
+/** A control room found by NSD (host address + port) as a base URL, if it is on a local network. */
+fun nsdUrl(host: String?, port: Int): String? = if (host != null && port in 1..65535 && isLocalHost(host)) "http://$host:$port" else null
 
 /** What the phone remembers of the Pi's addresses: what the Pi says now replaces the old list (a network it has left stops being tried); an old
  *  server, or a Pi that names no address at all, changes nothing. */
@@ -276,12 +292,17 @@ fun tryInOrder(candidates: List<String>, attempt: (String) -> PostResult?, onGoo
 }
 
 /** The control room's address book: tries what worked last, then what was typed, then what the Pi taught us, and survives restarts (the store). */
-class ServerBook(private val typed: () -> String, private val store: KeyValueStore) {
+class ServerBook(private val typed: () -> String, private val store: KeyValueStore,
+                 /** Control rooms found on this network now (NSD, the Wi-Fi gateway). Asked each round. */
+                 private val discovered: () -> List<String> = { emptyList() },
+                 /** Set when this phone is its own control room (role Both): talk to that only. */
+                 private val pinned: () -> String? = { null }) {
     private fun learned() = store.get("srv|addrs").orEmpty().split("\n").filter { it.isNotBlank() }
     /** The last address that answered, unless the typed address has been changed since (a new Settings entry wins). */
     private fun lastGood(): String? = store.get("srv|good")?.takeIf { it.isNotBlank() && store.get("srv|typed") == typed() }
 
-    fun candidates(): List<String> = candidateServers(typed(), lastGood(), learned())
+    fun candidates(): List<String> = pinned()?.let { listOf(it) }
+        ?: candidateServers(typed(), lastGood(), learned(), try { discovered() } catch (e: Exception) { emptyList() })
     fun worked(base: String) { store.put("srv|good", base); store.put("srv|typed", typed()) }
     fun learn(fresh: List<String>?) {
         val merged = mergeLearned(learned(), fresh).joinToString("\n")

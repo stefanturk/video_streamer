@@ -143,8 +143,8 @@ class HttpUploadTransport : UploadTransport {
 /** A key-value memory that survives restarts (SharedPreferences in the app). Holds file hashes (so 20 GB is not hashed twice) and which files the Mac verified. */
 interface KeyValueStore { fun get(k: String): String?; fun put(k: String, v: String) }
 
-class PrefsStore(ctx: Context) : KeyValueStore {
-    private val p = ctx.getSharedPreferences("vs_files", Context.MODE_PRIVATE)
+class PrefsStore(ctx: Context, name: String = "vs_files") : KeyValueStore {
+    private val p = ctx.getSharedPreferences(name, Context.MODE_PRIVATE)
     override fun get(k: String): String? = p.getString(k, null)
     override fun put(k: String, v: String) { p.edit().putString(k, v).apply() }
 }

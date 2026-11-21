@@ -22,6 +22,8 @@ import androidx.lifecycle.LifecycleService
 import androidx.lifecycle.lifecycleScope
 import java.io.FileOutputStream
 import org.videostreamer.app.camera.RecState
+import org.videostreamer.app.hub.NsdFinder
+import org.videostreamer.app.hub.Role
 import org.videostreamer.app.camera.Recorder4k
 import org.videostreamer.app.camera.RigCamera
 import org.videostreamer.app.stream.EncodedFrameQueue
@@ -55,6 +57,7 @@ class RigService : LifecycleService() {
     private val cameraRetry = CameraRetry(3)
     private val snapshots = SnapshotMaker({ sizePart(0) }, { sizePart(1) })
     private var uplink: Uplink? = null
+    private var finder: NsdFinder? = null
     private fun sizePart(i: Int) = encoder?.configuredSize?.substringBefore(' ')?.split('x')?.getOrNull(i)?.toIntOrNull() ?: if (i == 0) 1280 else 720
 
     private fun startUplink() {
@@ -83,9 +86,20 @@ class RigService : LifecycleService() {
             override fun purge() { Thread({ RecordingStore.purge(this@RigService, recorder?.currentName) }, "purge").start() }
         }
         Thread({ RecordingStore.finishOrphans(this@RigService, recorder?.currentName) }, "finish-orphans").also { it.isDaemon = true }.start()
-        uplink = Uplink(this, host) { getSharedPreferences("vs", MODE_PRIVATE).getString("server", DEFAULT_SERVER) ?: DEFAULT_SERVER }.also { it.start() }
+        val prefs = getSharedPreferences("vs", MODE_PRIVATE)
+        val nsd = NsdFinder(this).also { it.start() }; finder = nsd
+        uplink = Uplink(this, host, { prefs.getString("server", DEFAULT_SERVER) ?: DEFAULT_SERVER },
+            // no host.local (phones only, on a hotspot): a control room found by NSD, or the hotspot phone itself (the Wi-Fi gateway)
+            discovered = { nsd.found() + listOfNotNull(gatewayUrl()) },
+            pinned = { if (Role.parse(prefs.getString(Role.PREF, null)) == Role.BOTH) "http://127.0.0.1:$HUB_PORT" else null },
+        ).also { it.start() }
         RigHub.uplink = uplink
     }
+
+    @Suppress("DEPRECATION")
+    private fun gatewayUrl(): String? = try {
+        candidateGatewayUrl(applicationContext.getSystemService(WifiManager::class.java)?.dhcpInfo?.gateway ?: 0)
+    } catch (e: Exception) { null }
 
     override fun onStartCommand(intent: Intent?, flags: Int, startId: Int): Int {
         super.onStartCommand(intent, flags, startId)
@@ -272,6 +286,7 @@ class RigService : LifecycleService() {
     override fun onDestroy() {
         if (RigHub.service === this) RigHub.service = null
         uplink?.stop(); uplink = null; RigHub.uplink = null
+        finder?.stop(); finder = null
         releaseWake()
         // Stop the file first so it finalizes, then release the camera.
         recorder?.stop()

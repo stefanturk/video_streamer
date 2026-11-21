@@ -1062,6 +1062,11 @@ class App:
             why = rec.set_root(root, allow_root=active == "sd" and self.drive_sd_allow_root) or ""
         if self.uploads is not None:
             self.uploads.root = root or None
+        rs = getattr(self.engine, "record_start", None)
+        if root and rs is not None and self.s["show"] and rec is not None and getattr(rec, "show", "") is None:
+            tag = self.show_tag() or time.strftime("%Y%m%d-%H%M%S", time.localtime(self.now()))
+            self._pi_rec_why = rs(tag) or ""                       # the show began with nowhere to record: it records from now
+            self.log("pi_record_on" if not self._pi_rec_why else "pi_record_off", why=self._pi_rec_why)
         self.pick_target()
         self.log("drive", active=active, banner=m.view()["banner"], why=why)
 
@@ -1110,7 +1115,11 @@ class App:
             self._save()
         self.log("drive_approve", uuid=uuid, label=d.get("label", ""))
         self._mount_tried[uuid] = self.now()
-        r = {"ok": True} if d.get("mountpoint") else self._drive_cmd(["mount", uuid])
+        mp = d.get("mountpoint")
+        if mp and (d.get("read_only") or mp == drives_mod.PREVIEW_MOUNT):
+            self._drive_cmd(["umount", uuid])                  # it was only mounted read-only for a look: mount it for writing
+            mp = None
+        r = {"ok": True} if mp else self._drive_cmd(["mount", uuid])
         self.drives_update([dict(x, role="guest_approved") if x["uuid"] == uuid else x for x in self.drives.drives if x.get("role") != "sd"])
         self._rescan()
         return r
@@ -1121,7 +1130,7 @@ class App:
         if d["role"] in ("system", "pi_record", "mac_format"):
             raise ValueError("Only a lent drive can be ignored")
         uuid = d["uuid"]
-        was = d["role"] == "guest_approved" and d.get("mountpoint")
+        was = str(d.get("mountpoint") or "").startswith(drives_mod.MOUNT_ROOT + "/")    # we mounted it (to use, or to look): let go
         with self.lock:
             self.s["drives_approved"] = [u for u in self.approved_drives() if u != uuid]
             self.s["drives_ignored"] = sorted(self._ignored_drives() | {uuid})[-50:]

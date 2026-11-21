@@ -158,6 +158,12 @@ button{font:inherit;color:inherit;border:0;background:none;cursor:pointer}
 .tgt .fwarn{flex-basis:100%;color:var(--bad);font-size:13px;font-weight:600}
 .sheet label.fchk{display:flex;align-items:center;gap:10px;padding:8px 2px;margin:0;border-bottom:1px solid var(--line);font-size:14px;text-transform:none;letter-spacing:0;color:var(--fg,inherit)}.fchk .fn{overflow:hidden;text-overflow:ellipsis;white-space:nowrap}.fchk input{width:22px;height:22px}.fall{border-bottom:2px solid var(--line);padding-bottom:10px;margin-bottom:2px}
 .warnred{color:var(--bad);font-weight:600}
+/* ── the Pi's drives: where it records, and a guest's drive waiting for a yes or no ── */
+.dchip{margin:8px 0 4px}
+.drow{display:flex;align-items:center;gap:8px;flex-wrap:wrap;padding:7px 0;border-top:1px solid #222;font-size:13px}
+.drow b{font-size:14px}.drow .dwhy{flex-basis:100%;padding-left:18px}.drow .btn{margin-left:auto;padding:2px 10px}
+.ddot{width:10px;height:10px;border-radius:50%;background:#555;flex:0 0 auto}.ddot.green{background:var(--ok)}.ddot.amber{background:var(--warn)}.ddot.red{background:var(--bad)}
+.gdrive{border-color:#6a5a1a}
 .macbox .dot{width:10px;height:10px;border-radius:50%;background:#666;flex:0 0 auto}
 .macbox.ok .dot{background:var(--ok)}.macbox.bad .dot{background:var(--bad)}
 .fcard{background:var(--panel2);border:1px solid var(--line);border-radius:12px;padding:11px 12px;margin:10px 0}
@@ -183,6 +189,7 @@ button{font:inherit;color:inherit;border:0;background:none;cursor:pointer}
 
 <div class="top">
   <span class="pill warn" id="rigpill" hidden></span>
+  <span class="pill" id="drivepill" hidden title="Where the Pi records. Tap for its drives."></span>
   <div class="seg" id="modeseg"><button data-m="logo">Logo</button><button data-m="stream">Stream</button><button data-m="record">Record</button></div>
   <div class="seg" id="ctl"><button data-v="manual">Manual</button><button data-v="auto">Auto</button><button data-v="smart" id="smartbtn">Smart</button></div>
   <button class="btn" id="abbtn" title="Auto backdrop: the backdrop comes on by itself when the band goes quiet, like the lights' Auto Dim">Auto backdrop</button>
@@ -286,6 +293,16 @@ function troubleWatch(){
 function rigChip(){
   const w = S.rig && S.rig.warn || [], e = $("#rigpill");
   e.hidden = !w.length; e.textContent = w.length ? "⚠ " + w[0] : "";
+  paintDrive();
+}
+// Where the Pi records, always on screen while it has drives to choose from: green PI RECORD, amber a fallback, red nowhere.
+const driveLevel = lv => lv === "ok" ? "ok" : lv === "warn" ? "warn" : "bad";
+function paintDrive(){
+  const e = $("#drivepill"), dv = S.drives; if (!e) return;
+  e.hidden = !dv; if (!dv) return;
+  e.className = "pill " + driveLevel(dv.level);
+  e.innerHTML = `<span class="dot"></span>${esc(dv.banner)}`;
+  e.onclick = openFiles;
 }
 function fixBtn(kind){
   return kind === "band" ? ` <button class="fixbtn fixband">Choose</button>` : kind === "install" ? ` <button class="fixbtn fixinstall">How</button>` : "";
@@ -812,7 +829,63 @@ function filesHtml(j, mode){
     : `<div class="hint">Nothing is copied by itself. Tap Collect, or say yes when a phone is low on storage. Nothing is ever deleted without your PIN.</div>
        <div class="row" style="margin-top:14px">${stopBtn}${!allSafe && macOk && !busy ? `<button class="btn go" id="collectall">Collect all</button>` : ""}${j.pin_set ? `<button class="btn" id="lockpin" title="Forget the PIN on this iPad">Lock</button>` : ""}<button class="btn" style="margin-left:auto" onclick="closeSheet()">Done</button></div>`;
   const pr = j.pi_record, pir = pr ? `<div class="macbox ${pr.on ? "ok" : ""}"><span class="dot"></span><div style="flex:1"><b>${pr.on ? "The Pi is recording the show" : "The Pi is not recording"}</b><div class="fsum">${pr.on ? "Every stream it receives is saved, also the ones that are not on the TVs." : esc(pr.why || "Starts with the show once a recording drive is set.")}</div></div></div>` : "";
-  return head + mac + pir + phones + foot;
+  return head + mac + pir + drivesHtml(j.drives) + phones + foot;
+}
+// The Pi's drives in the Files sheet: the "Recording to ..." chip, one line per drive, and a card for each new guest drive that waits
+// for Use as is / Reformat / Ignore. Nothing is written to a guest's drive before one of those.
+const driveLook = {};                                  // uuid -> what is on it (top-level names), fetched once per drive
+function lookInside(dv){
+  for (const d of (dv && dv.drives || []).filter(x => x.ask && !(x.uuid in driveLook))) {
+    driveLook[d.uuid] = null;
+    post("/api/drive/preview", {uuid: d.uuid}).then(r => { driveLook[d.uuid] = r.ok ? r.j : {error: r.j.error || "could not look inside"}; refreshFiles(true); });
+  }
+}
+function driveSummary(lk){
+  if (lk === undefined || lk === null) return "Looking inside…";
+  if (lk.error || lk.items == null) return "Could not look inside";
+  if (!lk.items.length) return "Looks empty";
+  const names = lk.items.slice(0, 3).map(i => esc(i.name)).join(", ");
+  return `${lk.items.length + (lk.more || 0)} item${lk.items.length + (lk.more || 0) === 1 ? "" : "s"}${lk.used_gb != null ? " (" + lk.used_gb + " GB used)" : ""}: ${names}${lk.items.length > 3 ? "…" : ""}`;
+}
+function drivesHtml(dv){
+  if (!dv) return "";
+  const rows = dv.drives.filter(d => d.role !== "system" && !d.ask).map(d => `<div class="drow"><span class="ddot ${esc(d.state || "")}"></span><b>${esc(d.name)}</b><span class="fsum">${esc((d.fstype || "").toUpperCase())}${d.free_gb != null ? " · " + Math.round(d.free_gb) + " GB free" : ""}${d.in_use ? " · in use" : ""}</span>${d.role === "guest_approved" && !d.in_use ? `<button class="btn" data-dignore="${esc(d.uuid)}">Stop using</button>` : ""}<span class="fsum dwhy">${esc(d.reason || "")}</span></div>`).join("");
+  const cards = dv.drives.filter(d => d.ask).map(d => `<div class="fcard gdrive"><div class="fhead"><b>${esc(d.name)}</b><span class="fsum">new drive</span></div>
+      <div class="fsum" style="margin-top:3px">${esc((d.fstype || "?").toUpperCase())} · ${d.size_gb != null ? d.size_gb + " GB" : ""}${d.free_gb != null ? " · " + Math.round(d.free_gb) + " GB free" : ""}</div>
+      <div class="fsum" style="margin-top:3px">${driveSummary(driveLook[d.uuid])}</div>
+      <div class="fwhy">Nothing is written to it until you choose.${/^(vfat|fat|msdos)$/.test(d.fstype || "") ? " It is FAT32: long videos are cut into pieces under 4 GB." : ""}</div>
+      <div class="row" style="margin-top:9px"><button class="btn go" data-dapprove="${esc(d.uuid)}">Use as is</button><button class="btn" data-dformat="${esc(d.uuid)}">Reformat to exFAT…</button><button class="btn" style="margin-left:auto" data-dignore="${esc(d.uuid)}">Ignore</button></div></div>`).join("");
+  return `<div class="dchip"><span class="pill ${driveLevel(dv.level)}"><span class="dot"></span>${esc(dv.banner)}</span></div>${rows}${cards}`;
+}
+// Reformat: what will be erased, the phrase typed exactly, the owner's permission ticked; only then the button wakes up (and the PIN is asked).
+async function openReformat(uuid){
+  filesMode = "busy";
+  const r = await post("/api/drive/preview", {uuid});
+  if (!r.ok) { toast(r.j.error || "That drive cannot be reformatted"); openFiles(); return; }
+  const p = r.j, items = p.items;
+  const list = items == null ? `<div class="warnred">Could not look inside. Everything on it will be erased.</div>`
+    : items.length ? items.map(i => `<div class="frow"><span class="fn">${i.dir ? "📁 " : ""}${esc(i.name)}</span></div>`).join("") + (p.more ? `<div class="fsum">and ${p.more} more</div>` : "")
+    : `<div class="fsum">It looks empty.</div>`;
+  const defName = String(p.name || "").replace(/[^A-Za-z0-9 _-]/g, "").slice(0, 11) || "GUEST";
+  showSheet(`<h2>Reformat ${esc(p.name)} to exFAT?</h2>
+    <div style="font-size:15px;line-height:1.45;margin-top:6px">Everything on it is <span class="warnred">erased for good</span>${p.used_gb != null ? " (" + p.used_gb + " GB in use)" : ""}:</div>
+    <div class="fcard" style="max-height:200px;overflow:auto">${list}</div>
+    <label>New name</label><input type="text" id="dname" value="${esc(defName)}" maxlength="11" autocapitalize="characters" autocorrect="off" spellcheck="false" autocomplete="off">
+    <label>Type ${esc(p.confirm)} to confirm</label><input type="text" id="dtype" placeholder="${esc(p.confirm)}" autocapitalize="characters" autocorrect="off" spellcheck="false" autocomplete="off">
+    <label class="fchk"><input type="checkbox" id="downer"><span>I have the owner's permission to erase this drive</span></label>
+    <div class="row" style="margin-top:14px"><button class="btn" id="dno">Cancel</button><button class="btn go" style="margin-left:auto;background:var(--bad)" id="dyes" disabled>Erase and reformat</button></div>`);
+  const ok = () => $("#dtype").value.trim() === p.confirm && $("#downer").checked && /^[A-Za-z0-9 _-]{1,11}$/.test($("#dname").value.trim());
+  const sync = () => { $("#dyes").disabled = !ok(); };
+  for (const s of ["#dtype", "#downer", "#dname"]) { $(s).oninput = sync; $(s).onchange = sync; }
+  $("#dno").onclick = () => openFiles();
+  $("#dyes").onclick = async () => {
+    if (!ok()) return;
+    const body = {uuid, confirm: $("#dtype").value.trim(), label: $("#dname").value.trim(), owner_ok: $("#downer").checked === true};
+    $("#dyes").disabled = true; toast("Reformatting: this takes a minute");
+    const f = await pinnedPost("/api/drive/format", body);
+    if (f.ok) { toast(body.label + " is ready: exFAT"); delete driveLook[uuid]; }
+    openFiles();
+  };
 }
 function battIcon(pct, charging){
   const w = Math.max(1, Math.round(Math.min(100, pct) / 100 * 14)), c = pct <= 15 ? "#ff6b6b" : pct <= 30 ? "#f2b84b" : "#7bd88f";
@@ -831,6 +904,9 @@ function wireFiles(j, mode){
     const c = e.target.closest("button[data-collect]"); if (c) { post("/api/collect", {id: c.dataset.collect}).then(() => { toast("Collecting"); refreshFiles(true); }); return; }
     const f = e.target.closest("button[data-free]"); if (f) { confirmFree(j, f.dataset.free); return; }
     const fd = e.target.closest("button[data-force]"); if (fd) { pickForce(j, fd.dataset.force); return; }
+    const da = e.target.closest("button[data-dapprove]"); if (da) { post("/api/drive/approve", {uuid: da.dataset.dapprove}).then(r => { toast(r.ok ? "Using it if PI RECORD is missing" : (r.j.error || "error")); refreshFiles(true); }); return; }
+    const di = e.target.closest("button[data-dignore]"); if (di) { post("/api/drive/ignore", {uuid: di.dataset.dignore}).then(r => { toast(r.ok ? "Ignored: the Pi leaves it alone" : (r.j.error || "error")); refreshFiles(true); }); return; }
+    const df = e.target.closest("button[data-dformat]"); if (df) { openReformat(df.dataset.dformat); return; }
     const tg = e.target.closest("button[data-target]"); if (tg) post("/api/target", {id: tg.dataset.target}).then(r => { toast(r.ok ? "Sending to " + tg.querySelector("b").textContent : (r.j.error || "error")); refreshFiles(true); });
   };
 }
@@ -844,6 +920,7 @@ async function refreshFiles(force){
   if (!force && active && active.tagName === "INPUT") return;
   filesKey = key; const mode = filesMode;
   $("#sheet").innerHTML = filesHtml(j, mode); wireFiles(j, mode);
+  lookInside(j.drives);
 }
 function openFiles(){ filesMode = "files"; filesKey = ""; showSheet(`<div class="hint">…</div>`); refreshFiles(true); }
 function openShowOver(){ filesMode = "over"; filesKey = ""; showSheet(`<div class="hint">…</div>`); refreshFiles(true); }

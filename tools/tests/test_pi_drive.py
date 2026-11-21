@@ -148,8 +148,18 @@ class PiDriveTests(unittest.TestCase):
 
     def test_mount_refuses_the_mac_drive_and_a_taken_slot(self):
         self.refused("mount", "HFS", why="Mac format")
-        self.put("srcat", "/mnt/vs/guest", "/dev/sdd1")
+        self.put("srcat", "/mnt/vs/guest", "/dev/sdd1"); self.put("isblock", "/dev/sdd1", "yes")     # a live drive, not a stale mount
         self.refused("mount", "C0FF-EE01", why="already mounted at /mnt/vs/guest")
+
+    def test_a_pulled_drives_stale_mount_is_cleared_when_it_comes_back(self):
+        os.remove(os.path.join(self.fx, "mounted." + key("/dev/sda1")))
+        self.put("byuuid", "AAAA-1111", "/dev/sdb1")                                     # back under a new name
+        self.put("devinfo", "/dev/sdb1", 'NAME="sdb1" PKNAME="sdb" TYPE="part" TRAN="" RM="0" RO="0" FSTYPE="exfat" LABEL="PI RECORD" UUID="AAAA-1111"')
+        self.put("diskinfo", "sdb", 'NAME="sdb" TRAN="usb" RM="0"'); self.put("diskfs", "sdb", "\nexfat\n")
+        os.remove(os.path.join(self.fx, "isblock." + key("/dev/sda1")))                  # the old device is gone; its mount is still there
+        code, j, out = self.run_it("mount", "AAAA-1111")
+        self.assertEqual(0, code, out)
+        self.assertEqual("umount -l /mnt/vs/pirecord", j["would"][0]); self.assertEqual("/mnt/vs/pirecord", j["mountpoint"])
 
     def test_umount_is_a_safe_eject_only_under_mnt_vs(self):
         code, j, out = self.run_it("umount")

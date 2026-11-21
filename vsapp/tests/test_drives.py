@@ -1,4 +1,5 @@
 import json
+import os
 import unittest
 
 from vsapp.drives import (DriveManager, DriveScanner, list_drives, parse_lsblk, parse_mounts, PI_RECORD_MOUNT, GUEST_MOUNT)
@@ -71,6 +72,10 @@ class ClassifyTests(unittest.TestCase):
     def test_a_drive_mounted_read_only_is_read_only(self):
         r = drives(mounts=MOUNTS.replace("exfat rw,", "exfat ro,"))["AAAA-1111"]
         self.assertTrue(r["read_only"]); self.assertEqual("pi_record", r["role"])
+
+    def test_a_new_drive_mounted_read_only_for_a_look_is_still_a_guest_drive_not_a_locked_one(self):
+        r = drives(mounts=MOUNTS + "/dev/sdc1 /mnt/vs/preview exfat ro,nosuid 0 0\n")["C0FF-EE01"]
+        self.assertEqual(("guest_new", True, "/mnt/vs/preview"), (r["role"], r["read_only"], r["mountpoint"]))
 
     def test_old_lsblk_strings_for_flags_are_understood(self):
         lb = json.loads(json.dumps(LSBLK).replace('"rm": true', '"rm": "1"').replace('"rm": false', '"rm": "0"')
@@ -220,6 +225,50 @@ class RunToolTests(unittest.TestCase):
         with mock.patch.object(dr, "run_tool", return_value={"ok": True}) as rt:
             dr.format_with_tool("/dev/sdc1", "C0FF-EE01", "SANDISK", "/x/tool")
         self.assertEqual(["format", "/dev/sdc1", "--label", "SANDISK", "--confirm", "ERASE:C0FF-EE01"], rt.call_args[0][0])
+
+
+UI_CHECK = r"""
+const fs = require("fs");
+const src = fs.readFileSync(process.argv[1], "utf8");
+const grab = (re) => { const m = src.match(re); if (!m) throw new Error("not found: " + re); return m[0]; };
+const code = [grab(/const esc = [^\n]*\n/), grab(/const driveLevel = [^\n]*\n/), grab(/const driveLook = [^\n]*\n/),
+              grab(/function driveSummary\(lk\)\{[\s\S]*?\n\}\n/), grab(/function drivesHtml\(dv\)\{[\s\S]*?\n\}\n/)].join("\n");
+const {drivesHtml, driveLook} = new Function(code + "; return {drivesHtml, driveLook};")();
+const dv = {banner: "PI RECORD missing: recording to the SD card (short shows only)", level: "warn", drives: [
+  {uuid: "HFS", name: "2TB Storage", role: "mac_format", fstype: "hfsplus", state: "", reason: "Mac format"},
+  {uuid: "SYS", name: "rootfs", role: "system", fstype: "ext4", state: "", reason: "System"},
+  {uuid: "C0FF", name: "SAN<b>DISK", role: "guest_new", fstype: "vfat", size_gb: 128, free_gb: 100, ask: true, state: "", reason: "New"}]};
+let h = drivesHtml(dv);
+for (const want of ["pill warn", "Use as is", "Reformat to exFAT", "Ignore", "FAT32", "Looking inside", "2TB Storage"])
+  if (!h.includes(want)) throw new Error("missing " + want);
+if (h.includes("SAN<b>DISK") || h.includes("rootfs")) throw new Error("not escaped, or the system disk is shown");
+driveLook["C0FF"] = {items: [{name: "Wedding", dir: true}, {name: "a.mov"}], more: 0, used_gb: 12.5};
+if (!drivesHtml(dv).includes("2 items (12.5 GB used): Wedding, a.mov")) throw new Error("summary");
+if (drivesHtml(null) !== "") throw new Error("no drive manager: nothing shown");
+"""
+
+
+class UiTests(unittest.TestCase):
+    PAGE = os.path.join(os.path.dirname(os.path.dirname(os.path.abspath(__file__))), "ui", "index.html")
+
+    def setUp(self):
+        import shutil
+        self.node = shutil.which("node")
+        if not self.node:
+            self.skipTest("node is not installed")
+
+    def test_the_page_script_parses(self):
+        import re, subprocess, tempfile
+        js = "\n".join(re.findall(r"<script>(.*?)</script>", open(self.PAGE).read(), re.S))
+        with tempfile.NamedTemporaryFile("w", suffix=".js", delete=False) as fh:
+            fh.write(js)
+        r = subprocess.run([self.node, "--check", fh.name], capture_output=True, text=True)
+        self.assertEqual(0, r.returncode, r.stderr)
+
+    def test_the_drive_panel_names_the_drive_escapes_names_and_offers_the_three_choices(self):
+        import subprocess
+        r = subprocess.run([self.node, "-e", UI_CHECK, self.PAGE], capture_output=True, text=True)
+        self.assertEqual(0, r.returncode, r.stderr)
 
 
 if __name__ == "__main__":

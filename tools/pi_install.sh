@@ -8,6 +8,9 @@
 #   tools/pi_install.sh --no-start copy + install the unit but leave the service stopped
 #   tools/pi_install.sh --sd-storage  also run the storage helper on the SD card (tests only: ~/vs_store, 2 GB kept free): phones send
 #                                  their 4K there and the Pi records guests there. Until the 2TB is mounted this is the destination.
+#   tools/pi_install.sh --drives   the Pi picks its drive itself (docs/pi-drive-setup.md; run `pi_drive.sh setup --apply` on the Pi first):
+#                                  PI RECORD, else an approved lent drive, else the SD card (use together with --sd-storage).
+#                                  Adds a storage helper for each (ports 9301 PI RECORD, 9302 lent drive) and starts vsapp with --drives.
 #
 # Same safe pattern as stage_lighting/scripts/pideploy.sh: scp through the router hop (never pipe files
 # through ssh stdin), check the sha256 on the Pi, compile-check, then swap in.
@@ -15,14 +18,14 @@ set -eu
 cd "$(dirname "$0")/.."
 SL="$HOME/Desktop/Python/stage_lighting"
 PISSH="$SL/scripts/pissh.sh"
-SIM=0; START=1; SDS=0
+SIM=0; START=1; SDS=0; DRV=0
 for a in "$@"; do
-    case "$a" in --sim) SIM=1;; --no-start) START=0;; --sd-storage) SDS=1;; *) echo "unknown option $a"; exit 2;; esac
+    case "$a" in --sim) SIM=1;; --no-start) START=0;; --sd-storage) SDS=1;; --drives) DRV=1;; *) echo "unknown option $a"; exit 2;; esac
 done
 
 TAR="$(mktemp -t vsapp_pi).tgz"
 trap 'rm -f "$TAR"' EXIT
-items="vsapp vsswitch tools/soak.py tools/pi_preflight.sh tools/mac_helper.py tools/mixer_relay.py"
+items="vsapp vsswitch tools/soak.py tools/pi_preflight.sh tools/mac_helper.py tools/mixer_relay.py tools/pi_drive.sh"
 [ -d assets ] && items="$items assets"
 [ -x tools/mediamtx/bin/mediamtx ] && items="$items tools/mediamtx" || echo "note: no MediaMTX (run tools/fetch_mediamtx.sh): the iPad preview stays on HLS"
 [ "$SIM" = 1 ] && items="$items out/sim"
@@ -105,6 +108,33 @@ WantedBy=multi-user.target
 UNIT
   sudo install -m 644 /tmp/video_helper_sd.service /etc/systemd/system/video_helper_sd.service && rm /tmp/video_helper_sd.service
 fi
+if [ $DRV = 1 ]; then
+  mkdir -p ~/vs_store/state_pirecord ~/vs_store/state_guest
+  sed -i 's|^ExecStart=.*|& --drives --store pirecord=http://127.0.0.1:9301,/home/stefan/vs_store/state_pirecord/key --store guest=http://127.0.0.1:9302,/home/stefan/vs_store/state_guest/key|' /tmp/video_streamer.service
+  cat > /tmp/video_helper_pirecord.service <<'UNIT'
+[Unit]
+Description=host.local storage helper (PI RECORD drive)
+After=network-online.target
+
+[Service]
+User=stefan
+WorkingDirectory=/home/stefan/video_streamer
+ExecStart=/usr/bin/python3 -u tools/mac_helper.py --dest /mnt/vs/pirecord/video_streamer/phones --state /home/stefan/vs_store/state_pirecord --port 9301 --floor-gb 20 --require-mount --label 'PI RECORD' --kind pi-record
+Restart=always
+RestartSec=3
+MemoryMax=200M
+MemorySwapMax=0
+Nice=5
+IOSchedulingClass=best-effort
+IOSchedulingPriority=6
+
+[Install]
+WantedBy=multi-user.target
+UNIT
+  sed 's|PI RECORD drive|lent guest drive|; s|/mnt/vs/pirecord/|/mnt/vs/guest/|; s|state_pirecord|state_guest|; s|--port 9301|--port 9302|; s|--label .PI RECORD.|--label Guest|; s|--kind pi-record|--kind pi-guest|' /tmp/video_helper_pirecord.service > /tmp/video_helper_guest.service
+  sudo install -m 644 /tmp/video_helper_pirecord.service /etc/systemd/system/video_helper_pirecord.service && rm /tmp/video_helper_pirecord.service
+  sudo install -m 644 /tmp/video_helper_guest.service /etc/systemd/system/video_helper_guest.service && rm /tmp/video_helper_guest.service
+fi
 sudo install -m 644 /tmp/video_streamer.service /etc/systemd/system/video_streamer.service && rm /tmp/video_streamer.service
 if [ -x ~/video_streamer/tools/mediamtx/bin/mediamtx ]; then
 cat > /tmp/video_mediamtx.service <<'UNIT'
@@ -133,6 +163,10 @@ if [ -e /etc/systemd/system/video_mediamtx.service ]; then sudo systemctl enable
 if [ $SDS = 1 ]; then
   sudo systemctl enable video_helper_sd >/dev/null 2>&1
   if [ $START = 1 ]; then sudo systemctl restart video_helper_sd; for i in 1 2 3 4 5 6 7 8 9 10; do [ -s ~/vs_store/state/key ] && break; sleep 1; done; fi
+fi
+if [ $DRV = 1 ]; then
+  sudo systemctl enable video_helper_pirecord video_helper_guest >/dev/null 2>&1
+  if [ $START = 1 ]; then sudo systemctl restart video_helper_pirecord video_helper_guest; for i in 1 2 3 4 5 6 7 8 9 10; do [ -s ~/vs_store/state_pirecord/key ] && [ -s ~/vs_store/state_guest/key ] && break; sleep 1; done; fi
 fi
 sudo systemctl enable video_streamer >/dev/null 2>&1
 if [ $START = 1 ]; then sudo systemctl restart video_streamer; sleep 3; fi

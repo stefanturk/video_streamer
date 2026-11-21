@@ -21,6 +21,7 @@ FAT32_FS = ("vfat", "msdos", "fat", "fat32")
 MOUNT_ROOT = "/mnt/vs"
 PI_RECORD_MOUNT = MOUNT_ROOT + "/pirecord"        # its fstab line (tools/pi_drive.sh setup) mounts it here, by UUID, nofail
 GUEST_MOUNT = MOUNT_ROOT + "/guest"               # one lent drive at a time is used, always mounted here
+PREVIEW_MOUNT = MOUNT_ROOT + "/preview"           # a new drive mounted read-only, only to show what is on it
 SYSTEM_MOUNTS = ("/", "/boot", "/boot/firmware")
 SUBDIR = "video_streamer"                         # everything we write on a drive lives in this folder
 TOKEN_S = 300.0                                   # a reformat confirmation phrase is good for this long after the preview
@@ -147,8 +148,8 @@ def list_drives(lsblk: Callable[[], str] = read_lsblk, mounts: Callable[[], str]
             role = "mac_format"
         elif p["label"] in PI_RECORD_LABELS and p["fstype"] == "exfat":
             role = "pi_record"
-        elif ro:
-            role = "readonly"
+        elif p["ro"]:
+            role = "readonly"                        # the device itself is write-protected (a mount read-only for a look is not)
         elif p["uuid"] in approved:
             role = "guest_approved"
         else:
@@ -209,7 +210,7 @@ class DriveManager:
     def __init__(self, sd_root: str = "", floor_gb: float = 20.0, now: Callable[[], float] = time.time, sd_name: str = "the SD card"):
         self.sd_root, self.floor_gb, self.now, self.sd_name = sd_root, floor_gb, now, sd_name
         self.drives: List[dict] = []
-        self.active = ""                    # uuid of the drive in use, "sd", or "" for nowhere
+        self.active: Optional[str] = None   # uuid of the drive in use, "sd", or "" for nowhere (None until the first scan: it always applies)
         self.switched_at: Optional[float] = None
         self._tokens: Dict[str, tuple] = {}
 

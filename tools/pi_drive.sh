@@ -191,10 +191,15 @@ cmd_mount() {
     if [ -n "$cur" ]; then
         printf '{"ok": true, "mountpoint": %s, "already": true}\n' "$(jstr "$cur")"; return
     fi
-    [ -z "$(q srcat "$target")" ] || fail "another drive is already mounted at $target"
+    local occ stale=0; occ="$(q srcat "$target")"
+    if [ -n "$occ" ]; then
+        [ -z "$(q isblock "$occ")" ] || fail "another drive is already mounted at $target"
+        stale=1                                            # a pulled drive's mount, still there although its device is gone
+    fi
     opts="$(owner_opts "$fs")"
     [ "$RO" = 1 ] && opts="ro,$opts" && case "$fs" in ext3|ext4) opts="$opts,noload";; esac
     need_root
+    [ "$stale" = 0 ] || run umount -l "$target"
     run mkdir -p "$target"
     if [ "$target" = "$PI_MNT" ] && [ "$DRY" = 0 ] && grep -qE "[[:space:]]$PI_MNT[[:space:]]" /etc/fstab; then
         run mount "$PI_MNT"                                # its fstab line

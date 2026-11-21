@@ -2245,6 +2245,14 @@ class DriveTests(unittest.TestCase):
         evs = [json.loads(l) for l in open(self.app.log_path)]
         self.assertEqual(["AAAA", "sd", "AAAA"], [e["active"] for e in evs if e["ev"] == "drive"])
 
+    def test_a_drive_plugged_in_after_a_show_started_with_nowhere_to_record_starts_the_recording(self):
+        self.app.drives.sd_root = ""
+        self.app.drives_update([]); self.app.start_show()
+        self.assertTrue(self.app.state()["pi_record"]["why"]); self.assertIsNone(self.rec.show)
+        self.app.drives_update([self.pi()])
+        self.assertEqual("", self.app.state()["pi_record"]["why"]); self.assertIsNotNone(self.rec.show)
+        self.assertTrue(self.app.state()["pi_record"]["on"])
+
     def test_an_approved_guest_drive_comes_before_the_sd_card_but_a_new_one_is_never_used(self):
         self.app.drives_update([self.guest(mount=self.guest_mnt)])
         self.assertEqual("sd", self.app.state()["drives"]["active"])
@@ -2259,6 +2267,12 @@ class DriveTests(unittest.TestCase):
         self.assertEqual(["C0FF"], json.load(open(self.path))["drives_approved"])
         again = App(self.path, FakeEngine(), Registry(), FakeAudio(), assets_dir=self.dir)
         self.assertEqual(["C0FF"], again.approved_drives())
+
+    def test_approving_a_drive_mounted_read_only_for_a_look_remounts_it_for_writing(self):
+        from vsapp.drives import PREVIEW_MOUNT
+        self.app.drives_update([self.d("C0FF", "guest_new", "SANDISK", PREVIEW_MOUNT, ro=True)])
+        self.app.drive_approve("C0FF")
+        self.assertEqual([["umount", "C0FF"], ["mount", "C0FF"]], self.ran)
 
     def test_only_a_guest_drive_can_be_approved(self):
         self.app.drives_update([self.pi(), self.d("SYS1", "system"), self.d("HFS1", "mac_format", fstype="hfsplus"), self.d("LOCK", "readonly")])

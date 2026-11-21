@@ -61,6 +61,10 @@ def main(argv=None):
     ap.add_argument("--record-dir", default=None, help="record everything the Pi receives here, one folder per show (a mounted drive, not the SD card)")
     ap.add_argument("--record-floor-gb", type=float, default=20.0, help="stop recording below this much free space")
     ap.add_argument("--record-allow-root", action="store_true", help="allow --record-dir on the root filesystem (a Pi that boots from its SSD)")
+    ap.add_argument("--drives", action="store_true",
+                    help="the Pi picks its recording drive itself: PI RECORD, else a lent drive you approved, else --record-dir (the SD card, last resort); "
+                         "phones' videos follow it through the stores named pirecord / guest / sd")
+    ap.add_argument("--drive-tool", default=None, help="tools/pi_drive.sh as installed for sudo (default /usr/local/sbin/vs-pi-drive)")
     ap.add_argument("--store", action="append", default=[], metavar="ID=URL,KEYFILE",
                     help="a storage helper on this Pi where phones send their 4K, e.g. pi=http://127.0.0.1:9300,/home/stefan/.video_streamer_helper/key "
                          "(repeatable; the first is the default destination)")
@@ -90,9 +94,10 @@ def main(argv=None):
 
     hdmi_cmd = a.hdmi_cmd or (HDMI_PRESETS[a.hdmi] if a.hdmi else None)
     recorder = None
-    if a.record_dir:
+    sd_root = os.path.expanduser(a.record_dir) if a.record_dir else ""
+    if a.record_dir or a.drives:
         from vsswitch.record import Recorder
-        recorder = Recorder(os.path.expanduser(a.record_dir), floor_bytes=int(a.record_floor_gb * 1e9), allow_root=a.record_allow_root)
+        recorder = Recorder(sd_root, floor_bytes=int(a.record_floor_gb * 1e9), allow_root=a.record_allow_root)
     relay = None
     if a.show_audio:
         import threading as _th
@@ -103,12 +108,24 @@ def main(argv=None):
                     hls_dir=a.hls_dir or default_hls_dir(), webrtc_srt=a.webrtc_srt, show_audio=relay)
     engine.start()
     app = App(settings, engine, Registry(), audio, assets_dir=assets_dir, srt_base=a.srt_base if not a.sim else 9300)
-    if a.record_dir:
+    if a.record_dir or a.drives:
         from vsapp.uploads import GuestUploads
         from vsswitch.record import mount_ok as _mount_ok
-        app.uploads = GuestUploads(os.path.expanduser(a.record_dir), floor_bytes=int(a.record_floor_gb * 1e9),
-                                   mount_ok=lambda p: _mount_ok(p, a.record_allow_root), log=lambda *x: app.log("guest_upload", info=" ".join(str(i) for i in x)))
+        # the root filesystem is allowed for the SD-card folder only, never for a drive's folder under an empty mount point
+        sd_real = os.path.realpath(sd_root) if sd_root else None
+        app.uploads = GuestUploads(sd_root or None, floor_bytes=int(a.record_floor_gb * 1e9),
+                                   mount_ok=lambda p: _mount_ok(p, a.record_allow_root and os.path.realpath(p) == sd_real),
+                                   log=lambda *x: app.log("guest_upload", info=" ".join(str(i) for i in x)))
         app.uploads.show_tag = app.show_tag
+    drive_scanner = None
+    if a.drives:
+        from .drives import DriveManager, DriveScanner, TOOL, format_with_tool, list_drives, run_tool
+        tool = a.drive_tool or TOOL
+        app.enable_drives(DriveManager(sd_root=sd_root, floor_gb=a.record_floor_gb, sd_name="the SD card" if a.record_allow_root else "the record folder"),
+                          run=lambda args: run_tool(args, tool), fmt=lambda dev, uuid, label: format_with_tool(dev, uuid, label, tool),
+                          sd_allow_root=a.record_allow_root)
+        drive_scanner = DriveScanner(app, lambda: list_drives(approved=app.approved_drives()))
+        app.drive_rescan = drive_scanner.scan
     for spec in a.store:
         tid, _, rest = spec.partition("=")
         url, _, keyfile = rest.partition(",")
@@ -145,8 +162,10 @@ def main(argv=None):
     if not a.no_webcam and not a.sim:
         from .webcam import Scanner
         threading.Thread(target=Scanner(app, pinned=a.webcam).run, args=(stop_cam := threading.Event(),), daemon=True).start()
-    print(f"host.local on http://localhost:{a.port}  (settings: {settings})", flush=True)
     stop = threading.Event()
+    if drive_scanner is not None:
+        threading.Thread(target=drive_scanner.run, args=(stop,), daemon=True, name="drives").start()
+    print(f"host.local on http://localhost:{a.port}  (settings: {settings})", flush=True)
     signal.signal(signal.SIGTERM, lambda *_: stop.set())       # systemd / pkill: shut down cleanly (Docker listeners too)
     try:
         app.run_forever(stop)

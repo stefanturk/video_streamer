@@ -492,6 +492,49 @@ class ServerTests(unittest.TestCase):
     def test_path_traversal_is_not_possible_for_snapshots(self):
         self.assertEqual(self.call("/snapshot/../../etc/passwd.jpg")[0], 404)
 
+    # --- 2026-11-21: the Pi's drives --------------------------------------------------------------------------------------------------
+    def _drives(self):
+        from vsapp.drives import DriveManager
+        self.mnt = tempfile.mkdtemp(); open(os.path.join(self.mnt, "holiday.mov"), "w").write("x")
+        self.ran, self.formatted = [], []
+        self.app.enable_drives(DriveManager(sd_root=""), run=lambda a: self.ran.append(a) or {"ok": True},
+                               fmt=lambda dev, u, l: self.formatted.append((dev, u, l)) or {"ok": True, "uuid": "NEW1"}, is_mount=lambda p: False)
+        self.app.drives_update([{"uuid": "C0FF", "label": "SANDISK", "fstype": "exfat", "size_gb": 128.0, "free_gb": 100.0, "mountpoint": self.mnt,
+                                 "read_only": False, "removable": True, "role": "guest_new", "device": "/dev/sdc1", "disk": "/dev/sdc"},
+                                {"uuid": "SYS", "label": "rootfs", "fstype": "ext4", "size_gb": 64.0, "free_gb": 30.0, "mountpoint": "/",
+                                 "read_only": False, "removable": False, "role": "system", "device": "/dev/mmcblk0p2", "disk": "/dev/mmcblk0"}])
+
+    def test_state_carries_the_drives_and_their_banner(self):
+        self.assertIsNone(self.js("/state")[1]["drives"])
+        self._drives()
+        st = self.js("/state")[1]["drives"]
+        self.assertIn("not recording", st["banner"]); self.assertEqual({"C0FF", "SYS"}, {d["uuid"] for d in st["drives"]})
+
+    def test_approve_and_ignore_go_through_and_say_why_when_they_cannot(self):
+        self._drives()
+        self.assertEqual(400, self.js("/api/drive/approve", {"uuid": "SYS"})[0])
+        code, r = self.js("/api/drive/approve", {"uuid": "C0FF"})
+        self.assertEqual(200, code); self.assertEqual(["C0FF"], self.app.approved_drives())
+        self.assertEqual(200, self.js("/api/drive/ignore", {"uuid": "C0FF"})[0]); self.assertEqual([], self.app.approved_drives())
+
+    def test_preview_then_format_needs_the_pin_the_phrase_and_the_owners_permission(self):
+        self._drives()
+        code, p = self.js("/api/drive/preview", {"uuid": "C0FF"})
+        self.assertEqual((200, "ERASE SANDISK", ["holiday.mov"]), (code, p["confirm"], [i["name"] for i in p["items"]]))
+        body = {"uuid": "C0FF", "confirm": "ERASE SANDISK", "label": "SANDISK", "owner_ok": True}
+        self.assertEqual("pin_needed", self.js("/api/drive/format", body)[1]["error"])
+        self.app.pin_set("4321")
+        self.assertEqual(400, self.js("/api/drive/format", dict(body, pin="4321", owner_ok=False))[0])
+        self.assertEqual(400, self.js("/api/drive/format", dict(body, pin="4321", owner_ok="yes"))[0])       # only a real tick counts
+        self.assertEqual(400, self.js("/api/drive/format", dict(body, pin="4321", confirm="erase"))[0])
+        self.assertEqual([], self.formatted)
+        code, r = self.js("/api/drive/format", dict(body, pin="4321"))
+        self.assertEqual(200, code); self.assertEqual([("/dev/sdc1", "C0FF", "SANDISK")], self.formatted)
+
+    def test_the_system_disk_cannot_even_be_previewed(self):
+        self._drives()
+        self.assertEqual(400, self.js("/api/drive/preview", {"uuid": "SYS"})[0])
+
 
 if __name__ == "__main__":
     unittest.main()
@@ -604,7 +647,8 @@ class JoinServerTests(unittest.TestCase):
         self.app.report({"id": "a", "model": "Pixel 7a", "battery_pct": 50}, "127.0.0.1")
         for path in ("/", "/state", "/source/logos/x.jpg", "/snapshot/a.jpg", "/api/band", "/api/shows", "/index.html", "/nope"):
             self.assertEqual((path, 404), (path, self.call(path)[0]))
-        for path in ("/api/purge", "/api/pick", "/api/cmd", "/api/band", "/api/show", "/api/zoom", "/api/release", "/api/keep", "/api/pin/set", "/api/pin/login", "/api/collect", "/api/delete", "/api/mac", "/api/files", "/api/needs/snooze"):
+        for path in ("/api/purge", "/api/pick", "/api/cmd", "/api/band", "/api/show", "/api/zoom", "/api/release", "/api/keep", "/api/pin/set", "/api/pin/login", "/api/collect", "/api/delete", "/api/mac", "/api/files", "/api/needs/snooze",
+                     "/api/drive/approve", "/api/drive/ignore", "/api/drive/preview", "/api/drive/format"):
             self.assertEqual((path, 404), (path, self.call(path, b"{}")[0]))
         self.assertEqual(200, self.call("/film")[0]); self.assertEqual(200, self.call("/watch")[0])
         self.assertEqual(200, self.call("/api/addresses")[0]); self.assertEqual(200, self.call("/health")[0])

@@ -146,6 +146,103 @@ class RecorderTests(unittest.TestCase):
         self.assertFalse(real_mount_ok("/definitely/not/here"))
         self.assertFalse(real_mount_ok(self.root))                 # a temp dir lives on the system disk, not on its own mount
 
+    # --- 2026-11-21: the owner's method. A drive that goes away is an alarm, never silence; it is picked up again when it returns -------
+    def wait(self, cond, s=2.0):
+        t0 = time.time()
+        while time.time() - t0 < s:
+            if cond():
+                return True
+            time.sleep(0.02)
+        return cond()
+
+    def test_a_clip_is_written_as_part_and_becomes_ts_when_it_ends(self):
+        r = self.rec(); r.start("s1"); r.tap("g", b"1" * 188)
+        d = os.path.join(self.root, "s1")
+        self.assertTrue(self.wait(lambda: os.path.exists(os.path.join(d, "g.ts.part"))))
+        self.assertFalse(os.path.exists(os.path.join(d, "g.ts")))
+        r.close("g"); self.assertTrue(self.wait(lambda: os.path.exists(os.path.join(d, "g.ts"))))
+        self.assertFalse(os.path.exists(os.path.join(d, "g.ts.part")))
+        r.tap("h", b"2" * 188); r.stop()
+        self.assertEqual(["g.ts", "h.ts", "manifest.json"], sorted(os.listdir(d)))
+
+    def test_a_part_file_left_by_a_crash_is_renamed_on_start_and_never_overwrites(self):
+        old = os.path.join(self.root, "s0"); os.makedirs(old)
+        open(os.path.join(old, "g.ts.part"), "wb").write(b"a" * 188)
+        open(os.path.join(old, "h.ts"), "wb").write(b"keep")
+        open(os.path.join(old, "h.ts.part"), "wb").write(b"b" * 188)
+        r = self.rec(); self.assertEqual("", r.start("s1"))
+        self.assertEqual(b"a" * 188, open(os.path.join(old, "g.ts"), "rb").read())
+        self.assertEqual(b"keep", open(os.path.join(old, "h.ts"), "rb").read())
+        self.assertEqual(b"b" * 188, open(os.path.join(old, "h-recovered.ts"), "rb").read())
+        self.assertFalse([f for f in os.listdir(old) if f.endswith(".part")])
+
+    def test_a_failed_source_is_an_alarm_in_status_not_silence(self):
+        class Bad:
+            def write(self, b): raise OSError("disk gone")
+            def flush(self): pass
+            def close(self): pass
+        r = self.rec(opener=lambda p: Bad() if "bad" in p else open(p, "ab")); r.start("s1")
+        r.tap("bad", b"x" * 188); r.tap("good", b"y" * 188)
+        self.assertTrue(self.wait(lambda: "bad" in r.status()["failed"]))
+        self.assertEqual(["bad"], r.status()["failed"])
+
+    def test_a_read_only_drive_is_refused_at_start_and_caught_during_the_show(self):
+        ro = [True]
+        r = self.rec(writable=lambda p: not ro[0])
+        self.assertIn("read-only", r.start("s1"))
+        ro[0] = False; self.assertEqual("", r.start("s1"))
+        r.tap("g", b"1" * 188); time.sleep(0.2)
+        ro[0] = True
+        self.assertIn("read-only", r.check())
+        st = r.status(); self.assertIn("read-only", st["problem"]); self.assertIn("g", st["failed"])
+        r.tap("g", b"2" * 188)                                                         # dropped, never blocks
+        self.assertFalse(st["recording"] and not st["problem"])
+
+    def test_the_drive_coming_back_reopens_a_new_numbered_file_and_keeps_the_old_one(self):
+        there = [True]
+        r = self.rec(mount_ok=lambda p: there[0]); r.start("s1")
+        d = os.path.join(self.root, "s1")
+        r.tap("g", b"1" * 188); time.sleep(0.2)
+        there[0] = False
+        self.assertIn("missing", r.check())
+        r.tap("g", b"x" * 188)                                                         # lost: nowhere to put it
+        there[0] = True; self.assertEqual("", r.check())
+        self.assertEqual([], r.status()["failed"]); self.assertEqual("", r.status()["problem"])
+        self.clock.t += 5; r.tap("g", b"2" * 188); r.stop()
+        self.assertEqual(b"1" * 188, open(os.path.join(d, "g.ts"), "rb").read())
+        self.assertEqual(b"2" * 188, open(os.path.join(d, "g-2.ts"), "rb").read())
+
+    def test_moving_to_another_drive_mid_show_starts_new_numbered_files_there(self):
+        other = tempfile.mkdtemp()
+        r = self.rec(); r.start("s1"); r.tap("g", b"1" * 188); time.sleep(0.2)
+        self.assertEqual("", r.set_root(other))
+        r.tap("g", b"2" * 188); r.stop()
+        self.assertEqual(b"1" * 188, open(os.path.join(self.root, "s1", "g.ts"), "rb").read())
+        self.assertEqual(b"2" * 188, open(os.path.join(other, "s1", "g-2.ts"), "rb").read())
+        self.assertTrue(os.path.exists(os.path.join(other, "s1", "manifest.json")))
+
+    def test_on_fat32_a_clip_is_split_into_pieces_below_4gb(self):
+        r = self.rec(fstype=lambda p: "vfat", split_bytes=400); r.start("s1")
+        for i in range(5): r.tap("g", bytes([65 + i]) * 188)
+        r.stop()
+        d = os.path.join(self.root, "s1")
+        self.assertEqual(["g-p2.ts", "g-p3.ts", "g.ts", "manifest.json"], sorted(os.listdir(d)))
+        self.assertEqual(376, os.path.getsize(os.path.join(d, "g.ts")))                # never past the limit
+        joined = b"".join(open(os.path.join(d, n), "rb").read() for n in ("g.ts", "g-p2.ts", "g-p3.ts"))
+        self.assertEqual(b"ABCDE", joined[::188])                                      # every byte, in order, across the pieces
+        self.assertEqual(["g.ts", "g-p2.ts", "g-p3.ts"], self.manifest()["sources"]["g"]["pieces"])
+
+    def test_on_exfat_a_clip_is_never_split(self):
+        r = self.rec(fstype=lambda p: "exfat", split_bytes=400); r.start("s1")
+        for i in range(5): r.tap("g", b"x" * 188)
+        r.stop()
+        self.assertEqual(["g.ts", "manifest.json"], sorted(os.listdir(os.path.join(self.root, "s1"))))
+
+    def test_the_default_split_is_3_9_gb(self):
+        import vsswitch.record as rec
+        self.assertEqual(int(3.9e9), rec.FAT32_SPLIT)
+        self.assertEqual(5.0, rec.SYNC_S)
+
 
 if __name__ == "__main__":
     unittest.main()

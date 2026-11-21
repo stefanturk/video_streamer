@@ -15,7 +15,7 @@ POSTS = ["/api/pick", "/api/hold", "/api/release", "/api/zoom", "/api/zoom/move"
          "/api/interval", "/api/show", "/api/control", "/api/output", "/api/band", "/api/angle", "/api/cmd", "/api/auto_backdrop", "/api/backdrop_set", "/api/threshold", "/api/order", "/api/audio_delay",
          "/api/film_code", "/api/phone/report", "/api/phone/poll", "/api/phone/snapshot?id=x", "/join/whip?id=guest-abcd", "/join/leave?id=guest-abcd",
          "/film/upload/start", "/film/upload/chunk", "/film/upload/chunk?token=x&offset=0", "/film/upload/chunk?token=x&offset=-1", "/api/pin/set",
-         "/api/pin/login", "/api/delete", "/api/collect", "/api/mac", "/api/needs/snooze", "/api/stop_collect",
+         "/api/pin/login", "/api/delete", "/api/collect", "/api/mac", "/api/needs/snooze", "/api/send/start", "/api/send/cancel", "/api/stop_collect",
          "/api/drive/approve", "/api/drive/ignore", "/api/drive/preview", "/api/drive/format"]
 
 

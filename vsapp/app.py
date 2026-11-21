@@ -16,6 +16,7 @@ from typing import Callable, Dict, List, Optional
 
 from . import assets as assets_mod
 from . import net
+from . import sender as sender_mod
 from .collect import Collector
 from vsswitch.durable import write_atomic
 from .maclink import MacLink
@@ -105,6 +106,8 @@ class App:
         self._boot_t = now()                      # this power-up: phones not heard from since are "not here yet"
         self._show_seen: set = set()              # phones heard from during the current show (missed-show count)
         self._snoozed: set = set()                # (phone, kind) prompts the operator put off with 'Not now'
+        self._send: dict = {}                     # the show being sent to the Mac right now (or the last one's outcome)
+        self._send_stop = threading.Event()
         self._watchers: Dict[str, dict] = {}      # watch pages: id -> {name, remote, at}
         self.changed = threading.Condition(self.lock)        # long-polls wait on this
         self.s = self._load()
@@ -1208,6 +1211,67 @@ class App:
         self._rescan()
         return dict(r, ok=True)
 
+    # --- sending a recorded show from the Pi's recording drive to the Mac (always by hand) -----------------------------------------
+    def _rec_root(self) -> str:
+        rec = getattr(self.engine, "recorder", None)
+        return getattr(rec, "root", "") or ""
+
+    def _shows_on_drive(self) -> list:
+        root = self._rec_root()
+        try:
+            names = [n for n in os.listdir(root) if not n.startswith(".") and n != "guest-uploads" and os.path.isdir(os.path.join(root, n))]
+        except OSError:
+            return []
+        return sorted(names, key=lambda n: os.path.getmtime(os.path.join(root, n)), reverse=True)
+
+    def send_view(self) -> dict:
+        shows = self._shows_on_drive()
+        ready = self.mac is not None and bool(getattr(self.mac, "ready", lambda: False)())
+        v = {"running": False, "show": "", "file": "", "n": 0, "of": 0, "verified": [], "failed": [], "deleted": [], "cancelled": False}
+        v.update({k: (list(x) if isinstance(x, list) else x) for k, x in self._send.items()})
+        v["can"] = bool(shows) and ready and not self.s["show"] and not v["running"]
+        v["last_show"] = shows[0] if shows else ""
+        return v
+
+    def send_show(self, show: str = "", delete_after: bool = False) -> dict:
+        """Send a recorded show to the Mac helper, one file at a time. Never automatic; the Pi's own copy goes only when asked, and only per verified file."""
+        with self.lock:
+            if self.s["show"]:
+                raise ValueError("a show is on: send it after Stop show")
+            if self._send.get("running"):
+                raise ValueError("already sending")
+            link = self.mac
+            if link is None or not link.ready():
+                raise ValueError("no destination: start the Mac helper (or plug in its drive)")
+            show = show or (self._shows_on_drive() or [""])[0]
+            if not show or show != os.path.basename(show) or show.startswith("."):
+                raise ValueError("pick one of the shows on the recording drive")
+            folder = os.path.join(self._rec_root(), show)
+            if not os.path.isdir(folder):
+                raise ValueError("that show is not on the recording drive")
+            self._send_stop.clear()
+            self._send = {"running": True, "show": show, "file": "", "n": 0, "of": 0, "verified": [], "failed": [], "deleted": [], "cancelled": False}
+            base, key = link.base, link.key
+            secret = hashlib.sha256(self.collector._secret + b"send").hexdigest()
+        def progress(name, n, of):
+            with self.lock:
+                self._send.update(file=name, n=n, of=of); self.changed.notify_all()
+        def run():
+            try:
+                r = sender_mod.send_show(folder, base, key, secret, delete_after=bool(delete_after), progress=progress, cancelled=self._send_stop.is_set)
+                out = {"verified": r.verified, "failed": [list(f) for f in r.failed], "deleted": r.deleted, "cancelled": r.cancelled}
+            except Exception as e:                     # never let a thread die silently: say what went wrong
+                out = {"failed": [["", str(e)]]}
+            with self.lock:
+                self._send.update(out, running=False); self.changed.notify_all()
+            self.log("send_done", show=show, ok=len(self._send.get("verified", [])), bad=len(self._send.get("failed", [])))
+        threading.Thread(target=run, daemon=True, name="send-show").start()
+        self.log("send_start", show=show, delete=bool(delete_after))
+        return {"show": show}
+
+    def stop_send(self):
+        self._send_stop.set()
+
     def stop_collect(self):
         """The Stop copying button: every running and queued copy is cancelled."""
         with self.lock:
@@ -1289,7 +1353,7 @@ class App:
                     "mac": (self.mac.public() if self.mac and hasattr(self.mac, "public") else None), "pin_set": self.pin_is_set(),
                     "targets": self.targets_view(),
                     "show": bool(self.s["show"]),
-                    "guest_videos": guest_videos,
+                    "guest_videos": guest_videos, "sending": self.send_view(),
                     "drives": self.drives_view(),
                     "pi_record": self._pi_record_state()}
 
@@ -1727,7 +1791,7 @@ class App:
                     "audio": {"online": bool(getattr(self.audio, "online", True)), "levels": levels, "no_signal": no_signal,
                               "silent": self.silence.silent, "meter": getattr(self.audio, "meter", None)},
                     "alert_count": n_alerts, "server_time": self.now(), "interval": self.s["interval"], "size": self.s["size"], "auto_logo": self.director.auto_logo, "film_code": self.s.get("film_code") or "", "guests_open": bool(self.s.get("guests_open", True)), "public_open": self.public_open(), "code_locked": self.code_locked(), "rig": self.rig_health(), "test_tvs": bool(self._test_until), "ready": self.readiness(), "report": self.show_report(),
-                    "airtime": {k: round(v, 1) for k, v in self._airtime.items()}, "keep_recordings": self.s["keep_recordings"], "pin_set": self.pin_is_set(), "pi_record": self._pi_record_state(), "drives": self.drives_view(), "needs": self.needs_view(), "storage": self._storage_badge(), "mac": (self.mac.public() if self.mac and hasattr(self.mac, "public") else None), "targets": self.targets_view(), "target": self.s.get("target") if self.s.get("target") in self.targets else next((k for k, v in self.targets.items() if v is self.mac), ""), "webrtc": "webrtc" in (getattr(self.engine, "sinks", None) or {}),
+                    "airtime": {k: round(v, 1) for k, v in self._airtime.items()}, "keep_recordings": self.s["keep_recordings"], "pin_set": self.pin_is_set(), "pi_record": self._pi_record_state(), "drives": self.drives_view(), "needs": self.needs_view(), "sending": self.send_view(), "storage": self._storage_badge(), "mac": (self.mac.public() if self.mac and hasattr(self.mac, "public") else None), "targets": self.targets_view(), "target": self.s.get("target") if self.s.get("target") in self.targets else next((k for k, v in self.targets.items() if v is self.mac), ""), "webrtc": "webrtc" in (getattr(self.engine, "sinks", None) or {}),
                     "director": self.director.status(), "photo_every": self._photo_every({}), "smart_ok": self.picker is not None and bool(levels)}
 
     def _tcp_probe_relay(self) -> bool:

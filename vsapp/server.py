@@ -529,6 +529,12 @@ def make_handler(app):
                     if ids is not None and (not isinstance(ids, list) or len(ids) > 200 or not all(isinstance(i, int) and not isinstance(i, bool) for i in ids)):
                         raise ValueError("bad ids")
                     return self._send(200, {"ok": True, "result": app.collect(str(body["id"]), ids), "state": app.state()})
+                elif path == "/api/send/start":
+                    if body.get("delete_after") is True and self._pin_denied(body):
+                        return
+                    app.send_show(str(body.get("show") or ""), body.get("delete_after") is True)
+                elif path == "/api/send/cancel":
+                    app.stop_send()
                 elif path == "/api/needs/snooze":
                     app.snooze_need(str(body["id"]), str(body["kind"]))
                 elif path == "/api/stop_collect":

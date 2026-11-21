@@ -388,6 +388,53 @@ class AppTests(unittest.TestCase):
         self.assertEqual([], self.app.report(rep("a", recording=False, files=self._files(1, 2)), "1.2.3.4")["collect"])
         self.assertEqual([], self.app.report(rep("a", recording=False, files=self._files(1, 2)), "1.2.3.4")["collect"])    # and nothing queues them again
 
+    # --- sending a recorded show from the Pi's recording drive to the Mac (by hand) -------------------------------------------
+    def _send_setup(self):
+        import sys
+        sys.path.insert(0, os.path.join(os.path.dirname(__file__), "..", "..", "tools"))
+        import mac_helper as mh
+        root = tempfile.mkdtemp()
+        self.rec_root = os.path.join(root, "rec"); show = os.path.join(self.rec_root, "show1"); os.makedirs(show)
+        open(os.path.join(show, "Front.ts"), "wb").write(b"x" * 100000)
+        self.app.engine.recorder = type("R", (), {"root": self.rec_root})()
+        h = mh.Helper(os.path.join(root, "dest"), os.path.join(root, "state"), floor_gb=0.0)
+        srv = mh.serve(h, 0, "127.0.0.1"); self.addCleanup(srv.shutdown)
+        self.app.mac = type("M", (), {"base": "http://127.0.0.1:%d" % srv.server_address[1], "key": h.key, "ready": lambda s: True,
+                                      "label": "Mac"})()
+        self.helper = h
+        return show
+
+    def _wait_send(self):
+        for _ in range(100):
+            if not self.app.state()["sending"]["running"]:
+                break
+            time.sleep(0.1)
+
+    def test_sending_a_show_is_manual_and_reports_what_arrived(self):
+        show = self._send_setup()
+        self.assertTrue(self.app.state()["sending"]["can"])
+        self.assertEqual("show1", self.app.state()["sending"]["last_show"])
+        self.app.send_show("")
+        self._wait_send()
+        v = self.app.state()["sending"]
+        self.assertFalse(v["running"]); self.assertEqual([], v["failed"]); self.assertGreaterEqual(len(v["verified"]), 2)
+        self.assertTrue(os.path.exists(os.path.join(show, "Front.ts")))             # nothing deleted unless asked
+
+    def test_sending_can_clear_the_pis_copy_but_only_for_verified_files(self):
+        show = self._send_setup()
+        self.app.send_show("show1", delete_after=True); self._wait_send()
+        self.assertFalse(os.path.exists(os.path.join(show, "Front.ts")))
+
+    def test_sending_is_refused_during_a_show_or_without_a_ready_helper_or_with_a_path(self):
+        self._send_setup()
+        self.app.start_show()
+        with self.assertRaises(ValueError): self.app.send_show("show1")
+        self.app.stop_show()
+        with self.assertRaises(ValueError): self.app.send_show("../etc")
+        self.app.mac = None
+        with self.assertRaises(ValueError): self.app.send_show("show1")
+        self.assertFalse(self.app.state()["sending"]["can"])
+
     # --- what needs a hand: copy prompts for a phone short on storage, plug-in reminders for a low battery -------------------------
     def _need(self, kind, pid="a"):
         return next((n for n in self.app.state()["needs"] if n["id"] == pid and n["kind"] == kind), None)

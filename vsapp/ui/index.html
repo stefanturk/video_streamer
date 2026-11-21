@@ -829,7 +829,11 @@ function filesHtml(j, mode){
     : `<div class="hint">Nothing is copied by itself. Tap Collect, or say yes when a phone is low on storage. Nothing is ever deleted without your PIN.</div>
        <div class="row" style="margin-top:14px">${stopBtn}${!allSafe && macOk && !busy ? `<button class="btn go" id="collectall">Collect all</button>` : ""}${j.pin_set ? `<button class="btn" id="lockpin" title="Forget the PIN on this iPad">Lock</button>` : ""}<button class="btn" style="margin-left:auto" onclick="closeSheet()">Done</button></div>`;
   const pr = j.pi_record, pir = pr ? `<div class="macbox ${pr.on ? "ok" : ""}"><span class="dot"></span><div style="flex:1"><b>${pr.on ? "The Pi is recording the show" : "The Pi is not recording"}</b><div class="fsum">${pr.on ? "Every stream it receives is saved, also the ones that are not on the TVs." : esc(pr.why || "Starts with the show once a recording drive is set.")}</div></div></div>` : "";
-  return head + mac + pir + drivesHtml(j.drives) + phones + foot;
+  const sd = j.sending || {};
+  const sendDone = !sd.running && ((sd.verified || []).length || (sd.failed || []).length) ? `<div class="hint" style="margin-top:8px">Last send of “${esc(sd.show)}”: ${(sd.verified || []).length} file${(sd.verified || []).length === 1 ? "" : "s"} verified on the Mac${(sd.deleted || []).length ? `, ${sd.deleted.length} removed from the Pi` : ""}${(sd.failed || []).length ? `. <span class="warnred">${sd.failed.length} failed: ${esc(sd.failed[0][1])}</span>` : ""}${sd.cancelled ? ". Stopped." : ""}</div>` : "";
+  const sendBox = sd.running ? `<div class="macbox ok" style="margin-top:12px"><span class="dot"></span><div style="flex:1"><b>Sending “${esc(sd.show)}” to the Mac</b><div class="fsum">file ${sd.n} of ${sd.of}: ${esc(sd.file)}</div></div><button class="btn stop" id="sendstop">Stop</button></div>`
+    : (sd.can ? `<div class="row" style="margin-top:12px"><button class="btn go" id="sendshow" data-show="${esc(sd.last_show)}">Send “${esc(sd.last_show)}” to the Mac</button><button class="btn" id="sendclear" data-show="${esc(sd.last_show)}" title="Sends it, then removes the Pi's copy of each file the Mac has verified">Send, then clear the Pi's copy</button></div>` : "") + sendDone;
+  return head + mac + pir + sendBox + drivesHtml(j.drives) + phones + foot;
 }
 // The Pi's drives in the Files sheet: the "Recording to ..." chip, one line per drive, and a card for each new guest drive that waits
 // for Use as is / Reformat / Ignore. Nothing is written to a guest's drive before one of those.
@@ -897,6 +901,9 @@ function wireFiles(j, mode){
   const ma = $("#macadd"); if (ma) ma.onclick = () => { const f = $("#macform"); if (f) f.style.display = f.style.display === "none" ? "" : "none"; };
   const ca = $("#collectall"); if (ca) ca.onclick = async () => { for (const p of j.phones) if (p.files.some(f => f.state === "todo")) await post("/api/collect", {id: p.id}); toast("Collecting"); refreshFiles(true); };
   const sc = $("#stopcopy"); if (sc) sc.onclick = async () => { await post("/api/stop_collect"); toast("Copying stopped"); refreshFiles(true); };
+  const ss = $("#sendshow"); if (ss) ss.onclick = async () => { const r = await post("/api/send/start", {show: ss.dataset.show}); toast(r.ok ? "Sending" : (r.j.error || "could not start")); refreshFiles(true); };
+  const sx = $("#sendclear"); if (sx) sx.onclick = async () => { const r = await pinnedPost("/api/send/start", {show: sx.dataset.show, delete_after: true}); if (r.ok) toast("Sending, then clearing what the Mac has verified"); refreshFiles(true); };
+  const st = $("#sendstop"); if (st) st.onclick = async () => { await post("/api/send/cancel"); toast("Stopping after this piece"); refreshFiles(true); };
   const rp = $("#seereport"); if (rp) rp.onclick = () => { filesMode = null; openReport(); };
   const sf = $("#seefiles"); if (sf) sf.onclick = () => openFiles();
   const lp = $("#lockpin"); if (lp) lp.onclick = async () => { await post("/api/pin/lock"); toast("Locked: the PIN is needed again"); };

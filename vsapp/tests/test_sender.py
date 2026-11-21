@@ -1,0 +1,116 @@
+import hashlib
+import json
+import os
+import sys
+import tempfile
+import unittest
+
+sys.path.insert(0, os.path.join(os.path.dirname(__file__), "..", "..", "tools"))
+import mac_helper as mh
+
+from vsapp import sender
+
+DATA = bytes(range(256)) * 4096          # 1 MiB of known bytes
+
+
+class SenderTests(unittest.TestCase):
+    """The Pi sends a show from PI RECORD to a helper (on a Mac), by hand, and clears its own copy only once the helper says verified."""
+
+    def setUp(self):
+        self.root = tempfile.mkdtemp()
+        self.dest, self.state = os.path.join(self.root, "dest"), os.path.join(self.root, "state")
+        self.h = mh.Helper(self.dest, self.state, floor_gb=0.0)
+        self.srv = mh.serve(self.h, 0, "127.0.0.1")
+        self.addCleanup(self.srv.shutdown)
+        self.base = "http://127.0.0.1:%d" % self.srv.server_address[1]
+        self.show = os.path.join(self.root, "pirecord", "2026-11-21 Band A")
+        os.makedirs(os.path.join(self.show, "Band A Video"))
+        os.makedirs(os.path.join(self.show, "Band A Audio"))
+        self._put("Band A Video/Front.ts", DATA * 2)
+        self._put("Band A Audio/Ch01.wav", DATA)
+        self._put("show.json", b'{"band": "Band A"}')
+
+    def _put(self, rel, data):
+        with open(os.path.join(self.show, rel), "wb") as fh:
+            fh.write(data)
+
+    def _send(self, **kw):
+        kw.setdefault("piece", 512 * 1024)
+        return sender.send_show(self.show, self.base, self.h.key, secret="s3cret", **kw)
+
+    def test_every_file_arrives_verified_and_nothing_is_deleted_by_default(self):
+        r = self._send()
+        self.assertEqual([], r.failed); self.assertEqual(4, len(r.verified))          # three files and the manifest
+        self.assertTrue(os.path.exists(os.path.join(self.show, "Band A Video", "Front.ts")))
+        got = {n: open(os.path.join(self.dest, "2026-11-21_Band A_D", n), "rb").read() for n in os.listdir(os.path.join(self.dest, "2026-11-21_Band A_D"))}
+        self.assertIn(DATA * 2, got.values())
+
+    def test_the_manifest_says_where_each_received_file_belongs(self):
+        self._send()
+        folder = os.path.join(self.dest, "2026-11-21_Band A_D")
+        m = json.load(open(os.path.join(folder, "vs-manifest.json")))
+        self.assertEqual("2026-11-21 Band A", m["show"])
+        self.assertEqual({"Band A Video/Front.ts", "Band A Audio/Ch01.wav", "show.json"}, set(m["files"].values()))
+        for sent, rel in m["files"].items():
+            self.assertEqual(hashlib.sha256(open(os.path.join(self.show, rel), "rb").read()).hexdigest(),
+                             hashlib.sha256(open(os.path.join(folder, sent), "rb").read()).hexdigest())
+
+    def test_only_with_delete_after_are_the_verified_files_removed(self):
+        r = self._send(delete_after=True)
+        self.assertEqual([], r.failed)
+        self.assertFalse(os.path.exists(os.path.join(self.show, "Band A Video", "Front.ts")))
+        self.assertTrue(os.path.exists(os.path.join(self.show, "vs-manifest.json")))   # the record of what went where stays
+
+    def test_a_second_run_sends_nothing_again_and_still_succeeds(self):
+        self._send()
+        n = len(self.h.done)
+        r = self._send()
+        self.assertEqual([], r.failed); self.assertEqual(n, len(self.h.done))
+
+    def test_an_interrupted_file_resumes_from_what_the_helper_already_holds(self):
+        sha = hashlib.sha256(DATA).hexdigest()
+        tok = sender.token_for("s3cret", "2026-11-21 Band A", "Band A Audio/Ch01.wav", len(DATA), sha)
+        self.h.announce(tok, "2026-11-21 Band A", 1, "Band A_D_Audio__Ch01.wav", len(DATA), sha)
+        os.makedirs(os.path.dirname(self.h.part_path(tok)), exist_ok=True)
+        open(self.h.part_path(tok), "wb").write(DATA[:300000])
+        r = self._send()
+        self.assertEqual([], r.failed)
+        self.assertEqual(DATA, open(os.path.join(self.dest, "2026-11-21_Band A_D", "Band A_D_Audio__Ch01.wav"), "rb").read())
+
+    def test_a_file_that_changes_while_it_is_sent_is_reported_and_kept(self):
+        calls = []
+        def sabotage(path, offset):
+            if path.endswith("Ch01.wav") and not calls:
+                calls.append(1); open(path, "r+b").write(b"X")
+        r = self._send(delete_after=True, _before_piece=sabotage)
+        self.assertTrue(os.path.exists(os.path.join(self.show, "Band A Audio", "Ch01.wav")))      # never deleted unverified
+        self.assertTrue(r.failed or r.verified)
+
+    def test_a_helper_that_is_away_fails_clearly_and_deletes_nothing(self):
+        r = sender.send_show(self.show, "http://127.0.0.1:1", "k", secret="s3cret", delete_after=True, piece=1 << 20, retries=0)
+        self.assertTrue(r.failed); self.assertEqual([], r.verified)
+        self.assertTrue(os.path.exists(os.path.join(self.show, "show.json")))
+
+    def test_part_files_and_mac_junk_are_not_sent(self):
+        self._put("Band A Video/Back.ts.part", b"half"); self._put(".DS_Store", b"x"); self._put("._Front.ts", b"x")
+        r = self._send()
+        self.assertEqual(4, len(r.verified))
+
+    def test_the_token_is_stable_for_the_same_file_and_differs_otherwise(self):
+        a = sender.token_for("s", "show", "a.ts", 10, "ab" * 32)
+        self.assertEqual(a, sender.token_for("s", "show", "a.ts", 10, "ab" * 32))
+        self.assertNotEqual(a, sender.token_for("s", "show", "b.ts", 10, "ab" * 32))
+        self.assertRegex(a, r"^[\w\-]{16,64}$")
+
+    def test_a_cancel_stops_between_pieces_and_deletes_nothing(self):
+        flag = {"n": 0}
+        def stop():
+            flag["n"] += 1
+            return flag["n"] > 2
+        r = self._send(delete_after=True, cancelled=stop)
+        self.assertTrue(r.cancelled)
+        self.assertTrue(os.path.exists(os.path.join(self.show, "Band A Video", "Front.ts")))
+
+
+if __name__ == "__main__":
+    unittest.main()

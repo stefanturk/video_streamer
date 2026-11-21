@@ -1,0 +1,214 @@
+"""The Pi sends a recorded show to a helper (on a Mac) when the operator asks: the same protocol the phones use (announce, resumable PUT
+pieces, whole-file SHA-256 on the last piece, 'verified'). Nothing here runs by itself, and the Pi's own copy of a file is removed only
+when `delete_after` is on AND the helper has said it holds a verified copy.
+
+The helper files each file as <show>/<name> (it flattens folders and turns odd characters into '_'), so every file goes under a
+name that carries its folder (`Band A Video/Front.ts` -> `Band A_D_Video__Front.ts`) and a `vs-manifest.json` says where each belongs;
+Show Mover reads it to put the files back where they were."""
+import hashlib
+import hmac
+import http.client
+import json
+import os
+import re
+import time
+import urllib.parse
+from dataclasses import dataclass, field
+from typing import Callable, List, Optional, Tuple
+
+PIECE = 8 << 20                 # bytes per PUT, like the phones (the helper takes at most 256 MB)
+MANIFEST = "vs-manifest.json"
+SKIP_NAMES = {".DS_Store", ".fseventsd", ".Spotlight-V100", ".Trashes", "Thumbs.db"}
+SAFE = re.compile(r"[^A-Za-z0-9._-]")
+
+
+class SenderError(Exception):
+    pass
+
+
+@dataclass
+class Result:
+    verified: List[str] = field(default_factory=list)       # names the helper holds verified
+    failed: List[Tuple[str, str]] = field(default_factory=list)    # (name, why)
+    deleted: List[str] = field(default_factory=list)        # names removed from this drive (only ever verified ones)
+    cancelled: bool = False
+
+
+def token_for(secret: str, show: str, rel: str, size: int, sha: str) -> str:
+    """The same file always gets the same token, so a restart (or a second run) finds the helper's part and verified record."""
+    mac = hmac.new(secret.encode(), f"{show}|{rel}|{size}|{sha}".encode(), hashlib.sha256).hexdigest()
+    return "vs" + mac[:30]
+
+
+def sent_name(rel: str) -> str:
+    return SAFE.sub("_", rel.replace("/", "__"))[:96].lstrip(".") or "file"
+
+
+def _sha(path: str) -> str:
+    h = hashlib.sha256()
+    with open(path, "rb") as fh:
+        for blk in iter(lambda: fh.read(1 << 20), b""):
+            h.update(blk)
+    return h.hexdigest()
+
+
+def files_of(show_dir: str) -> List[str]:
+    """Relative paths of everything worth sending: finished files only (no .part, no Mac junk), the manifest left out."""
+    out = []
+    for root, dirs, names in os.walk(show_dir):
+        dirs[:] = sorted(d for d in dirs if d not in SKIP_NAMES)
+        for n in sorted(names):
+            if n in SKIP_NAMES or n.startswith("._") or n.endswith(".part") or n == MANIFEST:
+                continue
+            out.append(os.path.relpath(os.path.join(root, n), show_dir).replace(os.sep, "/"))
+    return out
+
+
+class _Link:
+    def __init__(self, base: str, key: str, timeout: float = 30.0):
+        u = urllib.parse.urlparse(base)
+        self.host, self.port, self.key, self.timeout = u.hostname, u.port or 80, key, timeout
+
+    def call(self, method: str, path: str, body: Optional[bytes] = None, headers: Optional[dict] = None):
+        c = http.client.HTTPConnection(self.host, self.port, timeout=self.timeout)
+        try:
+            h = {"X-Helper-Key": self.key}
+            h.update(headers or {})
+            c.request(method, path, body=body, headers=h)
+            r = c.getresponse()
+            data = r.read()
+            return r.status, {k.lower(): v for k, v in r.getheaders()}, data
+        finally:
+            c.close()
+
+
+def _try(fn, retries: int, wait: float, what: str):
+    for i in range(retries + 1):
+        try:
+            return fn()
+        except (OSError, http.client.HTTPException) as e:
+            if i >= retries:
+                raise SenderError(f"{what}: {e}")
+            time.sleep(wait * (i + 1))
+
+
+def send_file(link: _Link, token: str, pid: str, fid: int, name: str, path: str, size: int, sha: str, piece: int = PIECE,
+              cancelled: Callable[[], bool] = lambda: False, before_piece: Optional[Callable] = None, retries: int = 5, wait: float = 2.0) -> str:
+    """One file to the helper. Returns 'verified', or 'cancelled'. Raises SenderError with a plain reason."""
+    def announce():
+        body = json.dumps({"token": token, "pid": pid, "id": fid, "name": name, "size": size, "sha": sha}).encode()
+        return link.call("POST", "/announce", body, {"Content-Type": "application/json"})[0]
+    code = _try(announce, retries, wait, "the helper is not answering")
+    if code == 503:
+        raise SenderError("the helper's drive is not there: plug it in")
+    if code == 507:
+        raise SenderError("no room on the helper's drive")
+    if code != 200:
+        raise SenderError(f"the helper refused the file ({code})")
+    restarted = False
+    got = None
+    while True:
+        st, hd, _ = _try(lambda: link.call("HEAD", "/put/" + token), retries, wait, "the helper is not answering")
+        if st == 503:
+            time.sleep(min(wait, 1.0)); retries -= 1
+            if retries < 0:
+                raise SenderError("the helper's drive is away")
+            continue
+        if st != 200:
+            raise SenderError(f"the helper does not know this file ({st})")
+        if hd.get("x-state") == "verified":
+            return "verified"
+        got = int(hd.get("x-received", "0") or 0)
+        break
+    with open(path, "rb") as fh:
+        while got < size:
+            if cancelled():
+                return "cancelled"
+            if os.path.getsize(path) != size:
+                raise SenderError("the file changed while it was being sent")
+            if before_piece:
+                before_piece(path, got)
+            fh.seek(got)
+            data = fh.read(min(piece, size - got))
+            if not data:
+                raise SenderError("the file is shorter than it was")
+            last = got + len(data) == size
+            hdrs = {"Content-Type": "application/octet-stream"}
+            if last:
+                hdrs["X-Sha256"] = sha
+            st, hd, _ = _try(lambda: link.call("PUT", f"/put/{token}?offset={got}", data, hdrs), retries, wait, "the helper stopped answering")
+            if st == 200:
+                got = int(hd.get("x-received", got + len(data)) or got + len(data))
+                if last and got >= size:
+                    break
+            elif st == 410:
+                return "verified"
+            elif st == 409:
+                got = int(hd.get("x-received", "0") or 0)                       # the helper holds a different amount: carry on from there
+            elif st == 422:
+                if restarted:
+                    raise SenderError("the helper's copy did not match twice (the file changed, or the link corrupts it)")
+                restarted, got = True, 0                                       # the helper dropped its copy: start this file again
+            elif st == 503:
+                time.sleep(min(wait, 1.0))
+            else:
+                raise SenderError(f"the helper refused a piece ({st})")
+    st, hd, _ = _try(lambda: link.call("HEAD", "/put/" + token), retries, wait, "the helper is not answering")
+    if st == 200 and hd.get("x-state") == "verified":
+        return "verified"
+    raise SenderError("the helper did not confirm a verified copy")
+
+
+def send_show(show_dir: str, base: str, key: str, secret: str, delete_after: bool = False, piece: int = PIECE,
+              progress: Optional[Callable[[str, int, int], None]] = None, cancelled: Callable[[], bool] = lambda: False,
+              retries: int = 5, wait: float = 2.0, _before_piece: Optional[Callable] = None) -> Result:
+    """Send every finished file of a show folder (manual, one file at a time). Files go to the helper under the show's folder name."""
+    res = Result()
+    show = os.path.basename(os.path.normpath(show_dir))
+    link = _Link(base, key)
+    rels = files_of(show_dir)
+    used, files = set(), {}
+    for rel in rels:
+        n = sent_name(rel)
+        i = 2
+        while n in used:                                                       # two names that flatten the same way: keep both
+            stem, ext = os.path.splitext(sent_name(rel)); n = f"{stem}_{i}{ext}"; i += 1
+        used.add(n); files[n] = rel
+    manifest = os.path.join(show_dir, MANIFEST)
+    with open(manifest + ".tmp", "w") as fh:
+        json.dump({"show": show, "files": files}, fh, indent=1)
+    os.replace(manifest + ".tmp", manifest)
+    order = [(n, rel) for n, rel in files.items()] + [(MANIFEST, MANIFEST)]
+    for idx, (name, rel) in enumerate(order, 1):
+        if cancelled():
+            res.cancelled = True
+            break
+        path = os.path.join(show_dir, rel)
+        try:
+            size = os.path.getsize(path)
+            if size <= 0:
+                res.failed.append((name, "empty file: nothing to send")); continue
+            sha = _sha(path)
+            token = token_for(secret, show, rel, size, sha)
+            if progress:
+                progress(name, idx, len(order))
+            out = send_file(link, token, show, idx, name, path, size, sha, piece=piece, cancelled=cancelled, before_piece=_before_piece,
+                            retries=retries, wait=wait)
+        except (SenderError, OSError) as e:
+            res.failed.append((name, str(e)))
+            continue
+        if out == "cancelled":
+            res.cancelled = True
+            break
+        res.verified.append(name)
+        try:
+            link.call("POST", "/ack", json.dumps({"tokens": [token]}).encode(), {"Content-Type": "application/json"})
+        except (OSError, http.client.HTTPException):
+            pass                                                               # the helper keeps its record a while longer: harmless
+        if delete_after and rel != MANIFEST:
+            try:
+                if os.path.getsize(path) == size and _sha(path) == sha:        # unchanged since the verified copy was made
+                    os.remove(path); res.deleted.append(name)
+            except OSError:
+                pass
+    return res

@@ -106,6 +106,8 @@ class App:
         self._boot_t = now()                      # this power-up: phones not heard from since are "not here yet"
         self._show_seen: set = set()              # phones heard from during the current show (missed-show count)
         self._snoozed: set = set()                # (phone, kind) prompts the operator put off with 'Not now'
+        self.multitrack = None                    # vsswitch.multitrack.MultitrackRecorder (the desk's channels, one WAV each) or None
+        self._mt_why = ""
         self._send: dict = {}                     # the show being sent to the Mac right now (or the last one's outcome)
         self._send_stop = threading.Event()
         self._watchers: Dict[str, dict] = {}      # watch pages: id -> {name, remote, at}
@@ -808,6 +810,16 @@ class App:
                 self._pi_rec_why = rs(time.strftime("%Y%m%d-%H%M%S", time.localtime(t0))) or ""
                 if self._pi_rec_why:
                     self.log("pi_record_off", why=self._pi_rec_why)
+            self._mt_why = ""
+            if self.multitrack is not None:           # the desk's channels go beside the video, in "<show> Audio"
+                rec = getattr(self.engine, "recorder", None)
+                base = getattr(rec, "dir", None)
+                if base:
+                    self._mt_why = self.multitrack.start(os.path.join(base, f"{os.path.basename(base)} Audio")) or ""
+                else:
+                    self._mt_why = "no recording drive: the desk's channels are not being recorded"
+                if self._mt_why:
+                    self.log("multitrack_off", why=self._mt_why)
             self._usb_resize()                        # 4K if the Pi is recording it
             self._decide()
             self.changed.notify_all()                 # every phone hears record=true now, not at its next poll
@@ -874,6 +886,8 @@ class App:
             rstop = getattr(self.engine, "record_stop", None)
             if rstop is not None:
                 rstop()
+            if self.multitrack is not None:
+                self.multitrack.stop()
             for aid, a in self.s["angles"].items():
                 if not a.get("usb"):
                     self.registry.queue(aid, {"cmd": "rec_stop"})
@@ -1367,6 +1381,10 @@ class App:
         elif not why and st.get("failed"):
             why = f"Not saving {', '.join(st['failed'][:4])}{' and more' if len(st['failed']) > 4 else ''}: it carries on when the drive is fine again."
         out = {"on": bool(st.get("recording")), "why": why, "sources": st.get("sources", {}), "failed": list(st.get("failed") or [])}
+        if self.multitrack is not None:
+            ms = self.multitrack.status()
+            out["multitrack"] = ms
+            out["multitrack_why"] = self._mt_why or (f"Desk channels stopped: {ms['stopped']}" if ms.get("stopped") else "")
         if self.drives is not None:
             v = self.drives.view()
             out.update(drive=v["banner"], level=v["level"])

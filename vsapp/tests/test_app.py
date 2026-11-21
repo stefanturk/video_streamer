@@ -388,6 +388,33 @@ class AppTests(unittest.TestCase):
         self.assertEqual([], self.app.report(rep("a", recording=False, files=self._files(1, 2)), "1.2.3.4")["collect"])
         self.assertEqual([], self.app.report(rep("a", recording=False, files=self._files(1, 2)), "1.2.3.4")["collect"])    # and nothing queues them again
 
+    # --- the 32-channel multitrack follows the show -------------------------------------------------------------------------------
+    class _MT:
+        def __init__(self): self.calls = []; self.why = ""
+        def start(self, folder): self.calls.append(("start", folder)); return self.why
+        def stop(self): self.calls.append(("stop",))
+        def status(self): return {"running": bool(self.calls and self.calls[-1][0] == "start" and not self.why), "channels": 22}
+
+    def test_the_multitrack_starts_and_stops_with_the_show_inside_the_shows_folder(self):
+        root = tempfile.mkdtemp()
+        self.app.engine.recorder = type("R", (), {"root": root, "dir": os.path.join(root, "20261121-200000")})()
+        mt = self._MT(); self.app.multitrack = mt
+        self.app.start_show()
+        self.assertEqual("start", mt.calls[0][0])
+        self.assertEqual(os.path.join(root, "20261121-200000", "20261121-200000 Audio"), mt.calls[0][1])
+        self.assertTrue(mt.calls[0][1].startswith(root) and mt.calls[0][1].endswith(" Audio"))
+        self.assertTrue(self.app.state()["pi_record"]["multitrack"]["running"])
+        self.app.stop_show()
+        self.assertEqual(("stop",), mt.calls[-1])
+
+    def test_a_multitrack_that_cannot_start_is_said_plainly_and_the_show_goes_on(self):
+        root = tempfile.mkdtemp()
+        self.app.engine.recorder = type("R", (), {"root": root, "dir": os.path.join(root, "show")})()
+        mt = self._MT(); mt.why = "no space on the drive"; self.app.multitrack = mt
+        self.app.start_show()
+        self.assertTrue(self.app.state()["show"])
+        self.assertIn("no space", self.app.state()["pi_record"]["multitrack_why"])
+
     # --- sending a recorded show from the Pi's recording drive to the Mac (by hand) -------------------------------------------
     def _send_setup(self):
         import sys

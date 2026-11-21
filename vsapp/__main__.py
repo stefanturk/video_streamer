@@ -68,6 +68,7 @@ def main(argv=None):
     ap.add_argument("--store", action="append", default=[], metavar="ID=URL,KEYFILE",
                     help="a storage helper on this Pi where phones send their 4K, e.g. pi=http://127.0.0.1:9300,/home/stefan/.video_streamer_helper/key "
                          "(repeatable; the first is the default destination)")
+    ap.add_argument("--multitrack-port", type=int, default=0, help="record the desk's channels (24-bit WAV per channel, from stage_lighting's VST2 tap) beside the video; 0 = off, 9411 is the usual port")
     ap.add_argument("--webcam", default="", metavar="DEVICE", help="use this camera instead of looking in /dev/v4l/by-id (avfoundation:0 = the Mac's own, for tests)")
     ap.add_argument("--no-webcam", action="store_true", help="do not look for a USB camera")
     ap.add_argument("--sim", action="store_true", help="fake phones + fake band for development")
@@ -136,6 +137,9 @@ def main(argv=None):
         app.add_store(tid.strip(), url.strip(), key)
     if app.uploads:
         app.uploads.sweep()                    # stray .part files left by a restart
+    if a.multitrack_port and a.record_dir:
+        from vsswitch.multitrack import MultitrackRecorder
+        app.multitrack = MultitrackRecorder(port=a.multitrack_port, floor_bytes=int(a.record_floor_gb * 1e9), allow_root=a.record_allow_root, log=print)
     app.http_port = a.port
     app.public_port = a.public_port or (80 if 80 in a.also_port else None)
     app.guest_read, app.whip_base, app.mtx_api = a.guest_read, a.whip, a.mtx_api

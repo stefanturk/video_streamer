@@ -2178,3 +2178,173 @@ class ShowSoundSettingTests(unittest.TestCase):
     def test_without_sound_the_state_says_off(self):
         app = App(os.path.join(self.dir, "t.json"), FakeEngine(), Registry(), FakeAudio(), assets_dir=self.dir)
         self.assertFalse(app.state()["sound"]["on"])
+
+
+class DriveTests(unittest.TestCase):
+    """2026-11-21, the owner's method: PI RECORD -> an approved guest drive -> the SD card, never silent; a lent drive is only written after
+    the owner says so; a reformat needs the typed phrase, the owner's permission and a drive that is not the system, the Mac or in use."""
+
+    class RecEngine(FakeEngine):
+        def __init__(self, recorder):
+            super().__init__(); self.recorder = recorder
+        def record_start(self, show_id): return self.recorder.start(show_id)
+        def record_stop(self): self.recorder.stop()
+        def record_status(self): return self.recorder.status()
+
+    def setUp(self):
+        from vsapp.drives import DriveManager
+        from vsswitch.record import Recorder
+        self.dir = tempfile.mkdtemp(); self.t = [1000.0]
+        self.sd = os.path.join(self.dir, "sd"); os.makedirs(self.sd)
+        self.pi_mnt = os.path.join(self.dir, "pirecord"); os.makedirs(self.pi_mnt)
+        self.guest_mnt = os.path.join(self.dir, "guest"); os.makedirs(self.guest_mnt)
+        self.rec = Recorder(self.sd, floor_bytes=10 ** 6, mount_ok=lambda p: True, now=lambda: self.t[0], watch_s=0)
+        self.addCleanup(self.rec.stop)
+        self.eng = self.RecEngine(self.rec)
+        self.path = os.path.join(self.dir, "settings.json")
+        self.app = App(self.path, self.eng, Registry(now=lambda: self.t[0]), FakeAudio(), assets_dir=self.dir, now=lambda: self.t[0])
+        self.ran, self.formatted = [], []
+        self.app.enable_drives(DriveManager(sd_root=self.sd, floor_gb=20, now=lambda: self.t[0]), run=self.run_cmd,
+                               fmt=self.fake_format, is_mount=lambda p: True)
+
+    def run_cmd(self, args):
+        self.ran.append(list(args)); return {"ok": True}
+
+    def fake_format(self, device, uuid, label):
+        self.formatted.append((device, uuid, label)); return {"ok": True, "uuid": "NEW-0001", "label": label}
+
+    def d(self, uuid, role, label="", mount=None, ro=False, free=500.0, fstype="exfat"):
+        return {"uuid": uuid, "label": label or uuid, "fstype": fstype, "size_gb": 1000.0, "free_gb": free if mount else None, "mountpoint": mount,
+                "read_only": ro, "removable": True, "role": role, "device": "/dev/sd" + uuid[:1].lower() + "1", "disk": "/dev/sdx"}
+
+    def pi(self, **kw): return self.d("AAAA", "pi_record", "PI RECORD", self.pi_mnt, **kw)
+    def guest(self, role="guest_new", mount=None): return self.d("C0FF", role, "SANDISK", mount)
+
+    def test_pi_record_is_used_and_named_and_the_recorder_writes_there(self):
+        self.app.drives_update([self.pi()])
+        st = self.app.state()["drives"]
+        self.assertEqual(("Recording to PI RECORD", "ok", "AAAA"), (st["banner"], st["level"], st["active"]))
+        self.assertEqual(os.path.join(self.pi_mnt, "video_streamer", "guests"), self.rec.root)
+        self.assertTrue(os.path.isdir(self.rec.root))
+
+    def test_unplugged_mid_show_it_falls_back_to_the_sd_card_out_loud_and_goes_back_when_it_returns(self):
+        self.app.drives_update([self.pi()]); self.app.start_show()
+        show = self.rec.show
+        self.rec.tap("guest-ab12", b"1" * 188); time.sleep(0.2)
+        self.app.drives_update([])                                                     # the scanner has seen it gone twice
+        self.assertEqual("PI RECORD missing: recording to the SD card (short shows only)", self.app.state()["drives"]["banner"])
+        self.assertIn("SD card", self.app.state()["pi_record"]["drive"])
+        self.rec.tap("guest-ab12", b"2" * 188); time.sleep(0.2)
+        self.app.drives_update([self.pi()])
+        self.assertEqual("Recording to PI RECORD", self.app.state()["drives"]["banner"])
+        self.rec.tap("guest-ab12", b"3" * 188); self.app.stop_show()
+        pdir = os.path.join(self.pi_mnt, "video_streamer", "guests", show)
+        self.assertEqual(b"1" * 188, open(os.path.join(pdir, "guest-ab12.ts"), "rb").read())
+        self.assertEqual(b"2" * 188, open(os.path.join(self.sd, show, "guest-ab12-2.ts"), "rb").read())
+        self.assertEqual(b"3" * 188, open(os.path.join(pdir, "guest-ab12-3.ts"), "rb").read())
+        evs = [json.loads(l) for l in open(self.app.log_path)]
+        self.assertEqual(["AAAA", "sd", "AAAA"], [e["active"] for e in evs if e["ev"] == "drive"])
+
+    def test_an_approved_guest_drive_comes_before_the_sd_card_but_a_new_one_is_never_used(self):
+        self.app.drives_update([self.guest(mount=self.guest_mnt)])
+        self.assertEqual("sd", self.app.state()["drives"]["active"])
+        self.assertTrue([x for x in self.app.state()["drives"]["drives"] if x["uuid"] == "C0FF"][0]["ask"])
+        self.app.drives_update([self.guest("guest_approved", self.guest_mnt)])
+        self.assertEqual("PI RECORD missing: recording to SANDISK", self.app.state()["drives"]["banner"])
+
+    def test_approving_is_kept_across_a_restart_and_mounts_the_drive(self):
+        self.app.drives_update([self.guest()])
+        self.app.drive_approve("C0FF")
+        self.assertIn(["mount", "C0FF"], self.ran)
+        self.assertEqual(["C0FF"], json.load(open(self.path))["drives_approved"])
+        again = App(self.path, FakeEngine(), Registry(), FakeAudio(), assets_dir=self.dir)
+        self.assertEqual(["C0FF"], again.approved_drives())
+
+    def test_only_a_guest_drive_can_be_approved(self):
+        self.app.drives_update([self.pi(), self.d("SYS1", "system"), self.d("HFS1", "mac_format", fstype="hfsplus"), self.d("LOCK", "readonly")])
+        for u in ("AAAA", "SYS1", "HFS1", "LOCK", "nope"):
+            with self.assertRaises(ValueError, msg=u): self.app.drive_approve(u)
+        self.assertEqual([], self.app.approved_drives())
+
+    def test_ignore_forgets_an_approval_and_stops_asking(self):
+        self.app.drives_update([self.guest()]); self.app.drive_approve("C0FF")
+        self.app.drives_update([self.guest("guest_approved", self.guest_mnt)])
+        self.app.drive_ignore("C0FF")
+        self.assertEqual([], self.app.approved_drives())
+        self.app.drives_update([self.guest(mount=self.guest_mnt)])
+        row = [x for x in self.app.state()["drives"]["drives"] if x["uuid"] == "C0FF"][0]
+        self.assertFalse(row["ask"]); self.assertIn("Ignored", row["reason"])
+        self.assertEqual("sd", self.app.state()["drives"]["active"])
+
+    def test_a_pi_record_seen_but_not_mounted_is_mounted_and_said_so_meanwhile(self):
+        self.app.drives_update([self.d("AAAA", "pi_record", "PI RECORD", None)])
+        self.assertIn(["mount", "AAAA"], self.ran)
+        self.assertIn("not mounted", self.app.state()["drives"]["banner"])
+        n = len(self.ran); self.app.drives_update([self.d("AAAA", "pi_record", "PI RECORD", None)])
+        self.assertEqual(n, len(self.ran))                                            # not every scan: once a minute at most
+
+    def test_the_recorders_alarm_reaches_the_ipad_in_plain_words(self):
+        self.app.drives_update([self.pi()]); self.app.start_show()
+        self.rec.problem = "the recording drive is read-only"; self.rec.failed = {"guest-ab12": "x"}
+        why = self.app.state()["pi_record"]["why"]
+        self.assertIn("read-only", why); self.assertIn("carries on", why)
+
+    def test_phone_videos_follow_the_drive_in_use_unless_the_mac_was_chosen(self):
+        T = AppTests._Target
+        self.app.targets["pirecord"] = T("http://127.0.0.1:9301", "PI RECORD", "pi-record")
+        self.app.targets["sd"] = T("http://127.0.0.1:9300", "Pi SD card", "pi-sd")
+        self.app.targets["mac"] = T("http://192.168.68.5:9300", "Mac", "mac")
+        self.app.drives_update([self.pi()]); self.assertEqual("pirecord", self.app.state()["target"])
+        self.app.drives_update([]); self.assertEqual("sd", self.app.state()["target"])
+        self.app.use_target("pirecord"); self.assertEqual("sd", self.app.state()["target"])   # a Pi drive means "the Pi chooses"
+        self.app.drives_update([self.pi()]); self.assertEqual("pirecord", self.app.state()["target"])
+        self.app.use_target("mac"); self.app.drives_update([]); self.assertEqual("mac", self.app.state()["target"])
+
+    # --- reformat -------------------------------------------------------------------------------------------------------------------
+    def test_preview_lists_the_top_level_names_and_size_never_what_is_inside(self):
+        os.makedirs(os.path.join(self.guest_mnt, "Wedding 2025")); open(os.path.join(self.guest_mnt, "notes.txt"), "w").write("secret words")
+        self.app.drives_update([self.guest(mount=self.guest_mnt)])
+        p = self.app.drive_preview("C0FF")
+        self.assertEqual(["Wedding 2025", "notes.txt"], [i["name"] for i in p["items"]])
+        self.assertTrue(p["items"][0]["dir"]); self.assertEqual("ERASE SANDISK", p["confirm"])
+        self.assertNotIn("secret", json.dumps(p))
+
+    def test_a_reformat_with_everything_right_formats_and_approves_the_new_drive(self):
+        self.app.drives_update([self.guest(mount=self.guest_mnt)])
+        phrase = self.app.drive_preview("C0FF")["confirm"]
+        r = self.app.drive_format("C0FF", phrase, "SANDISK", True)
+        self.assertTrue(r["ok"]); self.assertEqual([("/dev/sdc1", "C0FF", "SANDISK")], self.formatted)
+        self.assertIn("NEW-0001", self.app.approved_drives())
+        with self.assertRaises(ValueError): self.app.drive_format("C0FF", phrase, "SANDISK", True)   # the phrase is spent
+
+    def test_a_reformat_is_refused_for_every_wrong_case_and_nothing_is_formatted(self):
+        self.app.drives_update([self.pi(), self.guest(mount=self.guest_mnt), self.d("SYS1", "system"),
+                                self.d("HFS1", "mac_format", "2TB Storage", fstype="hfsplus"), self.d("MMC1", "system", "rootfs"),
+                                self.d("LOCK", "readonly", "LOCKED")])
+        cases = [("C0FF", "ERASE SANDISK", "SANDISK", False, "permission"),           # no tick
+                 ("C0FF", "ERASE SANDIS", "SANDISK", True, "phrase"),                 # typo
+                 ("SYS1", None, "X", True, "system"), ("MMC1", None, "X", True, "system"),
+                 ("HFS1", None, "X", True, "Mac"), ("AAAA", None, "X", True, "in use"), ("LOCK", None, "X", True, "read-only"),
+                 ("C0FF", "ERASE SANDISK", "bad/label!", True, "name")]
+        for uuid, typed, label, owner, why in cases:
+            if typed is None:
+                typed = "ERASE " + (uuid if uuid != "AAAA" else "PI RECORD")
+            if uuid == "C0FF":
+                self.app.drive_preview("C0FF")
+            with self.assertRaises(ValueError, msg=why) as cm:
+                self.app.drive_format(uuid, typed, label, owner)
+            self.assertIn(why.lower(), str(cm.exception).lower(), uuid)
+        self.assertEqual([], self.formatted)
+
+    def test_a_phrase_from_long_ago_or_for_another_drive_does_not_count(self):
+        self.app.drives_update([self.guest(mount=self.guest_mnt), self.d("D00D", "guest_new", "OTHER", self.guest_mnt)])
+        phrase = self.app.drive_preview("C0FF")["confirm"]
+        with self.assertRaises(ValueError): self.app.drive_format("D00D", phrase, "X", True)
+        self.t[0] += 600
+        with self.assertRaises(ValueError): self.app.drive_format("C0FF", phrase, "X", True)
+        self.assertEqual([], self.formatted)
+
+    def test_without_the_drive_manager_nothing_changes(self):
+        app = App(os.path.join(self.dir, "plain.json"), FakeEngine(), Registry(), FakeAudio(), assets_dir=self.dir)
+        self.assertIsNone(app.state()["drives"])
+        with self.assertRaises(ValueError): app.drive_approve("C0FF")

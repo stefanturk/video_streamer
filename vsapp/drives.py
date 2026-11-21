@@ -11,6 +11,7 @@ import json
 import os
 import shutil
 import subprocess
+import threading
 import time
 from typing import Callable, Dict, Iterable, List, Optional
 
@@ -41,6 +42,38 @@ def read_mounts() -> str:
 
 def free_bytes(path: str) -> int:
     return shutil.disk_usage(path).free
+
+
+TOOL = "/usr/local/sbin/vs-pi-drive"      # tools/pi_drive.sh, installed root-owned by `pi_drive.sh setup --apply` (the sudoers line names it)
+
+
+def run_tool(args: List[str], tool: str = TOOL, timeout: float = 180.0) -> dict:
+    """sudo -n <tool> <args>: its last line is JSON ({"ok": true, "mountpoint": ...}). Never raises."""
+    try:
+        r = subprocess.run(["sudo", "-n", tool] + [str(a) for a in args], capture_output=True, text=True, timeout=timeout)
+    except (OSError, subprocess.SubprocessError) as e:
+        return {"ok": False, "error": str(e)}
+    out: dict = {}
+    for line in reversed((r.stdout or "").splitlines()):
+        line = line.strip()
+        if line.startswith("{"):
+            try:
+                out = json.loads(line)
+                break
+            except ValueError:
+                pass
+    if r.returncode != 0:
+        out["ok"] = False
+        out.setdefault("error", ((r.stderr or "") + (r.stdout or "")).strip()[-300:] or f"exit {r.returncode}")
+    else:
+        out.setdefault("ok", True)
+    return out
+
+
+def format_with_tool(device: str, uuid: str, label: str, tool: str = TOOL) -> dict:
+    """The one place a disk is ever erased. The script checks everything again itself (not the system disk, not the SD card, USB
+    only, the UUID still matches) before it runs mkfs.exfat."""
+    return run_tool(["format", device, "--label", label, "--confirm", "ERASE:" + uuid], tool, timeout=900.0)
 
 
 def _flag(v) -> bool:
@@ -140,17 +173,19 @@ class DriveScanner:
         self.app, self.find = app, find
         self.known: Dict[str, dict] = {}
         self.missing: Dict[str, int] = {}
+        self.lock = threading.Lock()                 # the app may ask for a scan right after an approve, while the thread scans too
 
     def scan(self):
-        found = {d["uuid"]: d for d in self.find()}
-        for u, d in found.items():
-            self.known[u] = d; self.missing.pop(u, None)
-        for u in list(self.known):
-            if u not in found:
-                self.missing[u] = self.missing.get(u, 0) + 1
-                if self.missing[u] >= 2:
-                    self.known.pop(u); self.missing.pop(u)
-        self.app.drives_update(list(self.known.values()))
+        with self.lock:
+            found = {d["uuid"]: d for d in self.find()}
+            for u, d in found.items():
+                self.known[u] = d; self.missing.pop(u, None)
+            for u in list(self.known):
+                if u not in found:
+                    self.missing[u] = self.missing.get(u, 0) + 1
+                    if self.missing[u] >= 2:
+                        self.known.pop(u); self.missing.pop(u)
+            self.app.drives_update(list(self.known.values()))
 
     def run(self, stop, every: float = 5.0):
         while not stop.is_set():

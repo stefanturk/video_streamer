@@ -537,6 +537,17 @@ def make_handler(app):
                     app.set_mac(str(body.get("url", "")), str(body.get("key", "")))
                 elif path == "/api/target":
                     app.use_target(str(body.get("id", "")))
+                elif path == "/api/drive/approve":                       # Use as is: a lent drive may be written
+                    app.drive_approve(str(body["uuid"]))
+                elif path == "/api/drive/ignore":
+                    app.drive_ignore(str(body["uuid"]))
+                elif path == "/api/drive/preview":                       # what a reformat would erase (names only) + the phrase to type
+                    return self._send(200, dict(app.drive_preview(str(body["uuid"])), ok=True))
+                elif path == "/api/drive/format":                        # erases a drive: the PIN, the typed phrase and the owner's tick
+                    if self._pin_denied(body):
+                        return
+                    r = app.drive_format(str(body["uuid"]), body.get("confirm"), body.get("label"), body.get("owner_ok") is True)
+                    return self._send(200, {"ok": True, "result": r, "state": app.state()})
                 elif path == "/api/collect/cancel":
                     app.collector.cancel(str(body["id"]))
                 elif path == "/api/delete":

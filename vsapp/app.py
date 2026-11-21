@@ -7,6 +7,7 @@ import os
 import random
 import re
 import secrets
+import shutil
 import socket
 import subprocess
 import threading
@@ -23,6 +24,7 @@ from .director import MODES as CONTROLS, Director
 from .engine import OUTPUTS
 from .registry import OFFLINE_S, Registry, needs_for
 from .webcam import size_for
+from . import drives as drives_mod
 
 COMMANDS = ("rec_start", "rec_stop", "zoom", "snapshot", "set_snapshot_every", "level", "keyframe")
 TEST_PATTERN = "testpattern"   # engine source name of the test pattern clip ("Test the TVs")
@@ -56,7 +58,11 @@ MISSED_SHOWS_FORGET = 3   # shows in a row without a phone, then it is forgotten
 DEFAULTS = {"show": False, "live": False, "show_started": None, "output": "hdmi", "control": "auto", "band": None, "interval": 6.0, "silence_s": 4.0, "snapshot_every": 30,
             "size": "1080p", "angles": {}, "backdrop_set": {}, "auto_backdrop": True, "watch_access": "off", "audio_delay_ms": 500, "film_code": "", "guests_open": True, "public_open": False,
             "keep_recordings": True,    # kept for old settings files: Stop show never deletes anything any more
+            "drives_approved": [], "drives_ignored": [],   # lent drives the owner said yes / no to, by UUID
             "pin_hash": "", "pin_salt": "", "mac_url": "", "mac_key": "", "target": ""}   # the operator PIN (salted PBKDF2): deleting anything asks for it
+DRIVE_STORES = set(drives_mod.STORE_FOR.values())   # storage helpers that write to the Pi's own drives (they follow the drive manager)
+MOUNT_RETRY_S = 60.0     # a drive of ours that is plugged in but not mounted: try mounting it this often
+DRIVE_LABEL_RE = re.compile(r"[A-Za-z0-9 _-]{1,11}")     # an exFAT name
 PIN_RE = re.compile(r"\d{4,8}")
 CODE_MAX_LEN = 64                    # a longer code is simply wrong
 CODE_RE = re.compile(r"[A-Za-z0-9_]{1,64}")
@@ -138,6 +144,14 @@ class App:
         self._serving = False
         self.uploads = None                       # vsapp.uploads.GuestUploads once a recording folder is set (guests' "send a video")
         self._pi_rec_why = ""
+        self.drives = None                        # vsapp.drives.DriveManager once enable_drives() is called (on the Pi, --drives)
+        self.drive_run: Optional[Callable] = None # runs tools/pi_drive.sh <args> (mount, umount): injected
+        self.drive_fmt: Optional[Callable] = None # formats one drive: injected, so no test ever touches a disk
+        self.is_mount: Callable[[str], bool] = os.path.ismount
+        self.drive_sd_allow_root = False          # the SD-card fallback folder lives on the root filesystem
+        self.drive_rescan: Optional[Callable] = None
+        self._mount_tried: Dict[str, float] = {}
+        self._drive_lock = threading.Lock()
         if self.s.get("mac_url"):
             self.targets["mac"] = MacLink(self.s["mac_url"], self.s.get("mac_key", ""), self.collector, now, self.log)
         self.pick_target()
@@ -942,7 +956,11 @@ class App:
         """The active destination: the saved choice if it is still there, else the first Pi helper, else the Mac, else none."""
         with self.lock:
             want = self.s.get("target", "")
-            pick = want if want in self.targets else next((t for t in self.targets if t != "mac"), "mac" if "mac" in self.targets else "")
+            auto = self.drives.store() if self.drives is not None else ""
+            if self.drives is not None and auto in self.targets and (want in DRIVE_STORES or want not in self.targets):
+                pick = auto                                    # the Pi's own drives: the drive manager's choice (PI RECORD, guest, SD)
+            else:
+                pick = want if want in self.targets else next((t for t in self.targets if t != "mac"), "mac" if "mac" in self.targets else "")
             link = self.targets.get(pick)
             if link is not self.mac:
                 self.mac = link
@@ -952,17 +970,25 @@ class App:
         with self.lock:
             if tid not in self.targets:
                 raise ValueError("unknown destination")
-            self.s["target"] = tid; self._save()
+            self.s["target"] = "" if (self.drives is not None and tid in DRIVE_STORES) else tid; self._save()   # a Pi drive = "the Pi chooses"
             self.pick_target()
             self.log("target", id=tid)
             self.changed.notify_all()
 
     def targets_view(self) -> list:
         out = []
+        guest = None
+        if self.drives is not None:
+            guest = next((d for d in self.drives.drives if d["role"] == "guest_approved" and d.get("mountpoint")), None)
         for tid, link in self.targets.items():
             pub = link.public() if hasattr(link, "public") else {}
             kind = getattr(link, "kind", "") or ""
-            out.append({"id": tid, "name": getattr(link, "label", "") or ("Mac" if tid == "mac" else tid), "kind": kind,
+            name = getattr(link, "label", "") or ("Mac" if tid == "mac" else tid)
+            if self.drives is not None and tid == drives_mod.STORE_FOR["guest_approved"]:
+                if guest is None:
+                    continue                                   # no lent drive in use: its helper is not a choice
+                name = drives_mod.name_of(guest)
+            out.append({"id": tid, "name": name, "kind": kind,
                         "ready": bool(pub.get("ready")), "reachable": bool(pub.get("reachable", pub.get("ready"))), "free_gb": pub.get("free_gb"),
                         "busy": bool(pub.get("busy")), "active": link is self.mac,
                         "warn": "SD card: short tests only" if kind == "pi-sd" else ""})
@@ -973,6 +999,205 @@ class App:
             with self.lock:
                 self.changed.notify_all()
         threading.Thread(target=link.run, args=(wake,), daemon=True, name="store-link").start()
+
+    # --- the Pi's drives (2026-11-21): PI RECORD -> an approved lent drive -> the SD card, always named, never silent -------------------
+    def enable_drives(self, manager, run: Optional[Callable] = None, fmt: Optional[Callable] = None,
+                      is_mount: Optional[Callable[[str], bool]] = None, sd_allow_root: bool = False):
+        self.drives, self.drive_run, self.drive_fmt = manager, run, fmt
+        if is_mount is not None:
+            self.is_mount = is_mount
+        self.drive_sd_allow_root = sd_allow_root
+
+    def approved_drives(self) -> List[str]:
+        return [str(u) for u in (self.s.get("drives_approved") or [])]
+
+    def _ignored_drives(self) -> set:
+        return {str(u) for u in (self.s.get("drives_ignored") or [])}
+
+    def _drive_cmd(self, args: list) -> dict:
+        """tools/pi_drive.sh <args> through the injected runner. Never raises: a failed mount is logged and tried again later."""
+        if self.drive_run is None:
+            return {"ok": False, "error": "drive tools are not set up on this Pi"}
+        try:
+            r = self.drive_run(list(args)) or {}
+        except Exception as e:
+            r = {"ok": False, "error": str(e)}
+        if not r.get("ok"):
+            self.log("drive_cmd", args=list(args), error=str(r.get("error", ""))[:200])
+        return r
+
+    def drives_update(self, drives: List[dict]):
+        """The scanner's news (every 5 s). Mounts our drives that are plugged in but not mounted, re-chooses where the show records,
+        and when that changed moves the recording and the phones' destination there and logs it."""
+        if self.drives is None:
+            return
+        ignored = self._ignored_drives()
+        for d in drives:
+            if d["role"] in ("pi_record", "guest_approved") and not d.get("mountpoint") and d["uuid"] not in ignored:
+                if self.now() - self._mount_tried.get(d["uuid"], -1e9) >= MOUNT_RETRY_S:
+                    self._mount_tried[d["uuid"]] = self.now()
+                    self._drive_cmd(["mount", d["uuid"]])            # seen mounted at the next scan
+        with self._drive_lock:
+            with self.lock:
+                changed = self.drives.update([d for d in drives if not (d["uuid"] in ignored and d["role"] == "guest_approved")])
+            if changed:
+                self._apply_drive()
+        with self.lock:
+            self.changed.notify_all()
+
+    def _apply_drive(self):
+        """Point the recorder, guests' uploads and the phones' destination at the drive in use. Outside the app lock (disk calls)."""
+        m = self.drives
+        root, active = m.root(), m.active
+        d = m.drive(active)
+        if root and d is not None:
+            try:
+                if self.is_mount(d["mountpoint"]):
+                    os.makedirs(root, exist_ok=True)                # only on the drive itself, never on the card under an empty mount point
+            except OSError as e:
+                self.log("drive_mkdir", error=str(e)[:200])
+        rec = getattr(self.engine, "recorder", None)
+        why = ""
+        if rec is not None and hasattr(rec, "set_root"):
+            why = rec.set_root(root, allow_root=active == "sd" and self.drive_sd_allow_root) or ""
+        if self.uploads is not None:
+            self.uploads.root = root or None
+        self.pick_target()
+        self.log("drive", active=active, banner=m.view()["banner"], why=why)
+
+    def drives_view(self) -> Optional[dict]:
+        if self.drives is None:
+            return None
+        v = self.drives.view()
+        ig = self._ignored_drives()
+        for r in v["drives"]:
+            if r["uuid"] in ig:
+                r.update(ask=False, ignored=True, reason="Ignored: the Pi leaves it alone")
+        return v
+
+    def _drive_known(self, uuid) -> dict:
+        if self.drives is None:
+            raise ValueError("drive handling is off on this Pi")
+        d = self.drives.drive(str(uuid))
+        if d is None:
+            raise ValueError("that drive is not plugged in")
+        return d
+
+    @staticmethod
+    def _role_refusal(d: dict) -> str:
+        return {"system": "That is a system disk (the Pi's own card): it is never used",
+                "mac_format": "That is a Mac drive: the Pi never writes to it",
+                "readonly": "That drive is read-only (write-protected)"}.get(d["role"], "")
+
+    def _rescan(self):
+        if self.drive_rescan is not None:
+            try:
+                self.drive_rescan()
+            except Exception:
+                pass
+
+    def drive_approve(self, uuid) -> dict:
+        """Use as is: a lent drive may now be written (after PI RECORD, before the SD card). Kept by UUID across restarts."""
+        d = self._drive_known(uuid)
+        if self._role_refusal(d):
+            raise ValueError(self._role_refusal(d))
+        if d["role"] == "pi_record":
+            raise ValueError("That is PI RECORD: it is used already")
+        uuid = d["uuid"]
+        with self.lock:
+            self.s["drives_approved"] = [u for u in self.approved_drives() if u != uuid][-49:] + [uuid]
+            self.s["drives_ignored"] = [u for u in self._ignored_drives() if u != uuid]
+            self._save()
+        self.log("drive_approve", uuid=uuid, label=d.get("label", ""))
+        self._mount_tried[uuid] = self.now()
+        r = {"ok": True} if d.get("mountpoint") else self._drive_cmd(["mount", uuid])
+        self.drives_update([dict(x, role="guest_approved") if x["uuid"] == uuid else x for x in self.drives.drives if x.get("role") != "sd"])
+        self._rescan()
+        return r
+
+    def drive_ignore(self, uuid) -> dict:
+        """Ignore: never ask again about this drive and never write to it. If it was in use, the show moves on first, then it is unmounted."""
+        d = self._drive_known(uuid)
+        if d["role"] in ("system", "pi_record", "mac_format"):
+            raise ValueError("Only a lent drive can be ignored")
+        uuid = d["uuid"]
+        was = d["role"] == "guest_approved" and d.get("mountpoint")
+        with self.lock:
+            self.s["drives_approved"] = [u for u in self.approved_drives() if u != uuid]
+            self.s["drives_ignored"] = sorted(self._ignored_drives() | {uuid})[-50:]
+            self._save()
+        self.log("drive_ignore", uuid=uuid)
+        self.drives_update([dict(x, role="guest_new") if x["uuid"] == uuid and x["role"] == "guest_approved" else x
+                            for x in self.drives.drives if x.get("role") != "sd"])
+        if was:
+            self._drive_cmd(["umount", uuid])
+        self._rescan()
+        return {"ok": True}
+
+    def _format_refusal(self, d: dict) -> str:
+        if self._role_refusal(d):
+            return self._role_refusal(d)
+        if d["uuid"] == self.drives.active and (d["role"] == "pi_record" or self.s["show"]):
+            return f"{drives_mod.name_of(d)} is in use: it cannot be reformatted while the Pi records to it"
+        return ""
+
+    def drive_preview(self, uuid) -> dict:
+        """The Reformat step's 'this will be erased': top-level names and how much is used, never what is inside a file. Hands out the
+        phrase to type, good for a few minutes and for this drive only."""
+        d = self._drive_known(uuid)
+        why = self._format_refusal(d)
+        if why:
+            raise ValueError(why)
+        mp = d.get("mountpoint")
+        if not mp:
+            mp = self._drive_cmd(["mount", d["uuid"], "--ro"]).get("mountpoint")     # read-only, just to look
+        items, hidden, used = None, 0, None
+        if mp:
+            try:
+                names = sorted(os.listdir(mp))
+                hidden = sum(1 for n in names if n.startswith("."))
+                shown = [n for n in names if not n.startswith(".")]
+                items = [{"name": n[:120], "dir": os.path.isdir(os.path.join(mp, n))} for n in shown[:200]]
+                hidden += max(0, len(shown) - 200)
+                du = shutil.disk_usage(mp)
+                used = round(du.used / 1e9, 1)
+            except OSError:
+                items = None
+        return {"uuid": d["uuid"], "name": drives_mod.name_of(d), "fstype": d.get("fstype", ""), "size_gb": d.get("size_gb"), "used_gb": used,
+                "items": items, "more": hidden, "confirm": self.drives.issue_token(d["uuid"]), "expires_s": drives_mod.TOKEN_S}
+
+    def drive_format(self, uuid, confirm, label, owner_ok) -> dict:
+        """Reformat to exFAT. Only with the owner's permission ticked, the phrase from drive_preview typed exactly (within a few
+        minutes), a sane new name, and a drive that is not the system disk, a Mac drive, read-only or in use. Never automatic."""
+        d = self._drive_known(uuid)
+        if owner_ok is not True:
+            raise ValueError("Tick \"I have the owner's permission\" first")
+        why = self._format_refusal(d)
+        if why:
+            raise ValueError(why)
+        label = str(label or "").strip()
+        if not DRIVE_LABEL_RE.fullmatch(label):
+            raise ValueError("The new name must be 1 to 11 letters, digits, spaces, - or _")
+        if not self.drives.token_ok(d["uuid"], confirm):
+            raise ValueError("The phrase does not match: open the erase step again and type it exactly")
+        self.drives.spend_token(d["uuid"])
+        if self.drive_fmt is None:
+            raise ValueError("drive tools are not set up on this Pi")
+        self.log("drive_format", uuid=d["uuid"], label=label, device=d.get("device", ""))
+        try:
+            r = self.drive_fmt(d.get("device", ""), d["uuid"], label) or {}
+        except Exception as e:
+            r = {"ok": False, "error": str(e)}
+        if not r.get("ok"):
+            self.log("drive_format_failed", uuid=d["uuid"], error=str(r.get("error", ""))[:200])
+            raise ValueError("The reformat did not work: " + str(r.get("error") or "no reason given"))
+        new = str(r.get("uuid") or "")
+        with self.lock:
+            keep = [u for u in self.approved_drives() if u != d["uuid"]]
+            self.s["drives_approved"] = (keep + [new])[-50:] if new else keep
+            self._save()
+        self._rescan()
+        return dict(r, ok=True)
 
     def stop_collect(self):
         """The Stop copying button: every running and queued copy is cancelled."""
@@ -1056,13 +1281,23 @@ class App:
                     "targets": self.targets_view(),
                     "show": bool(self.s["show"]),
                     "guest_videos": guest_videos,
+                    "drives": self.drives_view(),
                     "pi_record": self._pi_record_state()}
 
     def _pi_record_state(self) -> dict:
         rs = getattr(self.engine, "record_status", None)
         st = rs() if rs else {"recording": False}
         why = self._pi_rec_why or (("stopped: " + st["stopped"]) if st.get("stopped") else "")
-        return {"on": bool(st.get("recording")), "why": why, "sources": st.get("sources", {})}
+        if not why and st.get("problem"):                          # the recorder's alarm: a drive gone or read-only mid-show
+            p = str(st["problem"])
+            why = f"{p[:1].upper()}{p[1:]}: nothing is being saved right now. It carries on in new files when the drive is fine again."
+        elif not why and st.get("failed"):
+            why = f"Not saving {', '.join(st['failed'][:4])}{' and more' if len(st['failed']) > 4 else ''}: it carries on when the drive is fine again."
+        out = {"on": bool(st.get("recording")), "why": why, "sources": st.get("sources", {}), "failed": list(st.get("failed") or [])}
+        if self.drives is not None:
+            v = self.drives.view()
+            out.update(drive=v["banner"], level=v["level"])
+        return out
 
     def _storage_badge(self) -> dict:
         n, b = 0, 0
@@ -1483,7 +1718,7 @@ class App:
                     "audio": {"online": bool(getattr(self.audio, "online", True)), "levels": levels, "no_signal": no_signal,
                               "silent": self.silence.silent, "meter": getattr(self.audio, "meter", None)},
                     "alert_count": n_alerts, "server_time": self.now(), "interval": self.s["interval"], "size": self.s["size"], "auto_logo": self.director.auto_logo, "film_code": self.s.get("film_code") or "", "guests_open": bool(self.s.get("guests_open", True)), "public_open": self.public_open(), "code_locked": self.code_locked(), "rig": self.rig_health(), "test_tvs": bool(self._test_until), "ready": self.readiness(), "report": self.show_report(),
-                    "airtime": {k: round(v, 1) for k, v in self._airtime.items()}, "keep_recordings": self.s["keep_recordings"], "pin_set": self.pin_is_set(), "pi_record": self._pi_record_state(), "needs": self.needs_view(), "storage": self._storage_badge(), "mac": (self.mac.public() if self.mac and hasattr(self.mac, "public") else None), "targets": self.targets_view(), "target": self.s.get("target") if self.s.get("target") in self.targets else next((k for k, v in self.targets.items() if v is self.mac), ""), "webrtc": "webrtc" in (getattr(self.engine, "sinks", None) or {}),
+                    "airtime": {k: round(v, 1) for k, v in self._airtime.items()}, "keep_recordings": self.s["keep_recordings"], "pin_set": self.pin_is_set(), "pi_record": self._pi_record_state(), "drives": self.drives_view(), "needs": self.needs_view(), "storage": self._storage_badge(), "mac": (self.mac.public() if self.mac and hasattr(self.mac, "public") else None), "targets": self.targets_view(), "target": self.s.get("target") if self.s.get("target") in self.targets else next((k for k, v in self.targets.items() if v is self.mac), ""), "webrtc": "webrtc" in (getattr(self.engine, "sinks", None) or {}),
                     "director": self.director.status(), "photo_every": self._photo_every({}), "smart_ok": self.picker is not None and bool(levels)}
 
     def _tcp_probe_relay(self) -> bool:

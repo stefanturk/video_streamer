@@ -199,5 +199,28 @@ class ManagerTests(unittest.TestCase):
         self.assertFalse(m.token_ok("C0FF", tok))
 
 
+class RunToolTests(unittest.TestCase):
+    def test_the_last_json_line_is_the_answer_and_a_failure_says_why(self):
+        from unittest import mock
+        import subprocess
+        import vsapp.drives as dr
+        done = lambda rc, out, err="": subprocess.CompletedProcess([], rc, out, err)
+        with mock.patch.object(dr.subprocess, "run", return_value=done(0, "mounting\n{\"ok\": true, \"mountpoint\": \"/mnt/vs/guest\"}\n")) as run:
+            self.assertEqual({"ok": True, "mountpoint": "/mnt/vs/guest"}, dr.run_tool(["mount", "C0FF"], "/x/tool"))
+            self.assertEqual(["sudo", "-n", "/x/tool", "mount", "C0FF"], run.call_args[0][0])
+        with mock.patch.object(dr.subprocess, "run", return_value=done(3, "", "refused: system disk")):
+            r = dr.run_tool(["format", "/dev/mmcblk0"])
+            self.assertFalse(r["ok"]); self.assertIn("system disk", r["error"])
+        with mock.patch.object(dr.subprocess, "run", side_effect=OSError("no sudo")):
+            self.assertFalse(dr.run_tool(["umount", "x"])["ok"])
+
+    def test_format_passes_the_uuid_bound_confirmation_to_the_script(self):
+        from unittest import mock
+        import vsapp.drives as dr
+        with mock.patch.object(dr, "run_tool", return_value={"ok": True}) as rt:
+            dr.format_with_tool("/dev/sdc1", "C0FF-EE01", "SANDISK", "/x/tool")
+        self.assertEqual(["format", "/dev/sdc1", "--label", "SANDISK", "--confirm", "ERASE:C0FF-EE01"], rt.call_args[0][0])
+
+
 if __name__ == "__main__":
     unittest.main()

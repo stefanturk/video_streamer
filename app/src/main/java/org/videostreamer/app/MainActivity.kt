@@ -22,6 +22,11 @@ import android.widget.EditText
 import android.app.AlertDialog
 import android.os.Handler
 import android.os.Looper
+import org.videostreamer.app.hub.ControlRoomView
+import org.videostreamer.app.hub.HubHolder
+import org.videostreamer.app.hub.HubService
+import org.videostreamer.app.hub.Role
+import org.videostreamer.app.hub.SETUP_HELP
 import org.videostreamer.app.stream.MonitorDecoder
 import org.videostreamer.app.stream.SendState
 
@@ -44,15 +49,20 @@ class MainActivity : Activity() {
     private lateinit var root: LinearLayout
     private lateinit var blackout: View
     private lateinit var tally: View
+    private lateinit var controlBtn: Button
+    private lateinit var controlView: ControlRoomView
+    /** The control-room screen is up (instead of the camera view). */
+    private var controlShown = false
     private val gate = MotionGate()
     private val zoomButtons = mutableMapOf<Float, Button>()
     private var scope: kotlinx.coroutines.CoroutineScope? = null
     private val handler = Handler(Looper.getMainLooper())
-    private val tick = object : Runnable { override fun run() { refresh(); handler.postDelayed(this, 1000) } }
+    private val tick = object : Runnable { override fun run() { refresh(); if (controlShown) controlView.refresh(); handler.postDelayed(this, 1000) } }
 
     private fun rounded(color: Int, radius: Float = 28f) = GradientDrawable().apply { setColor(color); cornerRadius = radius }
 
     private fun prefs() = getSharedPreferences("vs", MODE_PRIVATE)
+    private fun role() = Role.parse(prefs().getString(Role.PREF, null))
 
     override fun onCreate(savedInstanceState: Bundle?) {
         super.onCreate(savedInstanceState)
@@ -104,6 +114,13 @@ class MainActivity : Activity() {
             textSize = 20f; isAllCaps = false; stateListAnimator = null; setPadding(0, 34, 0, 34)
             setOnClickListener { RigHub.uplink?.pressFeature(); refresh() }
         }
+        // The control room: this phone runs the show for the others (and may film too). Long-press: choose what this phone does.
+        controlBtn = Button(this).apply {
+            text = "Control room"; textSize = 18f; isAllCaps = false; stateListAnimator = null; setPadding(0, 24, 0, 24)
+            background = rounded(Color.rgb(45, 45, 60)); setTextColor(Color.WHITE)
+            setOnClickListener { if (role().hosts) showControl(true) else chooseRole() }
+            setOnLongClickListener { chooseRole(); true }
+        }
         val side = LinearLayout(this).apply {
             orientation = LinearLayout.VERTICAL; gravity = Gravity.CENTER; setPadding(14, 60, 14, 24)
             background = rounded(Color.rgb(18, 18, 18), 0f)
@@ -114,6 +131,7 @@ class MainActivity : Activity() {
             addView(status, LinearLayout.LayoutParams(-1, -2).apply { topMargin = 10; bottomMargin = 10 })
             addView(zoomRow, LinearLayout.LayoutParams(-1, -2))
             addView(featureBtn, LinearLayout.LayoutParams(-1, -2).apply { topMargin = 24 })
+            addView(controlBtn, LinearLayout.LayoutParams(-1, -2).apply { topMargin = 24 })
         }
         root = LinearLayout(this).apply {
             orientation = LinearLayout.HORIZONTAL; setBackgroundColor(Color.BLACK)
@@ -126,7 +144,15 @@ class MainActivity : Activity() {
             background = GradientDrawable().apply { setColor(Color.TRANSPARENT); setStroke(14, Color.rgb(220, 30, 40)) }
             visibility = View.GONE; isClickable = false; isFocusable = false
         }
-        setContentView(android.widget.FrameLayout(this).apply { addView(root, -1, -1); addView(tally, -1, -1); addView(blackout, -1, -1) })
+        controlView = ControlRoomView(this, HubHolder.get(this), object : ControlRoomView.Actions {
+            override val canFilm get() = role().films
+            override fun backToCamera() = showControl(false)
+            override fun chooseRole() = this@MainActivity.chooseRole()
+            override fun showHelp() = this@MainActivity.showHelp()
+        }).apply { visibility = View.GONE }
+        setContentView(android.widget.FrameLayout(this).apply {
+            addView(root, -1, -1); addView(controlView, -1, -1); addView(tally, -1, -1); addView(blackout, -1, -1)
+        })
         if (checkSelfPermission(Manifest.permission.CAMERA) != PackageManager.PERMISSION_GRANTED)
             requestPermissions(arrayOf(Manifest.permission.CAMERA, Manifest.permission.POST_NOTIFICATIONS), 1)
         askToStayAwake()
@@ -146,7 +172,7 @@ class MainActivity : Activity() {
         super.onStart()
         // Camera + live view come on as soon as the app is open; Start begins the 4K file and the stream.
         // Always ask for the camera: the service ignores it when already on. Trusting a stale `running` flag left the camera off after a lock/unlock.
-        startForegroundService(RigService.intent(this, RigService.ACTION_START).putExtra("dump", intent.getBooleanExtra("dump", false)))
+        applyRole()
         run {
             prefs().edit().remove("dest").apply()     // 0.15 and older kept a hand-typed stream address; host.local decides now
             // adb shell am start -n org.videostreamer.app/.MainActivity --es server http://192.168.68.52:9200  (no typing on the phone)
@@ -193,6 +219,58 @@ class MainActivity : Activity() {
         // starts it (0.15 turned the camera off here, and a locked phone dropped off host.local). Swipe the app away to end it.
     }
 
+    /** Start and stop the camera and the control room for what this phone does (Camera / Control room / Both). */
+    private fun applyRole() {
+        val r = role()
+        if (r.films) startForegroundService(RigService.intent(this, RigService.ACTION_START).putExtra("dump", intent.getBooleanExtra("dump", false)))
+        else if (RigHub.service != null) stopService(RigService.intent(this, RigService.ACTION_STOP))
+        if (r.hosts) startForegroundService(HubService.intent(this, HubService.ACTION_START))
+        else if (HubHolder.running) stopService(HubService.intent(this, HubService.ACTION_STOP))
+        controlBtn.text = if (r.hosts) "Control room" else "Control room..."
+        if (!r.films) showControl(true)
+        else if (!r.hosts && controlShown) showControl(false)
+    }
+
+    private fun showControl(on: Boolean) {
+        controlShown = on
+        controlView.visibility = if (on) View.VISIBLE else View.GONE
+        root.visibility = if (on) View.GONE else View.VISIBLE        // the monitor surface goes away with it (no decoding behind the tiles)
+        if (on) controlView.refresh()
+        refresh()
+    }
+
+    /** What this phone does at a show. Remembered. The first time it hosts, how to set up the hotspot. */
+    private fun chooseRole() {
+        val roles = Role.values()
+        val current = role()
+        AlertDialog.Builder(this).setTitle("This phone is the...")
+            .setSingleChoiceItems(roles.map { it.label }.toTypedArray(), roles.indexOf(current)) { d, i ->
+                d.dismiss()
+                val pick = roles[i]
+                if (pick == current) return@setSingleChoiceItems
+                val apply = {
+                    prefs().edit().putString(Role.PREF, pick.name).apply()
+                    RigHub.uplink?.networkChanged()
+                    applyRole()
+                    if (pick.hosts) showControl(true)
+                    if (pick.hosts && !prefs().getBoolean("hub_help_seen", false)) { prefs().edit().putBoolean("hub_help_seen", true).apply(); showHelp() }
+                }
+                if (!pick.films && RigHub.recording.value)
+                    AlertDialog.Builder(this).setMessage("This phone is recording. Stop its recording and make it the control room only?")
+                        .setPositiveButton("Stop and switch") { _, _ -> apply() }.setNegativeButton("Cancel", null).show()
+                else apply()
+            }.setNegativeButton("Cancel", null).show()
+    }
+
+    private fun showHelp() {
+        AlertDialog.Builder(this).setTitle("Phones-only setup").setMessage(SETUP_HELP).setPositiveButton("OK", null).show()
+    }
+
+    @Deprecated("Activity back handling")
+    override fun onBackPressed() {
+        if (controlShown && role().films) showControl(false) else super.onBackPressed()
+    }
+
     private fun editDestination() {
         val server = EditText(this).apply { hint = "http://host.local or the Pi's address"; setSingleLine(); setText(prefs().getString("server", RigService.DEFAULT_SERVER)) }
         val box = LinearLayout(this).apply { orientation = LinearLayout.VERTICAL; setPadding(40, 10, 40, 0); addView(TextView(context).apply { text = "host.local address" }); addView(server) }
@@ -226,7 +304,7 @@ class MainActivity : Activity() {
         featuredBox.visibility = if (connected && RigHub.onAir.value) View.VISIBLE else View.GONE
         // tally: a red frame round the whole screen while this camera is on the TVs (visible from across the room)
         // drawn on its own layer above everything (2026-11-19: as the root's background the preview and side panel covered most of it)
-        tally.visibility = if (connected && RigHub.onAir.value) View.VISIBLE else View.GONE
+        tally.visibility = if (connected && RigHub.onAir.value && !controlShown) View.VISIBLE else View.GONE
         val bm = getSystemService(android.os.BatteryManager::class.java)
         val freeBytes = android.os.StatFs(android.os.Environment.getExternalStorageDirectory().path).availableBytes
         val nudge = listOfNotNull(
@@ -235,7 +313,8 @@ class MainActivity : Activity() {
         ).joinToString("\n\n").ifEmpty { null }
         nudgeCard.visibility = if (nudge != null) View.VISIBLE else View.GONE
         nudge?.let { nudgeCard.text = it }
-        val still = gate.isStill(System.currentTimeMillis())
+        // the control-room screen is in someone's hand: it never goes black
+        val still = gate.isStill(System.currentTimeMillis()) && !controlShown
         val needsAttention = warn != null || nudge != null
         blackout.visibility = if (still && !needsAttention) View.VISIBLE else View.GONE
         window.attributes = window.attributes.also { it.screenBrightness = screenBrightnessFor(still, needsAttention) }

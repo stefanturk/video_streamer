@@ -24,7 +24,7 @@ class StopConfirm(private val windowMs: Long = 4_000) {
     fun reset() { armedAt = null }
 }
 
-const val NSD_TYPE = "_videostreamer._tcp."
+const val NSD_TYPE = "_videostreamer._tcp"
 const val NSD_PREFIX = "videostreamer-"
 
 /** Other phone control rooms seen on the network (their NSD names without the prefix). mine = the name ours registered as. */

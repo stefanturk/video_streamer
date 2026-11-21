@@ -33,7 +33,7 @@ class HubServer(private val hub: Hub, private val port: Int = PORT, private val 
         socket?.let { return it.localPort }
         val s = ServerSocket()
         s.reuseAddress = true
-        s.bind(InetSocketAddress(bindAddr, port), 50)
+        try { s.bind(InetSocketAddress(bindAddr, port), 50) } catch (e: Exception) { s.close(); throw e }
         socket = s
         Thread({ acceptLoop(s) }, "hub-accept").also { it.isDaemon = true }.start()
         return s.localPort

@@ -140,6 +140,8 @@ button{font:inherit;color:inherit;border:0;background:none;cursor:pointer}
 .sheet .sfoot{flex:none;display:flex;padding:12px max(18px,calc(50% - 380px)) calc(12px + env(safe-area-inset-bottom));border-top:1px solid #2a2a2a;background:#101010}
 .sheet .sfoot > .row{flex:1;margin:0 !important}
 .sheet h2{font-size:22px;margin-bottom:10px}
+.disk{white-space:nowrap;color:var(--dim)}.disk.warn{color:#f2b84b}.disk.bad{color:#ff6b6b}
+.linkbtn{background:none;border:0;color:#8fb8ff;font-size:13px;padding:8px 0;cursor:pointer}
 .sheet label{display:block;font-size:10.5px;text-transform:uppercase;letter-spacing:1px;color:var(--dim);margin:14px 0 6px}
 .sheet input[type=text]{width:100%;background:var(--panel2);border:1px solid var(--line);border-radius:10px;color:var(--text);padding:11px;font-size:17px;-webkit-user-select:text;user-select:text}
 .chs{display:grid;grid-template-columns:repeat(auto-fill,minmax(54px,1fr));gap:6px}
@@ -819,6 +821,7 @@ async function openWatch(){
 }
 // ── Files (storage) sheet and the Show over checklist. One renderer, two modes. The data comes from /api/files and refreshes while open.
 let filesMode = null, filesKey = "";
+const filesOpen = new Set(); let macFormOpen = false;      // phones whose file list is unfolded; the "Other destinations" form
 const gb = n => n >= 1e9 ? (n / 1e9).toFixed(n >= 1e10 ? 0 : 1) + " GB" : Math.max(1, Math.round(n / 1e6)) + " MB";
 async function post(path, body){
   const r = await fetch(path, {method: "POST", headers: {"Content-Type": "application/json"}, body: JSON.stringify(body || {})});
@@ -844,24 +847,26 @@ function filesHtml(j, mode){
   const destOk = !!(j.mac && j.mac.ready), onLogo = (S.mode || "logo") === "logo";
   const macOk = destOk && onLogo;                                        // never offer Collect while streaming or recording
   const tgs = j.targets || [], act = tgs.find(t => t.active);
-  const dest = tgs.length ? `<label>Send videos to</label><div class="tgts">${tgs.map(t => `<button class="tgt ${t.active ? "on" : ""} ${t.ready ? "ok" : "bad"}" data-target="${esc(t.id)}"><span class="dot"></span><b>${esc(t.name)}</b><span class="fsum">${t.ready ? (t.free_gb != null ? Math.round(t.free_gb) + " GB free" : "ready") : t.reachable ? "not ready: is the drive plugged in?" : "not answering"}${t.busy ? " · receiving" : ""}${t.active ? " · in use" : ""}</span>${t.warn ? `<span class="fwarn">${esc(t.warn)}</span>` : ""}</button>`).join("")}</div>` : "";
-  const macform = `<div id="macform" style="${destOk ? "display:none" : ""}"><label>Add a Mac or another computer</label><div class="hint" style="margin:0 0 8px">On it run <b>tools/mac_helper.sh start</b>, then type the address and key it prints.</div>
+  const dest = tgs.length ? `<label>Send videos to</label><div class="tgts">${tgs.map(t => `<button class="tgt ${t.active ? "on" : ""} ${t.ready ? "ok" : "bad"}" data-target="${esc(t.id)}"><span class="dot"></span><b>${esc(t.name)}</b><span class="fsum">${t.ready ? (t.free_gb != null ? diskIcon(t.free_gb) : "ready") : t.reachable ? "not ready: is the drive plugged in?" : "not answering"}${t.busy ? " · receiving" : ""}${t.active ? " · in use" : ""}</span>${t.warn ? `<span class="fwarn">${esc(t.warn)}</span>` : ""}</button>`).join("")}</div>` : "";
+  const macform = `<div id="macform" style="${macFormOpen ? "" : "display:none"}"><label>Add a Mac or another computer</label><div class="hint" style="margin:0 0 8px">On it run <b>tools/mac_helper.sh start</b>, then type the address and key it prints.</div>
        <input type="text" id="macurl" placeholder="http://192.168.68.5:9300" value="" autocapitalize="off" autocorrect="off" spellcheck="false">
        <input type="text" id="mackey" placeholder="key" style="margin-top:8px" autocapitalize="off" autocorrect="off" spellcheck="false">
        <div class="row" style="margin-top:8px"><button class="btn go" id="macgo">Connect</button></div></div>`;
   const mac = (destOk
-    ? `<div class="macbox ok"><span class="dot"></span><div style="flex:1"><b>${esc((act && act.name) || "Destination")} ready</b><div class="fsum">${j.mac.free_gb != null ? j.mac.free_gb + " GB free" : ""}${j.mac.busy ? " · receiving" : ""}${onLogo ? "" : " · Collecting waits until you're back on Logo"}</div></div><button class="btn" id="macadd">Add a computer</button></div>`
-    : `<div class="macbox bad"><span class="dot"></span><div style="flex:1"><b>${tgs.length ? "Chosen destination not ready" : "No destination yet"}</b><div class="fsum">Videos stay safe on the phones until one is there.</div></div></div>`) + dest + macform;
+    ? `<div class="macbox ok"><span class="dot"></span><div style="flex:1"><b>${esc((act && act.name) || "Destination")} ready</b><div class="fsum">${j.mac.free_gb != null ? diskIcon(j.mac.free_gb) : ""}${j.mac.busy ? " · receiving" : ""}${onLogo ? "" : " · Collecting waits until you're back on Logo"}</div></div></div>`
+    : `<div class="macbox bad"><span class="dot"></span><div style="flex:1"><b>${tgs.length ? "Chosen destination not ready" : "No destination yet"}</b><div class="fsum">Videos stay safe on the phones until one is there.</div></div></div>`) + dest + `<button class="linkbtn" id="macadd">Other destinations…</button>` + macform;
   const phones = j.phones.map(p => {
     const bad = p.files.filter(f => f.state !== "safe"), safe = p.files.filter(f => f.state === "safe");
     const up = (p.uploads || [])[0];
     const sum = !p.files.length ? "no video files" : bad.length ? bad.length + " not copied yet (" + gb(bad.reduce((a, f) => a + f.size, 0)) + ")" : "all " + p.files.length + " safe";
     const todo = p.files.filter(f => f.state === "todo");
-    const rows = mode === "over" && !bad.length ? "" : p.files.map(f => `<div class="frow"><span class="fn">${esc(f.name)}</span><span class="fsum">${gb(f.size)}</span>${fileChip(f, up && up.id === f.id ? up : null, p.speed_bps)}</div>`).join("");
-    return `<div class="fcard ${bad.length || !p.files.length ? "" : "safe"}"><div class="fhead"><b>${esc(p.name)}</b><span class="fsum">${p.online ? (p.battery_pct != null ? battIcon(p.battery_pct, p.charging) : "") : "not connected"}</span></div>
-      <div class="fsum" style="margin-top:3px">${sum}${p.eta_s != null ? " · " + dur(p.eta_s) + " left" : ""}${!p.files.some(f => f.state === "copying") && p.files.some(f => f.state === "queued") && j.phones.some(q => q.files.some(f => f.state === "copying")) ? " · waiting for its turn" : ""}${p.free_gb != null && p.online ? " · " + Math.round(p.free_gb) + " GB free on the phone" : ""}</div>
+    const listed = !(mode === "over" && !bad.length), many = p.files.length > 2, unfolded = !many || filesOpen.has(p.id);
+    const fold = listed && many ? `<button class="linkbtn" data-expand="${esc(p.id)}">${unfolded ? "Hide files ▴" : "Show " + p.files.length + " files ▾"}</button>` : "";
+    const rows = !listed || !unfolded ? "" : p.files.map(f => `<div class="frow"><span class="fn">${esc(f.name)}</span><span class="fsum">${gb(f.size)}</span>${fileChip(f, up && up.id === f.id ? up : null, p.speed_bps)}</div>`).join("");
+    return `<div class="fcard ${bad.length || !p.files.length ? "" : "safe"}"><div class="fhead"><b>${esc(p.name)}</b><span class="fsum">${p.online ? (p.free_gb != null ? diskIcon(p.free_gb) + " " : "") + (p.battery_pct != null ? battIcon(p.battery_pct, p.charging) : "") : "not connected"}</span></div>
+      <div class="fsum" style="margin-top:3px">${sum}${p.eta_s != null ? " · " + dur(p.eta_s) + " left" : ""}${!p.files.some(f => f.state === "copying") && p.files.some(f => f.state === "queued") && j.phones.some(q => q.files.some(f => f.state === "copying")) ? " · waiting for its turn" : ""}</div>
       ${p.blocked ? `<div class="fwhy">${esc(p.blocked)}</div>` : ""}
-      ${rows}
+      ${rows}${fold}
       ${mode === "files" ? `<div class="row" style="margin-top:9px">${todo.length && (S.mode || "logo") === "logo" ? `<button class="btn go" data-collect="${esc(p.id)}">Collect ${todo.length}</button>` : ""}${safe.length && p.online ? `<button class="btn" data-free="${esc(p.id)}" data-n="${safe.length}" data-b="${safe.reduce((a, f) => a + f.size, 0)}">Free space: ${gb(safe.reduce((a, f) => a + f.size, 0))}</button>` : ""}${p.files.length && p.online ? `<button class="btn" style="margin-left:auto;color:var(--bad)" data-force="${esc(p.id)}">Force delete…</button>` : ""}</div>` : ""}</div>`;
   }).join("") || `<div class="hint">No phones yet.</div>`;
   const gv = j.guest_videos || {count: 0};
@@ -875,7 +880,7 @@ function filesHtml(j, mode){
   const foot = mode === "over"
     ? `<div class="row" style="margin-top:14px">${stopBtn}${!allSafe && macOk && !busy ? `<button class="btn go" id="collectall">Collect all</button>` : ""}<button class="btn" id="seereport">Show report</button><button class="btn" id="seefiles">Files</button><button class="btn" style="margin-left:auto" onclick="closeSheet()">Done</button></div>`
     : `<div class="hint">Nothing is copied by itself. Tap Collect, or say yes when a phone is low on storage. Nothing is ever deleted without your PIN.</div>
-       <div class="row" style="margin-top:14px">${stopBtn}${!allSafe && macOk && !busy ? `<button class="btn go" id="collectall">Collect all</button>` : ""}${j.pin_set ? `<button class="btn" id="lockpin" title="Forget the PIN on this iPad">Lock</button>` : ""}<button class="btn" style="margin-left:auto" onclick="closeSheet()">Done</button></div>`;
+       <div class="row" style="margin-top:14px">${stopBtn}${!allSafe && macOk && !busy ? `<button class="btn go" id="collectall">Collect all</button>` : ""}<button class="btn" style="margin-left:auto" onclick="closeSheet()">Done</button></div>`;
   const pr = j.pi_record, pir = pr ? `<div class="macbox ${pr.on ? "ok" : ""}"><span class="dot"></span><div style="flex:1"><b>${pr.on ? "The Pi is recording the show" : "The Pi is not recording"}</b><div class="fsum">${pr.on ? "Every stream it receives is saved, also the ones that are not on the TVs." : esc(pr.why || "Starts with the show once a recording drive is set.")}</div></div></div>` : "";
   const sd = j.sending || {};
   const sendDone = !sd.running && ((sd.verified || []).length || (sd.failed || []).length) ? `<div class="hint" style="margin-top:8px">Last send of “${esc(sd.show)}”: ${(sd.verified || []).length} file${(sd.verified || []).length === 1 ? "" : "s"} verified on the Mac${(sd.deleted || []).length ? `, ${sd.deleted.length} removed from the Pi` : ""}${(sd.failed || []).length ? `. <span class="warnred">${sd.failed.length} failed: ${esc(sd.failed[0][1])}</span>` : ""}${sd.cancelled ? ". Stopped." : ""}</div>` : "";
@@ -943,10 +948,15 @@ function battIcon(pct, charging){
   const w = Math.max(1, Math.round(Math.min(100, pct) / 100 * 14)), c = pct <= 15 ? "#ff6b6b" : pct <= 30 ? "#f2b84b" : "#7bd88f";
   return `<span class="batt" title="Phone battery ${pct}%${charging ? ", charging" : ""}"><svg width="26" height="13" viewBox="0 0 26 13" style="vertical-align:-2px"><rect x=".5" y=".5" width="22" height="12" rx="2.5" fill="none" stroke="currentColor" opacity=".7"/><rect x="23.5" y="4" width="2" height="5" rx="1" fill="currentColor" opacity=".7"/><rect x="3" y="3" width="${w}" height="7" rx="1" fill="${c}"/>${charging ? `<path d="M12.5 1.5 8 7h3l-1 4.5L15 6h-3z" fill="#111" stroke="#fff" stroke-width=".6"/>` : ""}</svg> ${pct}%</span>`;
 }
+// Free space as a small storage icon with the GB next to it (like the battery): amber under 15 GB, red under 5 GB.
+function diskIcon(free){
+  const g = Math.round(free), lv = g < 5 ? "bad" : g < 15 ? "warn" : "ok";
+  return `<span class="disk ${lv}" title="${g} GB free"><svg width="12" height="14" viewBox="0 0 12 14" style="vertical-align:-2px"><path d="M1 .5h7l3.5 3.5v9a.5.5 0 0 1-.5.5H1a.5.5 0 0 1-.5-.5V1A.5.5 0 0 1 1 .5z" fill="none" stroke="currentColor"/><path d="M3.5 1.5v3M5.5 1.5v3M7.5 1.5v3" stroke="currentColor"/></svg> ${g} GB</span>`;
+}
 function wireFiles(j, mode){
   const sh = $("#sheet");
   const mg = $("#macgo"); if (mg) mg.onclick = async () => { const r = await post("/api/mac", {url: $("#macurl").value.trim(), key: $("#mackey").value.trim()}); toast(r.ok ? "Connecting…" : (r.j.error || "error")); if (r.ok) setTimeout(refreshFiles, 1500); };
-  const ma = $("#macadd"); if (ma) ma.onclick = () => { const f = $("#macform"); if (f) f.style.display = f.style.display === "none" ? "" : "none"; };
+  const ma = $("#macadd"); if (ma) ma.onclick = () => { macFormOpen = !macFormOpen; const f = $("#macform"); if (f) f.style.display = macFormOpen ? "" : "none"; };
   const ca = $("#collectall"); if (ca) ca.onclick = async () => { for (const p of j.phones) if (p.files.some(f => f.state === "todo")) await post("/api/collect", {id: p.id}); toast("Collecting"); refreshFiles(true); };
   const sc = $("#stopcopy"); if (sc) sc.onclick = async () => { await post("/api/stop_collect"); toast("Copying stopped"); refreshFiles(true); };
   const ss = $("#sendshow"); if (ss) ss.onclick = async () => { const r = await post("/api/send/start", {show: ss.dataset.show}); toast(r.ok ? "Sending" : (r.j.error || "could not start")); refreshFiles(true); };
@@ -954,8 +964,8 @@ function wireFiles(j, mode){
   const st = $("#sendstop"); if (st) st.onclick = async () => { await post("/api/send/cancel"); toast("Stopping after this piece"); refreshFiles(true); };
   const rp = $("#seereport"); if (rp) rp.onclick = () => { filesMode = null; openReport(); };
   const sf = $("#seefiles"); if (sf) sf.onclick = () => openFiles();
-  const lp = $("#lockpin"); if (lp) lp.onclick = async () => { await post("/api/pin/lock"); toast("Locked: the PIN is needed again"); };
   sh.onclick = e => {
+    const ex = e.target.closest("button[data-expand]"); if (ex) { const id = ex.dataset.expand; filesOpen.has(id) ? filesOpen.delete(id) : filesOpen.add(id); refreshFiles(true); return; }
     const c = e.target.closest("button[data-collect]"); if (c) { post("/api/collect", {id: c.dataset.collect}).then(() => { toast("Collecting"); refreshFiles(true); }); return; }
     const f = e.target.closest("button[data-free]"); if (f) { confirmFree(j, f.dataset.free); return; }
     const fd = e.target.closest("button[data-force]"); if (fd) { pickForce(j, fd.dataset.force); return; }

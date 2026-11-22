@@ -23,7 +23,8 @@
 </style>
 </head>
 <body>
-<video id="v" autoplay muted playsinline></video>
+<div id="rd" style="position:fixed;left:6px;bottom:4px;font:11px monospace;color:#fff8;z-index:5;pointer-events:none"></div>
+<video id="v" autoplay playsinline></video>
 <div id="msg">host.local<small>waiting for the show…</small></div>
 <button id="anyway">Watch anyway</button>
 <button id="fs" onclick="full()">Full screen</button>
@@ -59,7 +60,7 @@ function show(text) {
 async function webrtc() {
   try { const r = await fetch("/api/addresses", {cache: "no-store"}); return r.ok && !!(await r.json()).webrtc; } catch (e) { return false; }
 }
-const program = ProgramPlayer(v, {webrtc, status: show});
+const program = ProgramPlayer(v, {webrtc, status: show, readout: t => { const r = document.getElementById("rd"); if (r) r.textContent = t; }});
 v.addEventListener("error", () => { show("reconnecting…"); setTimeout(program.start, 1500); });
 
 function full() {

@@ -203,7 +203,8 @@ button{font:inherit;color:inherit;border:0;background:none;cursor:pointer}
 
 <div class="prog">
   <div class="screen" id="screen">
-    <video id="pv" autoplay muted playsinline></video>
+    <div id="prd" style="position:absolute;left:6px;bottom:4px;font:11px monospace;color:#fff9;z-index:5;pointer-events:none"></div>
+    <video id="pv" autoplay playsinline></video>
     <div class="msg" id="pmsg">PROGRAM<small id="pmsgsub"></small></div>
     <div class="ov tl"><span class="tag" id="airtag">OFF</span><span class="big" id="airname"></span></div>
     <div class="ov tr" id="nexttag"></div>
@@ -393,7 +394,8 @@ const logoNow = () => api("/api/pick", {angle: "logo"}).then(() => toast("Logo o
 // ── program view: the shared player (vendor/program.js, also /watch): WebRTC ~0.3 s behind, HLS when there's no MediaMTX
 const pv = $("#pv"); let pvWanted = false;
 const program = ProgramPlayer(pv, {webrtc: () => S && S.webrtc,
-  status: t => { $("#pmsg").style.display = (t === null) ? "none" : "flex"; }});
+  status: t => { $("#pmsg").style.display = (t === null) ? "none" : "flex"; },
+  readout: t => { const e = $("#prd"); if (e) e.textContent = t; }});
 function setProgram(want, why){
   $("#pmsgsub").textContent = why;
   if (want !== pvWanted) { pvWanted = want; if (want) program.start(); else program.stop(); }

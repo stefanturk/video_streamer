@@ -54,6 +54,16 @@ class AppTests(unittest.TestCase):
         self.app = App(self.path, self.eng, Registry(now=lambda: self.t[0]), self.audio, assets_dir=os.path.join(self.dir, "assets"),
                        now=lambda: self.t[0], srt_base=9000)
 
+    def test_the_logo_log_says_why_it_came_on_and_left(self):
+        a = self.app
+        a._why_logo(True, 2.0, True, False)                         # quiet: the lights' clock ran out
+        a._why_logo(False, 0.1, True, False)                        # a short click woke it
+        a._why_logo(True, 2.0, True, False)
+        a._why_logo(False, None, False, None)                       # the feed from the lights went away
+        why = a.state()["why"]
+        self.assertEqual([(w["logo"], w["why"]) for w in why],
+                         [(True, "quiet"), (False, "sound"), (True, "quiet"), (False, "feed offline")])
+
     def test_new_phone_gets_an_angle_a_port_and_stream_target(self):
         reply = self.app.report(rep("a"), server_ip="192.168.8.161")
         self.assertEqual(reply["stream_to"], "192.168.8.161:9000")

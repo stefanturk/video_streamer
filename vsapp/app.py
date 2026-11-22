@@ -230,6 +230,21 @@ class App:
         except OSError:
             pass
 
+    def _why_logo(self, silent, sf, online, no_signal):
+        """Say WHY the quiet logo came on or went off (and when the audio feed from the lights drops), so a false switch can be traced:
+        a short click ('sound', silent_for just under 0.25) is different from the feed going away ('feed offline': silent_for is None)."""
+        silent, online = bool(silent), bool(online)
+        if online != getattr(self, "_why_online", True):
+            self._why_online = online
+            self.log("audio_feed", online=online)
+        if silent != getattr(self, "_why_silent", False):
+            self._why_silent = silent
+            reason = ("quiet" if silent else "sound") if sf is not None else ("quiet (flag)" if silent else "sound (flag)")
+            if not silent and sf is None and not online:
+                reason = "feed offline"
+            self.log("logo", on=silent, reason=reason, silent_for=None if sf is None else round(sf, 2), online=online, no_signal=no_signal)
+            self._why_recent = (getattr(self, "_why_recent", []) + [{"t": round(self.now(), 1), "logo": silent, "why": reason}])[-20:]
+
     def _save(self):
         s = dict(self.s, angles={k: v for k, v in self.s["angles"].items() if not v.get("guest") and not v.get("usb")})   # guests come and go; the camera comes back when plugged in
         write_atomic(self.path, json.dumps(s, indent=1))                  # synced: a power cut must not leave the settings (PIN, targets) empty
@@ -1757,6 +1772,7 @@ class App:
                 silent = self.silence.update(no_signal, self.now())
             has_logo = assets_mod.logo_for(self.assets, self.s["band"]) is not None
             self._silent = bool(silent and has_logo)
+            self._why_logo(silent, sf, getattr(self.audio, "online", True), no_signal)
             self._smart_pick = None
             self._forget_guests()
             self._usb_tick()
@@ -1817,7 +1833,7 @@ class App:
                               "silent": self.silence.silent, "meter": getattr(self.audio, "meter", None)},
                     "alert_count": n_alerts, "server_time": self.now(), "interval": self.s["interval"], "size": self.s["size"], "auto_logo": self.director.auto_logo, "film_code": self.s.get("film_code") or "", "guests_open": bool(self.s.get("guests_open", True)), "public_open": self.public_open(), "code_locked": self.code_locked(), "rig": self.rig_health(), "test_tvs": bool(self._test_until), "ready": self.readiness(), "report": self.show_report(),
                     "airtime": {k: round(v, 1) for k, v in self._airtime.items()}, "keep_recordings": self.s["keep_recordings"], "pin_set": self.pin_is_set(), "pi_record": self._pi_record_state(), "drives": self.drives_view(), "needs": self.needs_view(), "sending": self.send_view(), "storage": self._storage_badge(), "mac": (self.mac.public() if self.mac and hasattr(self.mac, "public") else None), "targets": self.targets_view(), "target": self.s.get("target") if self.s.get("target") in self.targets else next((k for k, v in self.targets.items() if v is self.mac), ""), "webrtc": "webrtc" in (getattr(self.engine, "sinks", None) or {}),
-                    "director": self.director.status(), "photo_every": self._photo_every({}), "smart_ok": self.picker is not None and bool(levels)}
+                    "director": self.director.status(), "why": list(getattr(self, "_why_recent", [])), "photo_every": self._photo_every({}), "smart_ok": self.picker is not None and bool(levels)}
 
     def _tcp_probe_relay(self) -> bool:
         """Is MediaMTX (where guests publish) accepting connections?"""

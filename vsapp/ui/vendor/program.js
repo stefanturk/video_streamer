@@ -10,7 +10,16 @@
   window.ProgramPlayer = function (v, opts) {
     const status = opts.status || (() => {});
     let hls = null, pc = null, retry = null, wanted = false, fails = 0, gen = 0;
-    const self = {mode: null};
+    const self = {mode: null, delay: null};
+    // Sound is always on (the device's volume is the control). Browsers refuse unmuted autoplay until the page has been touched,
+    // so a refused play() falls back to muted and the first tap, click or key anywhere un-mutes it.
+    function playLoud() {
+      v.muted = false;
+      const pr = v.play();
+      if (pr && pr.catch) pr.catch(() => { v.muted = true; v.play().catch(() => {}); });
+    }
+    function unmuteOnTouch() { if (v.muted) { v.muted = false; v.play().catch(() => {}); } }
+    ["pointerdown", "keydown", "touchend"].forEach(ev => document.addEventListener(ev, unmuteOnTouch, {passive: true}));
 
     function teardown() {
       if (hls) { hls.destroy(); hls = null; }
@@ -22,7 +31,8 @@
     async function whep(my) {
       const p = new RTCPeerConnection(); pc = p;
       p.addTransceiver("video", {direction: "recvonly"});
-      p.ontrack = e => { v.srcObject = e.streams[0] || new MediaStream([e.track]); v.play().catch(() => {}); };
+      p.addTransceiver("audio", {direction: "recvonly"});      // the show's sound (MediaMTX sends Opus); without this line WebRTC was silent
+      p.ontrack = e => { if (!v.srcObject) v.srcObject = e.streams[0] || new MediaStream([e.track]); playLoud(); };
       p.onconnectionstatechange = () => {
         if (pc !== p) return;
         if (["failed", "disconnected", "closed"].includes(p.connectionState)) { fails++; status("reconnecting…"); again(1500); }
@@ -71,7 +81,7 @@
         hls.loadSource(HLS_SRC); hls.attachMedia(v);
       } else { v.src = HLS_SRC; }
       self.mode = "hls";
-      v.play().catch(() => {});
+      playLoud();
     }
 
     v.addEventListener("playing", () => status(null));
@@ -82,6 +92,19 @@
       if (v.paused && !v.ended && (v.srcObject || v.src)) v.play().catch(() => {});
       if (v.currentTime === last) { if (++still >= 6) { still = 0; start(); } } else { still = 0; last = v.currentTime; }
     }, 1000);
+
+    // How far behind the live edge the picture is, in seconds (null = unknown): the number to compare between devices.
+    setInterval(async () => {
+      try {
+        if (self.mode === "hls" && hls && hls.latency != null) self.delay = hls.latency;
+        else if (self.mode === "hls" && v.buffered.length) self.delay = Math.max(0, v.buffered.end(v.buffered.length - 1) - v.currentTime);
+        else if (self.mode === "webrtc" && pc) {
+          const st = await pc.getStats();
+          st.forEach(r => { if (r.type === "inbound-rtp" && r.kind === "video" && r.jitterBufferEmittedCount) self.delay = r.jitterBufferDelay / r.jitterBufferEmittedCount; });
+        } else self.delay = null;
+      } catch (e) { self.delay = null; }
+      if (opts.readout) opts.readout((self.mode || "-").toUpperCase() + (self.delay != null ? " " + self.delay.toFixed(1) + " s behind" : ""));
+    }, 2000);
 
     self.start = () => { wanted = true; return start(); };
     self.stop = () => { wanted = false; gen++; clearTimeout(retry); teardown(); v.removeAttribute("src"); v.load(); };

@@ -33,7 +33,7 @@ def run(check):
     node = shutil.which("node")
     if not node:
         raise unittest.SkipTest("node is not installed")
-    r = subprocess.run([node, "-e", HARNESS.replace("CHECK", check), PAGE], capture_output=True, text=True)
+    r = subprocess.run([node, "-e", HARNESS.replace("CHECK", check), PAGE], capture_output=True, text=True, timeout=20)
     return r.returncode, r.stderr
 
 
@@ -88,6 +88,61 @@ class FilesMenuTests(unittest.TestCase):
             must(diskOf(40), "disk ok"); must(diskOf(10), "disk warn"); must(diskOf(3), "disk bad");
         """)
 
+
+# The viewer's sound (vendor/program.js, used by /watch): loud by default, a refused autoplay falls back to muted and says so,
+# the first touch anywhere turns it on, and the viewer's own Mute is never undone by that touch.
+SOUND = r"""
+const fs = require("fs");
+const handlers = {};
+global.window = {}; global.document = {addEventListener: (ev, f) => { (handlers[ev] = handlers[ev] || []).push(f); }};
+eval(fs.readFileSync(process.argv[1], "utf8"));
+let allow = false;                                              // the browser's autoplay rule: unmuted play() refused until a touch
+const v = {muted: false, volume: 0.3, paused: true, addEventListener() {},
+           play() { if (!this.muted && !allow) return Promise.reject(new Error("NotAllowedError")); this.paused = false; return Promise.resolve(); }};
+const seen = [];
+const p = window.ProgramPlayer(v, {sound: s => seen.push(s)});
+const touch = () => { allow = true; (handlers.pointerdown || []).forEach(f => f()); };
+const tick = () => new Promise(r => setTimeout(r, 0));
+const must = (ok, what) => { if (!ok) throw new Error(what + " " + JSON.stringify({muted: v.muted, volume: v.volume, sound: p.sound(), seen})); };
+(async () => {
+  CHECK
+  process.exit(0);                                              // the player keeps a stall timer running
+})().catch(e => { console.error(e.message); process.exit(1); });
+"""
+
+
+def run_sound(check):
+    node = shutil.which("node")
+    if not node:
+        raise unittest.SkipTest("node is not installed")
+    js = os.path.join(os.path.dirname(PAGE), "vendor", "program.js")
+    r = subprocess.run([node, "-e", SOUND.replace("CHECK", check), js], capture_output=True, text=True, timeout=20)
+    return r.returncode, r.stderr
+
+
+class ViewerSoundTests(unittest.TestCase):
+    def check(self, js):
+        rc, err = run_sound(js)
+        self.assertEqual(0, rc, err)
+
+    def test_sound_starts_loud_and_a_refused_autoplay_says_tap_for_sound_until_touched(self):
+        self.check(r"""
+            p.setMuted(false); await tick(); await tick();
+            must(v.muted && p.sound().blocked && !p.sound().muted, "refused autoplay plays muted and says blocked");
+            must(seen.length && seen[seen.length - 1].blocked, "the page was told");
+            touch(); await tick();
+            must(!v.muted && v.volume === 1 && !p.sound().blocked, "a touch turns it on at full volume");
+        """)
+
+    def test_the_viewers_mute_survives_touches_and_unmute_brings_it_back(self):
+        self.check(r"""
+            allow = true; p.setMuted(false); await tick();
+            must(!v.muted && v.volume === 1, "loud when allowed");
+            p.setMuted(true); touch(); await tick();
+            must(v.muted && p.sound().muted, "a touch does not undo the viewer's mute");
+            p.setMuted(false); await tick();
+            must(!v.muted && !p.sound().muted, "unmute");
+        """)
 
 if __name__ == "__main__":
     unittest.main()

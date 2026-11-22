@@ -11,14 +11,20 @@
     const status = opts.status || (() => {});
     let hls = null, pc = null, retry = null, wanted = false, fails = 0, gen = 0;
     const self = {mode: null, delay: null};
-    // Sound is always on (the device's volume is the control). Browsers refuse unmuted autoplay until the page has been touched,
-    // so a refused play() falls back to muted and the first tap, click or key anywhere un-mutes it.
+    // Sound is on at full volume by default (the device's volume is the control). Browsers refuse unmuted autoplay until the page
+    // has been touched (iPhone/iPad always), so a refused play() falls back to muted, says so (sound().blocked, for a "Tap for
+    // sound" button), and the first tap, click or key anywhere un-mutes it. The viewer's own Mute (setMuted) is never undone by that.
+    let userMuted = false, blocked = false;
+    const tell = () => { if (opts.sound) opts.sound(self.sound()); };
+    self.sound = () => ({muted: userMuted, blocked});
     function playLoud() {
-      v.muted = false;
+      v.muted = userMuted; if (!userMuted) v.volume = 1;
       const pr = v.play();
-      if (pr && pr.catch) pr.catch(() => { v.muted = true; v.play().catch(() => {}); });
+      if (pr && pr.then) pr.then(() => { if (!v.muted) { blocked = false; tell(); } }, () => { v.muted = true; blocked = !userMuted; tell(); v.play().catch(() => {}); });
+      tell();
     }
-    function unmuteOnTouch() { if (v.muted) { v.muted = false; v.play().catch(() => {}); } }
+    function unmuteOnTouch() { if (v.muted && !userMuted) playLoud(); }
+    self.setMuted = on => { userMuted = !!on; if (userMuted) { v.muted = true; blocked = false; tell(); } else playLoud(); };
     ["pointerdown", "keydown", "touchend"].forEach(ev => document.addEventListener(ev, unmuteOnTouch, {passive: true}));
 
     function teardown() {

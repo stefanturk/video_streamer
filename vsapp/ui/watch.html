@@ -17,16 +17,21 @@
         font: 13px -apple-system, system-ui, sans-serif; opacity: 0; transition: opacity .3s; }
   #menu { position: fixed; left: 14px; top: 14px; padding: 8px 12px; border-radius: 8px; border: 1px solid #222; background: #0d0d0d; color: #999;
           font: 13px -apple-system, system-ui, sans-serif; opacity: 0; transition: opacity .3s; }
-  body:hover #fs, body.touched #fs, body:hover #menu, body.touched #menu { opacity: 1; }
+  /* the viewer's own sound button, bottom left, mirroring Full screen (the owner 2026-11-22) */
+  #snd { position: fixed; left: 14px; bottom: 14px; padding: 8px 12px; border-radius: 8px; border: 1px solid #222; background: #0d0d0d; color: #777;
+         font: 13px -apple-system, system-ui, sans-serif; opacity: 0; transition: opacity .3s; }
+  #snd.blocked { opacity: 1; padding: 14px 20px; font-size: 18px; font-weight: 700; color: #fff; background: #1b3a7a; border-color: #2f5fc4; }
+  body:hover #fs, body.touched #fs, body:hover #menu, body.touched #menu, body:hover #snd, body.touched #snd { opacity: 1; }
   #anyway { position: fixed; left: 50%; top: 62%; transform: translateX(-50%); padding: 10px 16px; border-radius: 10px; border: 1px solid #333;
             background: #151515; color: #bbb; font: 600 15px -apple-system, system-ui, sans-serif; display: none; }
 </style>
 </head>
 <body>
-<div id="rd" style="position:fixed;left:6px;bottom:4px;font:11px monospace;color:#fff8;z-index:5;pointer-events:none"></div>
+<div id="rd" style="position:fixed;right:6px;top:4px;font:11px monospace;color:#fff8;z-index:5;pointer-events:none"></div>
 <video id="v" autoplay playsinline></video>
 <div id="msg">host.local<small>waiting for the show…</small></div>
 <button id="anyway">Watch anyway</button>
+<button id="snd">🔊 Sound on</button>
 <button id="fs" onclick="full()">Full screen</button>
 <button id="menu">← Menu</button>
 <script src="/vendor/hls.min.js"></script>
@@ -60,7 +65,15 @@ function show(text) {
 async function webrtc() {
   try { const r = await fetch("/api/addresses", {cache: "no-store"}); return r.ok && !!(await r.json()).webrtc; } catch (e) { return false; }
 }
-const program = ProgramPlayer(v, {webrtc, status: show, readout: t => { const r = document.getElementById("rd"); if (r) r.textContent = t; }});
+// Sound: on at full volume unless the viewer mutes it. Where the browser blocks sound until a tap (iPhone, iPad) the button says so, big.
+const snd = document.getElementById("snd");
+function paintSound(s) {
+  snd.classList.toggle("blocked", s.blocked);
+  snd.textContent = s.blocked ? "🔊 Tap for sound" : s.muted ? "🔇 Muted" : "🔊 Sound on";
+}
+const program = ProgramPlayer(v, {webrtc, status: show, sound: paintSound, readout: t => { const r = document.getElementById("rd"); if (r) r.textContent = t; }});
+snd.onclick = () => { const s = program.sound(); program.setMuted(s.blocked ? false : !s.muted); };
+if (embedded) snd.style.display = "none";
 v.addEventListener("error", () => { show("reconnecting…"); setTimeout(program.start, 1500); });
 
 function full() {

@@ -190,13 +190,13 @@ class ServerTests(unittest.TestCase):
             self.js("/api/phone/report", {"id": "a", "model": "Pixel 7a", "battery_pct": 50})
         self.assertEqual(200, self.js("/api/zoom", {"x": 0.3, "y": 0.6})[0])
         _, r = self.js("/api/phone/report", {"id": "a"})
-        self.assertIn({"cmd": "crop", "x": 0.3, "y": 0.6, "scale": 2.0, "ramp_s": 4.0}, r["commands"])
+        self.assertIn({"cmd": "crop", "x": 0.3, "y": 0.6, "scale": 2.0, "ramp_s": 1.2}, r["commands"])
         self.assertEqual(200, self.js("/api/zoom/move", {"x": 0.7, "y": 0.2})[0])
         _, r = self.js("/api/phone/report", {"id": "a"})
-        self.assertIn({"cmd": "crop", "x": 0.7, "y": 0.2, "scale": 2.0, "ramp_s": 0.3}, r["commands"])
+        self.assertIn({"cmd": "crop", "x": 0.7, "y": 0.2, "scale": 2.0, "ramp_s": 0.5}, r["commands"])
         self.assertEqual(200, self.js("/api/zoom/off", {})[0])
         _, r = self.js("/api/phone/report", {"id": "a"})
-        self.assertIn({"cmd": "crop", "x": 0.7, "y": 0.2, "scale": 1.0, "ramp_s": 4.0}, r["commands"])
+        self.assertIn({"cmd": "crop", "x": 0.7, "y": 0.2, "scale": 1.0, "ramp_s": 1.5}, r["commands"])
 
     def test_the_qr_link_carries_the_film_code(self):
         self.app.join_urls = ["https://host.local/film"]

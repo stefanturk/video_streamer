@@ -144,11 +144,12 @@ class Director:
         z, self._unzoom = self._unzoom, None
         return z
 
-    def zoom_off(self, ramp_s: float = 4.0) -> Optional[str]:
-        """Finger up: the scene stays frozen while the phone eases back out. Returns the zoomed angle."""
+    def zoom_off(self, ramp_s: float = 4.0, stay_s: float = 0.0) -> Optional[str]:
+        """Zoomed out: the scene stays frozen while the phone eases back out, plus stay_s more (a person was just driving the
+        picture, so auto/smart wait a little longer). Returns the zoomed angle."""
         z = self.zoomed
         if z is not None and self.frozen_until == float("inf"):
-            self.frozen_until = self.now() + max(0.0, float(ramp_s))
+            self.frozen_until = self.now() + max(0.0, float(ramp_s)) + max(0.0, float(stay_s))
         return z
 
     # --- the decision -----------------------------------------------------------------------

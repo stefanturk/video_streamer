@@ -1012,16 +1012,16 @@ class AppTests(unittest.TestCase):
     def test_zoom_tells_the_on_air_phone_to_crop_its_stream(self):
         self.live("a", "b")
         self.app.zoom(0.25, 0.75)
-        self.assertEqual([{"cmd": "crop", "x": 0.25, "y": 0.75, "scale": 2.0, "ramp_s": 4.0}], self.crops("a"))
+        self.assertEqual([{"cmd": "crop", "x": 0.25, "y": 0.75, "scale": 2.0, "ramp_s": 1.2}], self.crops("a"))
         self.assertEqual([], self.crops("b"))
         self.app.zoom_off()
-        self.assertEqual([{"cmd": "crop", "x": 0.25, "y": 0.75, "scale": 1.0, "ramp_s": 4.0}], self.crops("a"))
+        self.assertEqual([{"cmd": "crop", "x": 0.25, "y": 0.75, "scale": 1.0, "ramp_s": 1.5}], self.crops("a"))
 
     def test_moving_the_finger_while_zoomed_pans_the_crop(self):
         self.live("a", "b")
         self.app.zoom(0.25, 0.75); self.crops("a")
         self.app.zoom_move(0.6, 0.4)
-        self.assertEqual([{"cmd": "crop", "x": 0.6, "y": 0.4, "scale": 2.0, "ramp_s": 0.3}], self.crops("a"))
+        self.assertEqual([{"cmd": "crop", "x": 0.6, "y": 0.4, "scale": 2.0, "ramp_s": 0.5}], self.crops("a"))
         self.app.zoom_move(5, -5)                                   # kept inside the picture
         c = self.crops("a")[0]; self.assertEqual((1.0, 0.0), (c["x"], c["y"]))
 
@@ -1031,6 +1031,16 @@ class AppTests(unittest.TestCase):
         self.app.zoom(0.5, 0.5); self.crops("a")
         self.app.zoom_off(); self.crops("a")
         self.app.zoom_move(0.9, 0.9); self.assertEqual([], self.crops("a"))      # a late move must not re-zoom
+
+    def test_a_zoom_stays_with_no_finger_down_and_a_pan_resets_the_idle_clock(self):
+        self.live("a", "b"); self.app.report(rep("a"), "1.2.3.4")
+        self.app.zoom(0.5, 0.5); self.crops("a")
+        self.t[0] += 40; self.app.zoom_move(0.6, 0.5); self.crops("a")
+        self.t[0] += 40; self.app.tick()
+        self.assertEqual([], self.crops("a"))                       # 40 s since the pan: still zoomed
+        self.t[0] += 10; self.app.tick()
+        c = self.crops("a")
+        self.assertEqual([{"cmd": "crop", "x": 0.6, "y": 0.5, "scale": 1.0, "ramp_s": 1.5}], c)   # 50 s idle: eases out by itself
 
     def test_zoom_with_nothing_on_air_is_refused(self):
         with self.assertRaises(ValueError):

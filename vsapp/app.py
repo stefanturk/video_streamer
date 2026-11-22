@@ -36,9 +36,11 @@ POLL_WAIT = 4.0        # long-poll: answer at once on a change, else after this 
 STREAM_GRACE_S = 8.0   # a phone just asked to stream is not "down" until this long has passed
 LIVE_PHOTO_S = 1       # tile photo rate while an iPad has the control room open ...
 VIEWER_S = 6.0         # ... i.e. fetched /state within this many seconds
-ZOOM_SCALE = 2.0       # hold on the program view: the stream zooms 2x on that spot ...
-ZOOM_RAMP_S = 4.0      # ... easing in over 4 s, and out over 4 s on let-go
-ZOOM_MOVE_RAMP_S = 0.3 # moving the finger while zoomed: the picture follows with a short ease
+ZOOM_SCALE = 2.0       # tap on the program view: the stream zooms 2x on that spot ...
+ZOOM_RAMP_S = 1.2      # ... easing in over 1.2 s, and out over 1.5 s on the second tap
+ZOOM_OUT_RAMP_S = 1.5
+ZOOM_MOVE_RAMP_S = 0.5 # holding to pan: each step glides to the next
+ZOOM_IDLE_S = 45.0     # zoomed and untouched this long: it eases back out by itself (a forgotten zoom must not freeze the show)
 APP_VERSION = "0.21"   # the phone app this server ships (dist/videostreamer-debug.apk); older ones are named in the ready check
 MAX_PHONES = 16        # real phones (host.local app); a new id beyond this is refused, known ones keep working
 GUEST_COMMANDS = ("zoom", "crop", "keyframe", "level")     # all a browser can do; never purge, delete or record
@@ -692,6 +694,7 @@ class App:
                 raise ValueError("no camera on air to zoom")
             self._zoom_at = _unit(x), _unit(y)
             self._zoom_held = True
+            self._zoom_touched = self.now()
             self._crop(aid, ZOOM_SCALE, ZOOM_RAMP_S)
             self.log("zoom", angle=aid, x=self._zoom_at[0], y=self._zoom_at[1])
             self._decide()
@@ -704,14 +707,15 @@ class App:
             if aid is None or not getattr(self, "_zoom_held", False):
                 return
             self._zoom_at = _unit(x), _unit(y)
+            self._zoom_touched = self.now()
             self._crop(aid, ZOOM_SCALE, ZOOM_MOVE_RAMP_S)
 
     def zoom_off(self):
         with self.lock:
             self._zoom_held = False
-            aid = self.director.zoom_off(ZOOM_RAMP_S)
+            aid = self.director.zoom_off(ZOOM_OUT_RAMP_S, stay_s=self.director.interval)
             if aid is not None:
-                self._crop(aid, 1.0, ZOOM_RAMP_S)
+                self._crop(aid, 1.0, ZOOM_OUT_RAMP_S)
                 self.log("zoom", angle=aid, off=True)
             self._decide()
 
@@ -1774,6 +1778,8 @@ class App:
             self._silent = bool(silent and has_logo)
             self._why_logo(silent, sf, getattr(self.audio, "online", True), no_signal)
             self._smart_pick = None
+            if getattr(self, "_zoom_held", False) and self.now() - getattr(self, "_zoom_touched", 0.0) > ZOOM_IDLE_S:
+                self.zoom_off()                       # nobody touched the zoomed picture for a while: ease back out
             self._forget_guests()
             self._usb_tick()
             t = self.now()

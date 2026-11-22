@@ -661,6 +661,17 @@ class Zoom(Base):
         self.assertEqual("a", self.step(5.0).target)
         self.assertEqual("b", self.step(1.0).target)
 
+    def test_after_a_zoom_out_the_scene_stays_a_while_longer(self):
+        """A person was just driving the picture: auto/smart do not cut the moment the zoom-out ends (one more interval)."""
+        self.step()
+        self.d.zoom_on(); self.step(10)
+        self.d.zoom_off(ramp_s=1.5, stay_s=6.0)
+        self.assertEqual("a", self.step(1.4).target)
+        self.assertEqual("a", self.step(5.0).target)          # past the ramp, inside the extra stay
+        self.assertEqual("a", self.step(1.2).target)          # stay over: a fresh interval starts here
+        self.assertEqual("a", self.step(5.0).target)
+        self.assertEqual("b", self.step(1.5).target)
+
     def test_zoom_freezes_the_logo(self):
         self.step()
         self.d.zoom_on()

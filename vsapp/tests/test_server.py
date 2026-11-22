@@ -433,6 +433,16 @@ class ServerTests(unittest.TestCase):
         self.app.set_public(False)
         self.assertEqual(200, self.call("/api/film_code", {"on": True, "value": "again"})[0])   # public closed: no PIN needed
 
+    def test_the_internet_control_asks_the_pin_to_open_and_never_to_close(self):
+        code, r = self.js("/api/internet", {"mode": "code"})
+        self.assertEqual((403, "pin_needed"), (code, r["error"])); self.assertFalse(self.app.public_open())
+        self.app.pin_set("1234")
+        self.assertEqual(403, self.call("/api/internet", {"mode": "open", "pin": "9999"})[0]); self.assertFalse(self.app.public_open())
+        code, r = self.js("/api/internet", {"mode": "watch_open", "pin": "1234"})
+        self.assertEqual((200, "watch_open"), (code, r["state"]["internet"]))
+        self.assertEqual(200, self.call("/api/internet", {"mode": "off"})[0]); self.assertFalse(self.app.public_open())
+        self.assertEqual(400, self.call("/api/internet", {"mode": "nonsense", "pin": "1234"})[0])
+
     def test_a_web_page_on_the_lan_cannot_flip_switches_from_another_site(self):
         self.assertEqual(415, self.call("/api/guests_open", raw=b'{"on": false}', headers={"Content-Type": "text/plain"})[0])
         self.assertEqual(415, self.call("/api/guests_open", raw=b'{"on": false}')[0])           # no content type at all

@@ -53,13 +53,16 @@ GUEST_FORGET_S = 10.0  # a guest page silent this long is gone: its tile goes (a
 GUEST_READ = "rtsp://127.0.0.1:8554"   # where the engine reads a guest's camera (MediaMTX; path = the guest's id)
 
 WATCH_ACCESS = ("off", "code", "open")   # watching from the internet; the Wi-Fi can always watch
+# The one Internet control (2026-11-22, replaces Public + Watching on the iPad): off; open = anyone films and watches, no code;
+# code = filming and watching need the code; watch_open = filming needs the code, anyone with the link watches.
+INTERNET_MODES = ("off", "open", "code", "watch_open")
 WATCHER_S = 15.0          # a watch page says hello every 5 s; silent this long and it no longer counts
 WATCHERS_MAX = 200
 WATCHER_ID = re.compile(r"w-[a-z0-9]{6,16}")
 AWAY_HIDE_S = 120.0       # a phone from last time that has not come this long after power-up leaves the strip, without a word
 MISSED_SHOWS_FORGET = 3   # shows in a row without a phone, then it is forgotten
 DEFAULTS = {"show": False, "live": False, "show_started": None, "output": "hdmi", "control": "auto", "band": None, "interval": 6.0, "silence_s": 4.0, "snapshot_every": 30,
-            "size": "1080p", "angles": {}, "backdrop_set": {}, "auto_backdrop": True, "watch_access": "off", "audio_delay_ms": 500, "film_code": "", "guests_open": True, "public_open": False,
+            "size": "1080p", "angles": {}, "backdrop_set": {}, "auto_backdrop": True, "watch_access": "off", "audio_delay_ms": 500, "film_code": "", "guests_open": True, "public_open": False, "film_open": False,
             "keep_recordings": True,    # kept for old settings files: Stop show never deletes anything any more
             "drives_approved": [], "drives_ignored": [],   # lent drives the owner said yes / no to, by UUID
             "pin_hash": "", "pin_salt": "", "mac_url": "", "mac_key": "", "target": ""}   # the operator PIN (salted PBKDF2): deleting anything asks for it
@@ -222,6 +225,8 @@ class App:
             pass
         if s["control"] not in CONTROLS:                 # 'hold' from older versions
             s["control"] = "manual"
+        if s["public_open"] and s["watch_access"] == "off":   # the old "film only" door: the Internet control has no such step
+            s["watch_access"] = "code"
         return s
 
     def log(self, ev: str, **kw):
@@ -1596,7 +1601,7 @@ class App:
         """What the Film/Watch menu page is told: can it offer Watch (open / code / off) and Film (code / off)."""
         if remote and not self.public_open():
             return {"watch": "off", "film": "off"}
-        film = "code" if self.s.get("guests_open", True) else "off"
+        film = ("open" if self.s.get("film_open") else "code") if self.s.get("guests_open", True) else "off"
         watch = self.s.get("watch_access", "off") if remote else "open"
         return {"watch": watch, "film": film}
 
@@ -1657,6 +1662,28 @@ class App:
                     self._drop_guest(aid)
             self._save(); self.changed.notify_all()
 
+    def internet(self) -> str:
+        """Which step of the Internet control is on (see INTERNET_MODES)."""
+        if not self.public_open():
+            return "off"
+        if self.s.get("film_open"):
+            return "open"
+        return "watch_open" if self.s.get("watch_access") == "open" else "code"
+
+    def set_internet(self, mode: str):
+        """The Internet control. Off closes the door (internet guests dropped, as set_public). The others open it with a code made if
+        there is none; "open" also lets anyone film without it, on the Wi-Fi too (the code is kept for when it closes again)."""
+        if mode not in INTERNET_MODES:
+            raise ValueError("internet is off, open, code or watch_open")
+        with self.lock:
+            if mode == "off":
+                self.s["film_open"] = False
+                self.set_public(False)
+                return
+            self.s["film_open"] = mode == "open"
+            self.s["watch_access"] = "code" if mode == "code" else "open"
+            self.set_public(True)
+
     def code_locked(self) -> bool:
         return self.now() < self._code_lock_until
 
@@ -1670,6 +1697,8 @@ class App:
         INTERNET are counted together: past CODE_FAILS in a minute every internet check fails for CODE_LOCK_S, even with the right code,
         so a short word can't be brute-forced from many addresses. The Wi-Fi and guests already in (admitted) are never locked out, and
         wrong codes from the Wi-Fi (old pages after a code change) never count."""
+        if self.s.get("film_open") and (self.public_open() or not remote):   # Internet: "anyone films, no code"
+            return True
         c = self.s.get("film_code") or ""
         if not c:
             return not remote
@@ -1833,7 +1862,7 @@ class App:
                                  "in_set": x["id"] in self._backdrop_set()} for x in assets_mod.sources(self.assets, self.s["band"])],
                     "backdrop": {"set": self._backdrop_set(), "current": (q or {}).get("id"), "on": bool(self._bd_on)},
                     "auto_backdrop": bool(self.s.get("auto_backdrop", True)),
-                    "watch_access": self.s.get("watch_access", "off"), "watchers": self.watchers(), "sound": self._sound_state(),
+                    "watch_access": self.s.get("watch_access", "off"), "internet": self.internet(), "watchers": self.watchers(), "sound": self._sound_state(),
                     "engine": st, "on_air": st.get("current"), "on_air_name": self._name_of(st.get("current")),
                     "audio": {"online": bool(getattr(self.audio, "online", True)), "levels": levels, "no_signal": no_signal,
                               "silent": self.silence.silent, "meter": getattr(self.audio, "meter", None)},

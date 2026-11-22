@@ -754,6 +754,13 @@ function soundLine(){
   if (!x.source) return "On, but nothing is arriving from the lights: check the mixer's USB (or the aux) on the Pi. Silence goes out meanwhile.";
   return "On: " + (x.source === "desk" ? "mixer channels 1+2" : "the aux input") + ", slow auto gain at " + (x.gain_db >= 0 ? "+" : "") + x.gain_db + " dB. It plays on the TVs and to everyone watching.";
 }
+// The one Internet control (2026-11-22): replaces "Public" + "Watching from the internet". The Wi-Fi is never affected.
+const INTERNET = [["off", "Off"], ["open", "Film & watch, no code"], ["code", "Film & watch with the code"], ["watch_open", "Film with the code, anyone watches"]];
+const INTERNET_HINT = {
+  off: "Nothing reaches the show from the internet. On the Wi-Fi anyone can always watch, and film as set above.",
+  open: "Anyone with the steezysound link can film (up to 4 at once) and watch, with no code, and so can anyone on the Wi-Fi. Opening any step asks for your PIN.",
+  code: "Filming and watching from the internet need the show code; the QR carries it. Opening any step asks for your PIN.",
+  watch_open: "Filming from the internet needs the show code (the QR carries it); anyone with the link can watch. Opening any step asks for your PIN."};
 async function openWatch(){
   showSheet(`<h2>Stream</h2><div class="hint">Point a phone camera at the code.</div>
     <div id="qrs" class="qrs"><div class="hint">…</div></div><div id="addrs"></div>
@@ -769,12 +776,9 @@ async function openWatch(){
     <label style="margin-top:14px">Filming</label>
     <div class="seg" id="g_open" style="display:flex"><button data-v="1" class="${S.guests_open && S.film_code ? "on" : ""}">Open, with the code</button><button data-v="0" class="${S.guests_open && S.film_code ? "" : "on"}">Closed</button></div>
     <div class="hint">${S.film_code ? `The code is <b>${esc(S.film_code)}</b>; the QR above carries it, so scanning it is all a guest needs. <button class="btn" id="f_set" style="padding:2px 10px">Change</button>` : "Opening it makes a code; the QR carries it."} Closed: new guests see "Wait for the show to begin" and join by themselves when you open it; anyone filming carries on.</div>
-    <label style="margin-top:14px">Watching from the internet</label>
-    <div class="seg" id="w_acc" style="display:flex">${["off", "code", "open"].map(v => `<button data-v="${v}" class="${(S.watch_access || "off") === v ? "on" : ""}">${{off: "Off", code: "With the code", open: "Anyone with the link"}[v]}</button>`).join("")}</div>
-    <div class="hint">Only through the public door below. On the Wi-Fi anyone can always watch.</div>
-    <label style="margin-top:14px">Public (steezysound, from the internet)</label>
-    <div class="seg" id="p_open" style="display:flex"><button data-v="0" class="${S.public_open ? "" : "on"}">Off</button><button data-v="1" class="${S.public_open ? "on" : ""}">On</button></div>
-    <div class="hint">${S.code_locked ? "<b>Too many wrong codes: all code checks are paused for a few minutes.</b> " : ""}${S.public_open ? "People anywhere can film with the code (up to 4 at once). The Wi-Fi is never affected. Opening this and changing the code ask for your PIN." : "Off: nothing can reach this from the internet. Turning it on needs a code; one is made if there isn't one. Turning it off drops anyone filming from the internet."}</div>
+    <label style="margin-top:14px">Internet (steezysound)</label>
+    <div class="seg" id="inet" style="display:flex;flex-wrap:wrap">${INTERNET.map(([v, t]) => `<button data-v="${v}" class="${(S.internet || "off") === v ? "on" : ""}">${t}</button>`).join("")}</div>
+    <div class="hint">${S.code_locked ? "<b>Too many wrong codes: all code checks are paused for a few minutes.</b> " : ""}${INTERNET_HINT[S.internet || "off"]}</div>
     <div class="row" style="margin-top:14px"><button class="btn" style="margin-left:auto" onclick="closeSheet()">Done</button></div>`);
   fetch("/api/shows", {cache: "no-store"}).then(r => r.json()).then(j => {
     const list = j.shows || []; if (!list.length) return;
@@ -796,13 +800,12 @@ async function openWatch(){
   $("#roster").onclick = e => { const b = e.target.closest("button[data-g]"); if (!b) return;
     api("/api/angle", b.dataset.unl != null ? {id: b.dataset.g, unlimited: b.dataset.unl === "1"} : {id: b.dataset.g, enabled: b.dataset.on === "1"}).then(() => setTimeout(openWatch, 300)); };
   $("#g_open").onclick = e => { const x = e.target.closest("button"); if (x) api("/api/guests_open", {on: x.dataset.v === "1"}).then(() => setTimeout(openWatch, 300)); };
-  $("#p_open").onclick = async e => { const x = e.target.closest("button"); if (!x) return;
-    if (x.dataset.v === "1") { const r = await pinnedPost("/api/public", {on: true}); if (r.ok && r.j.state) { S = r.j.state; render(); } setTimeout(openWatch, 300); }
-    else api("/api/public", {on: false}).then(() => setTimeout(openWatch, 300)); };
+  $("#inet").onclick = async e => { const x = e.target.closest("button"); if (!x || x.classList.contains("on")) return;
+    if (x.dataset.v !== "off") { const r = await pinnedPost("/api/internet", {mode: x.dataset.v}); if (r.ok && r.j.state) { S = r.j.state; render(); } setTimeout(openWatch, 300); }
+    else api("/api/internet", {mode: "off"}).then(() => setTimeout(openWatch, 300)); };
   if ($("#f_set")) $("#f_set").onclick = async () => { const v = prompt("New show code (letters, numbers and _, up to 64)", S.film_code || "");
     if (v && /^[A-Za-z0-9_]{1,64}$/.test(v.trim())) { const r = await pinnedPost("/api/film_code", {on: true, value: v.trim()}); if (r.ok && r.j.state) { S = r.j.state; render(); } setTimeout(openWatch, 300); }
     else if (v) toast("The code can be letters, numbers and _"); };
-  $("#w_acc").onclick = e => { const x = e.target.closest("button"); if (x) api("/api/watch_access", {value: x.dataset.v}).then(() => setTimeout(openWatch, 300)); };
   try {
     const r = await (await fetch("/api/addresses")).json(), join = r.join || [];
     const nets = (r.networks || []).filter(n => n.video);

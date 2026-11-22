@@ -586,6 +586,11 @@ def make_handler(app):
                     app.set_film_access(bool(body["on"]))
                 elif path == "/api/watch_access":
                     app.set_watch_access(str(body.get("value")))
+                elif path == "/api/internet":
+                    mode = str(body.get("mode"))                       # an unknown step: set_internet refuses it (400)
+                    if mode != "off" and self._pin_denied(body):       # opening the door (any step) asks for the PIN; closing never does
+                        return
+                    app.set_internet(mode)
                 elif path == "/api/public":
                     if body["on"] and self._pin_denied(body):          # opening the door to the internet asks for the PIN; closing it never does
                         return

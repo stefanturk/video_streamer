@@ -2257,6 +2257,44 @@ class AccessSwitchTests(unittest.TestCase):
         self.assertEqual({"watch": "open", "film": "off"}, self.app.access(remote=False))          # the Wi-Fi can always watch
         self.assertEqual({"watch": "off", "film": "off"}, self.app.access(remote=True))
 
+    # --- one Internet control (2026-11-22) instead of Public + Watching: off / open (no code) / code / watch_open (film with the code, anyone watches)
+    def test_the_internet_control_has_four_steps_and_says_which_one_is_on(self):
+        self.assertEqual("off", self.app.state()["internet"])
+        for mode, film, watch in (("open", "open", "open"), ("code", "code", "code"), ("watch_open", "code", "open")):
+            self.app.set_internet(mode)
+            self.assertEqual(mode, self.app.state()["internet"]); self.assertTrue(self.app.public_open())
+            self.assertEqual({"watch": watch, "film": film}, self.app.access(remote=True), mode)
+        self.app.set_internet("off")
+        self.assertEqual(("off", False), (self.app.state()["internet"], self.app.public_open()))
+        self.assertEqual({"watch": "off", "film": "off"}, self.app.access(remote=True))
+        with self.assertRaises(ValueError):
+            self.app.set_internet("film_only")
+
+    def test_no_code_mode_lets_anyone_film_from_the_internet_and_the_wifi(self):
+        self.app.set_internet("code")
+        self.assertFalse(self.app.film_code_ok("", remote=True)); self.assertFalse(self.app.film_code_ok("", remote=False))
+        self.app.set_internet("open")
+        self.assertTrue(self.app.film_code_ok("", remote=True)); self.assertTrue(self.app.film_code_ok("", remote=False))
+        self.assertTrue(self.app.s["film_code"])                     # a code still exists, for when it is closed again
+        self.app.set_internet("off")
+        self.assertFalse(self.app.film_code_ok("", remote=True))
+
+    def test_closing_the_internet_drops_internet_guests_and_closed_filming_stays_closed(self):
+        self.app.set_internet("open")
+        self.app.report({**guest("guest-net1"), "remote": True}, "1.2.3.4")
+        self.app.set_internet("off")
+        self.assertFalse(self.app.guest_ok("guest-net1"))
+        self.app.set_internet("open"); self.app.set_film_access(False)
+        self.assertEqual("off", self.app.access(remote=True)["film"])
+
+    def test_the_internet_step_survives_a_restart_and_an_old_film_only_setting_becomes_code(self):
+        self.app.set_internet("watch_open")
+        again = App(self.path, FakeEngine(), Registry(), FakeAudio(), assets_dir=self.dir)
+        self.assertEqual("watch_open", again.state()["internet"])
+        self.app.set_internet("code"); self.app.s["watch_access"] = "off"; self.app._save()     # a pre-2026-11-22 "film only" door
+        again = App(self.path, FakeEngine(), Registry(), FakeAudio(), assets_dir=self.dir)
+        self.assertEqual(("code", "code"), (again.state()["internet"], again.access(remote=True)["watch"]))
+
     def test_watchers_are_counted_with_their_names_and_drop_off_when_they_stop(self):
         self.app.watcher_hello("w-aaaa1111", "Ana", remote=False)
         self.app.watcher_hello("w-bbbb2222", "", remote=True)

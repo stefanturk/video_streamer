@@ -80,7 +80,7 @@ function open_(code) {
   const acc = access || {watch: local ? "open" : "off", film: "code"};
   if (!local && !code && acc.watch !== "open") { $("share").classList.add("off"); $("choices").style.display = "none"; $("gate").style.display = "block"; return; }
   if (acc.film === "off") $("note").textContent = "Filming opens when the show begins. You can open Film now: it joins by itself.";
-  if (!local && !code) { $("film").classList.add("off"); $("film").querySelector("small").textContent = "needs the show code: enter it below"; $("gate").style.display = "block"; }
+  if (!local && !code && acc.film !== "open") { $("film").classList.add("off"); $("film").querySelector("small").textContent = "needs the show code: enter it below"; $("gate").style.display = "block"; }
   else if (r.join && r.join.length) { $("film").querySelector("small").textContent = "add your phone as a camera"; $("film").href = withName(here(r.join[0].startsWith("/") ? "https://x" + r.join[0] : r.join[0], r.join[0].startsWith("/") ? r.join[0] : null, code)); $("film").classList.remove("off"); }
   else $("note").textContent = "Filming isn't open here right now.";
   if (!local) {

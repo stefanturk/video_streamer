@@ -25,7 +25,7 @@ done
 
 TAR="$(mktemp -t vsapp_pi).tgz"
 trap 'rm -f "$TAR"' EXIT
-items="vsapp vsswitch tools/soak.py tools/pi_preflight.sh tools/mac_helper.py tools/mixer_relay.py tools/pi_drive.sh"
+items="vsapp vsswitch tools/soak.py tools/pi_preflight.sh tools/mac_helper.py tools/mixer_relay.py tools/pi_drive.sh tools/pi_avahi_videostreamer.service"
 [ -d assets ] && items="$items assets"
 [ -x tools/mediamtx/bin/mediamtx ] && items="$items tools/mediamtx" || echo "note: no MediaMTX (run tools/fetch_mediamtx.sh): the iPad preview stays on HLS"
 [ "$SIM" = 1 ] && items="$items out/sim"
@@ -159,6 +159,8 @@ UNIT
 sudo install -m 644 /tmp/video_mediamtx.service /etc/systemd/system/video_mediamtx.service && rm /tmp/video_mediamtx.service
 fi
 sudo systemctl daemon-reload
+# The Pi announces itself (_videostreamer._tcp on 9200) so phones find it on any network; avahi picks the file up by itself.
+if [ -d /etc/avahi/services ]; then sudo install -m 644 ~/video_streamer/tools/pi_avahi_videostreamer.service /etc/avahi/services/videostreamer.service; else echo 'note: no avahi, phones need host.local or a typed address'; fi
 if [ -e /etc/systemd/system/video_mediamtx.service ]; then sudo systemctl enable video_mediamtx >/dev/null 2>&1; [ $START = 1 ] && sudo systemctl restart video_mediamtx; fi
 if [ $SDS = 1 ]; then
   sudo systemctl enable video_helper_sd >/dev/null 2>&1

@@ -512,8 +512,11 @@ class ServerTests(unittest.TestCase):
 
     def test_approve_and_ignore_go_through_and_say_why_when_they_cannot(self):
         self._drives()
-        self.assertEqual(400, self.js("/api/drive/approve", {"uuid": "SYS"})[0])
-        code, r = self.js("/api/drive/approve", {"uuid": "C0FF"})
+        self.assertEqual("pin_needed", self.js("/api/drive/approve", {"uuid": "C0FF"})[1]["error"])      # lending a drive to the Pi asks for the PIN
+        self.assertEqual([], self.app.approved_drives())
+        self.app.pin_set("4321")
+        self.assertEqual(400, self.js("/api/drive/approve", {"uuid": "SYS", "pin": "4321"})[0])
+        code, r = self.js("/api/drive/approve", {"uuid": "C0FF", "pin": "4321"})
         self.assertEqual(200, code); self.assertEqual(["C0FF"], self.app.approved_drives())
         self.assertEqual(200, self.js("/api/drive/ignore", {"uuid": "C0FF"})[0]); self.assertEqual([], self.app.approved_drives())
 

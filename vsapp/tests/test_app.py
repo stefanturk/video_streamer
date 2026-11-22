@@ -397,7 +397,7 @@ class AppTests(unittest.TestCase):
 
     def test_the_multitrack_starts_and_stops_with_the_show_inside_the_shows_folder(self):
         root = tempfile.mkdtemp()
-        self.app.engine.recorder = type("R", (), {"root": root, "dir": os.path.join(root, "20261121-200000")})()
+        self.app.engine.recorder = type("R", (), {"root": root, "dir": os.path.join(root, "20261121-200000"), "show": "20261121-200000"})()
         mt = self._MT(); self.app.multitrack = mt
         self.app.start_show()
         self.assertEqual("start", mt.calls[0][0])
@@ -409,7 +409,7 @@ class AppTests(unittest.TestCase):
 
     def test_a_multitrack_that_cannot_start_is_said_plainly_and_the_show_goes_on(self):
         root = tempfile.mkdtemp()
-        self.app.engine.recorder = type("R", (), {"root": root, "dir": os.path.join(root, "show")})()
+        self.app.engine.recorder = type("R", (), {"root": root, "dir": os.path.join(root, "show"), "show": "show"})()
         mt = self._MT(); mt.why = "no space on the drive"; self.app.multitrack = mt
         self.app.start_show()
         self.assertTrue(self.app.state()["show"])
@@ -426,8 +426,8 @@ class AppTests(unittest.TestCase):
         self.app.engine.recorder = type("R", (), {"root": self.rec_root})()
         h = mh.Helper(os.path.join(root, "dest"), os.path.join(root, "state"), floor_gb=0.0)
         srv = mh.serve(h, 0, "127.0.0.1"); self.addCleanup(srv.shutdown)
-        self.app.mac = type("M", (), {"base": "http://127.0.0.1:%d" % srv.server_address[1], "key": h.key, "ready": lambda s: True,
-                                      "label": "Mac"})()
+        self.app.targets["mac"] = type("M", (), {"base": "http://127.0.0.1:%d" % srv.server_address[1], "key": h.key, "ready": lambda s: True,
+                                                 "label": "Mac"})()
         self.helper = h
         return show
 
@@ -452,13 +452,36 @@ class AppTests(unittest.TestCase):
         self.app.send_show("show1", delete_after=True); self._wait_send()
         self.assertFalse(os.path.exists(os.path.join(show, "Front.ts")))
 
+    def test_sending_only_ever_goes_to_the_mac_never_to_a_helper_on_the_pi(self):
+        self._send_setup()
+        mac = self.app.targets.pop("mac")
+        self.app.targets["pirecord"] = mac; self.app.mac = mac                      # the active destination is the Pi's own drive
+        with self.assertRaises(ValueError): self.app.send_show("show1", delete_after=True)
+        self.assertTrue(os.path.exists(os.path.join(self.rec_root, "show1", "Front.ts")))
+
+    def test_clearing_the_pis_copy_needs_the_mac_to_hold_the_bytes_now_not_an_old_receipt(self):
+        import shutil
+        show = self._send_setup()
+        self.app.send_show("show1"); self._wait_send()                             # first a plain send: the helper keeps a receipt
+        for n in os.listdir(self.helper.dest):                                     # the Mac's copies were moved away or deleted
+            if not n.startswith("."):
+                shutil.rmtree(os.path.join(self.helper.dest, n))
+        self.app.send_show("show1", delete_after=True); self._wait_send()
+        self.assertFalse(os.path.exists(os.path.join(show, "Front.ts")))
+        landed = [f for _, _, fs in os.walk(self.helper.dest) for f in fs]
+        self.assertTrue(any(f.endswith("Front.ts") for f in landed))               # it really is on the Mac again before the Pi let go
+
+    def test_a_snooze_for_an_unknown_phone_or_prompt_is_ignored(self):
+        self.app.snooze_need("nobody", "storage"); self.app.snooze_need("a", "bogus")
+        self.assertEqual(set(), self.app._snoozed)
+
     def test_sending_is_refused_during_a_show_or_without_a_ready_helper_or_with_a_path(self):
         self._send_setup()
         self.app.start_show()
         with self.assertRaises(ValueError): self.app.send_show("show1")
         self.app.stop_show()
         with self.assertRaises(ValueError): self.app.send_show("../etc")
-        self.app.mac = None
+        self.app.targets.pop("mac")
         with self.assertRaises(ValueError): self.app.send_show("show1")
         self.assertFalse(self.app.state()["sending"]["can"])
 

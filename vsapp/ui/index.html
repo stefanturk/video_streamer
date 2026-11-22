@@ -911,7 +911,7 @@ function wireFiles(j, mode){
     const c = e.target.closest("button[data-collect]"); if (c) { post("/api/collect", {id: c.dataset.collect}).then(() => { toast("Collecting"); refreshFiles(true); }); return; }
     const f = e.target.closest("button[data-free]"); if (f) { confirmFree(j, f.dataset.free); return; }
     const fd = e.target.closest("button[data-force]"); if (fd) { pickForce(j, fd.dataset.force); return; }
-    const da = e.target.closest("button[data-dapprove]"); if (da) { post("/api/drive/approve", {uuid: da.dataset.dapprove}).then(r => { toast(r.ok ? "Using it if PI RECORD is missing" : (r.j.error || "error")); refreshFiles(true); }); return; }
+    const da = e.target.closest("button[data-dapprove]"); if (da) { pinnedPost("/api/drive/approve", {uuid: da.dataset.dapprove}).then(r => { toast(r.ok ? "Using it if PI RECORD is missing" : (r.j.error || "error")); refreshFiles(true); }); return; }
     const di = e.target.closest("button[data-dignore]"); if (di) { post("/api/drive/ignore", {uuid: di.dataset.dignore}).then(r => { toast(r.ok ? "Ignored: the Pi leaves it alone" : (r.j.error || "error")); refreshFiles(true); }); return; }
     const df = e.target.closest("button[data-dformat]"); if (df) { openReformat(df.dataset.dformat); return; }
     const tg = e.target.closest("button[data-target]"); if (tg) post("/api/target", {id: tg.dataset.target}).then(r => { toast(r.ok ? "Sending to " + tg.querySelector("b").textContent : (r.j.error || "error")); refreshFiles(true); });

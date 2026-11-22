@@ -60,6 +60,21 @@ class HubServerTest {
         assertFalse(off.getBoolean("record")); assertTrue(cmds(off).contains("rec_stop"))
     }
 
+    @Test fun startAndStopRefuseAWebPageAndAnythingButJson() {
+        report()
+        assertEquals(415, call("POST", "/api/mode", """{"mode":"record"}""".toByteArray(), type = "text/plain").code)      // what a web page can send without asking
+        assertFalse(hub.show)
+        val body = """{"mode":"record"}"""
+        val raw = Socket("127.0.0.1", port).use { sock ->
+            sock.getOutputStream().write(("POST /api/mode HTTP/1.1\r\nHost: 127.0.0.1\r\nOrigin: http://evil.example\r\nContent-Type: application/json\r\n" +
+                "Content-Length: ${body.length}\r\nConnection: close\r\n\r\n$body").toByteArray())
+            sock.getOutputStream().flush()
+            sock.getInputStream().bufferedReader().readLine()
+        }
+        assertTrue(raw, raw.contains("403")); assertFalse(hub.show)
+        assertEquals(200, call("POST", "/api/mode", body.toByteArray()).code); assertTrue(hub.show)           // the app itself still can
+    }
+
     @Test fun aBadModeIsRefused() {
         assertEquals(400, call("POST", "/api/mode", """{"mode":"stream"}""".toByteArray()).code)
         assertEquals(400, call("POST", "/api/mode", """{}""".toByteArray()).code)

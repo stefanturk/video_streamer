@@ -412,7 +412,12 @@ class MultitrackRecorder:
         except OSError:
             pass
         try:
-            os.replace(t.path + ".part", t.path)
+            final, n = t.path, 1
+            while os.path.exists(final):                     # an earlier recording in this folder is never replaced
+                n += 1
+                stem, ext = os.path.splitext(t.path)
+                final = f"{stem}-r{n}{ext}"
+            os.replace(t.path + ".part", final)
         except OSError as e:
             self.last_error = self.last_error or f"rename: {e}"
 

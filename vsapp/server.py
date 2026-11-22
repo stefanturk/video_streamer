@@ -544,6 +544,8 @@ def make_handler(app):
                 elif path == "/api/target":
                     app.use_target(str(body.get("id", "")))
                 elif path == "/api/drive/approve":                       # Use as is: a lent drive may be written
+                    if self._pin_denied(body):
+                        return
                     app.drive_approve(str(body["uuid"]))
                 elif path == "/api/drive/ignore":
                     app.drive_ignore(str(body["uuid"]))

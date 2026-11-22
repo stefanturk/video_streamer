@@ -111,7 +111,7 @@ class HubServer(private val hub: Hub, private val port: Int = PORT, private val 
 
     private fun reason(code: Int) = when (code) {
         200 -> "OK"; 400 -> "Bad Request"; 404 -> "Not Found"; 405 -> "Method Not Allowed"; 411 -> "Length Required"
-        413 -> "Payload Too Large"; 431 -> "Request Header Fields Too Large"; 503 -> "Service Unavailable"; else -> "Error"
+        403 -> "Forbidden"; 413 -> "Payload Too Large"; 415 -> "Unsupported Media Type"; 431 -> "Request Header Fields Too Large"; 503 -> "Service Unavailable"; else -> "Error"
     }
 
     /** One CRLF line, or null at end of stream before anything came. */
@@ -189,6 +189,10 @@ class HubServer(private val hub: Hub, private val port: Int = PORT, private val 
             "/state" -> { if (!get) throw HttpError(405, "GET only"); return ok(hub.stateJson()) }
             "/api/mode" -> {
                 if (!post) throw HttpError(405, "POST only")
+                // Start/Stop must come from the app, never from a web page open on some other device on this Wi-Fi: a browser always sends
+                // an Origin on a POST, and cannot send application/json to another site without a preflight this server never answers.
+                if (req.headers["origin"] != null) throw HttpError(403, "not from a web page")
+                if (req.headers["content-type"]?.substringBefore(';')?.trim()?.lowercase() != "application/json") throw HttpError(415, "send application/json")
                 when (json(req).optString("mode")) {
                     "record" -> hub.setShow(true)
                     "logo" -> hub.setShow(false)

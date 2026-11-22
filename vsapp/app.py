@@ -813,7 +813,7 @@ class App:
             self._mt_why = ""
             if self.multitrack is not None:           # the desk's channels go beside the video, in "<show> Audio"
                 rec = getattr(self.engine, "recorder", None)
-                base = getattr(rec, "dir", None)
+                base = getattr(rec, "dir", None) if getattr(rec, "show", None) else None     # the folder of THIS show, never an old one
                 if base:
                     self._mt_why = self.multitrack.start(os.path.join(base, f"{os.path.basename(base)} Audio")) or ""
                 else:
@@ -883,17 +883,17 @@ class App:
                 self._show_t1 = self.now()
                 self._keep_show()
             self.log("show", on=False)
-            rstop = getattr(self.engine, "record_stop", None)
-            if rstop is not None:
-                rstop()
-            if self.multitrack is not None:
-                self.multitrack.stop()
             for aid, a in self.s["angles"].items():
                 if not a.get("usb"):
                     self.registry.queue(aid, {"cmd": "rec_stop"})
             self._usb_resize()                        # back to 1080p
             self._decide()
             self.changed.notify_all()
+        rstop = getattr(self.engine, "record_stop", None)       # slow, and a hung drive must not freeze every phone and the iPad: outside the lock
+        if rstop is not None:
+            rstop()
+        if self.multitrack is not None:
+            self.multitrack.stop()
 
     def set_keep_recordings(self, on: bool):
         with self.lock:
@@ -1083,6 +1083,10 @@ class App:
         if root and rs is not None and self.s["show"] and rec is not None and getattr(rec, "show", "") is None:
             tag = self.show_tag() or time.strftime("%Y%m%d-%H%M%S", time.localtime(self.now()))
             self._pi_rec_why = rs(tag) or ""                       # the show began with nowhere to record: it records from now
+            if not self.s["show"]:                                 # Stop show landed meanwhile: do not leave a recorder running after the show
+                rstop = getattr(self.engine, "record_stop", None)
+                if rstop is not None:
+                    rstop()
             self.log("pi_record_on" if not self._pi_rec_why else "pi_record_off", why=self._pi_rec_why)
         self.pick_target()
         self.log("drive", active=active, banner=m.view()["banner"], why=why)
@@ -1240,7 +1244,8 @@ class App:
 
     def send_view(self) -> dict:
         shows = self._shows_on_drive()
-        ready = self.mac is not None and bool(getattr(self.mac, "ready", lambda: False)())
+        mac = self.targets.get("mac")
+        ready = mac is not None and bool(getattr(mac, "ready", lambda: False)())
         v = {"running": False, "show": "", "file": "", "n": 0, "of": 0, "verified": [], "failed": [], "deleted": [], "cancelled": False}
         v.update({k: (list(x) if isinstance(x, list) else x) for k, x in self._send.items()})
         v["can"] = bool(shows) and ready and not self.s["show"] and not v["running"]
@@ -1254,9 +1259,9 @@ class App:
                 raise ValueError("a show is on: send it after Stop show")
             if self._send.get("running"):
                 raise ValueError("already sending")
-            link = self.mac
+            link = self.targets.get("mac")             # only ever the Mac: the Pi's own helpers write to a drive in this Pi, which is no second copy
             if link is None or not link.ready():
-                raise ValueError("no destination: start the Mac helper (or plug in its drive)")
+                raise ValueError("no Mac helper is ready: start it on the Mac (or plug in its drive)")
             show = show or (self._shows_on_drive() or [""])[0]
             if not show or show != os.path.basename(show) or show.startswith("."):
                 raise ValueError("pick one of the shows on the recording drive")
@@ -1266,7 +1271,8 @@ class App:
             self._send_stop.clear()
             self._send = {"running": True, "show": show, "file": "", "n": 0, "of": 0, "verified": [], "failed": [], "deleted": [], "cancelled": False}
             base, key = link.base, link.key
-            secret = hashlib.sha256(self.collector._secret + b"send").hexdigest()
+            # Clearing the Pi's copy needs a fresh token every time, so the helper must confirm the bytes now, not an old receipt.
+            secret = hashlib.sha256(self.collector._secret + b"send" + (os.urandom(8) if delete_after else b"")).hexdigest()
         def progress(name, n, of):
             with self.lock:
                 self._send.update(file=name, n=n, of=of); self.changed.notify_all()
@@ -1297,7 +1303,8 @@ class App:
     def snooze_need(self, aid: str, kind: str):
         """'Not now': hide this prompt until the phone reconnects or the next show starts."""
         with self.lock:
-            self._snoozed.add((str(aid), str(kind)))
+            if str(aid) in self.s["angles"] and str(kind) in ("storage", "charge"):      # a bounded set: only real phones and real prompts
+                self._snoozed.add((str(aid), str(kind)))
             self.changed.notify_all()
 
     def needs_view(self) -> list:

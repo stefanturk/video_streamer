@@ -4,54 +4,70 @@ import android.graphics.ImageFormat
 import android.graphics.Rect
 import android.graphics.YuvImage
 import android.media.Image
-import android.media.ImageReader
 import android.media.MediaCodec
+import android.media.MediaCodecInfo
 import android.media.MediaFormat
 import android.util.Log
 import java.io.ByteArrayOutputStream
 
 /**
  * A still picture for the iPad without touching the camera or the 4K recorder: the encoder's latest keyframe
- * (kept in memory) is decoded once into an ImageReader and compressed to JPEG. Works with streaming off.
+ * (kept in memory) is decoded once, straight to a buffer (no ImageReader), and compressed to JPEG. Works with streaming off.
+ *
+ * Why no ImageReader: on the moto g stylus (2024) its Image.getPlanes() aborted the whole app with a native "JNI DETECTED ERROR:
+ * non-zero capacity for nullptr pointer", which no try/catch can stop. Decoding to a buffer and asking the codec for its own
+ * Image never goes through that path. A photo is optional, so after repeated failures we stop trying for a while instead of
+ * ever risking the stream or the recording.
  */
-class SnapshotMaker(private val width: () -> Int = { 1280 }, private val height: () -> Int = { 720 }) {
+class SnapshotMaker(private val width: () -> Int = { 1280 }, private val height: () -> Int = { 720 }, private val now: () -> Long = System::currentTimeMillis) {
     @Volatile private var lastKey: ByteArray? = null
+    private var fails = 0
+    private var pausedUntil = 0L
 
     /** Called for every encoded frame; only keyframes are kept (a reference swap, no copy). */
     fun offer(f: EncodedFrame) { if (f.isKeyframe) lastKey = f.data }
 
     fun jpeg(quality: Int = 55): ByteArray? {
         val key = lastKey ?: return null
+        if (now() < pausedUntil) return null
+        val out = try { decode(key, quality) } catch (e: Exception) { Log.w("VS", "snapshot failed: ${e.message}"); null }
+        if (out != null) { fails = 0; return out }
+        val until = backoff(++fails, now())
+        if (until != null) { pausedUntil = until; fails = 0; Log.w("VS", "snapshots paused for 60 s after repeated failures") }
+        return null
+    }
+
+    private fun decode(key: ByteArray, quality: Int): ByteArray? {
         val w = width(); val h = height()
-        val reader = ImageReader.newInstance(w, h, ImageFormat.YUV_420_888, 2)
         val codec = MediaCodec.createDecoderByType(MediaFormat.MIMETYPE_VIDEO_AVC)
         try {
-            codec.configure(MediaFormat.createVideoFormat(MediaFormat.MIMETYPE_VIDEO_AVC, w, h), reader.surface, null, 0)
+            val format = MediaFormat.createVideoFormat(MediaFormat.MIMETYPE_VIDEO_AVC, w, h)
+                .apply { setInteger(MediaFormat.KEY_COLOR_FORMAT, MediaCodecInfo.CodecCapabilities.COLOR_FormatYUV420Flexible) }
+            codec.configure(format, null, null, 0)
             codec.start()
             val inIdx = codec.dequeueInputBuffer(500_000)
             if (inIdx < 0) return null
             codec.getInputBuffer(inIdx)!!.apply { clear(); put(key) }
             codec.queueInputBuffer(inIdx, 0, key.size, 0, MediaCodec.BUFFER_FLAG_END_OF_STREAM)   // EOS flushes the single frame out
             val info = MediaCodec.BufferInfo()
-            val deadline = System.currentTimeMillis() + 2000
-            while (System.currentTimeMillis() < deadline) {
+            val deadline = now() + 2000
+            while (now() < deadline) {
                 val out = codec.dequeueOutputBuffer(info, 50_000)
-                if (out >= 0) {
-                    val hasFrame = info.size > 0
-                    codec.releaseOutputBuffer(out, hasFrame)
-                    if (hasFrame) break
+                if (out < 0) continue                                 // try again later, or the output format changed
+                try {
+                    if (info.size > 0) {
+                        val image = codec.getOutputImage(out) ?: return null
+                        return image.use { toJpeg(it, quality) }
+                    }
                     if (info.flags and MediaCodec.BUFFER_FLAG_END_OF_STREAM != 0) return null
+                } finally {
+                    codec.releaseOutputBuffer(out, false)
                 }
             }
-            var image: Image? = null
-            val until = System.currentTimeMillis() + 1000
-            while (image == null && System.currentTimeMillis() < until) { image = reader.acquireLatestImage(); if (image == null) Thread.sleep(20) }
-            return image?.use { toJpeg(it, quality) }
-        } catch (e: Exception) {
-            Log.w("VS", "snapshot failed: ${e.message}"); return null
+            return null
         } finally {
             try { codec.stop() } catch (_: Exception) {}
-            codec.release(); reader.close()
+            codec.release()
         }
     }
 
@@ -72,6 +88,10 @@ class SnapshotMaker(private val width: () -> Int = { 1280 }, private val height:
 
     companion object {
         const val TILE_MAX_W = 960
+        const val PAUSE_MS = 60_000L
+        const val FAILS_BEFORE_PAUSE = 2
+        /** After `fails` failures in a row: the time to stay quiet until, or null while we may still try. */
+        fun backoff(fails: Int, nowMs: Long): Long? = if (fails >= FAILS_BEFORE_PAUSE) nowMs + PAUSE_MS else null
         /** Integer downscale so the photo is at most TILE_MAX_W wide. */
         fun step(width: Int): Int = maxOf(1, (width + TILE_MAX_W - 1) / TILE_MAX_W)
         /** Output size for a decoded frame, both sides even (NV21 needs that). */

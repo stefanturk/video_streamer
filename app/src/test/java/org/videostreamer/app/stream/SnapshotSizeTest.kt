@@ -13,4 +13,8 @@ class SnapshotSizeTest {
         assertEquals(0, w % 2); assertEquals(0, h % 2)
     }
     @Test fun stepIsTheIntegerDownscale() = assertEquals(2, SnapshotMaker.step(1920))
+    @Test fun oneFailureKeepsTryingButTwoPauseForAMinute() {
+        assertEquals(null, SnapshotMaker.backoff(1, 1000L))
+        assertEquals(61_000L, SnapshotMaker.backoff(2, 1000L))
+    }
 }

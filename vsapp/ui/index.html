@@ -819,15 +819,17 @@ function fileChip(f, up, speed){
   return `<span class="fchip ${f.state}">${{safe: "Safe", queued: "Waiting", pending: "Writing…", todo: "On phone only"}[f.state] || f.state}</span>`;
 }
 function filesHtml(j, mode){
-  const macOk = j.mac && j.mac.ready && (S.mode || "logo") === "logo";     // never offer Collect while streaming or recording
+  // A ready destination says so even while live (2026-11-22: it said "not ready" while streaming); only Collect waits for Logo.
+  const destOk = !!(j.mac && j.mac.ready), onLogo = (S.mode || "logo") === "logo";
+  const macOk = destOk && onLogo;                                        // never offer Collect while streaming or recording
   const tgs = j.targets || [], act = tgs.find(t => t.active);
   const dest = tgs.length ? `<label>Send videos to</label><div class="tgts">${tgs.map(t => `<button class="tgt ${t.active ? "on" : ""} ${t.ready ? "ok" : "bad"}" data-target="${esc(t.id)}"><span class="dot"></span><b>${esc(t.name)}</b><span class="fsum">${t.ready ? (t.free_gb != null ? Math.round(t.free_gb) + " GB free" : "ready") : t.reachable ? "not ready: is the drive plugged in?" : "not answering"}${t.busy ? " · receiving" : ""}${t.active ? " · in use" : ""}</span>${t.warn ? `<span class="fwarn">${esc(t.warn)}</span>` : ""}</button>`).join("")}</div>` : "";
-  const macform = `<div id="macform" style="${macOk ? "display:none" : ""}"><label>Add a Mac or another computer</label><div class="hint" style="margin:0 0 8px">On it run <b>tools/mac_helper.sh start</b>, then type the address and key it prints.</div>
+  const macform = `<div id="macform" style="${destOk ? "display:none" : ""}"><label>Add a Mac or another computer</label><div class="hint" style="margin:0 0 8px">On it run <b>tools/mac_helper.sh start</b>, then type the address and key it prints.</div>
        <input type="text" id="macurl" placeholder="http://192.168.68.5:9300" value="" autocapitalize="off" autocorrect="off" spellcheck="false">
        <input type="text" id="mackey" placeholder="key" style="margin-top:8px" autocapitalize="off" autocorrect="off" spellcheck="false">
        <div class="row" style="margin-top:8px"><button class="btn go" id="macgo">Connect</button></div></div>`;
-  const mac = (macOk
-    ? `<div class="macbox ok"><span class="dot"></span><div style="flex:1"><b>${esc((act && act.name) || "Destination")} ready</b><div class="fsum">${j.mac.free_gb != null ? j.mac.free_gb + " GB free" : ""}${j.mac.busy ? " · receiving" : ""}</div></div><button class="btn" id="macadd">Add a computer</button></div>`
+  const mac = (destOk
+    ? `<div class="macbox ok"><span class="dot"></span><div style="flex:1"><b>${esc((act && act.name) || "Destination")} ready</b><div class="fsum">${j.mac.free_gb != null ? j.mac.free_gb + " GB free" : ""}${j.mac.busy ? " · receiving" : ""}${onLogo ? "" : " · Collecting waits until you're back on Logo"}</div></div><button class="btn" id="macadd">Add a computer</button></div>`
     : `<div class="macbox bad"><span class="dot"></span><div style="flex:1"><b>${tgs.length ? "Chosen destination not ready" : "No destination yet"}</b><div class="fsum">Videos stay safe on the phones until one is there.</div></div></div>`) + dest + macform;
   const phones = j.phones.map(p => {
     const bad = p.files.filter(f => f.state !== "safe"), safe = p.files.filter(f => f.state === "safe");

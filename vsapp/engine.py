@@ -122,7 +122,10 @@ def mux_cmd(ffmpeg: str, audio_fd: int) -> str:
     """The switcher's program (video only, continuous timestamps) on stdin + the show's sound (48 kHz stereo s16, paced by the
     Relay) on `audio_fd` -> one TS with both on stdout. The video is copied; the sound becomes AAC behind a safety limiter.
     Interleaving is capped at 0.5 s so a hiccup on one side never holds the other back for long."""
-    return (f"{ffmpeg} -hide_banner -nostdin -loglevel error -fflags +genpts+nobuffer -f mpegts -i pipe:0 "
+    # -probesize/-analyzeduration: the video is a live feed. With ffmpeg's default probing (5 MB / 5 s) the mux sat waiting to
+    # identify it and gave out only the sound, so the program had no picture (seen on the Pi, 2026-11-22). The stream's own
+    # PAT/PMT and in-band SPS/PPS say all a stream copy needs, so look at the first few packets only.
+    return (f"{ffmpeg} -hide_banner -nostdin -loglevel error -fflags +genpts+nobuffer -probesize 32768 -analyzeduration 0 -f mpegts -i pipe:0 "
             f"-f s16le -ar 48000 -ac 2 -i pipe:{audio_fd} -map 0:v -map 1:a -c:v copy "
             f"-af alimiter=limit=0.97:level=false -c:a aac -b:a 160k -max_interleave_delta 500000 -flush_packets 1 "
             f"-muxdelay 0 -muxpreload 0 -f mpegts pipe:1")
@@ -132,13 +135,21 @@ class AudioMux:
     """Sits between the switcher and the sinks when the show has sound: video in (write), the Relay's sound in through a pipe,
     the muxed TS out to `out`. Restarts its ffmpeg if it dies; never blocks the switcher (a full queue drops)."""
 
-    def __init__(self, relay, ffmpeg: str, out: Callable[[bytes], None]):
+    def __init__(self, relay, ffmpeg: str, out: Callable[[bytes], None], window_s: float = 6.0, min_in_bytes: int = 300_000,
+                 log: Callable = lambda *a: None):
         self.relay, self.ffmpeg, self.out = relay, ffmpeg, out
         self.q: "queue.Queue" = queue.Queue(maxsize=400)
         self.stop = threading.Event()
         self.proc: Optional[subprocess.Popen] = None
         self.restarts = 0
         self.dropped = 0
+        # The picture must never depend on the sound. Every window_s we compare what went in with what came out: video in (at least
+        # min_in_bytes of it) but little out means the mux is swallowing the picture, so `bypassed` is set and the engine sends the
+        # video straight to the sinks. The mux keeps running (its output is dropped) and takes over again once it is healthy.
+        self.window_s, self.min_in_bytes, self.log = window_s, min_in_bytes, log
+        self.bypassed = False
+        self._in = self._out = 0
+        self._w0 = time.monotonic()
 
     def start(self):
         self.stop.clear()
@@ -158,10 +169,27 @@ class AudioMux:
                 p.kill()
 
     def write(self, data: bytes):
+        self._in += len(data)
+        if time.monotonic() - self._w0 >= self.window_s:
+            self._judge()
         try:
             self.q.put_nowait(data)
         except queue.Full:
             self.dropped += 1
+
+    def _judge(self):
+        """End of a window: is the mux giving out about as much as it was given? (Video is ~all of the input; the sound is a few %.)"""
+        got_in, got_out = self._in, self._out
+        self._in = self._out = 0; self._w0 = time.monotonic()
+        if got_in < self.min_in_bytes:
+            return                                          # no picture coming in: nothing to judge
+        healthy = got_out >= 0.4 * got_in
+        if not healthy and not self.bypassed:
+            self.bypassed = True
+            self.log(f"show sound: the mux took {got_in // 1000} kB of picture and gave {got_out // 1000} kB: sending the video straight, without the sound")
+        elif healthy and self.bypassed:
+            self.bypassed = False
+            self.log("show sound: the mux works again: the sound is back in the program")
 
     def _run(self):
         while not self.stop.is_set():
@@ -205,7 +233,9 @@ class AudioMux:
             chunk = proc.stdout.read1(65536) if hasattr(proc.stdout, "read1") else proc.stdout.read(65536)
             if not chunk:
                 break
-            self.out(chunk)
+            self._out += len(chunk)
+            if not self.bypassed:
+                self.out(chunk)
         done.set()
 
     def _sound(self, w: int, done: threading.Event):
@@ -276,7 +306,7 @@ class Engine:
         self.frames_in = 0
         self.last_key: Dict[str, bytes] = {}        # usb angle -> its latest keyframe (PAT/PMT + packets): the tile photo is decoded from it
         self.show_audio = show_audio                # showaudio.Relay or None: the show's sound, muxed into the program
-        self.mux = AudioMux(show_audio, hls_ffmpeg, self._fan) if show_audio is not None else None
+        self.mux = AudioMux(show_audio, hls_ffmpeg, self._fan, log=log) if show_audio is not None else None
         self.recorder = recorder                    # vsswitch.record.Recorder or None: the bytes of every GUEST stream are tapped to it (phones are not: their 4K stays on the phone)
 
     def record_start(self, show_id: str) -> str:
@@ -386,6 +416,7 @@ class Engine:
         with self.lock:
             st = self.sw.status()
         st.update(output=self.output, frames_in=self.frames_in, streaming=sorted(self.streaming),
+                  show_sound={"mux": self.mux is not None, "bypassed": bool(self.mux and self.mux.bypassed)},
                   sinks={k: {"on": s.thread is not None, "bytes": s.bytes, "dropped": s.dropped, "configured": bool(s.cmd)}
                          for k, s in self.sinks.items()})
         return st
@@ -447,10 +478,17 @@ class Engine:
                 pkts = self.sw.on_frame(name, f)
             if pkts:
                 data = b"".join(pkts)
-                if self.mux:
-                    self.mux.write(data)              # the sound joins in the mux, which then feeds the sinks
-                else:
-                    self._fan(data)
+                self._emit(data)
+
+    def _emit(self, data: bytes):
+        """The switcher's program out to the sinks. With show sound it goes through the mux (which feeds the sinks itself); if the
+        mux is failing to pass the picture, the video goes straight out instead and the mux just keeps being measured."""
+        if self.mux:
+            self.mux.write(data)                      # the sound joins in the mux, which then feeds the sinks
+            if self.mux.bypassed:
+                self._fan(data)
+        else:
+            self._fan(data)
 
     def _fan(self, data: bytes):
         for key, s in self.sinks.items():

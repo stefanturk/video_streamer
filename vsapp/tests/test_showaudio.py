@@ -173,3 +173,77 @@ class AudioMuxTests(unittest.TestCase):
         r = subprocess.run([FFPROBE, "-v", "error", "-show_entries", "stream=codec_type,codec_name", "-of", "json", p], capture_output=True, text=True)
         kinds = {(s["codec_type"], s["codec_name"]) for s in json.loads(r.stdout or "{}").get("streams", [])}
         self.assertIn(("video", "h264"), kinds); self.assertIn(("audio", "aac"), kinds)
+
+    def test_a_live_1080p_feed_gets_its_video_through_within_seconds(self):
+        """The Pi's failure (2026-11-22): the program is a live 1080p feed that starts at 1.4 s. With ffmpeg's default probing the mux
+        gave out only the sound for as long as the feed ran, and every viewer saw nothing. Video must be in the output within 4 s."""
+        from vsapp.engine import AudioMux
+        clip = os.path.join(self.dir, "live.ts")
+        subprocess.run([FFMPEG, "-v", "error", "-y", "-f", "lavfi", "-i", "testsrc2=s=1920x1080:r=30,noise=alls=40:allf=t", "-t", "7",
+                        "-c:v", "libx264", "-preset", "ultrafast", "-b:v", "3000k", "-minrate", "3000k", "-maxrate", "3000k", "-bufsize", "1000k",
+                        "-g", "30", "-bf", "0", "-pix_fmt", "yuv420p", "-output_ts_offset", "1.4", "-f", "mpegts", clip], check=True)
+        relay = Relay(delay_ms=0)
+        out = []; lock = threading.Lock(); t0 = time.time()
+        def got(b):
+            with lock:
+                out.append((time.time() - t0, bytes(b)))
+        mux = AudioMux(relay, FFMPEG, got); mux.start()
+        data = open(clip, "rb").read(); n = 140; step = len(data) // n
+        for i in range(n):                                        # at real time: 7 s of picture in 7 s
+            mux.write(data[i * step:(i + 1) * step]); time.sleep(0.05)
+        mux.close()
+        with lock:
+            early = b"".join(b for t, b in out if t <= 4.0)
+        p = os.path.join(self.dir, "early.ts")
+        with open(p, "wb") as fh:
+            fh.write(early)
+        r = subprocess.run([FFPROBE, "-v", "error", "-show_entries", "stream=codec_type", "-of", "json", p], capture_output=True, text=True)
+        kinds = {s["codec_type"] for s in json.loads(r.stdout or "{}").get("streams", [])}
+        self.assertIn("video", kinds, "no video in the first 4 s of the mux output")
+
+    def _fake_ffmpeg(self, body):
+        path = os.path.join(self.dir, "fake_ffmpeg.sh")
+        with open(path, "w") as fh:
+            fh.write("#!/bin/sh\n" + body)
+        os.chmod(path, 0o755)
+        return path
+
+    def test_a_mux_that_swallows_the_video_is_bypassed_so_the_picture_survives(self):
+        """Sound is optional, the picture is not: if the mux takes the video in and gives (almost) nothing out, the engine sends the
+        switcher's video straight to the sinks instead."""
+        from vsapp.engine import AudioMux
+        fake = self._fake_ffmpeg("exec python3 -c \"import sys,threading,time\n"            # eats its input, gives out a trickle: one process, so kill() ends it
+                                 "def eat():\n    while sys.stdin.buffer.read(65536): pass\n"
+                                 "threading.Thread(target=eat, daemon=True).start()\n"
+                                 "while True:\n    sys.stdout.buffer.write(b'x'); sys.stdout.buffer.flush(); time.sleep(0.2)\"\n")
+        mux = AudioMux(Relay(delay_ms=0), fake, lambda b: None, window_s=1.0, min_in_bytes=100_000); mux.start()
+        try:
+            for _ in range(30):
+                mux.write(b"v" * 20_000); time.sleep(0.05)
+            self.assertTrue(mux.bypassed)
+        finally:
+            mux.close()
+
+    def test_a_working_mux_is_not_bypassed_and_a_bypassed_one_comes_back(self):
+        from vsapp.engine import AudioMux
+        fake = self._fake_ffmpeg("cat\n")                         # copies everything it is given: a healthy mux
+        outs = []
+        mux = AudioMux(Relay(delay_ms=0), fake, lambda b: outs.append(len(b)), window_s=1.0, min_in_bytes=100_000); mux.start()
+        try:
+            mux.bypassed = True                                    # as if it had failed before
+            for _ in range(40):
+                mux.write(b"v" * 20_000); time.sleep(0.05)
+            self.assertFalse(mux.bypassed)
+        finally:
+            mux.close()
+
+    def test_the_engine_sends_video_straight_through_while_the_mux_is_bypassed(self):
+        from vsapp.engine import Engine
+        e = Engine(hold=1.0, show_audio=Relay(delay_ms=0))
+        seen = []
+        e._fan = lambda d: seen.append(d)
+        e.mux.write = lambda d: None                              # the mux's own output would arrive through _fan; here it is off
+        e.mux.bypassed = True
+        e._emit(b"video"); self.assertEqual(seen, [b"video"])
+        e.mux.bypassed = False; seen.clear()
+        e._emit(b"video"); self.assertEqual(seen, [])             # not bypassed: the mux owns the output

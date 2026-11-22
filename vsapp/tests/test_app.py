@@ -932,6 +932,12 @@ class AppTests(unittest.TestCase):
     def _sinks(self, **sinks):
         self.eng.status = lambda: {"current": None, "live": [], "output": "hdmi", "sinks": sinks}
 
+    def test_ready_check_says_when_the_show_sound_had_to_be_dropped_to_keep_the_picture(self):
+        self.eng.status = lambda: {"current": None, "live": [], "output": "hdmi", "sinks": {}, "show_sound": {"mux": True, "bypassed": False}}
+        self.assertNotIn("sound", " | ".join(self.ready()["problems"]))
+        self.eng.status = lambda: {"current": None, "live": [], "output": "hdmi", "sinks": {}, "show_sound": {"mux": True, "bypassed": True}}
+        self.assertIn("the show's sound is not in the program (the picture is fine): restart the video app to try again", self.ready()["problems"])
+
     def test_ready_check_says_when_the_tv_player_is_not_running_but_only_if_there_is_one(self):
         self._sinks(hdmi={"on": False, "configured": False})                                 # a Mac or a sim: no HDMI player at all
         self.assertNotIn("HDMI", " | ".join(self.ready()["problems"]))

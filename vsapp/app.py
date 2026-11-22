@@ -1966,6 +1966,11 @@ class App:
             hdmi = {}
         if hdmi.get("configured") and not hdmi.get("on"):
             problems.append("the TVs' HDMI player is not running (cable out, or no TV switched on?)")
+        try:
+            if (self.engine.status().get("show_sound") or {}).get("bypassed"):
+                problems.append("the show's sound is not in the program (the picture is fine): restart the video app to try again")
+        except Exception:
+            pass
         free = self.disk_free_mb()
         if free is not None and free < 100:
             problems.append(f"almost no space left for the web view ({free:.0f} MB)")

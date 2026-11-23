@@ -257,5 +257,41 @@ class TileStatsTests(unittest.TestCase):
         """)
 
 
+class ArmedColourTests(unittest.TestCase):
+    """the owner, 2026-11-22: the lights' convention. Auto backdrop on: purple while the band plays (armed, video showing), green while it
+    is quiet (the backdrop is showing), red when it is on but has no sound to listen to. Same grammar on Auto / Smart."""
+
+    def check(self, js):
+        rc, err = run_fns(["armLook"], js)
+        self.assertEqual(0, rc, err)
+
+    PRE = r"""
+        const cam = (id, extra) => Object.assign({id, enabled: true, phone: {offline: false}}, extra || {});
+        const st = (extra) => Object.assign({auto_backdrop: true, control: "auto", live: true, on_air: "a", smart_ok: true,
+            audio: {online: true, silent: false, meter: {kick: 900, snare: 800, floor: 500, max: 20000}},
+            director: {held: null, featured: []}, angles: [cam("a"), cam("b")]}, extra || {});
+    """
+
+    def test_auto_backdrop_is_purple_playing_green_quiet_red_without_sound_and_plain_off(self):
+        self.check(self.PRE + r"""
+            must(armLook(st()).ab === "armed", "playing = purple");
+            must(armLook(st({audio: {online: true, silent: true, meter: {}}, on_air: "logo"})).ab === "active", "quiet = green");
+            must(armLook(st({audio: {online: true, silent: false, meter: null}})).ab === "dead", "no levels = red");
+            must(armLook(st({audio: {online: false, silent: false, meter: {}}})).ab === "dead", "no sound = red");
+            must(armLook(st({auto_backdrop: false})).ab === "", "off = plain");
+        """)
+
+    def test_auto_is_green_while_it_cuts_purple_while_paused_and_red_with_nothing_to_rotate(self):
+        self.check(self.PRE + r"""
+            must(armLook(st()).ctl === "active", "cutting = green");
+            must(armLook(st({on_air: "logo"})).ctl === "armed", "on the backdrop = purple");
+            must(armLook(st({director: {held: "a", featured: []}})).ctl === "armed", "held = purple");
+            must(armLook(st({live: false})).ctl === "armed", "between shows = purple");
+            must(armLook(st({angles: [cam("a"), cam("b", {enabled: false})]})).ctl === "dead", "one camera = red");
+            must(armLook(st({control: "smart", smart_ok: false})).ctl === "dead", "smart without the desk = red");
+            must(armLook(st({control: "manual"})).ctl === "", "manual = plain");
+        """)
+
+
 if __name__ == "__main__":
     unittest.main()

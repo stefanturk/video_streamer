@@ -377,7 +377,8 @@ class App:
                 self._feature_said[aid] = f
                 if not f:
                     self.director.feature(aid, False)
-                elif a.get("enabled", True) and self._streaming() and self.now() >= self._guest_wait.get(aid, 0.0):
+                elif a.get("enabled", True) and self._streaming() and self.now() >= self._guest_wait.get(aid, 0.0) \
+                        and r.get("landscape") is not False:
                     self.director.feature(aid, True)
                     self._guest_feat[aid] = self.now()
                     self.log("feature", angle=aid, on=True)
@@ -583,11 +584,15 @@ class App:
     def _may_stream(self, aid: str, a: dict) -> bool:
         return self._streaming() and self.s["output"] != "neither"
 
+    def _upright(self, aid: str, a: dict) -> bool:
+        """A guest holding the phone upright (2026-11-22): its page stops sending, and it is never on the big screen meanwhile."""
+        return bool(a.get("guest")) and (self.registry.last_of(aid) or {}).get("landscape") is False
+
     def _available(self) -> List[str]:
         out = []
         for aid, a in sorted(self.s["angles"].items(), key=lambda kv: kv[1].get("order", 0)):
             age = self.registry.age(aid)
-            if self._may_stream(aid, a) and age is not None and age <= CONTACT_S:
+            if self._may_stream(aid, a) and age is not None and age <= CONTACT_S and not self._upright(aid, a):
                 out.append(aid)
         return out
 

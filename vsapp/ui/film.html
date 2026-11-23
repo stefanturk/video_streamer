@@ -69,7 +69,7 @@
   <div class="pill" id="pill">not filming</div>
   <button class="flip" id="flip" aria-label="Switch camera">⟲</button>
   <button class="menu" id="menu">← Menu</button>
-  <div class="turn" id="turn"><b>📱</b>Turn your phone sideways<small style="color:var(--dim);font-weight:400">the show is wide, like a TV</small></div>
+  <div class="turn" id="turn"><b>📱</b>Turn your phone sideways<small style="color:var(--dim);font-weight:400">your camera is paused until you do: the show is wide, like a TV</small></div>
 </div>
 <div class="panel">
   <div class="card warn" id="warn"></div>
@@ -151,6 +151,15 @@ function bootedNow() {
 
 let want = false, seq = 0, last = null, ctl = null, snapTimer = null, lastSnapEvery = -1, wakeLock = null;
 const landscape = () => innerWidth > innerHeight;
+// What goes to the show (2026-11-22): nothing while the phone is upright (the show is wide; the page says turn it), else the camera, or
+// the crop while it is zoomed digitally. Every track swap goes through here, so a zoom or a lens change cannot switch an upright camera on.
+function outTrack(){
+  if (stream && !landscape()) return null;
+  return cvTrack || camTrack;
+}
+function applyOut() { if (sender) sender.replaceTrack(outTrack()).catch(() => {}); }
+addEventListener("resize", applyOut);
+addEventListener("orientationchange", () => setTimeout(applyOut, 300));
 const clamp = (x, lo, hi) => Math.min(hi, Math.max(lo, x));
 
 // --- lens steps (0.5 1 2 3) and the digital crop -------------------------------------------------------------------------
@@ -178,7 +187,7 @@ async function camera(opt) {
   if (stream) stream.getTracks().forEach(t => t.stop());
   stream = s; v.srcObject = s; camTrack = s.getVideoTracks()[0];
   readCamera();
-  if (sender && !cvTrack) await sender.replaceTrack(camTrack);          // while the canvas feeds the show it already draws from the new picture
+  if (sender && !cvTrack) await sender.replaceTrack(outTrack());       // while the canvas feeds the show it already draws from the new picture
 }
 // One function for the iPad's lens command and the guest's own buttons, so they cannot disagree.
 async function setLens(z) {
@@ -223,12 +232,12 @@ function startCanvas() {
   const st = camTrack.getSettings(); cvOut.width = st.width || 1280; cvOut.height = st.height || 720;
   drawCrop();
   cvTrack = cvOut.captureStream(30).getVideoTracks()[0];
-  if (sender) sender.replaceTrack(cvTrack).catch(() => {});
+  applyOut();
   cvRaf = requestAnimationFrame(tick);
 }
 function stopCanvas() {
   cancelAnimationFrame(cvRaf); cvRaf = 0;
-  if (cvTrack) { cvTrack.stop(); cvTrack = null; if (sender && camTrack) sender.replaceTrack(camTrack).catch(() => {}); }
+  if (cvTrack) { cvTrack.stop(); cvTrack = null; if (camTrack) applyOut(); }
   v.style.transform = "";
 }
 function drawCrop() {
@@ -278,6 +287,7 @@ async function publish() {
   sendState = "connecting";
   const tx = my.addTransceiver(cvTrack || camTrack, {direction: "sendonly"});
   sender = tx.sender;
+  if (!outTrack()) sender.replaceTrack(null).catch(() => {});          // upright: the connection is made, the picture waits
   const h264 = (RTCRtpSender.getCapabilities("video") || {codecs: []}).codecs.filter(c => /h264/i.test(c.mimeType));
   if (h264.length && tx.setCodecPreferences) tx.setCodecPreferences(h264);
   my.onconnectionstatechange = () => {
@@ -376,7 +386,7 @@ function photos(every) {
 }
 const cv = document.createElement("canvas"); cv.width = 480; cv.height = 270;
 function snap() {
-  if (!stream || !v.videoWidth) return;
+  if (!stream || !v.videoWidth || !landscape()) return;
   const g = cv.getContext("2d"), vw = v.videoWidth, vh = v.videoHeight, w = cropNow();
   const sw = w.size * vw, sh = w.size * vh, k = Math.max(480 / sw, 270 / sh);
   g.drawImage(v, w.left * vw, w.top * vh, sw, sh, (480 - sw * k) / 2, (270 - sh * k) / 2, sw * k, sh * k);

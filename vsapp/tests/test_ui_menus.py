@@ -158,12 +158,12 @@ CHECK
 """
 
 
-def run_fns(names, check):
+def run_fns(names, check, page=PAGE):
     node = shutil.which("node")
     if not node:
         raise unittest.SkipTest("node is not installed")
     js = FNS.replace("NAMES", repr(list(names))).replace("CHECK", check)
-    r = subprocess.run([node, "-e", js, PAGE], capture_output=True, text=True, timeout=20)
+    r = subprocess.run([node, "-e", js, page], capture_output=True, text=True, timeout=20)
     return r.returncode, r.stderr
 
 
@@ -291,6 +291,29 @@ class ArmedColourTests(unittest.TestCase):
             must(armLook(st({control: "smart", smart_ok: false})).ctl === "dead", "smart without the desk = red");
             must(armLook(st({control: "manual"})).ctl === "", "manual = plain");
         """)
+
+
+class UprightGuestTests(unittest.TestCase):
+    """the owner, 2026-11-22: a guest's phone held upright sends nothing (the page says turn it sideways) and picks up again sideways."""
+    FILM = os.path.join(os.path.dirname(PAGE), "film.html")
+
+    def check(self, js):
+        rc, err = run_fns(["outTrack"], js, self.FILM)
+        self.assertEqual(0, rc, err)
+
+    def test_upright_sends_nothing_and_sideways_sends_the_camera_or_the_crop(self):
+        self.check(r"""
+            globalThis.stream = {}; globalThis.camTrack = "cam"; globalThis.cvTrack = null;
+            globalThis.landscape = () => false;
+            must(outTrack() === null, "upright: nothing goes out");
+            globalThis.landscape = () => true;
+            must(outTrack() === "cam", "sideways: the camera");
+            globalThis.cvTrack = "crop"; must(outTrack() === "crop", "sideways and zoomed: the crop");
+        """)
+
+    def test_every_track_swap_goes_through_it(self):
+        src = open(self.FILM).read()
+        self.assertEqual(0, src.count("replaceTrack(camTrack)") + src.count("replaceTrack(cvTrack)"), "a swap that skips outTrack()")
 
 
 if __name__ == "__main__":

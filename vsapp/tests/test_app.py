@@ -1632,6 +1632,18 @@ class GuestTests(unittest.TestCase):
         r = self.app.report(guest(feature=False), "1.2.3.4")
         self.assertFalse(r["backdrop"])
 
+    def test_a_guest_holding_the_phone_upright_is_never_on_the_big_screen(self):
+        # the owner, 2026-11-22: no vertical guest video; the page stops sending until the phone is sideways again
+        r = self.app.report(guest(feature=True, landscape=False), "1.2.3.4")
+        self.assertFalse(r["featured"]); self.assertNotEqual("guest-ab12", self.eng.last("pick"))
+        self.app.report(guest(feature=False, landscape=True), "1.2.3.4")
+        r = self.app.report(guest(feature=True, landscape=True), "1.2.3.4")
+        self.assertTrue(r["featured"]); self.assertEqual("guest-ab12", self.eng.last("pick"))
+        self.app.report(guest(feature=True, landscape=False), "1.2.3.4")       # turned upright while on air: off at once
+        self.assertNotEqual("guest-ab12", self.eng.last("pick"))
+        self.app.pick("guest-ab12")
+        self.assertNotEqual("guest-ab12", self.eng.last("pick"))                # not even the director can put it up
+
     def test_an_unlimited_guest_stays_on_air_past_the_time_and_can_go_again_at_once(self):
         n = self.app.s["interval"]
         self.app.report(guest(), "1.2.3.4"); self.app.set_angle("guest-ab12", {"unlimited": True})

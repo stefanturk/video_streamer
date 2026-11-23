@@ -555,16 +555,39 @@ class Holders(Base):
         self.d.tap("logo"); self.step(0.1); self.assertEqual([], self.d.featured())
         self.d.feature("c", True); self.assertEqual("c", self.step(0.1).target)
 
-    def test_feature_beats_the_logo(self):
+    # the owner, 2026-11-22: "guests should not override auto backdrop. Or ANY time it's on backdrop ... it means we don't want any
+    # video". Feature me is refused while the backdrop shows (the quiet, or the logo tapped); the iPad can still pick anyone.
+    def test_feature_is_refused_while_auto_backdrop_shows(self):
         self.step()
-        dec = self.step(1.0, silent=True)
-        self.assertTrue(dec.logo)
+        self.assertTrue(self.step(1.0, silent=True).logo)
         self.d.feature("b", True)
         dec = self.step(0.1, silent=True)
-        self.assertEqual("b", dec.target)
-        self.assertFalse(dec.logo)
-        self.d.feature("b", False)
-        self.assertTrue(self.step(0.1, silent=True).logo)
+        self.assertTrue(dec.logo)
+        self.assertEqual([], self.d.featured())
+        self.assertEqual(["b"], self.d.take_refused())
+        self.assertEqual([], self.d.take_refused())                    # said once
+
+    def test_feature_is_refused_while_the_logo_is_tapped_on(self):
+        self.step(); self.d.tap("logo"); self.step(0.1)
+        self.d.feature("c", True)
+        self.assertTrue(self.step(0.1).logo)
+        self.assertEqual([], self.d.featured())
+
+    def test_a_featured_phone_leaves_the_air_when_the_quiet_brings_the_backdrop(self):
+        self.step(); self.d.feature("c", True)
+        self.assertEqual("c", self.step(0.1).held)
+        dec = self.step(0.1, silent=True)
+        self.assertTrue(dec.logo)
+        self.assertIsNone(dec.held)
+        self.assertEqual([], self.d.featured())
+
+    def test_the_ipad_still_beats_the_backdrop_and_a_feature_works_while_its_camera_shows(self):
+        self.step(); self.assertTrue(self.step(1.0, silent=True).logo)
+        self.d.hold("b"); self.assertEqual("b", self.step(0.1, silent=True).target)      # a finger always wins
+        self.d.release("b", keep=True); dec = self.step(0.1, silent=True)
+        self.assertFalse(dec.logo)                                      # a quick tap: that camera shows for one interval
+        self.d.feature("c", True)
+        self.assertEqual("c", self.step(0.1, silent=True).target)      # the stage is not on the backdrop, so Feature me works
 
     def test_an_ipad_tap_on_another_camera_ends_the_feature(self):
         self.step()

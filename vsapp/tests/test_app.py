@@ -1618,6 +1618,20 @@ class GuestTests(unittest.TestCase):
         r = self.app.report(guest(feature=True), "1.2.3.4")
         self.assertTrue(r["featured"]); self.assertEqual(0, r["again_in"])
 
+    def test_feature_me_is_refused_while_the_backdrop_shows_and_says_why_without_a_wait(self):
+        # the owner, 2026-11-22: the backdrop on means no video, "definitely no random streamers"; the iPad can still pick anyone
+        d = os.path.join(self.dir, "assets", "Band A", "logos"); os.makedirs(d, exist_ok=True)
+        open(os.path.join(d, "logo.ts"), "wb").write(b"x"); self.app.reload_assets(); self.app.set_band("Band A")
+        self.app.report(guest(), "1.2.3.4")
+        self.app.pick("logo")
+        r = self.app.report(guest(feature=True), "1.2.3.4")
+        self.assertFalse(r["featured"]); self.assertTrue(r["backdrop"])
+        self.assertEqual(0, r["again_in"])                              # turned down is not a turn used
+        self.assertNotEqual("guest-ab12", self.eng.last("pick"))
+        self.app.pick("guest-ab12")                                     # the director can still put the guest up
+        r = self.app.report(guest(feature=False), "1.2.3.4")
+        self.assertFalse(r["backdrop"])
+
     def test_an_unlimited_guest_stays_on_air_past_the_time_and_can_go_again_at_once(self):
         n = self.app.s["interval"]
         self.app.report(guest(), "1.2.3.4"); self.app.set_angle("guest-ab12", {"unlimited": True})

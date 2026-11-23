@@ -9,8 +9,9 @@ Rules (agreed 2026-11-16):
 - manual: a tap stays on air until the next tap.
 - smart:  follow the SmartPicker (needs multitrack mixer levels); a tap holds for one interval; no choice -> behave like auto.
 - hold:   finger down = that angle now, finger up = back to what was on before (that one stays warm meanwhile).
-- feature: a phone's "Feature me" button holds its angle like a finger that stays down, in every mode and over the logo,
-          until the phone lets go, the iPad taps another camera, or the phone disappears.
+- feature: a phone's "Feature me" button holds its angle like a finger that stays down, in every mode,
+          until the phone lets go, the iPad taps another camera, or the phone disappears. Never over the backdrop (2026-11-22):
+          while it shows (the quiet, or the logo tapped) Feature me is refused (take_refused) and a feature on air ends.
           Several holders (fingers and features) alternate every interval / 4; all of them stay warm.
 - logo:   with Auto-backdrop on (any mode), silence shows the backdrop. A tap always wins: that angle goes on air for one
           interval, then the backdrop comes back if it is still quiet. Manual returns to its camera when the music is back.
@@ -63,6 +64,7 @@ class Director:
         self._holds: List[str] = []
         self._releases: List[tuple] = []             # (angle or None = every finger, keep)
         self._features: List[tuple] = []             # (angle, on)
+        self._refused: List[str] = []                # Feature me presses turned down because the backdrop was showing
         self._was_silent = False
         self._following = False                     # smart is following the picker (no timed cut coming)
         self._lost_since: Optional[float] = None    # when the landed on-air angle stopped being what the switcher shows
@@ -121,6 +123,11 @@ class Director:
     def feature(self, angle: str, on: bool):
         """A phone's Feature me button went on or off."""
         self._features.append((angle, bool(on)))
+
+    def take_refused(self) -> List[str]:
+        """The angles whose Feature me was turned down (the backdrop was showing) since the last call."""
+        out, self._refused = self._refused, []
+        return out
 
     def featured(self) -> List[str]:
         return [a for k, a in self.holders if k == "feature"]
@@ -245,7 +252,16 @@ class Director:
             self.logo_pinned = False
             self.logo_off_until = t + self.interval
         self._holds = [h for h in self._holds if h != LOGO]
-        logo = self._logo_on(t, self.held is not None or bool(self._holds) or any(on for _, on in self._features))
+        fingers = bool(self._holds) or any(k == "finger" for k, _ in self.holders)
+        logo = self._logo_on(t, fingers)
+        if logo:                                    # the backdrop shows: no Feature me (only the iPad's fingers beat it)
+            for a, on in self._features:
+                if on and a not in self._refused:
+                    self._refused.append(a)
+            self._features = [(a, on) for a, on in self._features if not on]
+            self.holders = [h for h in self.holders if h[0] != "feature"]
+            if self.held is not None and self.held not in self._holder_angles():
+                self.held = None
         silent = logo                               # below, "silent" means: the logo is what the TVs show
 
         # under the logo a requested angle cannot show up, so its start clock waits for the music to come back

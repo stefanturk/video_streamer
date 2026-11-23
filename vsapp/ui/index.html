@@ -98,11 +98,12 @@ body{display:grid;grid-template-columns:clamp(150px,15vw,210px) minmax(0,1fr) cl
 
 /* ── angle tiles ── */
 .qmeter{position:relative;width:86px;height:30px;border-radius:8px;background:#151922;border:1px solid #2a3040;cursor:pointer;overflow:hidden;flex:0 0 auto}
-.qmeter i{position:absolute;left:0;height:11px;background:#7bd88f;transition:width .15s}.qmeter i#qk{top:4px}.qmeter i.sn{top:15px;background:#59a8ff}
+.qmeter i{position:absolute;left:0;height:11px;background:#7bd88f;transition:width .15s}.qmeter i#qk,.qmeter i#qkh{top:4px}.qmeter i.sn{top:15px;background:#59a8ff}
 .omtr{position:relative;width:100%;height:24px;border-radius:8px;background:#151922;border:1px solid #2a3040;overflow:hidden;cursor:pointer;flex:0 0 auto}
 .omtr i{position:absolute;left:0;top:0;bottom:0;background:#2a8a4a;transition:width .2s}.omtr.hot i{background:#c8a23a}
 .omtr span{position:relative;font-size:12px;line-height:24px;padding-left:7px;color:#cfd3dc;white-space:nowrap}
 .omtr.muted{border-color:#6a3a8a;background:#2e1a3a}.omtr.dead{opacity:.4}
+.qmeter i.hold,.qbar i.hold{opacity:.35}
 .qmeter em{position:absolute;top:0;bottom:0;width:2px;background:#f2b84b}.qmeter.quiet{border-color:#f2b84b}.qmeter.dead{opacity:.35}
 /* armed / active, the lights' grammar: purple = on and waiting, green = doing it right now, red = on but it cannot do anything */
 .btn.armed,.seg button.on.armed{background:#2e1a3a;border-color:#6a3a8a;color:#dcbcff}
@@ -230,7 +231,7 @@ body{display:grid;grid-template-columns:clamp(150px,15vw,210px) minmax(0,1fr) cl
   <div class="every" id="every"><button data-d="-1" aria-label="faster">−</button><b id="everytxt">every 6 s</b><button data-d="1" aria-label="slower">+</button></div>
   <div class="slabel">Backdrop</div>
   <button class="btn" id="abbtn" title="Auto backdrop: the backdrop comes on by itself when the band goes quiet, like the lights' Auto Dim">Auto backdrop</button>
-  <div class="qmeter" id="qmeter" title="Quiet meter"><i id="qk"></i><i id="qs" class="sn"></i><em id="qline"></em></div>
+  <div class="qmeter" id="qmeter" title="Quiet meter"><i id="qkh" class="hold"></i><i id="qsh" class="hold sn"></i><i id="qk"></i><i id="qs" class="sn"></i><em id="qline"></em></div>
   <div class="slabel">Sound out</div>
   <div class="omtr" id="omtr" title="The show's sound going to the TVs and everyone watching. Tap for its settings."><i id="ol"></i><span id="otxt"></span></div>
   <button class="btn" id="hidebtn" title="Tuck away phones that are not connected">Hide offline</button>
@@ -723,16 +724,25 @@ function openBackdrops(){
   $("#bands").onclick = e => { const b = e.target.closest("button"); if (b) api("/api/band", {band: b.dataset.b}).then(closeSheet); };
 }
 // ── the quiet meter: the lights' own kick/snare levels against their silence line, which is also ours (one threshold).
+// Recent max, like the lights' meters (stage_lighting ui LEVEL_PEAK_HOLD_MS): a dim bar holds the highest level of the last 3 s behind the live one,
+// so kick and snare can be compared while the band plays. A level at or above the held one takes over at once; a lower one waits for the hold to end.
+const PEAK_HOLD_MS = 3000, peaks = {};
+function held(key, v){
+  const now = Date.now(), p = peaks[key] || (peaks[key] = {v: 0, t: 0});
+  if (v >= p.v || now - p.t > PEAK_HOLD_MS) { p.v = v; p.t = now; }
+  return Math.max(p.v, v);
+}
 function renderMeter(){
   const m = S.audio && S.audio.meter, el = $("#qmeter"); if (!el) return;
   el.classList.toggle("dead", !m);
   if (!m) { el.title = "The lights are not sending levels"; $("#qk").style.width = $("#qs").style.width = "0"; return; }
   const pc = v => Math.max(0, Math.min(100, v / m.max * 100)) + "%";
   $("#qk").style.width = pc(m.kick); $("#qs").style.width = pc(m.snare); $("#qline").style.left = pc(m.floor);
+  $("#qkh").style.width = pc(held("kick", m.kick)); $("#qsh").style.width = pc(held("snare", m.snare));
   el.classList.toggle("quiet", !!(S.audio && S.audio.silent));
   el.title = "Kick " + m.kick + " · Snare " + m.snare + " · quiet below " + m.floor;
   const big = $("#qbig");
-  if (big) { $("#qbk").style.width = pc(m.kick); $("#qbs").style.width = pc(m.snare); $("#qbline").style.left = $("#qbline2").style.left = pc(m.floor); $("#qbnow").textContent = "now " + Math.max(m.kick, m.snare) + " · quiet below " + m.floor + (S.audio.silent ? " · QUIET" : ""); }
+  if (big) { $("#qbkh").style.width = pc(held("kick", m.kick)); $("#qbsh").style.width = pc(held("snare", m.snare)); $("#qbk").style.width = pc(m.kick); $("#qbs").style.width = pc(m.snare); $("#qbline").style.left = $("#qbline2").style.left = pc(m.floor); $("#qbnow").textContent = "now " + Math.max(m.kick, m.snare) + " · quiet below " + m.floor + (S.audio.silent ? " · QUIET" : ""); }
 }
 // ── the sound going out (after the slow auto gain and the quiet mute), the same sound the TVs and viewers hear
 function outLook(x){
@@ -753,8 +763,8 @@ function openMeter(){
   const m = (S.audio && S.audio.meter) || {floor: 5000, max: 20000};
   showSheet(`<h2>Auto backdrop</h2><div class="hint">The backdrop comes on when the band goes quiet, the same moment the lights dim. Quiet means kick and snare both under the amber line. The line is shared with the lights: moving it here moves it there.</div>
     <div class="seg" id="abseg" style="display:flex;margin-top:10px"><button data-v="1" class="${S.auto_backdrop ? "on" : ""}">Auto backdrop on</button><button data-v="0" class="${S.auto_backdrop ? "" : "on"}">Off</button></div>
-    <div id="qbig" style="margin-top:14px"><div class="qrow"><b>Kick</b><div class="qbar"><i id="qbk"></i><em id="qbline"></em></div></div>
-      <div class="qrow"><b>Snare</b><div class="qbar"><i id="qbs" class="sn"></i><em id="qbline2"></em></div></div>
+    <div id="qbig" style="margin-top:14px"><div class="qrow"><b>Kick</b><div class="qbar"><i id="qbkh" class="hold"></i><i id="qbk"></i><em id="qbline"></em></div></div>
+      <div class="qrow"><b>Snare</b><div class="qbar"><i id="qbsh" class="hold sn"></i><i id="qbs" class="sn"></i><em id="qbline2"></em></div></div>
       <div class="hint" id="qbnow"></div></div>
     <label style="margin-top:12px">Quiet below</label><input type="range" id="qslider" min="1" max="1000" value="${thToSlider(m.floor)}" style="width:100%">
     <div class="row" style="margin-top:14px"><button class="btn" style="margin-left:auto" onclick="closeSheet()">Done</button></div>`);

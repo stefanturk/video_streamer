@@ -428,7 +428,7 @@ function paint() {
   if (booted && !stream) why = "<b>Your camera was switched off</b> to save your battery. Tap <b>Join again</b> to carry on filming.";
   else if (moved && !stream) why = "<b>Filming moved to your other tab.</b> Tap below to film from this one instead.";
   else if (!stream) why = "Film the show with your phone. Press <b>★ Feature me</b> and your camera is on the big screen.";
-  else if (L.closed) why = "<b>Wait for the show to begin.</b> Keep this page open; you join by yourself.";
+  else if (L.closed) why = "<b>Filming is closed for now.</b> Keep this page open: you join by yourself when the control room opens it.";
   else if (L.error === "code") why = "<b>This film link needs a code.</b> Scan the QR code on the iPad again.";
   else if (L.lost) why = "";
   else if (L.full) why = "<b>The show is full</b> right now. Trying again…";

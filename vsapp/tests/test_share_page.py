@@ -69,3 +69,12 @@ class ShareZoomTests(unittest.TestCase):
         self.assertIn('<script src="/vendor/filmcam.js"></script>', page)
         self.assertIn("crop.command(", page)
         self.assertIn("new Worker(", page)          # a background tab stops requestAnimationFrame; a worker's timer keeps going
+
+
+class ClosedWordingTests(unittest.TestCase):
+    def test_filming_closed_says_so_and_does_not_blame_the_show(self):
+        # the owner, 2026-11-22: streaming (not recording), Filming closed, the share said "Wait for the show to begin": he read it as
+        # "shares only work while recording". Closed is the Filming switch in the Stream menu, so say that.
+        for page in ("share.html", "film.html"):
+            h = open(os.path.join(UI, page)).read()
+            self.assertIn('L.closed) why = "<b>Filming is closed for now.</b>', h, page)

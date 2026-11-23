@@ -409,7 +409,7 @@ class App:
         feat = self._featured(aid)
         line = self.director.featured()
         return {"ok": True, "guest": True, "show": self._streaming(), "featured": feat,
-                "backdrop": self._streaming() and bool(self._decision and self._decision.logo),   # Feature me is refused meanwhile
+                "backdrop": self._streaming() and self.director.backdrop_rule(),   # Feature me is refused meanwhile
                 "air_s": int(self._airtime.get(aid, 0.0)),               # seconds on the big screen this show: the thank-you
                 "ahead": line.index(aid) if aid in line else None,      # how many others pressed Feature me before this guest
                 "feature_left": round(max(0.0, self._guest_feat.get(aid, t) + self.s["interval"] - t), 1) if feat and not a.get("unlimited") else 0,

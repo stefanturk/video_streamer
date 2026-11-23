@@ -1632,6 +1632,14 @@ class GuestTests(unittest.TestCase):
         r = self.app.report(guest(feature=False), "1.2.3.4")
         self.assertFalse(r["backdrop"])
 
+    def test_with_no_phone_to_show_the_guest_is_not_told_the_backdrop_is_on(self):
+        # nothing else to show (a guests-only show) puts the logo up, but that is not the backdrop rule: Feature me must still work
+        self.t[0] += 60                                                 # phone "a" went quiet long ago: only the guest is left
+        r = self.app.report(guest(), "1.2.3.4"); r = self.app.report(guest(), "1.2.3.4")
+        self.assertTrue(self.app._decision.logo)                        # the logo is up because nothing else is
+        self.assertFalse(r["backdrop"])
+        self.assertTrue(self.app.report(guest(feature=True), "1.2.3.4")["featured"])
+
     def test_a_guest_holding_the_phone_upright_is_never_on_the_big_screen(self):
         # the owner, 2026-11-22: no vertical guest video; the page stops sending until the phone is sideways again
         r = self.app.report(guest(feature=True, landscape=False), "1.2.3.4")

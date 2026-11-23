@@ -129,6 +129,11 @@ class Director:
         out, self._refused = self._refused, []
         return out
 
+    def backdrop_rule(self) -> bool:
+        """Is the backdrop on by rule right now (the quiet with Auto backdrop, or the logo tapped), so Feature me is refused? Not the
+        same as "the logo is up": with nothing else to show the logo is up too, and then Feature me must still work."""
+        return self._logo_on(self.now(), any(k == "finger" for k, _ in self.holders))
+
     def featured(self) -> List[str]:
         return [a for k, a in self.holders if k == "feature"]
 

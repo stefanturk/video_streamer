@@ -2630,3 +2630,98 @@ class DriveTests(unittest.TestCase):
         app = App(os.path.join(self.dir, "plain.json"), FakeEngine(), Registry(), FakeAudio(), assets_dir=self.dir)
         self.assertIsNone(app.state()["drives"])
         with self.assertRaises(ValueError): app.drive_approve("C0FF")
+
+
+def screen(pid="guest-s1", **kw):
+    r = {"id": pid, "guest": True, "screen": True, "model": "Ana", "streaming": True}
+    r.update(kw); return r
+
+
+class ScreenShareTests(unittest.TestCase):
+    """Session 4 (2026-11-22): a computer shares its screen from /share. Picture only, never recorded, no Feature me, no timeout,
+    at most 2 at once; its tile says how it is used: "Backdrop in silence" (the default) or "Show while playing"."""
+    def setUp(self):
+        self.dir = tempfile.mkdtemp(); self.t = [1000.0]
+        self.eng = FakeEngine(); self.eng.live = []; self.eng.keyframes = {}
+        self.app = App(os.path.join(self.dir, "settings.json"), self.eng, Registry(now=lambda: self.t[0]), FakeAudio(),
+                       assets_dir=os.path.join(self.dir, "assets"), now=lambda: self.t[0], srt_base=9000)
+        self.app.set_output("hdmi"); self.app.start_show()
+        self.app.report(rep("a"), "1.2.3.4")
+
+    def later(self, s, r=None):
+        for _ in range(int(s * 4)):
+            self.t[0] += 0.25
+            if r is not None and int(self.t[0] * 4) % 8 == 0:
+                self.app.report(r, "1.2.3.4")          # the page keeps polling
+            self.app.tick()
+
+    def angle(self, aid="guest-s1"):
+        return [x for x in self.app.state()["angles"] if x["id"] == aid][0]
+
+    def test_a_share_is_read_from_mediamtx_as_a_screen_and_its_tile_says_so(self):
+        self.assertTrue(self.app.report(screen(), "1.2.3.4")["ok"])
+        self.assertEqual(("screen", None, "rtsp://127.0.0.1:8554/guest-s1"), self.eng.defined["guest-s1"])
+        a = self.angle()
+        self.assertTrue(a["screen"]); self.assertEqual("backdrop", a["screen_role"]); self.assertEqual("Ana", a["name"])
+
+    def test_a_third_share_is_told_screen_share_is_full(self):
+        self.assertTrue(self.app.report(screen("guest-s1"), "1.2.3.4")["ok"])
+        self.assertTrue(self.app.report(screen("guest-s2"), "1.2.3.4")["ok"])
+        r = self.app.report(screen("guest-s3"), "1.2.3.4")
+        self.assertEqual((False, True, True), (r["ok"], r["full"], r["screen"]))
+        self.assertNotIn("guest-s3", self.eng.defined)
+
+    def test_shares_and_guest_cameras_have_their_own_places(self):
+        for i in range(8):
+            self.assertTrue(self.app.report(guest(f"guest-w{i}"), "1.2.3.4")["ok"])     # the Wi-Fi cameras are full...
+        self.assertTrue(self.app.report(screen(), "1.2.3.4")["ok"])                     # ...a share still gets in
+        self.app.guest_leave("guest-w0")
+        self.assertTrue(self.app.report(screen("guest-s2"), "1.2.3.4")["ok"])
+        self.assertTrue(self.app.report(guest("guest-w9"), "1.2.3.4")["ok"])            # and shares don't take a camera's place
+
+    def test_a_share_is_never_taken_off_for_a_hidden_page_or_sitting_still(self):
+        r = screen(hidden=True, moving=False, dark=True)                                 # the sharer went to the YouTube tab
+        self.app.report(r, "1.2.3.4")
+        self.later(120, r)
+        self.assertTrue(self.app.report(r, "1.2.3.4")["ok"])
+        self.assertIn("guest-s1", self.eng.defined)
+
+    def test_a_share_gets_no_level_command_and_its_feature_me_does_nothing(self):
+        r = self.app.report(screen(feature=True), "1.2.3.4")
+        self.assertEqual([], [c for c in r["commands"] if c["cmd"] == "level"])
+        self.assertEqual([], self.app.director.featured())
+
+    def test_the_director_hears_each_share_and_its_role(self):
+        self.app.report(screen(), "1.2.3.4")
+        self.assertEqual({"guest-s1": "backdrop"}, self.app.director.screens)
+        self.app.set_angle("guest-s1", {"screen_role": "playing"})
+        self.assertEqual("playing", self.angle()["screen_role"])
+        self.assertEqual({"guest-s1": "playing"}, self.app.director.screens)
+        with self.assertRaises(ValueError):
+            self.app.set_angle("guest-s1", {"screen_role": "sometimes"})
+
+    def test_a_playing_share_goes_on_air(self):
+        self.app.report(screen(), "1.2.3.4")
+        self.app.set_angle("guest-s1", {"screen_role": "playing"})
+        self.later(1)
+        self.assertEqual("guest-s1", self.eng.current)
+
+    def test_a_blocked_share_is_not_shown(self):
+        self.app.report(screen(), "1.2.3.4")
+        self.app.set_angle("guest-s1", {"screen_role": "playing", "enabled": False})
+        self.assertEqual({}, self.app.director.screens)
+        self.later(1)
+        self.assertNotEqual("guest-s1", self.eng.current)
+
+    def test_leaving_takes_the_share_off_the_director(self):
+        self.app.report(screen(), "1.2.3.4")
+        self.app.guest_leave("guest-s1")
+        self.assertEqual({}, self.app.director.screens)
+
+    def test_its_tile_photo_comes_from_its_own_keyframes(self):
+        self.app.report(screen(), "1.2.3.4")
+        self.eng.live = ["guest-s1"]; self.eng.keyframes["guest-s1"] = b"TS"
+        self.app.make_snapshot = lambda ts: b"JPEG" if ts == b"TS" else None
+        self.app.usb_snap_sync = True
+        self.later(3)
+        self.assertEqual(b"JPEG", self.app.registry.get_snapshot("guest-s1")[0])

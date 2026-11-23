@@ -1,0 +1,182 @@
+<!doctype html>
+<html lang="en">
+<head>
+<meta charset="utf-8">
+<script src="/vendor/clientlog.js"></script>
+<meta name="viewport" content="width=device-width, initial-scale=1, viewport-fit=cover">
+<title>Share your screen</title>
+<link rel="apple-touch-icon" href="/apple-touch-icon.png">
+<style>
+  :root { color-scheme: dark; --bg:#0c0d10; --card:#17181d; --fg:#eee; --dim:#8a8d98; --line:#2a2c34; --acc:#f5c400; --air:#e0242b; --ok:#1fa855;
+          --font:-apple-system, system-ui, sans-serif; }
+  * { box-sizing: border-box; }
+  html, body { margin: 0; min-height: 100%; background: var(--bg); color: var(--fg); font: 17px var(--font); }
+  main { max-width: 760px; margin: 0 auto; padding: 28px 20px 40px; display: flex; flex-direction: column; gap: 14px; }
+  h1 { font-size: 26px; margin: 0; }
+  .stage { position: relative; background: #000; aspect-ratio: 16/9; border-radius: 14px; overflow: hidden; border: 1px solid var(--line); }
+  body.air .stage { border: 6px solid var(--air); }
+  video { position: absolute; inset: 0; width: 100%; height: 100%; object-fit: contain; }
+  .pill { position: absolute; left: 10px; top: 10px; padding: 5px 10px; border-radius: 999px; font: 700 13px var(--font); letter-spacing: .05em;
+          background: rgba(0,0,0,.6); color: var(--dim); text-transform: uppercase; }
+  .pill.air { background: var(--air); color: #fff; }
+  .msg { color: var(--dim); line-height: 1.45; min-height: 1.5em; }
+  .msg b { color: var(--fg); }
+  .row { display: flex; gap: 10px; flex-wrap: wrap; }
+  input { flex: 1; min-width: 200px; padding: 12px 14px; border-radius: 12px; border: 1px solid var(--line); background: var(--card); color: var(--fg); font: 17px var(--font); }
+  button { padding: 15px 22px; border-radius: 14px; border: 0; font: 700 18px var(--font); cursor: pointer; }
+  #go { background: var(--acc); color: #000; }
+  #stop { background: #3a1416; color: #ffd9db; border: 1px solid #a3202a; display: none; }
+  #menu { background: var(--card); color: var(--fg); border: 1px solid var(--line); }
+  ul { margin: 0; padding-left: 20px; color: var(--dim); font-size: 15px; line-height: 1.5; }
+  .live { color: #ff6b6b; font-weight: 700; }
+</style>
+</head>
+<body>
+<main>
+  <h1>🖥 Share your screen</h1>
+  <div class="stage"><video id="v" autoplay muted playsinline></video><div class="pill" id="pill">not sharing</div></div>
+  <div class="msg" id="msg">Put this computer's screen on the big screen: a video, slides, anything.</div>
+  <div class="row"><input id="name" maxlength="40" placeholder="Your name" autocomplete="nickname"></div>
+  <div class="row"><button id="go">Share my screen</button><button id="stop">Stop sharing</button><button id="menu">← Menu</button></div>
+  <ul>
+    <li>Pick <b>Entire screen</b> (or a window), then play your video full screen.</li>
+    <li>Picture only: the show keeps the band's sound. Nothing is recorded.</li>
+    <li>You can switch to another tab or app. Keep this page open, it can be in the background.</li>
+  </ul>
+</main>
+<script>
+// A computer's screen in the show (2026-11-22): it reports and polls like a guest camera (/api/phone/poll, with screen: true) and
+// sends its screen to MediaMTX over WebRTC (WHIP, through /join/whip). No sound, no Feature me, no timeout, never recorded: the
+// control room decides when it shows ("Backdrop in silence" or "Show while playing"). The Pi makes its tile photo itself.
+const $ = s => document.querySelector(s);
+const v = $("#v"), msg = $("#msg"), pill = $("#pill");
+function store(k, val) { try { if (val === undefined) return localStorage.getItem(k); localStorage.setItem(k, val); } catch (e) { return null; } }
+let id = store("vs_screen_id");
+if (!id || !/^guest-s[a-z0-9]{10}$/.test(id)) {
+  id = "guest-s" + Array.from(crypto.getRandomValues(new Uint8Array(10)), b => "abcdefghijklmnopqrstuvwxyz0123456789"[b % 36]).join("");
+  store("vs_screen_id", id);
+}
+const q = new URLSearchParams(location.search);
+const code = q.get("code") || "", cq = code ? "&code=" + encodeURIComponent(code) : "";
+const nameBox = $("#name"), linkName = (q.get("name") || "").trim().slice(0, 40);
+if (linkName) store("vs_guest_name", linkName);
+nameBox.value = store("vs_guest_name") || "";
+if (nameBox.value) nameBox.parentNode.style.display = "none";          // asked once, on the menu page
+nameBox.addEventListener("input", () => { store("vs_guest_name", nameBox.value.trim()); kick(); });
+const can = !!(window.isSecureContext && navigator.mediaDevices && navigator.mediaDevices.getDisplayMedia);
+
+let stream = null, track = null, pc = null, sender = null, sendState = "off", last = null, ctl = null, looping = false, sharing = false, fresh = false;
+
+$("#go").onclick = async () => {
+  if (!can) return paint();
+  try {
+    stream = await navigator.mediaDevices.getDisplayMedia({audio: false, video: {width: {ideal: 1920}, height: {ideal: 1080}, frameRate: {ideal: 30, max: 30}}});
+  } catch (e) {
+    msg.innerHTML = e && e.name === "NotAllowedError" ? "<b>Not shared.</b> Tap Share my screen again and allow it (on a Mac: System Settings → Privacy → Screen Recording, for this browser)."
+      : "<b>Your screen couldn't be shared</b> (" + String((e && (e.name || e.message)) || e).replace(/[<>&]/g, "") + ").";
+    return;
+  }
+  track = stream.getVideoTracks()[0];
+  try { track.contentHint = "motion"; } catch (e) {}                  // a video: smooth beats sharp text
+  track.onended = () => stop();                                        // the browser's own "Stop sharing" bar
+  v.srcObject = stream;
+  sharing = true; fresh = true; last = null;
+  loop();
+};
+$("#stop").onclick = () => stop();
+$("#menu").onclick = () => { stop(); const m = new URLSearchParams(); if (code) m.set("code", code); if (store("vs_guest_name")) m.set("name", store("vs_guest_name")); location.href = "/video" + (m.toString() ? "?" + m : ""); };
+
+function leave() { try { navigator.sendBeacon("/join/leave?id=" + encodeURIComponent(id) + cq, new Blob([""], {type: "text/plain"})); } catch (e) {} }
+function stop() {
+  if (!sharing && !stream) return;
+  sharing = false; leave(); kick();
+  if (stream) stream.getTracks().forEach(t => t.stop());
+  stream = null; track = null; v.srcObject = null;
+  if (pc) { try { pc.close(); } catch (e) {} pc = null; }
+  sender = null; sendState = "off"; last = null;
+  paint();
+}
+addEventListener("pagehide", () => { if (sharing) leave(); });
+
+// --- the screen to MediaMTX (H.264: the show splices it without re-encoding) ---
+async function publish() {
+  if (!stream || !last || !last.ok) return;
+  if (pc) { try { pc.close(); } catch (e) {} }
+  const my = pc = new RTCPeerConnection();
+  sendState = "connecting";
+  const tx = my.addTransceiver(track, {direction: "sendonly"});
+  sender = tx.sender;
+  const h264 = (RTCRtpSender.getCapabilities("video") || {codecs: []}).codecs.filter(c => /h264/i.test(c.mimeType));
+  if (h264.length && tx.setCodecPreferences) tx.setCodecPreferences(h264);
+  my.onconnectionstatechange = () => {
+    if (my !== pc) return;
+    sendState = my.connectionState === "connected" ? "on" : my.connectionState;
+    if (["failed", "closed", "disconnected"].includes(my.connectionState)) setTimeout(() => { if (my === pc && sharing) publish(); }, 2000);
+    paint(); kick();
+  };
+  try {
+    await my.setLocalDescription(await my.createOffer());
+    await new Promise(r => { if (my.iceGatheringState === "complete") return r();
+      my.onicegatheringstatechange = () => my.iceGatheringState === "complete" && r(); setTimeout(r, 1500); });
+    const r = await fetch("/join/whip?id=" + id + cq, {method: "POST", headers: {"Content-Type": "application/sdp"}, body: my.localDescription.sdp});
+    if (!r.ok) throw new Error("whip " + r.status);
+    await my.setRemoteDescription({type: "answer", sdp: await r.text()});
+    try { const p = sender.getParameters(); (p.encodings && p.encodings[0] || {}).maxBitrate = 4000000; p.degradationPreference = "maintain-framerate"; await sender.setParameters(p); } catch (e) {}
+  } catch (e) {
+    sendState = "failed"; paint();
+    setTimeout(() => { if (my === pc && sharing) publish(); }, 3000);
+  }
+}
+
+// --- talk to the show: long-poll like a guest camera ---
+function kick() { if (ctl) ctl.abort(); }
+async function loop() {
+  if (looping) return; looping = true;
+  while (sharing) {
+    ctl = new AbortController();
+    const body = {id, guest: true, screen: true, model: nameBox.value.trim() || "Screen", streaming: sendState === "on", code, fresh};
+    try {
+      const r = await fetch("/api/phone/poll?wait=" + (last && last.ok ? 4 : 0), {method: "POST", body: JSON.stringify(body),
+        headers: {"Content-Type": "application/json"}, signal: ctl.signal, cache: "no-store"});
+      const was = last; last = await r.json();
+      if (!sharing) break;
+      fresh = false;
+      if (last.booted) { stop(); break; }
+      if (last.ok && (!was || !was.ok)) publish();
+      paint();
+      if (!last.ok) await new Promise(r => setTimeout(r, 10000));
+    } catch (e) {
+      if (e.name !== "AbortError") { last = last && Object.assign({}, last, {lost: true}); paint(); await new Promise(r => setTimeout(r, 2000)); }
+    }
+  }
+  looping = false;
+}
+
+// --- what the sharer sees ---
+function paint() {
+  const L = last || {}, onAir = !!(stream && L.ok && L.on_air && !L.lost);
+  document.body.classList.toggle("air", onAir);
+  pill.className = "pill" + (onAir ? " air" : "");
+  pill.textContent = !stream ? "not sharing" : onAir ? "● on the big screen" : sendState === "on" ? "ready" : "connecting…";
+  $("#go").style.display = stream ? "none" : "";
+  $("#stop").style.display = stream ? "" : "none";
+  let why;
+  if (!can) why = "<b>This browser can't share its screen.</b> Open this page on a computer, in Chrome, Safari or Firefox.";
+  else if (!stream) why = "Put this computer's screen on the big screen: a video, slides, anything.";
+  else if (L.lost) why = "<b>Lost the show.</b> Check this computer is on the party Wi-Fi. Trying again…";
+  else if (L.error === "code") why = "<b>This link needs the show code.</b> Open the link from the QR code again.";
+  else if (L.full) why = "<b>Screen share is full, try again soon.</b> Two screens are shared already; keep this page open and you join by yourself.";
+  else if (L.closed) why = "<b>Wait for the show to begin.</b> Keep this page open; you join by yourself.";
+  else if (!L.ok) why = "Joining the show…";
+  else if (L.blocked) why = "The director has <b>turned your screen off</b> for now.";
+  else if (sendState !== "on") why = "Connecting your screen…";
+  else if (onAir) why = "<span class='live'>● Your screen is on the big screen.</span> Play your video now.";
+  else if (!L.show) why = "<b>Shared.</b> The show hasn't started: the control room puts your screen up when it does.";
+  else why = "<b>Shared.</b> The control room decides when your screen is on the big screen.";
+  msg.innerHTML = why;
+}
+setInterval(paint, 1000);
+paint();
+</script>
+</body>
+</html>

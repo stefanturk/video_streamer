@@ -47,6 +47,8 @@ MAX_PHONES = 16        # real phones (host.local app); a new id beyond this is r
 GUEST_COMMANDS = ("zoom", "crop", "keyframe", "level")     # all a browser can do; never purge, delete or record
 GUEST_MAX_LOCAL = 8    # guests filming from the show's own Wi-Fi at once (they never touch the internet link)
 GUEST_MAX_REMOTE = 4   # guests filming from the internet (through the tunnel): each one uses the venue's internet link
+SCREEN_MAX = 2         # computers sharing their screen at once (2026-11-22), wherever they are: counted apart from the cameras
+SCREEN_ROLES = ("backdrop", "playing")   # "Backdrop in silence" (the default) / "Show while playing" (vsapp.director)
 GUEST_HIDDEN_S = 20.0  # a guest page hidden (locked screen, another app) this long is taken off: its camera is dead anyway
 GUEST_DARK_S = 20.0    # ...or a picture this dark this long (a pocket, face down on a table)
 GUEST_IDLE_S = 300.0   # ...or a phone lying still this long that nobody featured or put on air (put down, forgotten)
@@ -196,7 +198,7 @@ class App:
         self.make_snapshot = self._ffmpeg_snapshot  # one keyframe of TS -> a JPEG (the USB camera's tile photo)
         self.usb_snap_sync = False                # tests: make the photo in the tick instead of a thread
         self._usb_dev: Optional[str] = None
-        self._usb_snap_at = 0.0
+        self._snap_at: Dict[str, float] = {}     # usb / screen angle -> when its last tile photo was made from a keyframe
         self._usb_snapping = False
         self._bd_id: Optional[str] = None         # the backdrop on now: picked at random from the set each time it comes on
         self._bd_on = False
@@ -362,14 +364,20 @@ class App:
                 if not self.s.get("guests_open", True):
                     return {"ok": False, "closed": True, "guest": True, "show": self._streaming(), "commands": []}
                 remote = bool(r.get("remote"))           # set by the server from how the request arrived, never by the guest
-                active = [g for g in self._guests() if self.registry.age(g) is not None and self.registry.age(g) <= CONTACT_S
-                          and bool(self.s["angles"][g].get("remote")) == remote]
-                if len(active) >= (self.guest_max_remote if remote else self.guest_max_local):
+                scr = r.get("screen") is True
+                live = [g for g in self._guests() if self.registry.age(g) is not None and self.registry.age(g) <= CONTACT_S
+                        and bool(self.s["angles"][g].get("screen")) == scr]
+                if scr and len(live) >= SCREEN_MAX:
+                    return {"ok": False, "full": True, "guest": True, "screen": True, "show": self._streaming(), "commands": []}
+                active = [g for g in live if bool(self.s["angles"][g].get("remote")) == remote]
+                if not scr and len(active) >= (self.guest_max_remote if remote else self.guest_max_local):
                     return {"ok": False, "full": True, "guest": True, "show": self._streaming(), "commands": []}
                 a = {"name": "Guest", "port": None, "audio_channels": [], "enabled": True, "order": 1000 + len(self.s["angles"]),
                      "guest": True, "remote": remote}
+                if scr:
+                    a.update(screen=True, screen_role="backdrop")
                 self.s["angles"][aid] = a
-                self.engine.define(aid, "guest", path=f"{self.guest_read.rstrip('/')}/{aid}")
+                self.engine.define(aid, "screen" if scr else "guest", path=f"{self.guest_read.rstrip('/')}/{aid}")
                 self.director.set_kept_out(self._kept_out())
                 self.log("guest", angle=aid, on=True)
             if r.get("model"):
@@ -377,10 +385,10 @@ class App:
             if self.s["show"]:
                 self._guest_names[aid] = a["name"]
             cmds = self.registry.report(r)            # status + tile photo age; the camera commands (zoom, crop...) go to the guest
-            if self._streaming() and aid not in self._leveled:
+            if self._streaming() and aid not in self._leveled and not a.get("screen"):
                 self._leveled.add(aid)                # "this is level" at the start of each show, like a phone (the page's tipped warning)
                 cmds = cmds + [{"cmd": "level"}]
-            f = bool(r.get("feature"))
+            f = bool(r.get("feature")) and not a.get("screen")       # a screen share has no Feature me
             if f != self._feature_said.get(aid, False):
                 self._feature_said[aid] = f
                 if not f:
@@ -390,7 +398,7 @@ class App:
                     self.director.feature(aid, True)
                     self._guest_feat[aid] = self.now()
                     self.log("feature", angle=aid, on=True)
-            why = self._gave_up(aid, r)
+            why = "" if a.get("screen") else self._gave_up(aid, r)   # a share's page is hidden on purpose (the sharer is on YouTube): no timeout
             if why:
                 self._booted[aid] = why
                 self.log("guest_boot", angle=aid, why=why)
@@ -416,7 +424,7 @@ class App:
         a, t = self.s["angles"][aid], self.now()
         feat = self._featured(aid)
         line = self.director.featured()
-        return {"ok": True, "guest": True, "show": self._streaming(), "featured": feat,
+        return {"ok": True, "guest": True, "screen": bool(a.get("screen")), "show": self._streaming(), "featured": feat,
                 "backdrop": self._streaming() and self.director.backdrop_rule(),   # Feature me is refused meanwhile
                 "air_s": int(self._airtime.get(aid, 0.0)),               # seconds on the big screen this show: the thank-you
                 "ahead": line.index(aid) if aid in line else None,      # how many others pressed Feature me before this guest
@@ -452,6 +460,7 @@ class App:
         self._client_ip.pop(aid, None)
         self._leveled.discard(aid)
         self._giving_up.pop(aid, None)
+        self._snap_at.pop(aid, None)
         self.director.feature(aid, False)
         self.director.set_kept_out(self._kept_out())
         self.log("guest", angle=aid, on=False)
@@ -610,6 +619,8 @@ class App:
         before = self._decision
         smart = self._smart_pick if self.s["control"] == "smart" else None
         self._guest_turns(after=False)
+        self.director.set_screens({aid: a.get("screen_role", "backdrop") for aid, a in self.s["angles"].items()
+                                   if a.get("screen") and a.get("enabled", True)})
         d = self.director.update(self._available(), st.get("current"), silent=self._silent, smart_choice=smart)
         self._decision = d
         for aid in self.director.take_refused():    # Feature me while the backdrop shows: turned down, not a turn used
@@ -672,6 +683,10 @@ class App:
                 a["audio_channels"] = sorted({int(c) for c in fields["audio_channels"]})
             if "snapshot_every" in fields:
                 a["snapshot_every"] = max(0, int(fields["snapshot_every"]))
+            if "screen_role" in fields and a.get("screen"):
+                if fields["screen_role"] not in SCREEN_ROLES:
+                    raise ValueError("screen_role must be backdrop or playing")
+                a["screen_role"] = fields["screen_role"]
             if "unlimited" in fields and a.get("guest"):
                 a["unlimited"] = bool(fields["unlimited"])  # a guest the director lets stay on the big screen as long as they like
             if "enabled" in fields:
@@ -796,25 +811,36 @@ class App:
         if "usb" not in set(self.engine.status().get("live", [])):
             return
         self.registry.report({"id": "usb", "model": "USB camera", "streaming": True})
+        self._key_photo("usb", a)
+
+    def _screen_photos(self):
+        """A screen share's tile photo is made here from its own keyframes: the sharing tab is hidden (the sharer is on YouTube), and a
+        hidden tab's timers are slowed down too much to send photos."""
+        live = set(self.engine.status().get("live", []))
+        for aid, a in list(self.s["angles"].items()):
+            if a.get("screen") and aid in live:
+                self._key_photo(aid, a)
+
+    def _key_photo(self, aid: str, a: dict):
         kf = getattr(self.engine, "key_frame", None)
         every = self._photo_every(a)
-        if kf is None or every <= 0 or self._usb_snapping or self.now() - self._usb_snap_at < max(2.0, every):
+        if kf is None or every <= 0 or self._usb_snapping or self.now() - self._snap_at.get(aid, -1e9) < max(2.0, every):
             return
-        ts = kf("usb")
+        ts = kf(aid)
         if not ts:
             return
-        self._usb_snap_at = self.now()
+        self._snap_at[aid] = self.now()
         if self.usb_snap_sync:
-            self._usb_photo(ts)
+            self._usb_photo(ts, aid)
         else:
             self._usb_snapping = True
-            threading.Thread(target=self._usb_photo, args=(ts,), daemon=True).start()
+            threading.Thread(target=self._usb_photo, args=(ts, aid), daemon=True).start()
 
-    def _usb_photo(self, ts: bytes):
+    def _usb_photo(self, ts: bytes, aid: str = "usb"):
         try:
             jpeg = self.make_snapshot(ts)
-            if jpeg:
-                self.registry.set_snapshot("usb", jpeg)
+            if jpeg and aid in self.s["angles"]:
+                self.registry.set_snapshot(aid, jpeg)
         except Exception:
             pass
         finally:
@@ -1849,6 +1875,7 @@ class App:
                 self.zoom_off()                       # nobody touched the zoomed picture for a while: ease back out
             self._forget_guests()
             self._usb_tick()
+            self._screen_photos()
             t = self.now()
             dt = t - self._air_t if self._air_t else 0.0
             self._air_t = t
@@ -1886,6 +1913,7 @@ class App:
                 away = v is None and not a.get("guest") and not a.get("usb")     # a phone from last time, not here (yet) this power-up
                 angles.append({"id": aid, "name": a["name"], "kind": "guest" if a.get("guest") else "usb" if a.get("usb") else "phone", "port": a["port"],
                                "guest": bool(a.get("guest")), "remote": bool(a.get("remote")), "unlimited": bool(a.get("unlimited")),
+                               "screen": bool(a.get("screen")), "screen_role": a.get("screen_role") if a.get("screen") else None,
                                "audio_channels": a["audio_channels"], "enabled": a.get("enabled", True),
                                "snapshot_every": a.get("snapshot_every", self.s["snapshot_every"]),
                                "phone": v, "live": aid in live, "on_air": st.get("current") == aid,

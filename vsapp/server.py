@@ -26,7 +26,7 @@ GUEST_ID = re.compile(r"guest-[a-z0-9]{4,16}")
 CSP = ("default-src 'self'; script-src 'self' 'unsafe-inline'; style-src 'self' 'unsafe-inline'; img-src 'self' data: blob:; "
        "media-src 'self' blob: mediastream:; worker-src blob:; connect-src *; frame-ancestors 'self'; base-uri 'none'; form-action 'self'")
 # What the guests' https door serves: the guest pages and what they need, nothing of the control room.
-TLS_GET = {"/video", "/video.html", "/film", "/film.html", "/join", "/join.html", "/watch", "/watch.html", "/api/addresses", "/health", "/vendor/hls.min.js", "/vendor/program.js", "/vendor/filmcam.js", "/apple-touch-icon.png", "/film/upload/status", "/film/send", "/film/send.html", "/api/access", "/vendor/qrcode.js", "/vendor/clientlog.js"}
+TLS_GET = {"/video", "/video.html", "/film", "/film.html", "/share", "/share.html", "/join", "/join.html", "/watch", "/watch.html", "/api/addresses", "/health", "/vendor/hls.min.js", "/vendor/program.js", "/vendor/filmcam.js", "/apple-touch-icon.png", "/film/upload/status", "/film/send", "/film/send.html", "/api/access", "/vendor/qrcode.js", "/vendor/clientlog.js"}
 TLS_POST = {"/api/phone/report", "/api/phone/poll", "/api/phone/snapshot", "/join/whip", "/join/leave", "/film/upload/start", "/film/upload/chunk", "/api/watch/hello", "/api/client_log"}
 
 
@@ -283,7 +283,7 @@ def make_handler(app):
                 return
             if self._tls() and path not in TLS_GET and not re.fullmatch(r"/program/[\w\-]+\.(m3u8|ts)", path):
                 return self._send(404, {"error": "not found"})        # the guests' door: no control room, photos or settings
-            self._csp = path in ("/video", "/video.html", "/film", "/film.html", "/join", "/join.html", "/watch", "/watch.html", "/film/send", "/film/send.html")
+            self._csp = path in ("/video", "/video.html", "/film", "/film.html", "/share", "/share.html", "/join", "/join.html", "/watch", "/watch.html", "/film/send", "/film/send.html")
             if path in ("/", "/index.html"):
                 with open(os.path.join(UI_DIR, "index.html"), "rb") as fh:
                     return self._send(200, fh.read(), "text/html; charset=utf-8")
@@ -300,6 +300,15 @@ def make_handler(app):
                 if path.startswith("/join"):                  # the old name: links and QR codes printed before 0.20 keep working
                     return self._send(302, b"", "text/plain", {"Location": "/film"})
                 with open(os.path.join(UI_DIR, "film.html"), "rb") as fh:
+                    return self._send(200, fh.read(), "text/html; charset=utf-8")
+            if path in ("/share", "/share.html"):     # a computer shares its screen (2026-11-22): https only, like /film (the browser needs it)
+                if not isinstance(self.connection, ssl.SSLSocket):
+                    tls = getattr(app, "tls_port", None)
+                    if not tls:
+                        return self._send(404, {"error": "screens can't be shared here"})
+                    host = (self.headers.get("Host") or "host.local").split(":")[0]
+                    return self._send(302, b"", "text/plain", {"Location": f"https://{host}{'' if tls == 443 else ':%d' % tls}/share"})
+                with open(os.path.join(UI_DIR, "share.html"), "rb") as fh:
                     return self._send(200, fh.read(), "text/html; charset=utf-8")
             if path in ("/video", "/video.html"):                     # the one page a QR code points at: Film or Watch
                 with open(os.path.join(UI_DIR, "video.html"), "rb") as fh:

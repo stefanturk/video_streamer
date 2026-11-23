@@ -17,6 +17,7 @@
   a.watch { background: #1f2430; border: 1px solid #343a4a; }
   a.big small { display: block; margin-top: 6px; font-size: 14px; font-weight: 400; opacity: .8; }
   a.share { background: #151922; border: 1px solid #343a4a; }
+  a.screen { background: #1f2430; border: 1px solid #343a4a; }
   a.off { opacity: .4; pointer-events: none; }
   #qrov { position: fixed; inset: 0; z-index: 10; background: #fff; color: #111; display: none; flex-direction: column; align-items: center; justify-content: center; gap: 14px; padding: 16px; text-align: center; }
   #qrov.on { display: flex; }
@@ -41,6 +42,7 @@
     <p id="hi"></p>
     <a id="film" class="big film off" href="#">🎥 Film<small>add your phone as a camera</small></a>
     <a id="watch" class="big watch off" href="#">📺 Watch<small>the live picture</small></a>
+    <a id="screen" class="big screen off" href="#" style="display:none">🖥 Share your screen<small>put this computer's screen on the big screen</small></a>
     <a id="share" class="big share off" href="#">📱 Share QR<small>show a code so someone else can join</small></a>
   </div>
   <div id="note"></div>
@@ -62,6 +64,10 @@ function here(u, path, code) {                  // keep the address this page wa
   return x.toString();
 }
 let addr = null, lastCode = "", access = null;
+// Share your screen (2026-11-22): computers only. On https the browser says whether it can; on the show's plain http it can't say, so a
+// computer is told apart from a phone or tablet by what it is (an iPad calls itself a Mac, but has a touch screen).
+const ua = navigator.userAgent, desktop = !/Android|iPhone|iPad|iPod|Mobile/i.test(ua) && !(/Macintosh/.test(ua) && navigator.maxTouchPoints > 1);
+const canScreen = desktop && (window.isSecureContext ? !!(navigator.mediaDevices && navigator.mediaDevices.getDisplayMedia) : true);
 // The name is asked once, here, and never again (2026-11-19): kept on this phone and handed to /film and /watch in the link, because
 // those can be another origin (https, or another address) with their own storage.
 function store(k, v) { try { if (v === undefined) return localStorage.getItem(k) || ""; localStorage.setItem(k, v); } catch (e) { return ""; } }
@@ -89,7 +95,8 @@ function open_(code) {
   if (!local && !code && acc.watch !== "open") { $("share").classList.add("off"); $("choices").style.display = "none"; $("gate").style.display = "block"; return; }
   if (acc.film === "off") $("note").textContent = "Filming opens when the show begins. You can open Film now: it joins by itself.";
   if (!local && !code && acc.film !== "open") { $("film").classList.add("off"); $("film").querySelector("small").textContent = "needs the show code: enter it below"; $("gate").style.display = "block"; }
-  else if (r.join && r.join.length) { $("film").querySelector("small").textContent = "add your phone as a camera"; $("film").href = withName(here(r.join[0].startsWith("/") ? "https://x" + r.join[0] : r.join[0], r.join[0].startsWith("/") ? r.join[0] : null, code)); $("film").classList.remove("off"); }
+  else if (r.join && r.join.length) { $("film").querySelector("small").textContent = "add your phone as a camera"; $("film").href = withName(here(r.join[0].startsWith("/") ? "https://x" + r.join[0] : r.join[0], r.join[0].startsWith("/") ? r.join[0] : null, code)); $("film").classList.remove("off");
+    if (canScreen) { const x = new URL($("film").href); x.pathname = "/share"; $("screen").href = x.toString(); $("screen").classList.remove("off"); $("screen").style.display = ""; } }
   else $("note").textContent = "Filming isn't open here right now.";
   if (!local) {
     if (acc.watch === "off") $("watch").querySelector("small").textContent = "not open online: watch on the show Wi-Fi";

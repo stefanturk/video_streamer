@@ -189,3 +189,21 @@ class UsbCameraSourceTests(unittest.TestCase):
         e = Engine(hold=1.0)
         e.define("usb", "usb", path="/dev/x", size=(1920, 1080))
         self.assertEqual("phone", e.sw.kinds.get("usb", "phone"))
+
+
+class ScreenShareSourceTests(unittest.TestCase):
+    def test_a_screen_share_is_read_like_a_guest_but_never_recorded(self):
+        """the owner, 2026-11-22: screen shares are just for streaming fun, we don't record them."""
+        from unittest import mock
+        import vsapp.engine as eng
+        spy = _SpyRecorder(); spy.tap = lambda name, data: None
+        e = Engine(hold=1.0, recorder=spy)
+        e.define("guest-s1", "screen", path="rtsp://127.0.0.1:8554/guest-s1")
+        seen = {}
+        with mock.patch.object(eng, "pull_reader", lambda *a: seen.update(args=a)):
+            e._start_source("guest-s1")
+            wait_for(lambda: "args" in seen, 3)
+        self.assertEqual(("guest-s1", "rtsp://127.0.0.1:8554/guest-s1"), seen["args"][:2])
+        self.assertIsNone(seen["args"][-1])
+        e.undefine("guest-s1")
+        self.assertEqual([], spy.closed)

@@ -304,7 +304,7 @@ class Engine:
         self._running = threading.Event()
         self._main: Optional[threading.Thread] = None
         self.frames_in = 0
-        self.last_key: Dict[str, bytes] = {}        # usb angle -> its latest keyframe (PAT/PMT + packets): the tile photo is decoded from it
+        self.last_key: Dict[str, bytes] = {}        # usb / screen angle -> its latest keyframe (PAT/PMT + packets): the tile photo is decoded from it
         self.show_audio = show_audio                # showaudio.Relay or None: the show's sound, muxed into the program
         self.mux = AudioMux(show_audio, hls_ffmpeg, self._fan, log=log) if show_audio is not None else None
         self.recorder = recorder                    # vsswitch.record.Recorder or None: the bytes of every GUEST stream are tapped to it (phones are not: their 4K stays on the phone)
@@ -325,7 +325,8 @@ class Engine:
 
     # --- configuration ----------------------------------------------------------------------
     def define(self, name: str, kind: str, port: Optional[int] = None, path: Optional[str] = None, size: Optional[tuple] = None):
-        """Declare an angle. kind: phone (SRT on `port`), clip (looping TS `path`), guest (read from the URL `path`) or usb (the v4l2
+        """Declare an angle. kind: phone (SRT on `port`), clip (looping TS `path`), guest (read from the URL `path`), screen (a computer's
+        screen share, read like a guest but never recorded) or usb (the v4l2
         camera `path`, at `size`: a new size restarts it)."""
         new = {"kind": kind, "port": port, "path": path}
         if size is not None:
@@ -451,6 +452,8 @@ class Engine:
             target, args = file_reader, (name, src["path"] or self.sim_files[name], _Gated(self.q, ev), ev)
         elif src["kind"] == "guest":
             target, args = pull_reader, (name, src["path"], self.pull_ffmpeg, _Gated(self.q, ev), ev, 1.0, self.recorder.tap if self.recorder else None)
+        elif src["kind"] == "screen":                # the owner, 2026-11-22: a screen share is just for streaming fun, never recorded
+            target, args = pull_reader, (name, src["path"], self.pull_ffmpeg, _Gated(self.q, ev), ev, 1.0, None)
         elif src["kind"] == "usb":
             target, args = webcam_reader, (name, src["path"], src.get("size") or (1920, 1080), self.pull_ffmpeg, _Gated(self.q, ev), ev, 1.0,
                                            self.recorder.tap if self.recorder else None)     # the Pi has no copy of it anywhere else: it is recorded like a guest
@@ -472,7 +475,7 @@ class Engine:
             if name not in self._stops:        # a source we have since stopped
                 continue
             self.frames_in += 1
-            if f.key and (self.sources.get(name) or {}).get("kind") == "usb":
+            if f.key and (self.sources.get(name) or {}).get("kind") in ("usb", "screen"):     # their tile photo is made here
                 self.last_key[name] = b"".join(f.psi + f.packets)
             with self.lock:
                 pkts = self.sw.on_frame(name, f)

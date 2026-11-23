@@ -660,6 +660,14 @@ class JoinServerTests(unittest.TestCase):
         self.assertEqual(200, code); self.assertIn(b"Feature me", body)
         self.assertIn(b"film", body.lower()); self.assertNotIn(b"host.local join", body)
 
+    def test_the_share_page_is_served_over_https(self):
+        code, body = self.call("/share")
+        self.assertEqual(200, code); self.assertIn(b"getDisplayMedia", body)
+
+    def test_a_screen_share_polls_over_https(self):
+        code, body = self.call("/api/phone/poll?wait=0", json.dumps({"id": "guest-s1abc", "guest": True, "screen": True, "model": "Ana"}).encode())
+        self.assertEqual(200, code); self.assertTrue(json.loads(body)["screen"])
+
     def test_the_old_join_link_goes_to_film(self):
         import http.client
         port = int(self.base.rsplit(":", 1)[1].split("/")[0])
@@ -852,7 +860,7 @@ class JoinServerTests(unittest.TestCase):
         self.assertEqual(403, stranger[0])                                                  # a new one from the internet waits
 
     # Every route the guests' door serves must be classified here. Adding a route to TLS_GET/TLS_POST without saying who may call it fails this.
-    PAGES = {"/video", "/video.html", "/film", "/film.html", "/join", "/join.html", "/film/send", "/film/send.html", "/vendor/filmcam.js",
+    PAGES = {"/video", "/video.html", "/film", "/film.html", "/share", "/share.html", "/join", "/join.html", "/film/send", "/film/send.html", "/vendor/filmcam.js",
              "/apple-touch-icon.png", "/api/addresses", "/health", "/api/access",
              "/vendor/qrcode.js", "/vendor/clientlog.js"}                                  # no code needed to load (they are pages and harmless data)
     WATCHING = {"/watch", "/watch.html", "/vendor/program.js", "/vendor/hls.min.js"}      # through the tunnel only as the Watching switch says
@@ -976,3 +984,12 @@ class JoinServerTests(unittest.TestCase):
         c.request("GET", "/join", headers={"Host": "192.168.68.52:9200"})
         r = c.getresponse()
         self.assertEqual((302, "https://192.168.68.52:9443/film"), (r.status, r.getheader("Location")))
+
+    def test_share_on_plain_http_sends_you_to_https(self):
+        srv = serve(self.app, port=0, host="127.0.0.1"); self.addCleanup(srv.shutdown)
+        self.app.tls_port = 9443
+        import http.client
+        c = http.client.HTTPConnection("127.0.0.1", srv.server_address[1], timeout=5)
+        c.request("GET", "/share", headers={"Host": "192.168.68.52:9200"})
+        r = c.getresponse()
+        self.assertEqual((302, "https://192.168.68.52:9443/share"), (r.status, r.getheader("Location")))

@@ -40,6 +40,7 @@ ZOOM_SCALE = 2.0       # tap on the program view: the stream zooms 2x on that sp
 ZOOM_RAMP_S = 1.2      # ... easing in over 1.2 s, and out over 1.5 s on the second tap
 ZOOM_OUT_RAMP_S = 1.5
 ZOOM_MOVE_RAMP_S = 0.5 # holding to pan: each step glides to the next
+FEED_GAP_HOLD_S = 8.0  # the lights' feed stops mid-quiet (it reads as unknown 3 s in): the quiet holds this long after the last reading
 ZOOM_IDLE_S = 45.0     # zoomed and untouched this long: it eases back out by itself (a forgotten zoom must not freeze the show)
 APP_VERSION = "0.21"   # the phone app this server ships (dist/videostreamer-debug.apk); older ones are named in the ready check
 MAX_PHONES = 16        # real phones (host.local app); a new id beyond this is refused, known ones keep working
@@ -141,6 +142,7 @@ class App:
         self.assets: Dict = {}
         self.silence = SilenceDetector(self.s["silence_s"])
         self.autodim = AutoDim()
+        self._sf_at = None                          # when the lights last gave an Auto Dim reading
         self.picker: Optional[SmartPicker] = None
         self._smart_pick: Optional[str] = None
         self._last_audio = ([], None)
@@ -1772,11 +1774,11 @@ class App:
             self.changed.notify_all()
 
     def _gate_sound(self):
-        """The show's sound follows the quiet: muted while the backdrop's quiet holds, open the moment the band plays. No word from
-        the lights is never quiet (the sound stays on rather than vanish with a dead feed)."""
+        """The show's sound follows the quiet: muted while the backdrop's quiet holds, open the moment the band plays. A short pause in
+        the lights' feed rides through like the backdrop does; no word from them for longer is never quiet (the sound comes back)."""
         relay = getattr(self.engine, "show_audio", None)
         if relay is not None and hasattr(relay, "set_quiet"):
-            relay.set_quiet(bool(self.silence.silent) and bool(getattr(self.audio, "online", True)) and bool(self.s.get("quiet_mute", True)))
+            relay.set_quiet(bool(self.silence.silent) and bool(self.s.get("quiet_mute", True)))
 
     def _sound_state(self) -> dict:
         relay = getattr(self.engine, "show_audio", None)
@@ -1831,6 +1833,10 @@ class App:
             sf = getattr(self.audio, "silent_for", None)
             if sf is not None:                        # the lights publish their Auto Dim clock: follow it exactly
                 silent = self.silence.silent = self.autodim.update(sf, self.now())
+                self._sf_at = self.now()
+            elif (self.autodim.silent and self._sf_at is not None and not getattr(self.audio, "online", True)
+                  and self.now() - self._sf_at <= FEED_GAP_HOLD_S):
+                silent = self.silence.silent = True   # the feed paused in the quiet (a stall of the lights' server): ride it out, no camera flash
             else:                                     # older lights build: the slow no_signal flag
                 self.silence.quiet_s = self.s["silence_s"]
                 silent = self.silence.update(no_signal, self.now())

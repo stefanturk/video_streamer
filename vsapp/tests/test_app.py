@@ -1283,6 +1283,45 @@ class AppTests(unittest.TestCase):
         self.t[0] += 0.1; self.app.tick()
         self.assertNotEqual(self.eng.last("override"), "logo")
 
+    def _sf_quiet(self):
+        self._logo(); self.app.reload_assets(); self.app.set_band("Band A")
+        self.app.set_output("hdmi"); self.app.start_show()
+        for pid in ("a", "b"):
+            self.app.report(rep(pid), "1.2.3.4")
+        self.audio.online = True; self.audio.silent_for = 0.0; self.app.tick()
+        self.t[0] += 3; self.audio.silent_for = 3.0; self.app.report(rep("a"), "1.2.3.4"); self.app.report(rep("b"), "1.2.3.4"); self.app.tick()
+        self.assertEqual("logo", self.eng.last("override"))
+
+    def _gap(self, seconds, step=0.25):
+        """The lights' /state stops answering: after 3 s the feed reads as unknown (no levels, no silent_for, offline)."""
+        self.audio.online = False; self.audio.silent_for = None; self.audio.v = ([], None)
+        for _ in range(int(seconds / step)):
+            self.t[0] += step; self.app.report(rep("a"), "1.2.3.4"); self.app.report(rep("b"), "1.2.3.4"); self.app.tick()
+
+    def test_a_pause_in_the_lights_feed_during_the_quiet_does_not_flash_a_camera(self):
+        """Session 3, the blips in the silence: a short stall of the lights' /state used to read as 'not quiet' at once, so the
+        program cut to a camera until the lights answered again, then went back to the backdrop."""
+        self._sf_quiet()
+        n = len(self.eng.calls)
+        self._gap(3.0)
+        self.audio.online = True; self.audio.silent_for = 9.0; self.audio.v = ([0.0] * 4, True)
+        self.t[0] += 0.25; self.app.tick()
+        self.assertNotIn(("override", None), self.eng.calls[n:])                     # the backdrop never left
+        self.assertEqual("logo", self.eng.last("override"))
+
+    def test_a_lights_feed_that_stays_away_gives_the_cameras_back(self):
+        self._sf_quiet()
+        self._gap(10.0)
+        self.assertIsNone(self.eng.last("override"))                                  # no word for long: never claim the quiet
+
+    def test_the_music_coming_back_after_a_pause_in_the_feed_still_wakes_at_once(self):
+        self._sf_quiet()
+        self._gap(2.0)
+        self.audio.online = True; self.audio.silent_for = 0.0; self.audio.v = ([0.4] * 4, False)
+        for _ in range(2):
+            self.t[0] += 0.1; self.app.tick()
+        self.assertIsNone(self.eng.last("override"))
+
     def test_a_tap_under_the_logo_shows_that_phone_right_away(self):
         self._quiet_with_a_phone()
         self.app.pick("b")
@@ -2380,10 +2419,15 @@ class ShowSoundSettingTests(unittest.TestCase):
         self.quiet(0.0); self.quiet(0.0)
         self.assertFalse(self.eng.show_audio.quiet)
 
-    def test_no_word_from_the_lights_never_mutes_the_sound(self):
+    def test_a_short_pause_in_the_lights_feed_keeps_it_muted_and_a_long_silence_from_them_unmutes(self):
         self.quiet(3.0); self.assertTrue(self.eng.show_audio.quiet)
-        self.app.audio.online = False; self.quiet(None)
-        self.assertFalse(self.eng.show_audio.quiet)
+        self.app.audio.online = False
+        for _ in range(8):
+            self.quiet(None)                                                                 # 2 s with no word: like the backdrop, hold
+        self.assertTrue(self.eng.show_audio.quiet)
+        for _ in range(30):
+            self.quiet(None)
+        self.assertFalse(self.eng.show_audio.quiet)                                         # no word for long: never claim the quiet
 
     def test_muting_in_the_quiet_can_be_switched_off_and_is_remembered(self):
         self.app.set_quiet_mute(False)

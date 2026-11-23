@@ -396,7 +396,7 @@ class Director:
                     if self.target != self.screen_pin:
                         self._go(self.screen_pin, current)
                 elif self.target in self.screens and self.target != playing and self.wish != self.target:
-                    back = self._pre_screen if self._pre_screen in avail and self._pre_screen not in self.kept_out else None
+                    back = playing or (self._pre_screen if self._pre_screen in avail and self._pre_screen not in self.kept_out else None)
                     self._pre_screen = None                    # the quiet is over: its share goes, the camera that was up comes back
                     self._go(back or self._after(self.target, avail), current)
                 elif playing is not None:                      # auto/smart stay on the share while the band plays

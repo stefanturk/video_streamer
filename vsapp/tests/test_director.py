@@ -833,6 +833,15 @@ class ScreenShares(Base):
         self.d.set_screens({})
         self.assertNotEqual("s", self.go(0.1, available=["a", "b", "c"]).target)
 
+    def test_after_the_quiet_a_playing_share_comes_straight_back_not_the_old_camera_first(self):
+        av = self.AV + ["t"]
+        self.d.set_kept_out({"s", "t"}); self.d.set_screens({"s": "backdrop", "t": "playing"})
+        self.go(available=av)
+        self.assertEqual("s", self.go(0.1, silent=True, available=av).target)
+        self.clock.t += 0.1
+        dec = self.d.update(available=av, current="s", silent=False)
+        self.assertEqual("t", dec.target)
+
     def test_no_countdown_to_the_next_cut_while_a_share_is_on(self):
         self.d.set_screens({"s": "playing"})
         self.go()

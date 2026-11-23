@@ -19,6 +19,8 @@
     set(cx, cy, scale, rampMs, nowMs) {
       this.from = this.stateAt(nowMs);
       this.to = [clamp(cx, 0, 1), clamp(cy, 0, 1), clamp(scale, 1, MAX_SCALE)];
+      // at the whole frame the centre does not show, but easing it from the last zoom's spot made a second zoom lean there first
+      if (this.from[2] <= 1.0001) this.from = [this.to[0], this.to[1], this.from[2]];
       this.start = nowMs; this.ramp = Math.max(0, Number.isFinite(rampMs) ? rampMs : 0);
     }
     stateAt(nowMs) {

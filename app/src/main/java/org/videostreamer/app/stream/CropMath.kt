@@ -34,6 +34,8 @@ class CropAnimator {
         val (x, y, s) = state(nowMs)
         fromX = x; fromY = y; fromS = s
         toX = cx.coerceIn(0f, 1f); toY = cy.coerceIn(0f, 1f); toS = scale.coerceIn(1f, CropMath.MAX_SCALE)
+        // at the whole frame the centre does not show, but easing it from the last zoom's spot made a second zoom lean there first
+        if (fromS <= 1.0001f) { fromX = toX; fromY = toY }
         startMs = nowMs; this.rampMs = rampMs.coerceAtLeast(0L)
     }
 

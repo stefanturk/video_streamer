@@ -55,6 +55,13 @@ class FilmCamTests(unittest.TestCase):
                    return [a.scaleAt(2000),a.scaleAt(4000),a.scaleAt(6000)]})()""")
         self.assertGreater(r[0], 1.2); self.assertLess(r[1], r[0]); self.assertAlmostEqual(1, r[2], 4)
 
+    def test_a_second_zoom_heads_straight_for_the_new_spot_not_the_old_one(self):
+        # zoomed on the top left, eased back out, then a zoom on the bottom right: the picture must never lean toward the old spot
+        r = run("""(()=>{const a=new F.Animator();a.set(0.1,0.1,2,1200,0);a.set(0.1,0.1,1,1500,1200);a.set(0.9,0.9,2,1200,10000);
+                   return [0,50,100,200,400,600,900,1200].map(t=>{const w=a.windowAt(10000+t);return [w.left+w.size/2,w.top+w.size/2]})})()""")
+        for cx, cy in r:
+            self.assertGreaterEqual(cx, 0.5 - 1e-9, r); self.assertGreaterEqual(cy, 0.5 - 1e-9, r)
+
     def test_ramp_zero_jumps(self):
         r = run("(()=>{const a=new F.Animator();a.set(0.2,0.2,2,4000,0);a.set(0.2,0.2,1,0,1000);return a.scaleAt(1000)})()")
         self.assertAlmostEqual(1, r, 4)

@@ -57,6 +57,18 @@ class CropMathTest {
         assertEquals(1f, a.scaleAt(6000), eps)
     }
 
+    @Test fun aSecondZoomHeadsStraightForTheNewSpotNotTheOldOne() {
+        // zoomed on the top left, eased back out, then a zoom on the bottom right: the picture must never lean toward the old spot
+        val a = CropAnimator()
+        a.set(0.1f, 0.1f, 2f, rampMs = 1200, nowMs = 0)
+        a.set(0.1f, 0.1f, 1f, rampMs = 1500, nowMs = 1200)
+        a.set(0.9f, 0.9f, 2f, rampMs = 1200, nowMs = 10_000)
+        for (t in listOf(0L, 50L, 100L, 200L, 400L, 600L, 900L, 1200L)) {
+            val w = a.windowAt(10_000 + t)
+            assertTrue("at +$t ms the picture leans to the old spot: $w", w.left + w.size / 2 >= 0.5f - eps && w.top + w.size / 2 >= 0.5f - eps)
+        }
+    }
+
     @Test fun rampZeroJumps() {
         val a = CropAnimator()
         a.set(0.2f, 0.2f, 2f, rampMs = 4000, nowMs = 0)

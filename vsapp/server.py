@@ -26,8 +26,8 @@ GUEST_ID = re.compile(r"guest-[a-z0-9]{4,16}")
 CSP = ("default-src 'self'; script-src 'self' 'unsafe-inline'; style-src 'self' 'unsafe-inline'; img-src 'self' data: blob:; "
        "media-src 'self' blob: mediastream:; worker-src blob:; connect-src *; frame-ancestors 'self'; base-uri 'none'; form-action 'self'")
 # What the guests' https door serves: the guest pages and what they need, nothing of the control room.
-TLS_GET = {"/video", "/video.html", "/film", "/film.html", "/join", "/join.html", "/watch", "/watch.html", "/api/addresses", "/health", "/vendor/hls.min.js", "/vendor/program.js", "/vendor/filmcam.js", "/apple-touch-icon.png", "/film/upload/status", "/film/send", "/film/send.html", "/api/access"}
-TLS_POST = {"/api/phone/report", "/api/phone/poll", "/api/phone/snapshot", "/join/whip", "/join/leave", "/film/upload/start", "/film/upload/chunk", "/api/watch/hello"}
+TLS_GET = {"/video", "/video.html", "/film", "/film.html", "/join", "/join.html", "/watch", "/watch.html", "/api/addresses", "/health", "/vendor/hls.min.js", "/vendor/program.js", "/vendor/filmcam.js", "/apple-touch-icon.png", "/film/upload/status", "/film/send", "/film/send.html", "/api/access", "/vendor/qrcode.js", "/vendor/clientlog.js"}
+TLS_POST = {"/api/phone/report", "/api/phone/poll", "/api/phone/snapshot", "/join/whip", "/join/leave", "/film/upload/start", "/film/upload/chunk", "/api/watch/hello", "/api/client_log"}
 
 
 def make_handler(app):
@@ -319,6 +319,9 @@ def make_handler(app):
             if path == "/vendor/filmcam.js":             # the guest camera's zoom maths (ours, tested against the phone app's)
                 with open(os.path.join(UI_DIR, "vendor", "filmcam.js"), "rb") as fh:
                     return self._send(200, fh.read(), "application/javascript", {"Cache-Control": "no-cache"})
+            if path == "/vendor/clientlog.js":          # every guest page loads it first: its errors on screen with ?debug=1, and to the Pi's log
+                with open(os.path.join(UI_DIR, "vendor", "clientlog.js"), "rb") as fh:
+                    return self._send(200, fh.read(), "application/javascript", {"Cache-Control": "no-cache"})
             if path == "/vendor/program.js":            # the program player shared by the control room and /watch (ours: changes with releases)
                 with open(os.path.join(UI_DIR, "vendor", "program.js"), "rb") as fh:
                     return self._send(200, fh.read(), "application/javascript", {"Cache-Control": "no-cache"})
@@ -494,6 +497,12 @@ def make_handler(app):
                     if not data.startswith(b"\xff\xd8"):
                         raise ValueError("not a jpeg")
                     app.registry.set_snapshot(m.group(1), data)
+                    return self._send(200, {"ok": True})
+                if path == "/api/client_log":          # a guest page's error (a phone has no console to read): into the show log, a few per phone
+                    b = self._json(); ip = self._ip()
+                    if limited("clog", ip, 30) or limited("clog", "*", 300):
+                        return self._send(429, {"error": "slow down"}, extra={"Retry-After": "60"})
+                    app.client_log(b, ip)
                     return self._send(200, {"ok": True})
                 body = self._json()
                 if path == "/api/pick":

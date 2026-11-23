@@ -2,6 +2,7 @@
 <html lang="en">
 <head>
 <meta charset="utf-8">
+<script src="/vendor/clientlog.js"></script>
 <meta name="viewport" content="width=device-width, initial-scale=1, viewport-fit=cover">
 <title>Film or watch</title>
 <link rel="apple-touch-icon" href="/apple-touch-icon.png">
@@ -67,7 +68,14 @@ function store(k, v) { try { if (v === undefined) return localStorage.getItem(k)
 const linkName = (new URLSearchParams(location.search).get("name") || "").trim().slice(0, 40);
 if (linkName) store("vs_guest_name", linkName);
 const who = () => store("vs_guest_name");
-function withName(u) { if (!who() || u === "#") return u; const x = new URL(u); x.searchParams.set("name", who()); return x.toString(); }
+const debug = new URLSearchParams(location.search).get("debug") === "1";      // ?debug=1 is carried on, so errors show on /film and /watch too
+function withName(u) {
+  if (u === "#" || (!who() && !debug)) return u;
+  const x = new URL(u);
+  if (who()) x.searchParams.set("name", who());
+  if (debug) x.searchParams.set("debug", "1");
+  return x.toString();
+}
 function open_(code) {
   lastCode = code;
   $("gate").style.display = "none";

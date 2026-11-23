@@ -389,6 +389,40 @@ class ServerTests(unittest.TestCase):
         self.assertEqual(code, 200); self.assertIn("javascript", h["Content-Type"]); self.assertIn(b"createSvgTag", body)
         self.assertIn(b"/vendor/qrcode.js", self.call("/")[1])
 
+    # --- session 3: errors on a guest's phone reach the Pi's log, and ?debug=1 prints them on the page
+    def log_lines(self):
+        try:
+            return [json.loads(l) for l in open(self.app.log_path)]
+        except OSError:
+            return []
+
+    def test_a_page_error_is_written_to_the_show_log(self):
+        code, r = self.js("/api/client_log", {"page": "film", "kind": "error", "msg": "x is not defined @film:12", "ua": "iPhone"})
+        self.assertEqual(200, code)
+        ev = [l for l in self.log_lines() if l["ev"] == "client"]
+        self.assertEqual(1, len(ev)); self.assertEqual(("film", "error", "x is not defined @film:12", "iPhone"), (ev[0]["page"], ev[0]["kind"], ev[0]["msg"], ev[0]["ua"]))
+        self.assertIn("ip", ev[0])
+
+    def test_page_errors_are_cut_short_and_limited(self):
+        self.js("/api/client_log", {"page": "p" * 99, "kind": "k" * 99, "msg": "m" * 5000, "ua": "u" * 999})
+        ev = [l for l in self.log_lines() if l["ev"] == "client"][0]
+        self.assertLessEqual(len(ev["msg"]), 500); self.assertLessEqual(len(ev["ua"]), 200); self.assertLessEqual(len(ev["page"]), 24); self.assertLessEqual(len(ev["kind"]), 16)
+        codes = [self.js("/api/client_log", {"msg": str(i)})[0] for i in range(40)]
+        self.assertIn(429, codes)                                                          # one phone can't fill the log
+        self.assertLessEqual(len([l for l in self.log_lines() if l["ev"] == "client"]), 31)
+
+    def test_every_guest_page_loads_the_error_reporter_first(self):
+        code, body, h = self.call("/vendor/clientlog.js")
+        self.assertEqual(200, code); self.assertIn("javascript", h["Content-Type"])
+        for needle in (b"/api/client_log", b"debug=1", b"unhandledrejection", b"window.fetch"):
+            self.assertIn(needle, body)
+        for name in ("video.html", "film.html", "watch.html", "send.html"):
+            p = self.page(name)
+            self.assertIn('<script src="/vendor/clientlog.js"></script>', p.split("</head>")[0], name)
+
+    def test_the_chooser_hands_debug_on_to_film_and_watch(self):
+        self.assertIn('searchParams.set("debug"', self.page("video.html"))
+
     def test_addresses_give_one_video_link_for_the_qr_code(self):
         go = self.js("/api/addresses")[1]["video"]
         self.assertTrue(go and all(u.endswith("/video") for u in go))
@@ -667,6 +701,20 @@ class JoinServerTests(unittest.TestCase):
         self.assertEqual(200, self.call("/api/addresses")[0]); self.assertEqual(200, self.call("/health")[0])
         self.assertEqual(200, self.call("/video")[0])                                           # the QR's chooser page is a guest page too
 
+    def test_the_share_qr_maker_and_the_error_reporter_are_served_on_the_guest_door(self):
+        for path in ("/vendor/qrcode.js", "/vendor/clientlog.js"):
+            self.assertEqual((path, 200), (path, self.call(path)[0]))                         # /video on https or the internet draws its Share QR with it
+        self.open_public()
+        for path in ("/vendor/qrcode.js", "/vendor/clientlog.js"):
+            self.assertEqual((path, 200), (path, self.tunnel(path)[0]))
+
+    def test_a_guest_page_error_is_logged_from_the_guest_door(self):
+        self.assertEqual(200, self.call("/api/client_log", json.dumps({"page": "film", "msg": "boom"}).encode())[0])
+        self.open_public()
+        self.assertEqual(200, self.tunnel("/api/client_log", json.dumps({"page": "video", "msg": "boom"}).encode())[0])
+        lines = [json.loads(l) for l in open(self.app.log_path)]
+        self.assertEqual(["boom", "boom"], [l["msg"] for l in lines if l["ev"] == "client"])
+
     def test_the_guest_door_carries_exactly_the_upload_routes_and_no_more(self):
         self.assertEqual(200, self.call("/film/send")[0])
         self.assertEqual(404, self.call("/film/upload/chunk_all", b"x")[0])
@@ -805,9 +853,11 @@ class JoinServerTests(unittest.TestCase):
 
     # Every route the guests' door serves must be classified here. Adding a route to TLS_GET/TLS_POST without saying who may call it fails this.
     PAGES = {"/video", "/video.html", "/film", "/film.html", "/join", "/join.html", "/film/send", "/film/send.html", "/vendor/filmcam.js",
-             "/apple-touch-icon.png", "/api/addresses", "/health", "/api/access"}         # no code needed to load (they are pages and harmless data)
+             "/apple-touch-icon.png", "/api/addresses", "/health", "/api/access",
+             "/vendor/qrcode.js", "/vendor/clientlog.js"}                                  # no code needed to load (they are pages and harmless data)
     WATCHING = {"/watch", "/watch.html", "/vendor/program.js", "/vendor/hls.min.js"}      # through the tunnel only as the Watching switch says
-    WATCH_POST = {"/api/watch/hello"}                                                     # the same: refused through the tunnel while Watching is off
+    WATCH_POST = {"/api/watch/hello"}
+    LOG_POST = {"/api/client_log"}                                                        # anyone with a page open: rate-limited, only written to the log                                                     # the same: refused through the tunnel while Watching is off
     NEEDS_CODE_GET = {"/film/upload/status"}
     NEEDS_CODE_POST = {"/api/phone/report", "/api/phone/poll", "/api/phone/snapshot", "/join/whip", "/join/leave",
                        "/film/upload/start", "/film/upload/chunk"}
@@ -815,7 +865,7 @@ class JoinServerTests(unittest.TestCase):
     def test_every_guest_door_route_is_classified(self):
         from vsapp.server import TLS_GET, TLS_POST
         self.assertEqual(set(), set(TLS_GET) - self.PAGES - self.WATCHING - self.NEEDS_CODE_GET, "unclassified GET route")
-        self.assertEqual(set(), set(TLS_POST) - self.NEEDS_CODE_POST - self.WATCH_POST, "unclassified POST route")
+        self.assertEqual(set(), set(TLS_POST) - self.NEEDS_CODE_POST - self.WATCH_POST - self.LOG_POST, "unclassified POST route")
 
     def test_nothing_that_needs_the_code_works_through_the_tunnel_without_it(self):
         self.open_public()

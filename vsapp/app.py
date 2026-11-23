@@ -237,6 +237,12 @@ class App:
         except OSError:
             pass
 
+    def client_log(self, b: dict, ip: str):
+        """An error a guest page met (film, watch, the chooser): one 'client' line in the show log, cut short, so it can be read on the Pi
+        while someone holds the phone."""
+        cut = lambda k, n: str(b.get(k) or "")[:n]
+        self.log("client", page=cut("page", 24), kind=cut("kind", 16), msg=cut("msg", 500), ua=cut("ua", 200), ip=ip)
+
     def _why_logo(self, silent, sf, online, no_signal):
         """Say WHY the quiet logo came on or went off (and when the audio feed from the lights drops), so a false switch can be traced:
         a short click ('sound', silent_for just under 0.25) is different from the feed going away ('feed offline': silent_for is None)."""

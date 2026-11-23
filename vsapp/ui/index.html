@@ -119,7 +119,8 @@ body{display:grid;grid-template-columns:clamp(150px,15vw,210px) minmax(0,1fr) cl
 .tile .ftxt{flex:1;min-width:0;display:flex;flex-direction:column;gap:1px}
 .tile .name{font-weight:800;font-size:13.5px;letter-spacing:.2px;overflow:hidden;text-overflow:ellipsis;white-space:nowrap;color:#f0f0f0}
 .tile .bat{font-size:11px;font-weight:600;font-variant-numeric:tabular-nums;color:#999;overflow:hidden;text-overflow:ellipsis;white-space:nowrap}
-.tile .bat.warn{color:var(--warn)}.tile .bat.bad{color:var(--bad)}.tile .bat.ok{color:var(--ok)}
+.tile .bat.warn{color:#151000;background:var(--warn);border-radius:4px;padding:0 5px;font-weight:800;align-self:flex-start;max-width:100%}
+.tile .bat.bad{color:#fff;background:#c0282d;border-radius:4px;padding:0 5px;font-weight:800;align-self:flex-start;max-width:100%}.tile .bat.ok{color:var(--ok)}
 .tile .warns{position:absolute;left:6px;bottom:6px;right:6px;display:flex;flex-wrap:wrap;gap:4px}
 .chip{font-size:10.5px;font-weight:800;padding:3px 7px;border-radius:5px;background:rgba(40,32,5,.85);color:var(--warn)}
 .chip.bad{background:rgba(50,8,10,.88);color:#ff8086}
@@ -608,11 +609,30 @@ function renderTile(a, d){
     $(".warns", el).innerHTML = (p.streaming ? "" : `<span class="chip">camera connecting…</span>`) + (p.alerts || []).map(x => `<span class="chip ${x.level}">${esc(x.text)}</span>`).join(""); return;
   }
   if (off) { b.textContent = "—"; b.className = "bat"; $(".warns", el).innerHTML = p.alerts.map(x => `<span class="chip ${x.level}">${esc(x.text)}</span>`).join(""); return; }
-  const left = fmtMin(p.minutes_left);
+  const st = tileStats(p);
+  b.textContent = st.text; b.className = "bat " + st.level;
+  $(".warns", el).innerHTML = tileChips(p.alerts || []);
+}
+// Battery and storage under a phone's name (the owner, 2026-11-22): always there in small letters ("91% · 38 GB"); when either would run
+// out within 60 min it becomes an amber warning with the time left, red under 20 min, the worse one first. Charging is never a warning.
+function tileStats(p){
+  const WARN = 60, BAD = 20, out = [], pct = p.battery_pct, ml = p.minutes_left, sm = p.storage_minutes_left;
+  if (pct != null && !p.charging && (ml != null ? ml < WARN : pct < 20))
+    out.push({level: (ml != null ? ml < BAD : pct < 10) ? "bad" : "warn", m: ml != null ? ml : 0, text: "battery " + pct + "%" + (ml != null ? " · " + fmtMin(ml) + " left" : "")});
+  if (sm != null && sm < WARN) out.push({level: sm < BAD ? "bad" : "warn", m: sm, text: "storage full in " + fmtMin(sm)});
+  else if (p.free_gb != null && p.free_gb < 2) out.push({level: "bad", m: 0, text: "storage almost full (" + p.free_gb.toFixed(1) + " GB)"});
+  if (out.length) {
+    out.sort((a, b) => (a.level === "bad" ? 0 : 1) - (b.level === "bad" ? 0 : 1) || a.m - b.m);
+    return {level: out[0].level, text: out.map(x => x.text).join(" · ")};
+  }
+  const gbs = p.free_gb != null ? Math.round(p.free_gb) + " GB" : "";
   const full = p.charging && p.minutes_to_full != null ? (p.minutes_to_full === 0 ? " · full" : " · full in " + fmtMin(p.minutes_to_full)) : "";
-  b.textContent = (p.charging ? "⚡" : "") + p.battery_pct + "%" + (left && !p.charging ? " · " + left : "") + full;
-  b.className = "bat " + (p.charging ? "ok" : p.battery_pct < 10 ? "bad" : p.battery_pct < 20 ? "warn" : "");
-    + p.alerts.map(x => `<span class="chip ${x.level}">${esc(x.text)}</span>`).join("");
+  const bat = pct == null ? "" : (p.charging ? "⚡" : "") + pct + "%" + full;
+  return {level: "", text: [bat, gbs].filter(Boolean).join(" · ")};
+}
+// The warnings on the picture (heat, tipped over, Wi-Fi, not recording...): battery and storage are already on the line under the name.
+function tileChips(alerts){
+  return alerts.filter(x => x.kind !== "battery" && x.kind !== "storage").map(x => `<span class="chip ${x.level}">${esc(x.text)}</span>`).join("");
 }
 // ── the Backdrop tile (2026-11-19): ONE tile for the band's logos and loop videos, like the lights' Favorites. Tap = on the TVs
 // now. Each time it comes on it picks one of the chosen set at random and stays on it. ⚙ = choose the set (and the band).

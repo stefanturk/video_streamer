@@ -19,10 +19,11 @@ class AlertTests(unittest.TestCase):
     def test_healthy_phone_has_no_alerts(self):
         self.assertEqual(alerts_for(report(), age=1, want_stream=True), [])
 
-    def test_battery_warns_only_when_it_runs_out_within_30_minutes(self):
-        self.assertEqual(alerts_for(report(battery_pct=18, minutes_left=45), 1, True), [])
-        self.assertEqual(kinds(alerts_for(report(battery_pct=18, minutes_left=20), 1, True)), {"battery": "warn"})
-        self.assertEqual(kinds(alerts_for(report(battery_pct=8, minutes_left=8), 1, True)), {"battery": "bad"})
+    def test_battery_warns_within_60_minutes_and_is_red_under_20(self):
+        # the owner, 2026-11-22: warn under 60 min, red under 20 (was 30 / 10)
+        self.assertEqual(alerts_for(report(battery_pct=30, minutes_left=75), 1, True), [])
+        self.assertEqual(kinds(alerts_for(report(battery_pct=25, minutes_left=45), 1, True)), {"battery": "warn"})
+        self.assertEqual(kinds(alerts_for(report(battery_pct=12, minutes_left=15), 1, True)), {"battery": "bad"})
         self.assertEqual(alerts_for(report(battery_pct=8, minutes_left=8, charging=True), 1, True), [])
 
     def test_battery_without_an_estimate_falls_back_to_the_percentage(self):
@@ -40,10 +41,10 @@ class AlertTests(unittest.TestCase):
         self.assertEqual(kinds(alerts_for(report(thermal=3), 1, True)), {"heat": "bad"})
         self.assertEqual(kinds(alerts_for(report(temp_c=41), 1, True)), {"heat": "warn"})
 
-    def test_storage_warns_only_when_it_runs_out_within_30_minutes(self):
-        self.assertEqual(alerts_for(report(free_gb=8, storage_minutes_left=45), 1, True), [])
-        self.assertEqual(kinds(alerts_for(report(free_gb=10, storage_minutes_left=8), 1, True)), {"storage": "bad"})
-        self.assertEqual(kinds(alerts_for(report(free_gb=30, storage_minutes_left=20), 1, True)), {"storage": "warn"})
+    def test_storage_warns_within_60_minutes_and_is_red_under_20(self):
+        self.assertEqual(alerts_for(report(free_gb=8, storage_minutes_left=75), 1, True), [])
+        self.assertEqual(kinds(alerts_for(report(free_gb=10, storage_minutes_left=15), 1, True)), {"storage": "bad"})
+        self.assertEqual(kinds(alerts_for(report(free_gb=30, storage_minutes_left=45), 1, True)), {"storage": "warn"})
         self.assertEqual(kinds(alerts_for(report(free_gb=1, storage_minutes_left=None), 1, True)), {"storage": "bad"})
         self.assertEqual("storage full in ~8 min (10 GB)", alerts_for(report(free_gb=10.4, storage_minutes_left=8), 1, True)[0]["text"])
 

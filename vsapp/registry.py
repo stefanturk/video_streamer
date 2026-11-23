@@ -7,8 +7,8 @@ from typing import Callable, Dict, List, Optional, Tuple
 MAX_QUEUED = 20
 
 
-WARN_MIN = 30          # minutes of battery or storage left before a phone gets an amber alert
-BAD_MIN = 10           # ... and a red one under this
+WARN_MIN = 60          # minutes of battery or storage left before a phone gets an amber alert (the owner, 2026-11-22)
+BAD_MIN = 20           # ... and a red one under this
 OFFLINE_S = 15         # silent this long = not connected: the tile blanks and only the contact alert is left
 
 

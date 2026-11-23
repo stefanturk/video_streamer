@@ -148,7 +148,10 @@ class ViewerSoundTests(unittest.TestCase):
 FNS = r"""
 const fs = require("fs");
 const src = fs.readFileSync(process.argv[1], "utf8");
-const fn = name => { const m = src.match(new RegExp("function " + name + "\\([^)]*\\)\\{[\\s\\S]*?\\n\\}\\n")); if (!m) throw new Error("not found: " + name); return m[0]; };
+const fn = name => {                       // a one-line function, a multi-line one, or a `const name = ...` line
+  const m = src.match(new RegExp("^function " + name + "\\([^)]*\\)\\{.*\\}$", "m")) || src.match(new RegExp("function " + name + "\\([^)]*\\)\\{[\\s\\S]*?\\n\\}\\n"))
+          || src.match(new RegExp("^const " + name + " = .*$", "m"));
+  if (!m) throw new Error("not found: " + name); return m[0]; };
 eval(NAMES.map(fn).join("\n"));
 const must = (ok, what) => { if (!ok) throw new Error(what); };
 CHECK
@@ -214,6 +217,44 @@ class TileNameTests(unittest.TestCase):
         src = open(PAGE).read()
         self.assertIn('<div class="name"></div><div class="bat"></div></div>', src)
         self.assertIn(".tile .ftxt{", src)
+
+
+class TileStatsTests(unittest.TestCase):
+    """the owner, 2026-11-22: battery and storage always in small letters on every phone tile; under 60 min left (either) it turns into a
+    warning with the time, red under 20. The picture's chips carry the other warnings (they had vanished from phone tiles)."""
+
+    def check(self, js):
+        rc, err = run_fns(["esc", "fmtMin", "tileStats", "tileChips"], js)
+        self.assertEqual(0, rc, err)
+
+    def test_healthy_is_small_percent_and_gigabytes_with_no_time(self):
+        self.check(r"""
+            const s = tileStats({battery_pct: 91, minutes_left: 300, free_gb: 38.4, storage_minutes_left: 400, charging: false});
+            must(s.level === "" && s.text === "91% · 38 GB", JSON.stringify(s));
+            const c = tileStats({battery_pct: 50, charging: true, free_gb: 38, minutes_to_full: 40});
+            must(c.level === "" && c.text.startsWith("⚡50%"), JSON.stringify(c));
+        """)
+
+    def test_under_an_hour_warns_with_the_time_and_under_20_minutes_is_red(self):
+        self.check(r"""
+            const b = tileStats({battery_pct: 30, minutes_left: 45, free_gb: 38, storage_minutes_left: 400});
+            must(b.level === "warn" && b.text.includes("45 min") && b.text.includes("battery"), JSON.stringify(b));
+            const r = tileStats({battery_pct: 9, minutes_left: 12, free_gb: 38, storage_minutes_left: 400});
+            must(r.level === "bad" && r.text.includes("12 min"), JSON.stringify(r));
+            const st = tileStats({battery_pct: 90, minutes_left: 400, free_gb: 3, storage_minutes_left: 25});
+            must(st.level === "warn" && st.text.includes("storage") && st.text.includes("25 min"), JSON.stringify(st));
+            const both = tileStats({battery_pct: 20, minutes_left: 50, free_gb: 1, storage_minutes_left: 10});
+            must(both.level === "bad" && both.text.startsWith("storage"), "the worse one first " + JSON.stringify(both));
+            const ch = tileStats({battery_pct: 9, minutes_left: 12, charging: true, free_gb: 38});
+            must(ch.level === "", "charging is not a warning " + JSON.stringify(ch));
+        """)
+
+    def test_the_picture_shows_the_other_warnings_but_not_battery_and_storage_twice(self):
+        self.check(r"""
+            const h = tileChips([{kind: "battery", level: "warn", text: "battery 30%"}, {kind: "heat", level: "bad", text: "too hot"},
+                                 {kind: "storage", level: "bad", text: "storage full"}]);
+            must(h.includes("too hot") && h.includes("chip bad") && !h.includes("battery 30%") && !h.includes("storage full"), h);
+        """)
 
 
 if __name__ == "__main__":

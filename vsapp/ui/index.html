@@ -177,6 +177,9 @@ body{display:grid;grid-template-columns:clamp(150px,15vw,210px) minmax(0,1fr) cl
 .row{display:flex;flex-wrap:wrap;gap:8px}
 .hint{color:var(--dim);font-size:12px;margin-top:6px;line-height:1.4}
 .qrs{display:flex;flex-wrap:wrap;gap:14px;margin-top:12px}
+.strtop{display:flex;flex-wrap:wrap;gap:6px 22px;align-items:flex-start}
+.strtop .qrs{flex:0 1 340px;min-width:240px}
+.strset{flex:1 1 300px;min-width:0}
 .qrcard{flex:1 1 240px;max-width:340px;background:var(--panel2);border-radius:12px;padding:14px;text-align:center}
 .qrtitle{font-weight:700;font-size:18px;margin-bottom:10px}
 .qr{background:#fff;border-radius:8px;width:100%;max-width:260px;margin:0 auto;aspect-ratio:1}
@@ -877,38 +880,42 @@ const INTERNET_HINT = {
   open: "Anyone with the steezysound link can film (up to 4 at once) and watch, with no code, and so can anyone on the Wi-Fi. Opening any step asks for your PIN.",
   code: "Filming and watching from the internet need the show code; the QR carries it. Opening any step asks for your PIN.",
   watch_open: "Filming from the internet needs the show code (the QR carries it); anyone with the link can watch. Opening any step asks for your PIN."};
-async function openWatch(){
-  showSheet(`<h2>Stream</h2><div class="hint">Point a phone camera at the code.</div>
-    <div id="qrs" class="qrs"><div class="hint">…</div></div><div id="addrs"></div>
+// Filming (2026-11-22): with the code (the QR carries it), no code (anyone on the Wi-Fi the Pi is on, or one bridged to it; the
+// internet still needs the code), or closed. An old settings file with no code at all was already open on the Wi-Fi: shown as no code.
+function filmMode(){ return !S.guests_open ? "closed" : (S.film_no_code || !S.film_code) ? "nocode" : "code"; }
+function streamHtml(){
+  const fm = filmMode(), seg = (id, opts, cur) => `<div class="seg" id="${id}" style="display:flex;flex-wrap:wrap">${opts.map(([v, t]) => `<button data-v="${v}" class="${cur === v ? "on" : ""}">${t}</button>`).join("")}</div>`;
+  const filmHint = fm === "closed" ? `Closed: new guests see "Wait for the show to begin" and join by themselves when you open it; anyone filming carries on.`
+    : fm === "nocode" ? `Anyone on the Pi's Wi-Fi films from a plain host.local link: this works on any Wi-Fi the Pi is on, and on one bridged to it (so on the house Wi-Fi too). From the internet the code is still needed${S.film_code ? ` (<b>${esc(S.film_code)}</b>; the QR carries it)` : ""}.`
+    : `The code is <b>${esc(S.film_code)}</b> <button class="btn" id="f_set" style="padding:2px 10px">Change</button>; the QR carries it, so scanning is all a guest needs. A link without it is refused, on any Wi-Fi the Pi is on (a bridged one too) and from the internet.`;
+  return `<h2>Stream</h2><div class="hint">Point a phone camera at the code.</div>
+    <div class="strtop">
+      <div id="qrs" class="qrs"><div class="hint">…</div></div>
+      <div class="strset">
+        <label style="margin-top:12px">Filming</label>
+        ${seg("g_open", [["code", "Open, with the code"], ["nocode", "Open, no code"], ["closed", "Closed"]], fm)}
+        <div class="hint">${filmHint}</div>
+        <label style="margin-top:14px">Internet (steezysound)</label>
+        ${seg("inet", INTERNET, S.internet || "off")}
+        <div class="hint">${S.code_locked ? "<b>Too many wrong codes: all code checks are paused for a few minutes.</b> " : ""}${INTERNET_HINT[S.internet || "off"]}</div>
+      </div>
+    </div>
+    <div id="addrs"></div>
     <div id="roster"></div>
-    <div id="pastshows"></div>
-    <label style="margin-top:14px">TVs</label>
-    <div class="row"><button class="btn" id="testtv" ${S.live ? "disabled" : ""}>${S.test_tvs ? "Stop the test pattern" : "Test the TVs"}</button></div>
-    <div class="hint">${S.live ? "Switch to Logo first: the test pattern replaces the program." : "Puts colour bars and a clock on every screen for up to a minute, to check cables, overscan and which screen is which."}</div>
     <label style="margin-top:14px">Show sound</label>
     <div class="hint" id="sndline">${soundLine()}</div>
     ${S.sound && S.sound.on ? `<div class="row" style="align-items:center;gap:10px"><span style="width:110px">Sound later by</span><input type="range" id="snddelay" min="0" max="1500" step="20" value="${S.sound.delay_ms}" style="flex:1"><b id="snddelayv" style="width:70px;text-align:right">${S.sound.delay_ms} ms</b></div>
     <div class="hint">The cameras reach the TVs about half a second after the room. Clap in front of a camera and move this until the clap and the picture land together.</div>
     <div class="row" style="align-items:center;gap:10px;margin-top:8px"><span style="width:110px">In the quiet</span><div class="seg" id="qmute" style="display:flex;flex:1"><button data-v="1" class="${S.sound.quiet_mute ? "on" : ""}">Mute</button><button data-v="0" class="${S.sound.quiet_mute ? "" : "on"}">Keep playing</button></div></div>
     <div class="hint">Mute: the sound fades out when the band goes quiet (the same moment as the backdrop), so viewers don't hear the room turned up between songs, and comes back the moment they play. Keep playing: for a band that talks between songs.</div>` : ""}
-    <label style="margin-top:14px">Filming</label>
-    <div class="seg" id="g_open" style="display:flex"><button data-v="1" class="${S.guests_open && S.film_code ? "on" : ""}">Open, with the code</button><button data-v="0" class="${S.guests_open && S.film_code ? "" : "on"}">Closed</button></div>
-    <div class="hint">${S.film_code ? `The code is <b>${esc(S.film_code)}</b>; the QR above carries it, so scanning it is all a guest needs. <button class="btn" id="f_set" style="padding:2px 10px">Change</button>` : "Opening it makes a code; the QR carries it."} Closed: new guests see "Wait for the show to begin" and join by themselves when you open it; anyone filming carries on.</div>
-    <label style="margin-top:14px">Internet (steezysound)</label>
-    <div class="seg" id="inet" style="display:flex;flex-wrap:wrap">${INTERNET.map(([v, t]) => `<button data-v="${v}" class="${(S.internet || "off") === v ? "on" : ""}">${t}</button>`).join("")}</div>
-    <div class="hint">${S.code_locked ? "<b>Too many wrong codes: all code checks are paused for a few minutes.</b> " : ""}${INTERNET_HINT[S.internet || "off"]}</div>
-    <div class="row" style="margin-top:14px"><button class="btn" style="margin-left:auto" onclick="closeSheet()">Done</button></div>`);
-  fetch("/api/shows", {cache: "no-store"}).then(r => r.json()).then(j => {
-    const list = j.shows || []; if (!list.length) return;
-    $("#pastshows").innerHTML = `<label style="margin-top:14px">Past shows</label>` + list.map((x, i) =>
-      `<div style="display:flex;justify-content:space-between;align-items:center;margin:4px 0"><span>${esc(new Date(x.ended_at * 1000).toLocaleString([], {weekday: "short", hour: "numeric", minute: "2-digit"}))} · ${fmtDur(x.report.seconds)}</span><button class="btn" data-i="${i}">Report</button></div>`).join("");
-    $("#pastshows").onclick = e => { const b = e.target.closest("button[data-i]"); if (b) openReport(list[+b.dataset.i].report); };
-  }).catch(() => {});
+    <div class="row" style="margin-top:14px"><button class="btn" style="margin-left:auto" onclick="closeSheet()">Done</button></div>`;
+}
+async function openWatch(){
+  showSheet(streamHtml());
   const sd = $("#snddelay");
   const qm = $("#qmute");
   if (qm) qm.onclick = e => { const b = e.target.closest("button"); if (b) api("/api/quiet_mute", {on: b.dataset.v === "1"}).then(() => qm.querySelectorAll("button").forEach(x => x.classList.toggle("on", x === b))).catch(() => toast("Couldn't change it")); };
   if (sd) { let t = 0; sd.oninput = () => { $("#snddelayv").textContent = sd.value + " ms"; clearTimeout(t); t = setTimeout(() => api("/api/audio_delay", {ms: +sd.value}).catch(() => {}), 200); }; }
-  $("#testtv").onclick = () => api("/api/test_tvs", {on: !S.test_tvs}).then(() => setTimeout(openWatch, 300));
   // who is filming from a link right now, with a Block button each (a blocked guest stays on screen but is never put on air)
   const guests = (S.angles || []).filter(x => x.guest && !x.screen);     // screen shares have their own tiles and their own 2 places
   const W = S.watchers || {count: 0, list: []};
@@ -919,7 +926,8 @@ async function openWatch(){
       <button class="btn" data-g="${esc(g.id)}" data-on="${g.enabled ? 0 : 1}">${g.enabled ? "Block" : "Allow"}</button></div>`).join("") : "");
   $("#roster").onclick = e => { const b = e.target.closest("button[data-g]"); if (!b) return;
     api("/api/angle", b.dataset.unl != null ? {id: b.dataset.g, unlimited: b.dataset.unl === "1"} : {id: b.dataset.g, enabled: b.dataset.on === "1"}).then(() => setTimeout(openWatch, 300)); };
-  $("#g_open").onclick = e => { const x = e.target.closest("button"); if (x) api("/api/guests_open", {on: x.dataset.v === "1"}).then(() => setTimeout(openWatch, 300)); };
+  $("#g_open").onclick = e => { const x = e.target.closest("button"); if (!x || x.classList.contains("on")) return;
+    api("/api/guests_open", {on: x.dataset.v !== "closed", no_code: x.dataset.v === "nocode"}).then(() => setTimeout(openWatch, 300)); };
   $("#inet").onclick = async e => { const x = e.target.closest("button"); if (!x || x.classList.contains("on")) return;
     if (x.dataset.v !== "off") { const r = await pinnedPost("/api/internet", {mode: x.dataset.v}); if (r.ok && r.j.state) { S = r.j.state; render(); } setTimeout(openWatch, 300); }
     else api("/api/internet", {mode: "off"}).then(() => setTimeout(openWatch, 300)); };

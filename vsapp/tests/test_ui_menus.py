@@ -365,3 +365,61 @@ class ScreenShareTileTests(unittest.TestCase):
         page = open(PAGE).read()
         self.assertIn('e.target.closest(".gear, .srole")', page)
         self.assertIn("screen_role", page)
+
+
+# The Stream menu (2026-11-22, session 5): drawn by streamHtml(S) so its words and choices can be pinned here.
+STREAM = r"""
+const fs = require("fs");
+const src = fs.readFileSync(process.argv[1], "utf8");
+const grab = (re) => { const m = src.match(re); if (!m) throw new Error("not found: " + re); return m[0]; };
+const fn = name => grab(new RegExp("function " + name + "\\([^)]*\\)\\{[\\s\\S]*?\\n\\}\\n"));
+const line = name => grab(new RegExp("const " + name + " = [^\\n]*\\n"));
+const code = [line("esc"), grab(/const INTERNET = [\s\S]*?\n(?=async function openWatch)/), fn("soundLine"), fn("streamHtml")].join("\n");
+const draw = new Function("S", code + "; return streamHtml();");
+const must = (h, want) => { if (!h.includes(want)) throw new Error("missing: " + want + "\n---\n" + h); };
+const mustNot = (h, bad) => { if (h.includes(bad)) throw new Error("should not show: " + bad + "\n---\n" + h); };
+const base = {live: false, guests_open: true, film_code: "ab12cd", film_no_code: false, internet: "off", sound: {on: false}};
+const st = x => draw(Object.assign({}, base, x || {}));
+const lit = (h, label) => { const m = h.match(new RegExp('<button data-v="[^"]*" class="on">' + label + "</button>")); if (!m) throw new Error("not lit: " + label + "\n---\n" + h); };
+CHECK
+"""
+
+
+def run_stream(check):
+    node = shutil.which("node")
+    if not node:
+        raise unittest.SkipTest("node is not installed")
+    r = subprocess.run([node, "-e", STREAM.replace("CHECK", check), PAGE], capture_output=True, text=True, timeout=20)
+    return r.returncode, r.stderr
+
+
+class StreamMenuTests(unittest.TestCase):
+    def check(self, js):
+        rc, err = run_stream(js)
+        self.assertEqual(0, rc, err)
+
+    def test_filming_offers_with_the_code_no_code_and_closed(self):
+        # the owner, 2026-11-22: "why no open without code?" -> a no-code choice for the Wi-Fi (the internet still needs the code).
+        self.check(r"""
+            const h = st();
+            must(h, ">Open, with the code<"); must(h, ">Open, no code<"); must(h, ">Closed<");
+            lit(h, "Open, with the code");
+            lit(st({film_no_code: true}), "Open, no code"); must(st({film_no_code: true}), "any Wi-Fi");
+            lit(st({guests_open: false}), "Closed");
+            lit(st({film_code: ""}), "Open, no code");            // an old settings file with no code was already open on the Wi-Fi
+        """)
+
+    def test_no_test_the_tvs_and_no_past_shows(self):
+        self.check(r"""
+            for (const h of [st(), st({live: true})]) {
+              mustNot(h, "Test the TVs"); mustNot(h, "testtv"); mustNot(h, "Past shows"); mustNot(h, "pastshows");
+            }
+        """)
+
+    def test_the_settings_sit_beside_the_qr(self):
+        # One QR left an empty space on its right: Filming and Internet now share the row with it.
+        self.check(r"""
+            const h = st();
+            const top = h.slice(h.indexOf('class="strtop"'), h.indexOf('id="roster"'));
+            must(top, 'id="qrs"'); must(top, 'id="g_open"'); must(top, 'id="inet"');
+        """)

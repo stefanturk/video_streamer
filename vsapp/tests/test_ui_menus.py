@@ -342,3 +342,26 @@ class UprightGuestTests(unittest.TestCase):
 
 if __name__ == "__main__":
     unittest.main()
+
+
+class ScreenShareTileTests(unittest.TestCase):
+    """Session 4: a screen share's tile carries the sharer's name and its setting, "Backdrop in silence" or "Show while playing"."""
+
+    def check(self, js):
+        rc, err = run_fns(["screenRole", "esc"], js)
+        self.assertEqual(0, rc, err)
+
+    def test_the_setting_shows_both_choices_with_the_current_one_lit(self):
+        self.check(r"""
+            let h = screenRole({id: "guest-s1", screen: true, screen_role: "backdrop"});
+            must(/Backdrop in silence/.test(h) && /Show while playing/.test(h), "both choices: " + h);
+            must(/class="srole on" data-role="backdrop"/.test(h) && /class="srole" data-role="playing"/.test(h), "backdrop lit: " + h);
+            h = screenRole({id: "guest-s1", screen: true, screen_role: "playing"});
+            must(/class="srole on" data-role="playing"/.test(h), "playing lit: " + h);
+            must(screenRole({id: "p1"}) === "", "a camera has none");
+        """)
+
+    def test_a_tap_on_the_setting_is_not_a_cut(self):
+        page = open(PAGE).read()
+        self.assertIn('e.target.closest(".gear, .srole")', page)
+        self.assertIn("screen_role", page)

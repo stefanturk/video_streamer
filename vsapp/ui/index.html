@@ -130,6 +130,9 @@ body{display:grid;grid-template-columns:clamp(150px,15vw,210px) minmax(0,1fr) cl
 .tile .bat.warn{color:#151000;background:var(--warn);border-radius:4px;padding:0 5px;font-weight:800;align-self:flex-start;max-width:100%}
 .tile .bat.bad{color:#fff;background:#c0282d;border-radius:4px;padding:0 5px;font-weight:800;align-self:flex-start;max-width:100%}.tile .bat.ok{color:var(--ok)}
 .tile .warns{position:absolute;left:6px;bottom:6px;right:6px;display:flex;flex-wrap:wrap;gap:4px}
+.srow{display:flex;gap:3px;background:rgba(0,0,0,.6);border-radius:7px;padding:2px}
+.srole{border:0;border-radius:5px;padding:5px 8px;font:800 11px var(--font,inherit);background:transparent;color:#cfd2dc}
+.srole.on{background:#2a6fdb;color:#fff}
 .chip{font-size:10.5px;font-weight:800;padding:3px 7px;border-radius:5px;background:rgba(40,32,5,.85);color:var(--warn)}
 .chip.bad{background:rgba(50,8,10,.88);color:#ff8086}
 .b{font-size:10px;font-weight:800;letter-spacing:1.2px;padding:3px 6px;border-radius:5px;background:rgba(0,0,0,.7);color:#ccc}
@@ -499,7 +502,7 @@ function setProgram(want, why){
 function bindPress(el, id){
   let t0 = 0, down = false;
   el.addEventListener("pointerdown", e => {
-    if (e.target.closest(".gear")) return;
+    if (e.target.closest(".gear, .srole")) return;      // a screen share's setting is not a cut
     down = true; t0 = performance.now(); el.classList.add("press");
     try { el.setPointerCapture(e.pointerId); } catch (_) {}
     api("/api/hold", {angle:id}).catch(() => {});        // the phone starts streaming the moment the finger lands
@@ -564,6 +567,13 @@ function fitStrip(){
   } else document.body.style.gridTemplateRows = "";
 }
 addEventListener("resize", () => { if (S) fitStrip(); });
+// A screen share's tile (session 4): how the control room uses it. "Backdrop in silence" shows it instead of the backdrop when the
+// band is quiet; "Show while playing" is what Auto stays on while they play. Auto never picks it otherwise; a tap holds it.
+function screenRole(a){
+  if (!a.screen) return "";
+  const b = (r, t) => `<button class="srole${a.screen_role === r ? " on" : ""}" data-role="${r}">${t}</button>`;
+  return `<div class="srow">${b("backdrop", "Backdrop in silence")}${b("playing", "Show while playing")}</div>`;
+}
 // The name on a tile: the phone's name with its model ("Keys (7a)"), a guest's own name, on a line of its own.
 function tileName(a){
   const model = a.phone && a.phone.model && !a.guest ? String(a.phone.model).replace(/^Pixel\s*/i, "") : "";    // "Pixel 7a" -> "7a"
@@ -578,6 +588,8 @@ function ensureTile(a){
     <div class="foot"><span class="grip" title="Drag to move this tile">⠿</span><div class="ftxt"><div class="name"></div><div class="bat"></div></div></div>`;
   el.dataset.id = a.id;
   $(".gear", el).addEventListener("click", e => { e.stopPropagation(); openSheet(a.id); });
+  el.addEventListener("click", e => { const r = e.target.closest(".srole"); if (!r) return; e.stopPropagation();
+    api("/api/angle", {id: a.id, screen_role: r.dataset.role}).catch(() => toast("Couldn't change it")); });
   bindDrag(el, $(".grip", el));
   bindPress(el, a.id);
   $("#strip").appendChild(el);
@@ -602,7 +614,8 @@ function renderTile(a, d){
   else if (d.next === a.id) bad.push(`<span class="b next">NEXT</span>`);
   if (a.streaming && !a.on_air) bad.push(`<span class="b warm">● LIVE</span>`);
   if (p && p.recording) bad.push(`<span class="b rec">● REC</span>`);
-  if (a.guest) bad.push(`<span class="b guest">GUEST</span>`);
+  if (a.screen) bad.push(`<span class="b guest">🖥 SCREEN</span>`);
+  else if (a.guest) bad.push(`<span class="b guest">GUEST</span>`);
   if (a.kind === "usb") bad.push(`<span class="b">🔌 USB</span>`);
   if (!a.enabled) bad.push(`<span class="b">${a.guest ? "BLOCKED" : "OUT OF STREAM"}</span>`);
   $(".badges", el).innerHTML = bad.join("");
@@ -614,6 +627,10 @@ function renderTile(a, d){
   if (!p) { b.textContent = ""; $(".warns", el).innerHTML = a.kind === "usb" ? `<span class="chip">waiting for the camera's picture</span>` : ""; return; }   // a phone: the grey "NOT HERE YET" says it
   if (a.kind === "usb") {                       // a camera on a cable: no battery, Wi-Fi or tilt; and unplugging it is not a fault
     b.textContent = off ? "no picture" : "wired camera"; b.className = "bat"; $(".warns", el).innerHTML = ""; return;
+  }
+  if (a.screen) {                                 // a computer's screen: no battery, tilt or storage to tell; its setting instead
+    b.textContent = p.streaming ? "screen share" : "screen connecting…"; b.className = "bat";
+    $(".warns", el).innerHTML = screenRole(a); return;
   }
   if (a.guest && p.battery_pct == null) {       // a browser that cannot read its battery (iPhone Safari): no battery line, but its warnings (tipped over) still show
     b.textContent = "phone browser"; b.className = "bat";
@@ -893,7 +910,7 @@ async function openWatch(){
   if (sd) { let t = 0; sd.oninput = () => { $("#snddelayv").textContent = sd.value + " ms"; clearTimeout(t); t = setTimeout(() => api("/api/audio_delay", {ms: +sd.value}).catch(() => {}), 200); }; }
   $("#testtv").onclick = () => api("/api/test_tvs", {on: !S.test_tvs}).then(() => setTimeout(openWatch, 300));
   // who is filming from a link right now, with a Block button each (a blocked guest stays on screen but is never put on air)
-  const guests = (S.angles || []).filter(x => x.guest);
+  const guests = (S.angles || []).filter(x => x.guest && !x.screen);     // screen shares have their own tiles and their own 2 places
   const W = S.watchers || {count: 0, list: []};
   const watchHtml = W.count ? `<label style="margin-top:14px">Watching now (${W.count})</label><div class="hint" style="font-size:15px;color:var(--fg)">${W.list.map(w => esc(w.name) + (w.remote ? " <small>(internet)</small>" : "")).join(", ")}</div>` : "";
   $("#roster").innerHTML = watchHtml + (guests.length ? `<label style="margin-top:14px">Filming from a link now (${guests.filter(g => !g.remote).length} on the Wi-Fi, ${guests.filter(g => g.remote).length}/4 from the internet)</label>` + guests.map(g =>
@@ -1214,7 +1231,8 @@ function updateSheetLive(force){
     b.style.display = (p.zoom_min == null || (z >= p.zoom_min - 0.1 && z <= p.zoom_max + 0.1)) ? "" : "none";
   }
   for (const b of $("#s_every").children) b.classList.toggle("on", +b.dataset.v === a.snapshot_every);
-  $("#s_enable").textContent = a.guest ? (a.enabled ? "Block this guest" : "Let this guest feature again")
+  $("#s_enable").textContent = a.screen ? (a.enabled ? "Block this screen" : "Let this screen show again")
+                             : a.guest ? (a.enabled ? "Block this guest" : "Let this guest feature again")
                                         : (a.enabled ? "Keep out of the Stream" : "Put back in the Stream");
   const lv = S.audio.levels || [], box = $("#s_chs");
   if (force || box.children.length !== lv.length) {

@@ -638,7 +638,8 @@ function renderTile(a, d){
   const b = $(".bat", el);
   if (!p) { b.textContent = ""; $(".warns", el).innerHTML = a.kind === "usb" ? `<span class="chip">waiting for the camera's picture</span>` : ""; return; }   // a phone: the grey "NOT HERE YET" says it
   if (a.kind === "usb") {                       // a camera on a cable: no battery, Wi-Fi or tilt; and unplugging it is not a fault
-    b.textContent = off ? "no picture" : "wired camera"; b.className = "bat"; $(".warns", el).innerHTML = ""; return;
+    b.textContent = off ? "no picture" : "wired camera"; b.className = "bat";
+    $(".warns", el).innerHTML = a.tv_blocked ? `<span class="chip">not live: a TV is on the Pi (4K)</span>` : ""; return;   // the Pi cannot play 4K on its own HDMI
   }
   if (a.screen) {                                 // a computer's screen: no battery, tilt or storage to tell; its setting instead
     b.textContent = p.streaming ? "screen share" : "screen connecting…"; b.className = "bat";

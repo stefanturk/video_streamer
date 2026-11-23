@@ -58,23 +58,24 @@ class WebcamTests(unittest.TestCase):
     """A USB camera / HDMI capture dongle on the Pi (v4l2): its own H.264 is copied, never re-encoded."""
     DEV = "/dev/v4l/by-id/usb-HDMI_3.0_USB_Camera_X-video-index0"
 
-    def test_it_asks_the_camera_for_its_own_h264_and_copies_it(self):
+    def test_it_reads_the_camera_with_four_buffers_and_copies_its_h264_on_the_wall_clock(self):
+        # 2026-11-22, measured on the Pi: ffmpeg's own v4l2 reader takes every buffer the dongle offers, ~600 MB a camera. v4l2-ctl
+        # with 4 buffers: ~70 MB. Its raw H.264 has no times, so ffmpeg stamps it with the clock (the 4K file stays in step with the desk).
+        import shlex
         from vsswitch.run import webcam_cmd
-        argv = webcam_cmd(self.DEV, (1920, 1080), "ffmpeg")
-        self.assertEqual("ffmpeg", argv[0])
-        self.assertEqual("v4l2", argv[argv.index("-f") + 1])
-        self.assertEqual("h264", argv[argv.index("-input_format") + 1])
-        self.assertEqual("1920x1080", argv[argv.index("-video_size") + 1])
-        self.assertEqual("30", argv[argv.index("-framerate") + 1])
-        i = argv.index("-i")
-        self.assertEqual(self.DEV, argv[i + 1])
-        self.assertLess(argv.index("-input_format"), i)                 # input options come before -i
-        self.assertEqual(["-c", "copy"], argv[argv.index("-c"):argv.index("-c") + 2])
-        self.assertEqual(["-f", "mpegts", "-"], argv[-3:])
-
-    def test_4k_is_just_another_size(self):
-        from vsswitch.run import webcam_cmd
-        self.assertEqual("3840x2160", webcam_cmd(self.DEV, (3840, 2160))[webcam_cmd(self.DEV, (3840, 2160)).index("-video_size") + 1])
+        argv = webcam_cmd(self.DEV, (3840, 2160), "ffmpeg")
+        self.assertEqual(["sh", "-c"], argv[:2])
+        setup, stream = argv[2].split(" && exec ")
+        self.assertEqual(["v4l2-ctl", "-d", self.DEV, "--set-fmt-video=width=3840,height=2160,pixelformat=H264", "--set-parm=30"], shlex.split(setup))
+        cam, ff = [shlex.split(x) for x in stream.split(" | ")]
+        self.assertEqual(["v4l2-ctl", "-d", self.DEV, "--stream-mmap=4", "--stream-to=-"], cam)
+        self.assertEqual("ffmpeg", ff[0])
+        i = ff.index("-i"); self.assertEqual("-", ff[i + 1])
+        self.assertEqual(["-use_wallclock_as_timestamps", "1"], ff[ff.index("-use_wallclock_as_timestamps"):][:2])
+        self.assertLess(ff.index("-use_wallclock_as_timestamps"), i)
+        self.assertEqual("h264", ff[ff.index("-f") + 1])
+        self.assertEqual(["-c", "copy"], ff[ff.index("-c"):ff.index("-c") + 2])
+        self.assertEqual(["-f", "mpegts", "-"], ff[-3:])
 
     def test_the_mac_stand_in_encodes_the_built_in_camera(self):
         from vsswitch.run import webcam_cmd
@@ -83,6 +84,28 @@ class WebcamTests(unittest.TestCase):
         self.assertEqual("0", argv[argv.index("-i") + 1])
         self.assertEqual("libx264", argv[argv.index("-c:v") + 1])
         self.assertEqual("30", argv[argv.index("-g") + 1])              # a keyframe every second: clean cuts
+
+    def test_stopping_ends_the_whole_pipe_not_just_the_shell(self):
+        import os, queue, sys, tempfile, threading, time
+        from vsswitch.run import webcam_reader
+        d = tempfile.mkdtemp(); pidf = os.path.join(d, "pid")
+        fake = os.path.join(d, "fake.py")
+        with open(fake, "w") as fh:
+            fh.write(f"import os, time\nopen({pidf!r}, 'w').write(str(os.getpid()))\ntime.sleep(60)\n")   # an ffmpeg that runs until killed
+        stop = threading.Event()
+        th = threading.Thread(target=webcam_reader, args=("usb", self.DEV, (3840, 2160), f"{sys.executable} {fake}", queue.Queue(), stop),
+                              kwargs={"retry_s": 0.05, "v4l2_cmd": "true"}, daemon=True)
+        th.start()
+        for _ in range(50):
+            if os.path.exists(pidf) and open(pidf).read():
+                break
+            time.sleep(0.05)
+        pid = int(open(pidf).read())
+        stop.set(); th.join(3)
+        self.assertFalse(th.is_alive())
+        time.sleep(0.2)
+        with self.assertRaises(OSError):
+            os.kill(pid, 0)                                              # the ffmpeg in the pipe is gone too
 
     def test_it_tries_again_when_the_camera_is_unplugged_and_stops_when_asked(self):
         import os, queue, sys, tempfile, threading, time
@@ -93,7 +116,7 @@ class WebcamTests(unittest.TestCase):
             fh.write(f"open({count!r}, 'a').write('x')\n")              # like ffmpeg with no device: exits at once
         stop = threading.Event()
         th = threading.Thread(target=webcam_reader, args=("usb", self.DEV, (1920, 1080), f"{sys.executable} {fake}", queue.Queue(), stop),
-                              kwargs={"retry_s": 0.05}, daemon=True)
+                              kwargs={"retry_s": 0.05, "v4l2_cmd": "true"}, daemon=True)
         th.start(); time.sleep(1.0); stop.set(); th.join(2)
         self.assertGreaterEqual(len(open(count).read()), 3)
         self.assertFalse(th.is_alive())

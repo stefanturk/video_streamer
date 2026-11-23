@@ -177,6 +177,16 @@ class UsbCameraSourceTests(unittest.TestCase):
         self.assertEqual(("usb", dev, (3840, 2160)), a[:3])
         self.assertEqual(spy.tap, a[-1])
 
+    def test_a_tv_counts_only_with_a_player_the_hdmi_output_on_and_a_tv_plugged_in(self):
+        tv = [True]
+        e = Engine(hold=1.0, hdmi_cmd="mpv -")
+        e.sinks["hdmi"].ready = lambda: tv[0]
+        e.output = "hdmi"; self.assertTrue(e.tv_on())
+        e.output = "both"; self.assertTrue(e.tv_on())
+        e.output = "stream"; self.assertFalse(e.tv_on())
+        e.output = "hdmi"; tv[0] = False; self.assertFalse(e.tv_on())
+        self.assertFalse(Engine(hold=1.0).tv_on())                      # no HDMI player at all (the Mac without SCREEN=1)
+
     def test_a_new_size_restarts_the_camera_so_the_picture_changes(self):
         e = Engine(hold=1.0)
         e.define("usb", "usb", path="/dev/x", size=(1920, 1080))

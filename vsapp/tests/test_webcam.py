@@ -2,7 +2,7 @@ import os
 import tempfile
 import unittest
 
-from vsapp.webcam import find_webcams, size_for
+from vsapp.webcam import find_webcams
 
 
 class FindWebcamsTests(unittest.TestCase):
@@ -18,14 +18,6 @@ class FindWebcamsTests(unittest.TestCase):
         self.assertEqual([], find_webcams(tempfile.mkdtemp()))
 
 
-class SizeTests(unittest.TestCase):
-    def test_4k_only_while_recording_with_somewhere_to_put_it(self):
-        self.assertEqual((3840, 2160), size_for(recording=True, drive_ok=True))
-        self.assertEqual((1920, 1080), size_for(recording=True, drive_ok=False))
-        self.assertEqual((1920, 1080), size_for(recording=False, drive_ok=True))
-        self.assertEqual((1920, 1080), size_for(recording=False, drive_ok=False))
-
-
 if __name__ == "__main__":
     unittest.main()
 
@@ -34,7 +26,7 @@ class ScanTests(unittest.TestCase):
     class _App:
         def __init__(self): self.calls = []
         def usb_seen(self, dev): self.calls.append(("seen", dev))
-        def usb_gone(self): self.calls.append(("gone",))
+        def usb_gone(self, dev): self.calls.append(("gone", dev))
 
     def test_it_reports_a_camera_each_scan_and_forgets_it_only_after_two_empty_scans(self):
         from vsapp.webcam import Scanner
@@ -45,9 +37,23 @@ class ScanTests(unittest.TestCase):
         sc.scan()                                   # one empty scan: a USB hiccup, not an unplug
         self.assertEqual([("seen", "/dev/a")] * 2, app.calls)
         sc.scan()
-        self.assertEqual(("gone",), app.calls[-1])
+        self.assertEqual(("gone", "/dev/a"), app.calls[-1])
         sc.scan(); sc.scan()
-        self.assertEqual(1, [c for c in app.calls if c == ("gone",)].__len__())     # told once
+        self.assertEqual(1, [c for c in app.calls if c[0] == "gone"].__len__())     # told once
+
+    def test_every_camera_is_reported_and_each_is_forgotten_on_its_own(self):
+        from vsapp.webcam import Scanner
+        app, found = self._App(), [["/dev/a", "/dev/b"]]
+        sc = Scanner(app, find=lambda: found[0])
+        sc.scan()
+        self.assertEqual([("seen", "/dev/a"), ("seen", "/dev/b")], app.calls)
+        found[0] = ["/dev/a"]; app.calls.clear()
+        sc.scan(); sc.scan()
+        self.assertEqual([("seen", "/dev/a"), ("seen", "/dev/a"), ("gone", "/dev/b")], app.calls)
+        found[0] = ["/dev/a", "/dev/b"]; app.calls.clear(); sc.scan()
+        self.assertIn(("seen", "/dev/b"), app.calls)                    # plugged back in: back again
+        found[0] = []; app.calls.clear(); sc.scan(); sc.scan()
+        self.assertEqual({("gone", "/dev/a"), ("gone", "/dev/b")}, {c for c in app.calls if c[0] == "gone"})
 
     def test_a_pinned_device_is_used_without_looking(self):
         from vsapp.webcam import Scanner

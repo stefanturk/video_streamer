@@ -445,3 +445,10 @@ class ZoomCircleTests(unittest.TestCase):
             if (canZoom(S({landed: false}))) throw new Error("not landed yet: the Pi would refuse");
             if (canZoom(Object.assign(S({}), {live: false}))) throw new Error("not live");
         """)
+
+
+class UsbTvTileTests(unittest.TestCase):
+    def test_a_usb_tile_kept_off_air_by_a_tv_says_so(self):
+        # the owner, 2026-11-22: the 4K USB cameras are not put live while a TV is on the Pi's HDMI (it cannot play 4K): the tile says why.
+        h = open(os.path.join(os.path.dirname(os.path.dirname(os.path.abspath(__file__))), "ui", "index.html")).read()
+        self.assertIn('a.tv_blocked ? `<span class="chip">not live: a TV is on the Pi (4K)</span>`', h)

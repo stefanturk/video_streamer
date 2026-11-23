@@ -158,6 +158,7 @@ WantedBy=multi-user.target
 UNIT
 sudo install -m 644 /tmp/video_mediamtx.service /etc/systemd/system/video_mediamtx.service && rm /tmp/video_mediamtx.service
 fi
+command -v v4l2-ctl >/dev/null 2>&1 || sudo apt-get install -y v4l-utils    # the USB cameras are read by v4l2-ctl (4 buffers, not ffmpeg's ~600 MB)
 sudo systemctl daemon-reload
 # The Pi announces itself (_videostreamer._tcp on 9200) so phones find it on any network; avahi picks the file up by itself.
 if [ -d /etc/avahi/services ]; then sudo install -m 644 ~/video_streamer/tools/pi_avahi_videostreamer.service /etc/avahi/services/videostreamer.service; else echo 'note: no avahi, phones need host.local or a typed address'; fi

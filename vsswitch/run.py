@@ -10,6 +10,7 @@ import argparse
 import os
 import queue
 import shlex
+import signal
 import subprocess
 import sys
 import threading
@@ -106,32 +107,50 @@ def pull_reader(name, url, ffmpeg_cmd, q, stop, retry_s=1.0, tap=None):
         stop.wait(retry_s)
 
 
-def webcam_cmd(device, size=(1920, 1080), ffmpeg_cmd="ffmpeg", fps=30):
+def webcam_cmd(device, size=(1920, 1080), ffmpeg_cmd="ffmpeg", fps=30, v4l2_cmd="v4l2-ctl", buffers=4):
     """A USB camera or HDMI capture dongle (v4l2) that makes its own H.264: ask it for that at `size` and copy it, no re-encoding.
+    Read by v4l2-ctl with `buffers` buffers (2026-11-22, measured on the Pi: ffmpeg's own v4l2 reader takes every buffer the dongle
+    offers, ~600 MB a camera; 4 buffers is ~70 MB), piped to ffmpeg, which stamps the raw H.264 with the wall clock so a long 4K
+    recording stays in step with the desk's sound. Runs as one `sh -c` pipeline (webcam_reader kills its whole process group).
     "avfoundation:0" is the Mac stand-in (the built-in camera, which has no H.264, so there we encode with a keyframe every second)."""
     w, h = size
     head = shlex.split(ffmpeg_cmd) + ["-hide_banner", "-nostdin", "-loglevel", "error"]
     if device.startswith("avfoundation:"):
         return head + ["-f", "avfoundation", "-framerate", str(fps), "-i", device.split(":", 1)[1], "-map", "0:v:0", "-c:v", "libx264",
                        "-preset", "ultrafast", "-tune", "zerolatency", "-g", str(fps), "-pix_fmt", "yuv420p", "-flush_packets", "1", "-f", "mpegts", "-"]
-    return head + ["-f", "v4l2", "-input_format", "h264", "-video_size", f"{w}x{h}", "-framerate", str(fps), "-i", device,
-                   "-map", "0:v:0", "-c", "copy", "-flush_packets", "1", "-f", "mpegts", "-"]
+    v4l = shlex.split(v4l2_cmd)
+    setup = v4l + ["-d", device, f"--set-fmt-video=width={w},height={h},pixelformat=H264", f"--set-parm={fps}"]
+    cam = v4l + ["-d", device, f"--stream-mmap={int(buffers)}", "--stream-to=-"]
+    ff = head + ["-use_wallclock_as_timestamps", "1", "-probesize", "2M", "-f", "h264", "-i", "-",
+                 "-map", "0:v:0", "-c", "copy", "-flush_packets", "1", "-f", "mpegts", "-"]
+    q = lambda argv: " ".join(shlex.quote(x) for x in argv)
+    return ["sh", "-c", f"{q(setup)} && exec {q(cam)} | {q(ff)}"]
 
 
-def webcam_reader(name, device, size, ffmpeg_cmd, q, stop, retry_s=1.0, tap=None):
-    """Like pull_reader, for a camera on a USB port: ffmpeg exits while it is unplugged, so try again every retry_s."""
-    argv = webcam_cmd(device, size, ffmpeg_cmd)
+def _kill_group(p):
+    """The camera pipeline is a shell with two children: kill all of them, not just the shell."""
+    try:
+        os.killpg(p.pid, signal.SIGKILL)
+    except (OSError, AttributeError):
+        p.kill()
+
+
+def webcam_reader(name, device, size, ffmpeg_cmd, q, stop, retry_s=1.0, tap=None, v4l2_cmd="v4l2-ctl"):
+    """Like pull_reader, for a camera on a USB port: the pipeline exits while it is unplugged, so try again every retry_s."""
+    argv = webcam_cmd(device, size, ffmpeg_cmd, v4l2_cmd=v4l2_cmd)
+    group = argv[0] == "sh"
     cur = [None]
 
     def _stopper():
         stop.wait()
         if cur[0] is not None:
-            cur[0].kill()
+            _kill_group(cur[0]) if group else cur[0].kill()
     threading.Thread(target=_stopper, daemon=True).start()
     while not stop.is_set():
-        p = cur[0] = subprocess.Popen(argv, stdin=subprocess.DEVNULL, stdout=subprocess.PIPE, stderr=subprocess.DEVNULL)
+        p = cur[0] = subprocess.Popen(argv, stdin=subprocess.DEVNULL, stdout=subprocess.PIPE, stderr=subprocess.DEVNULL,
+                                      start_new_session=group)
         if stop.is_set():
-            p.kill()
+            _kill_group(p) if group else p.kill()
         sp = Splitter()
         with p.stdout:
             while not stop.is_set():
@@ -142,7 +161,8 @@ def webcam_reader(name, device, size, ffmpeg_cmd, q, stop, retry_s=1.0, tap=None
                     tap(name, data)
                 for f in sp.feed(data):
                     q.put((name, f))
-        p.kill(); p.wait()
+        _kill_group(p) if group else p.kill()
+        p.wait()
         stop.wait(retry_s)
 
 

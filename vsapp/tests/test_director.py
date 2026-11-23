@@ -756,6 +756,13 @@ class ScreenShares(Base):
         self.assertEqual("s", dec.target)
         self.assertFalse(dec.logo)
 
+    def test_a_backdrop_share_in_the_quiet_can_be_zoomed_and_stays_while_zoomed(self):
+        self.d.set_screens({"s": "backdrop"})
+        self.go()
+        self.go(0.1, silent=True)
+        self.assertEqual("s", self.d.zoom_on())
+        self.assertEqual("s", self.go(30, silent=False).target)     # the band plays again: the zoomed share holds still
+
     def test_without_a_share_the_quiet_still_shows_the_backdrop(self):
         self.go()
         self.assertTrue(self.go(0.1, silent=True).logo)

@@ -3,6 +3,7 @@
 <head>
 <meta charset="utf-8">
 <script src="/vendor/clientlog.js"></script>
+<script src="/vendor/filmcam.js"></script>
 <meta name="viewport" content="width=device-width, initial-scale=1, viewport-fit=cover">
 <title>Share your screen</title>
 <link rel="apple-touch-icon" href="/apple-touch-icon.png">
@@ -67,6 +68,44 @@ const can = !!(window.isSecureContext && navigator.mediaDevices && navigator.med
 
 let stream = null, track = null, pc = null, sender = null, sendState = "off", last = null, ctl = null, looping = false, sharing = false, fresh = false;
 
+// --- the zoom: the iPad's hold-to-zoom on this share. The screen goes through a canvas only while zoomed (the guest camera's maths,
+// FilmCam), then straight from the screen again. The page is usually in the background (the video plays in another tab), where
+// requestAnimationFrame stops, so a worker's timer drives the drawing.
+function makeCrop(d) {
+  let cv = null, stopTick = null;
+  const draw = () => {
+    const vw = d.video.videoWidth, vh = d.video.videoHeight; if (!vw) return;
+    const w = d.anim.windowAt(d.now());
+    d.canvas.getContext("2d").drawImage(d.video, w.left * vw, w.top * vh, w.size * vw, w.size * vh, 0, 0, d.canvas.width, d.canvas.height);
+  };
+  const end = () => { if (stopTick) stopTick(); stopTick = null; if (cv) { cv.stop(); cv = null; d.out(null); } };
+  const tick = () => { if (!cv) return; draw(); if (!d.anim.active(d.now())) end(); };
+  const sync = () => {
+    const need = d.anim.active(d.now());
+    if (need && !cv) {
+      const st = d.settings() || {}; d.canvas.width = st.width || 1920; d.canvas.height = st.height || 1080;
+      draw(); cv = d.canvas.captureStream(30).getVideoTracks()[0]; d.out(cv); stopTick = d.every(tick);
+    } else if (!need && cv) end();
+  };
+  return {
+    command(c) {
+      if (!c || c.cmd !== "crop") return;              // a browser cannot force a keyframe, and has no lens: only the crop
+      d.anim.set(Number(c.x), Number(c.y), Number(c.scale), (Number(c.ramp_s) || 0) * 1000, d.now()); sync();
+    },
+    stop() { d.anim.set(0.5, 0.5, 1, 0, d.now()); end(); },
+    track() { return cv; },
+  };
+}
+function every(fn, ms) {
+  try {
+    const w = new Worker(URL.createObjectURL(new Blob(["setInterval(() => postMessage(0), " + ms + ")"], {type: "text/javascript"})));
+    w.onmessage = fn; return () => w.terminate();
+  } catch (e) { const t = setInterval(fn, ms); return () => clearInterval(t); }
+}
+const crop = makeCrop({anim: new FilmCam.Animator(), now: () => performance.now(), video: v, canvas: document.createElement("canvas"),
+                       settings: () => track && track.getSettings(), every: fn => every(fn, 33),
+                       out: t => { if (sender && track) sender.replaceTrack(t || track).catch(() => {}); }});
+
 $("#go").onclick = async () => {
   if (!can) return paint();
   try {
@@ -89,7 +128,7 @@ $("#menu").onclick = () => { stop(); const m = new URLSearchParams(); if (code) 
 function leave() { try { navigator.sendBeacon("/join/leave?id=" + encodeURIComponent(id) + cq, new Blob([""], {type: "text/plain"})); } catch (e) {} }
 function stop() {
   if (!sharing && !stream) return;
-  sharing = false; leave(); kick();
+  sharing = false; leave(); kick(); crop.stop();
   if (stream) stream.getTracks().forEach(t => t.stop());
   stream = null; track = null; v.srcObject = null;
   if (pc) { try { pc.close(); } catch (e) {} pc = null; }
@@ -104,7 +143,7 @@ async function publish() {
   if (pc) { try { pc.close(); } catch (e) {} }
   const my = pc = new RTCPeerConnection();
   sendState = "connecting";
-  const tx = my.addTransceiver(track, {direction: "sendonly"});
+  const tx = my.addTransceiver(crop.track() || track, {direction: "sendonly"});
   sender = tx.sender;
   const h264 = (RTCRtpSender.getCapabilities("video") || {codecs: []}).codecs.filter(c => /h264/i.test(c.mimeType));
   if (h264.length && tx.setCodecPreferences) tx.setCodecPreferences(h264);
@@ -142,6 +181,7 @@ async function loop() {
       if (!sharing) break;
       fresh = false;
       if (last.booted) { stop(); break; }
+      for (const c of last.commands || []) crop.command(c);
       if (last.ok && (!was || !was.ok)) publish();
       paint();
       if (!last.ok) await new Promise(r => setTimeout(r, 10000));

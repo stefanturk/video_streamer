@@ -2666,8 +2666,8 @@ class ScreenShareTests(unittest.TestCase):
     at most 2 at once; its tile says how it is used: "Backdrop in silence" (the default) or "Show while playing"."""
     def setUp(self):
         self.dir = tempfile.mkdtemp(); self.t = [1000.0]
-        self.eng = FakeEngine(); self.eng.live = []; self.eng.keyframes = {}
-        self.app = App(os.path.join(self.dir, "settings.json"), self.eng, Registry(now=lambda: self.t[0]), FakeAudio(),
+        self.audio = FakeAudio(); self.eng = FakeEngine(); self.eng.live = []; self.eng.keyframes = {}
+        self.app = App(os.path.join(self.dir, "settings.json"), self.eng, Registry(now=lambda: self.t[0]), self.audio,
                        assets_dir=os.path.join(self.dir, "assets"), now=lambda: self.t[0], srt_base=9000)
         self.app.set_output("hdmi"); self.app.start_show()
         self.app.report(rep("a"), "1.2.3.4")
@@ -2729,6 +2729,16 @@ class ScreenShareTests(unittest.TestCase):
         self.app.set_angle("guest-s1", {"screen_role": "playing"})
         self.later(1)
         self.assertEqual("guest-s1", self.eng.current)
+
+    def test_a_zoom_on_a_share_on_air_sends_the_sharer_a_crop(self):
+        self.app.report(screen(), "1.2.3.4")
+        self.app.set_angle("guest-s1", {"screen_role": "playing"})
+        self.later(1, screen())
+        self.assertEqual("guest-s1", self.eng.current)
+        self.app.report(screen(), "1.2.3.4")                 # (drain what was queued while joining)
+        self.app.zoom(0.3, 0.6)
+        crops = [c for c in self.app.report(screen(), "1.2.3.4")["commands"] if c["cmd"] == "crop"]
+        self.assertEqual([(0.3, 0.6, 2.0)], [(c["x"], c["y"], c["scale"]) for c in crops])
 
     def test_a_blocked_share_is_not_shown(self):
         self.app.report(screen(), "1.2.3.4")

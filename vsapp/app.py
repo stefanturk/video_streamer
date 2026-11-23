@@ -65,7 +65,7 @@ WATCHER_ID = re.compile(r"w-[a-z0-9]{6,16}")
 AWAY_HIDE_S = 120.0       # a phone from last time that has not come this long after power-up leaves the strip, without a word
 MISSED_SHOWS_FORGET = 3   # shows in a row without a phone, then it is forgotten
 DEFAULTS = {"show": False, "live": False, "show_started": None, "output": "hdmi", "control": "auto", "band": None, "interval": 6.0, "silence_s": 4.0, "snapshot_every": 30,
-            "size": "1080p", "angles": {}, "backdrop_set": {}, "auto_backdrop": True, "watch_access": "off", "audio_delay_ms": 500, "quiet_mute": True, "film_code": "", "guests_open": True, "public_open": False, "film_open": False,
+            "size": "1080p", "angles": {}, "backdrop_set": {}, "auto_backdrop": True, "watch_access": "off", "audio_delay_ms": 500, "quiet_mute": True, "film_code": "", "film_no_code": False, "guests_open": True, "public_open": False, "film_open": False,
             "keep_recordings": True,    # kept for old settings files: Stop show never deletes anything any more
             "drives_approved": [], "drives_ignored": [],   # lent drives the owner said yes / no to, by UUID
             "pin_hash": "", "pin_salt": "", "mac_url": "", "mac_key": "", "target": ""}   # the operator PIN (salted PBKDF2): deleting anything asks for it
@@ -1626,12 +1626,15 @@ class App:
             self._test_until = self.now() + TEST_PATTERN_S
             self._decide()
 
-    def set_film_access(self, on: bool):
-        """Filming: Closed (new guests wait for it; those filming carry on) or Open, and open always means with the code, which the
-        QR carries (2026-11-19). One is made when there is none."""
+    def set_film_access(self, on: bool, no_code: bool = False):
+        """Filming: Closed (new guests wait for it; those filming carry on), Open with the code (the QR carries it, 2026-11-19), or
+        Open with no code (2026-11-22): anyone on the Wi-Fi, or a network bridged to it, films from a bare link. The internet always
+        needs the code, so one is made when there is none, and it is kept."""
         with self.lock:
             if on and not self.s.get("film_code"):
                 self.s["film_code"] = secrets.token_hex(3)[:6]
+            if on:
+                self.s["film_no_code"] = bool(no_code)
             self.s["guests_open"] = bool(on); self._save(); self.changed.notify_all()
 
     def set_watch_access(self, v: str):
@@ -1645,7 +1648,8 @@ class App:
         """What the Film/Watch menu page is told: can it offer Watch (open / code / off) and Film (code / off)."""
         if remote and not self.public_open():
             return {"watch": "off", "film": "off"}
-        film = ("open" if self.s.get("film_open") else "code") if self.s.get("guests_open", True) else "off"
+        open_ = self.s.get("film_open") or (self.s.get("film_no_code") and not remote)
+        film = ("open" if open_ else "code") if self.s.get("guests_open", True) else "off"
         watch = self.s.get("watch_access", "off") if remote else "open"
         return {"watch": watch, "film": film}
 
@@ -1742,6 +1746,8 @@ class App:
         so a short word can't be brute-forced from many addresses. The Wi-Fi and guests already in (admitted) are never locked out, and
         wrong codes from the Wi-Fi (old pages after a code change) never count."""
         if self.s.get("film_open") and (self.public_open() or not remote):   # Internet: "anyone films, no code"
+            return True
+        if self.s.get("film_no_code") and not remote:                        # Filming: "Open, no code" (the Wi-Fi only)
             return True
         c = self.s.get("film_code") or ""
         if not c:
@@ -1932,7 +1938,7 @@ class App:
                     "engine": st, "on_air": st.get("current"), "on_air_name": self._name_of(st.get("current")),
                     "audio": {"online": bool(getattr(self.audio, "online", True)), "levels": levels, "no_signal": no_signal,
                               "silent": self.silence.silent, "meter": getattr(self.audio, "meter", None)},
-                    "alert_count": n_alerts, "server_time": self.now(), "interval": self.s["interval"], "size": self.s["size"], "auto_logo": self.director.auto_logo, "film_code": self.s.get("film_code") or "", "guests_open": bool(self.s.get("guests_open", True)), "public_open": self.public_open(), "code_locked": self.code_locked(), "rig": self.rig_health(), "test_tvs": bool(self._test_until), "ready": self.readiness(), "report": self.show_report(),
+                    "alert_count": n_alerts, "server_time": self.now(), "interval": self.s["interval"], "size": self.s["size"], "auto_logo": self.director.auto_logo, "film_code": self.s.get("film_code") or "", "guests_open": bool(self.s.get("guests_open", True)), "film_no_code": bool(self.s.get("film_no_code")), "public_open": self.public_open(), "code_locked": self.code_locked(), "rig": self.rig_health(), "test_tvs": bool(self._test_until), "ready": self.readiness(), "report": self.show_report(),
                     "airtime": {k: round(v, 1) for k, v in self._airtime.items()}, "keep_recordings": self.s["keep_recordings"], "pin_set": self.pin_is_set(), "pi_record": self._pi_record_state(), "drives": self.drives_view(), "needs": self.needs_view(), "sending": self.send_view(), "storage": self._storage_badge(), "mac": (self.mac.public() if self.mac and hasattr(self.mac, "public") else None), "targets": self.targets_view(), "target": self.s.get("target") if self.s.get("target") in self.targets else next((k for k, v in self.targets.items() if v is self.mac), ""), "webrtc": "webrtc" in (getattr(self.engine, "sinks", None) or {}),
                     "director": self.director.status(), "why": list(getattr(self, "_why_recent", [])), "photo_every": self._photo_every({}), "smart_ok": self.picker is not None and bool(levels)}
 

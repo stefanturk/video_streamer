@@ -2312,6 +2312,30 @@ class AccessSwitchTests(unittest.TestCase):
         self.app.set_film_access(False)
         self.assertFalse(self.app.state()["guests_open"]); self.assertEqual(code, self.app.state()["film_code"])   # kept for next time
 
+    def test_open_without_the_code_is_for_the_wifi_only(self):
+        # 2026-11-22 (session 5): "Open, no code" lets anyone on the show's Wi-Fi (or a bridged one) film from a bare link;
+        # the internet still needs the code, and the code is kept for it.
+        self.app.set_film_access(True, no_code=True)
+        st = self.app.state()
+        self.assertTrue(st["guests_open"]); self.assertTrue(st["film_no_code"]); self.assertTrue(st["film_code"])
+        self.assertTrue(self.app.film_code_ok("", remote=False))
+        self.assertTrue(self.app.film_code_ok("wrong", remote=False))
+        self.app.set_public(True)
+        self.assertFalse(self.app.film_code_ok("", remote=True))
+        self.assertTrue(self.app.film_code_ok(st["film_code"], remote=True))
+        self.assertEqual("open", self.app.access(remote=False)["film"])
+        self.assertEqual("code", self.app.access(remote=True)["film"])
+        app2 = App(self.path, FakeEngine(), Registry(), FakeAudio(), assets_dir=self.dir)
+        self.assertTrue(app2.state()["film_no_code"])                                   # remembered
+
+    def test_open_with_the_code_again_asks_for_it(self):
+        self.app.set_film_access(True, no_code=True)
+        self.app.set_film_access(True)
+        self.assertFalse(self.app.state()["film_no_code"])
+        self.assertFalse(self.app.film_code_ok("", remote=False))
+        self.app.set_film_access(True, no_code=True); self.app.set_film_access(False)  # closed is closed, whatever the code
+        self.assertEqual("off", self.app.access(remote=False)["film"])
+
     def test_watch_access_is_off_code_or_open_and_remembered(self):
         self.assertEqual("off", self.app.state()["watch_access"])
         self.app.set_watch_access("open")

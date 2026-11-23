@@ -601,7 +601,7 @@ def make_handler(app):
                 elif path == "/api/test_tvs":
                     app.set_test_tvs(bool(body["on"]))
                 elif path == "/api/guests_open":
-                    app.set_film_access(bool(body["on"]))
+                    app.set_film_access(bool(body["on"]), no_code=bool(body.get("no_code")))
                 elif path == "/api/watch_access":
                     app.set_watch_access(str(body.get("value")))
                 elif path == "/api/internet":

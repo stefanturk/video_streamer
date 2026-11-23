@@ -213,6 +213,15 @@ class ServerTests(unittest.TestCase):
         # real phones are not guests and never need the code
         self.assertEqual(200, self.js("/api/phone/report", {"id": "pixel-8a-3f9c", "model": "Pixel 8a", "battery_pct": 50})[0])
 
+    def test_filming_open_with_no_code_lets_a_bare_link_film_on_the_wifi(self):
+        self.js("/api/film_code", {"on": True})
+        self.assertEqual(200, self.js("/api/guests_open", {"on": True, "no_code": True})[0])
+        g = {"id": "guest-ab12", "guest": True, "model": "Ana"}
+        self.assertEqual(200, self.js("/api/phone/poll?wait=0", g)[0])
+        self.assertEqual("open", self.js("/api/access")[1]["film"])
+        self.assertEqual(200, self.js("/api/guests_open", {"on": True})[0])          # back to "with the code"
+        self.assertEqual(403, self.js("/api/phone/poll?wait=0", dict(g, id="guest-cd34"))[0])
+
     def test_a_flood_of_fake_phone_ids_cannot_create_unlimited_cameras(self):
         for i in range(40):
             self.js("/api/phone/report", {"id": f"fake-{i}", "model": "x"})

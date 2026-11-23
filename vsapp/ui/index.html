@@ -449,6 +449,15 @@ function setProgram(want, why){
   if (!want) $("#pmsg").style.display = "flex";
 }
 
+// Can the picture on air zoom? Phones, guest cameras and screen shares crop themselves. The USB camera and the backdrop are copied
+// through the Pi as they are (the owner, 2026-11-22: no zoom there, and no circle that makes it look like it works).
+function canZoom(S){
+  const d = S && S.director;
+  if (!S || !S.live || !d || !d.target || d.logo || !d.landed) return false;
+  const a = (S.angles || []).find(x => x.id === d.target);
+  return !!a && a.kind !== "usb";
+}
+
 // ── zoom on the program view: tap = the on-air camera's stream zooms 2x on that spot, tap again = back out. While zoomed, press and
 //    hold to pan: the picture drifts toward the finger, gently (no finger-follow, that was the jerky part). The scene holds still.
 (function(){
@@ -493,7 +502,7 @@ function setProgram(want, why){
     if (timer) { clearTimeout(timer); timer = null; }
     const wasPanning = panning; panning = false; cancelAnimationFrame(raf);
     const tap = down && !down.moved && !wasPanning && performance.now() - down.at < HOLD_MS && e.type === "pointerup";
-    if (tap) { if (zoomed) zoomOutNow(true); else { const [x, y] = unit(e); zoomIn(x, y); } }
+    if (tap) { if (zoomed) zoomOutNow(true); else if (canZoom(S)) { const [x, y] = unit(e); zoomIn(x, y); } }
     down = null;
   };
   scr.addEventListener("pointerup", up); scr.addEventListener("pointercancel", up);

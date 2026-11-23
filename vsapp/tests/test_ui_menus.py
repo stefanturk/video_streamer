@@ -423,3 +423,25 @@ class StreamMenuTests(unittest.TestCase):
             const top = h.slice(h.indexOf('class="strtop"'), h.indexOf('id="roster"'));
             must(top, 'id="qrs"'); must(top, 'id="g_open"'); must(top, 'id="inet"');
         """)
+
+
+class ZoomCircleTests(unittest.TestCase):
+    """the owner, 2026-11-22: no zoom on the USB camera or the backdrop, "and don't do the circle that makes it look like it works".
+    The circle shows only when the picture on air can zoom: a phone, a guest camera, a screen share."""
+
+    def check(self, js):
+        rc, err = run_fns(["canZoom"], js)
+        self.assertEqual(0, rc, err)
+
+    def test_the_circle_only_where_a_zoom_works(self):
+        self.check(r"""
+            const S = (d, kind) => ({live: true, director: Object.assign({target: "x", landed: true, logo: false}, d),
+                                     angles: [{id: "x", kind: kind || "phone"}]});
+            if (!canZoom(S({}))) throw new Error("a phone on air zooms");
+            if (!canZoom(S({}, "guest")) || !canZoom(S({}, "screen"))) throw new Error("a guest and a share zoom");
+            if (canZoom(S({}, "usb"))) throw new Error("the USB camera does not");
+            if (canZoom(S({logo: true}))) throw new Error("the backdrop does not");
+            if (canZoom(S({target: null}))) throw new Error("nothing on air: nothing to zoom");
+            if (canZoom(S({landed: false}))) throw new Error("not landed yet: the Pi would refuse");
+            if (canZoom(Object.assign(S({}), {live: false}))) throw new Error("not live");
+        """)

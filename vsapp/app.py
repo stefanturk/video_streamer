@@ -727,6 +727,9 @@ class App:
         """Hold on the program view at (x, y), 0-1 of the picture: the on-air phone's stream zooms in there (the 4K file
         stays wide) and the scene freezes until the zoom-out is done."""
         with self.lock:
+            on = self.director.target
+            if on is not None and (self.s["angles"].get(on) or {}).get("usb"):
+                raise ValueError("the USB camera can't zoom")        # its picture is copied through as is (2026-11-22: no re-encode)
             aid = self.director.zoom_on()
             if aid is None:
                 raise ValueError("no camera on air to zoom")

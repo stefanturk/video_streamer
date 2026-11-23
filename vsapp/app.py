@@ -130,7 +130,6 @@ class App:
         self._decision = None
         self._picked: Optional[str] = None
         self._silent = False
-        self._quiet_pic = False   # the backdrop's quiet (AutoDim.picture): what the iPad shows as quiet
         self._told: Dict[str, bool] = {}          # last stream flag each phone was given
         self._told_every: Dict[str, int] = {}     # last photo rate each phone was given
         self._told_rec: Dict[str, bool] = {}      # last `record` each phone was given
@@ -1876,18 +1875,15 @@ class App:
             levels, no_signal = self.audio.get()
             self._last_audio = (levels, no_signal)
             sf = getattr(self.audio, "silent_for", None)
-            if sf is not None:                        # the lights publish their Auto Dim clock: the sound follows it exactly,
-                self.silence.silent = self.autodim.update(sf, self.now())
-                silent = self.autodim.picture         # the picture waits for the sound to keep going (AutoDim.picture)
+            if sf is not None:                        # the lights publish their Auto Dim clock: follow it exactly
+                silent = self.silence.silent = self.autodim.update(sf, self.now())
                 self._sf_at = self.now()
-            elif (self.autodim.picture and self._sf_at is not None and not getattr(self.audio, "online", True)
+            elif (self.autodim.silent and self._sf_at is not None and not getattr(self.audio, "online", True)
                   and self.now() - self._sf_at <= FEED_GAP_HOLD_S):
-                silent = True                         # the feed paused in the quiet (a stall of the lights' server): ride it out, no camera flash
-                self.silence.silent = self.autodim.silent
+                silent = self.silence.silent = True   # the feed paused in the quiet (a stall of the lights' server): ride it out, no camera flash
             else:                                     # older lights build: the slow no_signal flag
                 self.silence.quiet_s = self.s["silence_s"]
                 silent = self.silence.update(no_signal, self.now())
-            self._quiet_pic = bool(silent)
             has_logo = assets_mod.logo_for(self.assets, self.s["band"]) is not None
             self._silent = bool(silent and has_logo)
             self._why_logo(silent, sf, getattr(self.audio, "online", True), no_signal)
@@ -1954,7 +1950,7 @@ class App:
                     "watch_access": self.s.get("watch_access", "off"), "internet": self.internet(), "watchers": self.watchers(), "sound": self._sound_state(),
                     "engine": st, "on_air": st.get("current"), "on_air_name": self._name_of(st.get("current")),
                     "audio": {"online": bool(getattr(self.audio, "online", True)), "levels": levels, "no_signal": no_signal,
-                              "silent": self._quiet_pic, "meter": getattr(self.audio, "meter", None)},
+                              "silent": self.silence.silent, "meter": getattr(self.audio, "meter", None)},
                     "alert_count": n_alerts, "server_time": self.now(), "interval": self.s["interval"], "size": self.s["size"], "auto_logo": self.director.auto_logo, "film_code": self.s.get("film_code") or "", "guests_open": bool(self.s.get("guests_open", True)), "film_no_code": bool(self.s.get("film_no_code")), "public_open": self.public_open(), "code_locked": self.code_locked(), "rig": self.rig_health(), "test_tvs": bool(self._test_until), "ready": self.readiness(), "report": self.show_report(),
                     "airtime": {k: round(v, 1) for k, v in self._airtime.items()}, "keep_recordings": self.s["keep_recordings"], "pin_set": self.pin_is_set(), "pi_record": self._pi_record_state(), "drives": self.drives_view(), "needs": self.needs_view(), "sending": self.send_view(), "storage": self._storage_badge(), "mac": (self.mac.public() if self.mac and hasattr(self.mac, "public") else None), "targets": self.targets_view(), "target": self.s.get("target") if self.s.get("target") in self.targets else next((k for k, v in self.targets.items() if v is self.mac), ""), "webrtc": "webrtc" in (getattr(self.engine, "sinks", None) or {}),
                     "director": self.director.status(), "why": list(getattr(self, "_why_recent", [])), "photo_every": self._photo_every({}), "smart_ok": self.picker is not None and bool(levels)}

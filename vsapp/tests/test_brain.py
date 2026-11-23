@@ -69,43 +69,6 @@ class AutoDimTests(unittest.TestCase):
         d = AutoDim()
         self.feed(d, [(0, 0.0), (2.0, 2.0)])
         self.assertFalse(d.update(None, 2.2))
-        self.assertFalse(d.picture)
-
-    # The picture (2026-11-22, the owner: "I still see the occasional view of the band even when there is silence"). The Pi's log showed
-    # each blip as the logo leaving on 0.1 s of sound (a word, a hit, a tuning note) and the 4 s cooldown holding the camera up. The
-    # sound still opens at once (viewers hear the first note); the picture leaves the backdrop only once the sound has kept going.
-    def quiet(self):
-        d = AutoDim()
-        self.feed(d, [(0, 0.0), (2.0, 2.0)])
-        self.assertTrue(d.silent and d.picture)
-        return d
-
-    def test_a_short_sound_in_the_quiet_opens_the_sound_but_keeps_the_backdrop(self):
-        d = self.quiet()
-        self.feed(d, [(2.0 + i / 10, 0.0) for i in range(1, 16)])                    # 1.5 s of sound
-        self.assertFalse(d.silent)                                                     # the sound is open
-        self.assertTrue(d.picture)
-        self.feed(d, [(3.5 + i / 10, i / 10) for i in range(1, 60)])                  # and quiet again
-        self.assertTrue(d.picture)
-
-    def test_the_band_playing_on_brings_the_cameras_back_after_2_s(self):
-        d = self.quiet()
-        self.feed(d, [(2.0 + i / 10, 0.0) for i in range(1, 20)])                    # 1.9 s
-        self.assertTrue(d.picture)
-        self.feed(d, [(4.0, 0.1), (4.1, 0.0)])
-        self.assertFalse(d.picture)
-
-    def test_a_gap_in_the_sound_starts_the_count_again(self):
-        d = self.quiet()
-        self.feed(d, [(2.0 + i / 10, 0.0) for i in range(1, 16)])                    # 1.5 s of sound
-        self.feed(d, [(3.6, 0.3), (3.8, 0.6)])                                         # a 0.6 s gap: quiet again
-        self.feed(d, [(3.8 + i / 10, 0.0) for i in range(1, 16)])                    # 1.5 s more
-        self.assertTrue(d.picture)
-
-    def test_the_dead_band_inside_the_music_does_not_restart_the_count(self):
-        d = self.quiet()
-        self.feed(d, [(2.0 + i / 10, 0.4 if i % 3 == 0 else 0.0) for i in range(1, 22)])   # beats with short gaps
-        self.assertFalse(d.picture)
 
     def test_silent_for_is_read_from_the_lights_state(self):
         self.assertEqual(3.5, silent_for_from_state({"audio_silent_for": 3.5}))

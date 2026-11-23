@@ -1,4 +1,4 @@
-"""The USB cameras / HDMI capture dongles on the Pi: finding them. They always run at 4K (UHD): see App.usb_seen."""
+"""The USB cameras / HDMI capture dongles on the Pi: finding them. 1080p and live, 4K only while the Pi records: see App._usb_size."""
 import glob
 import os
 

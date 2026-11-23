@@ -29,8 +29,7 @@ class FakeEngine:
     def status(self): return {"current": self.current, "live": list(self.live or []), "output": self.output}
     def set_streaming(self, names): self.calls.append(("streaming", set(names)))
     def last(self, kind): return [c for c in self.calls if c[0] == kind][-1][1]
-    rec_on = False; rec_why = ""; tv = False
-    def tv_on(self): return self.tv
+    rec_on = False; rec_why = ""
     def record_start(self, show_id): self.calls.append(("record_start", show_id)); self.rec_on = not self.rec_why; return self.rec_why
     def record_stop(self): self.calls.append(("record_stop",)); self.rec_on = False
     def record_status(self): return {"recording": self.rec_on, "stopped": None, "sources": {}}
@@ -2085,11 +2084,11 @@ class UsbCameraTests(unittest.TestCase):
         self.assertEqual([], self.app.state()["angles"])
         self.assertEqual(["no phones connected yet"], [p for p in self.app.readiness()["problems"] if "phones" in p])
 
-    def test_plugging_it_in_makes_a_first_angle_at_4k(self):
+    def test_plugging_it_in_makes_a_first_angle_at_1080p(self):
         self.app.report(rep("p1"), "192.168.8.161")
         self.app.usb_seen(self.DEV)
         self.assertEqual(("usb", None, self.DEV), self.eng.defined["usb"])
-        self.assertEqual((3840, 2160), self.eng.sizes["usb"])
+        self.assertEqual((1920, 1080), self.eng.sizes["usb"])
         angles = self.app.state()["angles"]
         self.assertEqual(["usb", "p1"], [a["id"] for a in angles])          # first in the tile order
         self.assertEqual("usb", angles[0]["kind"]); self.assertEqual("USB camera", angles[0]["name"])
@@ -2116,22 +2115,31 @@ class UsbCameraTests(unittest.TestCase):
         self.app.set_mode("stream"); self._tick(); self.app.report(rep("p1"), "192.168.8.161"); self._tick()
         self.assertEqual("p1", self.eng.current)
 
-    def test_it_stays_at_4k_through_the_show_with_no_restart(self):
-        # the owner, 2026-11-22: record the wired cameras in 4K seamlessly. A size change restarts the camera, so there is none.
+    def test_4k_only_while_recording_with_the_drive(self):
+        # the owner, 2026-11-22: 4K only when it is really recording; the live stream never carries it (4K live throttled the stream).
         self.app.usb_seen(self.DEV)
-        n = self.eng.calls.count(("define", "usb"))
-        for m in ("stream", "record", "logo", "record", "stream"):
-            self.app.set_mode(m)
-            self.assertEqual((3840, 2160), self.eng.sizes["usb"])
-        self.app.usb_seen(self.DEV)                                        # the scanner sees it again every 10 s
-        self.assertEqual(n, self.eng.calls.count(("define", "usb")))
+        self.app.set_mode("stream"); self.assertEqual((1920, 1080), self.eng.sizes["usb"])
+        self.eng.rec_why = "no recording drive: the Pi is not recording"
+        self.app.set_mode("record"); self.assertEqual((1920, 1080), self.eng.sizes["usb"])      # nowhere to put 4K
+        self.app.set_mode("logo"); self.eng.rec_why = ""
+        self.app.set_mode("record"); self.assertEqual((3840, 2160), self.eng.sizes["usb"])
+        self.app.set_mode("stream"); self.assertEqual((1920, 1080), self.eng.sizes["usb"])
+        self.app.set_mode("record"); self.app.set_mode("logo"); self.assertEqual((1920, 1080), self.eng.sizes["usb"])
+        self.app.usb_seen(self.DEV); n = self.eng.calls.count(("define", "usb")); self.app.usb_seen(self.DEV)
+        self.assertEqual(n, self.eng.calls.count(("define", "usb")))      # the scan every 10 s does not touch it
+
+    def test_plugged_in_during_a_recording_starts_at_4k(self):
+        self.app.set_mode("record")
+        self.app.usb_seen(self.DEV)
+        self.assertEqual((3840, 2160), self.eng.sizes["usb"])
 
     def test_two_cameras_are_two_angles_and_each_goes_on_its_own(self):
         dev2 = self.DEV.replace("_X-", "_Y-")
         self.app.usb_seen(self.DEV); self.app.usb_seen(dev2); self.app.usb_seen(self.DEV); self.app.usb_seen(dev2)
         angles = self.app.state()["angles"]
         self.assertEqual([("usb", "USB camera"), ("usb2", "USB camera 2")], [(a["id"], a["name"]) for a in angles])
-        self.assertEqual(("usb", None, dev2), self.eng.defined["usb2"]); self.assertEqual((3840, 2160), self.eng.sizes["usb2"])
+        self.assertEqual(("usb", None, dev2), self.eng.defined["usb2"]); self.assertEqual((1920, 1080), self.eng.sizes["usb2"])
+        self.app.set_mode("record"); self.assertEqual((3840, 2160), self.eng.sizes["usb"]); self.assertEqual((3840, 2160), self.eng.sizes["usb2"])
         self.app.usb_gone(self.DEV)
         self.assertEqual(["usb2"], [a["id"] for a in self.app.state()["angles"]]); self.assertNotIn("usb", self.eng.defined)
 
@@ -2140,30 +2148,29 @@ class UsbCameraTests(unittest.TestCase):
         self.eng.live = ["usb"]; self._tick(); self.app.set_mode("stream")
         self._tick(); self.app.report(rep("p1"), "192.168.8.161"); self._tick()
 
-    def test_with_a_tv_on_the_pi_the_4k_camera_is_never_put_live(self):
-        # the owner, 2026-11-22: the Pi cannot play 4K on its own HDMI. While a TV is on it, the camera only records.
-        self.eng.tv = True
+    def test_while_it_records_in_4k_it_is_never_put_live(self):
         self._on_air_ready()
-        self.assertEqual("p1", self.eng.current)
+        self.assertEqual("usb", self.eng.current)                          # streaming at 1080p: on air
+        self.app.set_mode("record"); self._tick(); self.app.report(rep("p1"), "192.168.8.161"); self._tick()
+        self.assertEqual("p1", self.eng.current)                           # recording in 4K: off the live picture
         self.app.pick("usb"); self._tick(); self.app.report(rep("p1"), "192.168.8.161"); self._tick()
         self.assertEqual("p1", self.eng.current)                           # not even a tap
         tile = [a for a in self.app.state()["angles"] if a["id"] == "usb"][0]
-        self.assertTrue(tile["tv_blocked"])
-        self.eng.tv = False; self._tick(); self.app.pick("usb"); self._tick()
-        self.assertEqual("usb", self.eng.current)                          # TV unplugged: live again
-        self.assertFalse([a for a in self.app.state()["angles"] if a["id"] == "usb"][0]["tv_blocked"])
+        self.assertTrue(tile["rec_only"])
+        self.app.set_mode("stream"); self._tick(); self.app.pick("usb"); self._tick()
+        self.assertEqual("usb", self.eng.current)                          # back to streaming: live again
+        self.assertFalse([a for a in self.app.state()["angles"] if a["id"] == "usb"][0]["rec_only"])
 
-    def test_a_tv_plugged_in_while_it_is_live_takes_it_off(self):
+    def test_recording_with_no_drive_keeps_it_live_at_1080p(self):
+        self.eng.rec_why = "no recording drive: the Pi is not recording"
         self._on_air_ready()
+        self.app.set_mode("record"); self._tick(); self.app.report(rep("p1"), "192.168.8.161"); self.app.pick("usb"); self._tick()
         self.assertEqual("usb", self.eng.current)
-        self.eng.tv = True; self._tick(); self.app.report(rep("p1"), "192.168.8.161"); self._tick()
-        self.assertEqual("p1", self.eng.current)
 
-    def test_the_macs_own_camera_is_not_4k_and_a_tv_does_not_keep_it_off(self):
-        self.eng.tv = True
+    def test_the_macs_own_camera_stays_live_while_recording(self):
         self.app.report(rep("p1"), "192.168.8.161"); self.app.usb_seen("avfoundation:0")
-        self.eng.live = ["usb"]; self._tick(); self.app.set_mode("stream")
-        self._tick(); self.app.report(rep("p1"), "192.168.8.161"); self._tick()
+        self.eng.live = ["usb"]; self._tick(); self.app.set_mode("record")
+        self._tick(); self.app.report(rep("p1"), "192.168.8.161"); self.app.pick("usb"); self._tick()
         self.assertEqual("usb", self.eng.current)
 
     def test_unplugged_it_goes_quietly(self):

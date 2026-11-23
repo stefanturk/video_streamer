@@ -365,11 +365,6 @@ class Engine:
         if gone and gone["kind"] == "guest" and self.recorder:
             self.recorder.close(name)                # a guest's visit ends here: if it comes back, that is a new video file
 
-    def tv_on(self) -> bool:
-        """A TV is on the Pi's own HDMI now: a player, the output sending to it, and a TV plugged in. The Pi cannot play 4K there."""
-        s = self.sinks.get("hdmi")
-        return self.output in ("hdmi", "both") and s is not None and bool(s.cmd) and (s.ready is None or bool(s.ready()))
-
     def set_output(self, mode: str):
         assert mode in OUTPUTS
         self.output = mode

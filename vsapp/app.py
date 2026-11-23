@@ -24,7 +24,7 @@ from .brain import AutoDim, SilenceDetector, SmartPicker
 from .director import MODES as CONTROLS, Director
 from .engine import OUTPUTS
 from .registry import OFFLINE_S, Registry, needs_for
-from .webcam import UHD
+from .webcam import HD, UHD
 from . import drives as drives_mod
 
 COMMANDS = ("rec_start", "rec_stop", "zoom", "snapshot", "set_snapshot_every", "level", "keyframe")
@@ -598,7 +598,7 @@ class App:
         return bool(self.s["show"]) or bool(self.s.get("live"))
 
     def _may_stream(self, aid: str, a: dict) -> bool:
-        return self._streaming() and self.s["output"] != "neither" and not self._tv_blocked(a)
+        return self._streaming() and self.s["output"] != "neither" and not self._rec_only(a)
 
     def _upright(self, aid: str, a: dict) -> bool:
         """A guest holding the phone upright (2026-11-22): its page stops sending, and it is never on the big screen meanwhile."""
@@ -760,19 +760,27 @@ class App:
             self._decide()
 
     # --- the USB cameras (HDMI capture dongles or webcams on the Pi): angles "usb", "usb2", ..., first in line ---------------------
-    # the owner, 2026-11-22: they run at 4K all the time (no restart at show start or stop), the Pi records them in Recording mode, and
-    # they go on air like any angle, except while a TV is on the Pi's own HDMI: its decoder cannot play 4K (measured), so then they
-    # only record.
+    # the owner, 2026-11-22: 1080p and live like any angle in Stream and Logo; 4K only while the Pi is really recording, and then never
+    # live (4K on the live stream throttled it for the viewers). The size change restarts the camera for about a second.
     @staticmethod
-    def _usb_4k(a: dict) -> bool:
+    def _usb_4k_able(a: dict) -> bool:
         return not str(a.get("device") or "").startswith("avfoundation:")      # the Mac stand-in camera is not a 4K dongle
 
     def _usb_ids(self) -> List[str]:
         return [aid for aid, a in self.s["angles"].items() if a.get("usb")]
 
-    def _tv_blocked(self, a: dict) -> bool:
-        tv = getattr(self.engine, "tv_on", None)
-        return bool(a.get("usb")) and self._usb_4k(a) and tv is not None and bool(tv())
+    def _usb_size(self) -> tuple:
+        rs = getattr(self.engine, "record_status", None)
+        recording = bool(rs().get("recording")) if rs else False
+        return UHD if self.s["show"] and recording else HD
+
+    def _rec_only(self, a: dict) -> bool:
+        return bool(a.get("usb")) and self._usb_4k_able(a) and self._usb_size() == UHD
+
+    def _usb_resize(self):
+        """Every camera at the size for now (the engine restarts only the ones whose size changes)."""
+        for aid in self._usb_ids():
+            self.engine.define(aid, "usb", path=self.s["angles"][aid]["device"], size=self._usb_size())
 
     def usb_seen(self, device: str):
         """A camera is plugged in (the scanner calls this every 10 s for each one). First time: a new angle, first in the tile order."""
@@ -786,7 +794,7 @@ class App:
             self.s["angles"][aid] = {"name": "USB camera" if n == 1 else f"USB camera {n}", "port": None, "audio_channels": [],
                                      "enabled": True, "order": -10 + n, "usb": True, "device": device}
             self.log("usb", on=True, device=device, angle=aid)
-            self.engine.define(aid, "usb", path=device, size=UHD)
+            self.engine.define(aid, "usb", path=device, size=self._usb_size())
             self.director.set_kept_out(self._kept_out())
             self._rebuild_picker()
             self.changed.notify_all()
@@ -889,6 +897,7 @@ class App:
                     self._mt_why = "no recording drive: the desk's channels are not being recorded"
                 if self._mt_why:
                     self.log("multitrack_off", why=self._mt_why)
+            self._usb_resize()                        # 4K while the Pi records it (and then off the live picture)
             self._decide()
             self.changed.notify_all()                 # every phone hears record=true now, not at its next poll
 
@@ -954,6 +963,7 @@ class App:
             for aid, a in self.s["angles"].items():
                 if not a.get("usb"):
                     self.registry.queue(aid, {"cmd": "rec_stop"})
+            self._usb_resize()                        # back to 1080p, live again
             self._decide()
             self.changed.notify_all()
         rstop = getattr(self.engine, "record_stop", None)       # slow, and a hung drive must not freeze every phone and the iPad: outside the lock
@@ -1919,7 +1929,7 @@ class App:
                 angles.append({"id": aid, "name": a["name"], "kind": "guest" if a.get("guest") else "usb" if a.get("usb") else "phone", "port": a["port"],
                                "guest": bool(a.get("guest")), "remote": bool(a.get("remote")), "unlimited": bool(a.get("unlimited")),
                                "screen": bool(a.get("screen")), "screen_role": a.get("screen_role") if a.get("screen") else None,
-                               "tv_blocked": self._tv_blocked(a),
+                               "rec_only": self._rec_only(a),
                                "audio_channels": a["audio_channels"], "enabled": a.get("enabled", True),
                                "snapshot_every": a.get("snapshot_every", self.s["snapshot_every"]),
                                "phone": v, "live": aid in live, "on_air": st.get("current") == aid,

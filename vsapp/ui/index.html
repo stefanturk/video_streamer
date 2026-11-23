@@ -19,22 +19,33 @@ html,body{height:100%;overflow:hidden;background:var(--bg);color:var(--text);fon
 body{display:flex;flex-direction:column;gap:10px;padding:max(10px,env(safe-area-inset-top)) max(12px,env(safe-area-inset-right)) max(10px,env(safe-area-inset-bottom)) max(12px,env(safe-area-inset-left))}
 button{font:inherit;color:inherit;border:0;background:none;cursor:pointer}
 
-/* ── top bar ── */
-/* The bar scales as one: every size below is in em of this font-size, which follows the screen width, so it shrinks to fit any iPad
-   and, if it still cannot, wraps to a second row instead of running off the right edge. */
-.top{display:flex;align-items:center;gap:.4em;row-gap:6px;flex-wrap:wrap;flex:0 0 auto;min-width:0;font-size:clamp(8px,1.12vw,13px)}
-.top>*{flex:0 1 auto;min-width:0;white-space:nowrap}
-.top .btn{padding:0 .7em;letter-spacing:.03em;font-size:1em;min-height:3em;border-radius:.8em}
-.top .seg{padding:.2em;border-radius:.8em;gap:.15em}
-.top .seg button{padding:0 .75em;letter-spacing:.03em;font-size:1em;min-height:2.7em;min-width:0}
-.top .every{padding:.2em;gap:0}
-.top .every button{width:2.2em;min-height:2.7em;font-size:1em;font-weight:800}
-.top .every b{min-width:4.6em;font-size:1em}
-.top .pill{font-size:1em;padding:.45em .8em}
-.top .qmeter{width:5.5em;height:2.4em}
-.pill[hidden]{display:none}
-.top .seg,.top .every{flex:0 0 auto}
-.top #rigpill{overflow:hidden;text-overflow:ellipsis;max-width:18em}
+/* ── layout (2026-11-22): the program view at the top, as big as fits; live controls in the left column, the show (Logo / Stream /
+   Record, Stream, Files) and its warnings in the right; the camera tiles in a row underneath. fitStrip() sizes the rows. ── */
+body{display:grid;grid-template-columns:clamp(150px,15vw,210px) minmax(0,1fr) clamp(150px,15vw,210px);grid-template-rows:minmax(0,1fr) auto;
+  grid-template-areas:"left prog right" "strip strip strip";align-content:start}
+.side{min-height:0;overflow-y:auto;display:flex;flex-direction:column;gap:8px;-webkit-overflow-scrolling:touch}
+.side.left{grid-area:left}.side.right{grid-area:right}
+.side .slabel{font-size:10.5px;font-weight:800;letter-spacing:1.2px;text-transform:uppercase;color:var(--dim);margin-top:4px}
+.side .slabel:first-child{margin-top:0}
+.side .btn{width:100%;min-height:44px}
+.seg.vert{display:flex;flex-direction:column}
+.seg.vert button{min-height:42px;width:100%}
+.side .every{display:flex}.side .every b{flex:1;min-width:0}
+.side .qmeter{width:100%;height:30px}
+.side .pill{white-space:normal;line-height:1.25}
+.side .ready{font-size:12.5px}.side .ready span{display:block;margin:3px 0}
+.side .need{font-size:12.5px;padding:7px 8px}.side .need .nbtns{margin-left:0}
+#offline{position:fixed;left:50%;top:8px;transform:translateX(-50%);z-index:8}
+/* a phone, or an iPad held upright: everything stacks and the page scrolls */
+@media (max-width:760px),(orientation:portrait){
+  html,body{overflow:auto}
+  body{display:flex;flex-direction:column}
+  .side{flex-direction:row;flex-wrap:wrap;overflow:visible;align-items:center}
+  .side .slabel{display:none}
+  .side .btn,.seg.vert{width:auto}.seg.vert{flex-direction:row}.seg.vert button{width:auto}
+  .side .qmeter{width:86px}.side .ready,.side .needs{flex-basis:100%}
+  .prog{order:2;height:calc((100vw - 24px) * 9 / 16);flex:none}.side.right{order:1}.side.left{order:3}.strip{order:4}
+}
 .seg{display:inline-flex;background:var(--panel);border:1px solid var(--line);border-radius:10px;padding:3px;gap:2px}
 .seg button{padding:0 13px;min-height:38px;border-radius:7px;color:var(--dim);font-weight:700;font-size:12px;letter-spacing:1px;text-transform:uppercase}
 .seg button.on{background:#e0e0e0;color:#080808}
@@ -50,6 +61,7 @@ button{font:inherit;color:inherit;border:0;background:none;cursor:pointer}
 .every b{min-width:74px;text-align:center;font-size:12px;letter-spacing:.5px;color:#ccc;font-variant-numeric:tabular-nums}
 .every.off{opacity:.35}
 .spacer{flex:1 1 0;min-width:0}
+.pill[hidden]{display:none!important}
 .pill{display:inline-flex;align-items:center;gap:6px;border-radius:999px;padding:6px 11px;font-size:12px;font-weight:700;background:var(--panel2);color:var(--dim);border:1px solid var(--line)}
 .pill.ok{color:var(--ok)}.pill.warn{color:var(--warn)}.pill.bad{color:var(--bad)}
 .dot{width:8px;height:8px;border-radius:50%;background:currentColor;display:inline-block}
@@ -66,7 +78,7 @@ button{font:inherit;color:inherit;border:0;background:none;cursor:pointer}
 #offline{background:var(--bad);color:#fff;text-align:center;padding:6px;border-radius:8px;font-weight:700;display:none}
 
 /* ── program ── */
-.prog{flex:1 1 auto;min-height:180px;display:flex;justify-content:center}
+.prog{grid-area:prog;min-height:0;display:flex;justify-content:center;align-items:flex-start}
 .screen{position:relative;height:100%;max-width:100%;aspect-ratio:16/9;background:#000;border:3px solid #1a1a1a;border-radius:12px;overflow:hidden}
 .screen.air{border-color:var(--air);box-shadow:0 0 0 1px #000,0 0 22px 2px rgba(224,32,32,.35)}
 .screen video{position:absolute;inset:0;width:100%;height:100%;object-fit:contain;background:#000}
@@ -96,7 +108,7 @@ button{font:inherit;color:inherit;border:0;background:none;cursor:pointer}
 .bdpick img{width:100%;height:100%;object-fit:cover;opacity:.55}.bdpick span{position:absolute;left:8px;bottom:6px;font-weight:700}.bdpick small{display:block;font-weight:400;opacity:.7}
 .bdpick.on{border-color:#f2b84b}.bdpick.on img{opacity:1}.bdpick.on::after{content:"✓";position:absolute;right:8px;top:4px;color:#f2b84b;font-weight:800;font-size:20px}
 .grip{cursor:grab;color:#666;padding:0 6px 0 0;font-size:16px;touch-action:none;user-select:none}.tile.dragging{opacity:.6;outline:2px dashed #f2b84b}
-.strip{flex:0 0 auto;max-height:42vh;overflow-y:auto;display:grid;grid-template-columns:repeat(auto-fill,minmax(190px,1fr));gap:10px;padding:3px;touch-action:pan-y}
+.strip{grid-area:strip;max-height:46vh;overflow-y:auto;display:grid;justify-content:center;grid-template-columns:repeat(auto-fill,minmax(190px,1fr));gap:10px;padding:3px;touch-action:pan-y}
 .tile{position:relative;background:var(--panel);border:3px solid transparent;border-radius:10px;overflow:hidden;transition:border-color .12s,box-shadow .12s,opacity .12s;touch-action:none}
 .tile .shot{position:relative;aspect-ratio:16/9;background:#050505}
 .tile img{width:100%;height:100%;object-fit:cover;display:block;pointer-events:none}
@@ -194,23 +206,28 @@ button{font:inherit;color:inherit;border:0;background:none;cursor:pointer}
 </style>
 </head>
 <body>
-<div class="ready" id="ready"></div>
-<div class="needs" id="needs"></div>
 <div class="offline" id="offline">Lost contact with host.local — retrying…</div>
 
-<div class="top">
-  <span class="pill warn" id="rigpill" hidden></span>
-  <span class="pill" id="drivepill" hidden title="Where the Pi records. Tap for its drives."></span>
-  <div class="seg" id="modeseg"><button data-m="logo">Logo</button><button data-m="stream">Stream</button><button data-m="record">Record</button></div>
-  <div class="seg" id="ctl"><button data-v="manual">Manual</button><button data-v="auto">Auto</button><button data-v="smart" id="smartbtn">Smart</button></div>
+<aside class="side left">
+  <div class="slabel">Cameras</div>
+  <div class="seg vert" id="ctl"><button data-v="manual">Manual</button><button data-v="auto">Auto</button><button data-v="smart" id="smartbtn">Smart</button></div>
+  <div class="every" id="every"><button data-d="-1" aria-label="faster">−</button><b id="everytxt">every 6 s</b><button data-d="1" aria-label="slower">+</button></div>
+  <div class="slabel">Backdrop</div>
   <button class="btn" id="abbtn" title="Auto backdrop: the backdrop comes on by itself when the band goes quiet, like the lights' Auto Dim">Auto backdrop</button>
   <div class="qmeter" id="qmeter" title="Quiet meter"><i id="qk"></i><i id="qs" class="sn"></i><em id="qline"></em></div>
-  <div class="every" id="every"><button data-d="-1" aria-label="faster">−</button><b id="everytxt">every 6 s</b><button data-d="1" aria-label="slower">+</button></div>
-  <div class="spacer"></div>
   <button class="btn" id="hidebtn" title="Tuck away phones that are not connected">Hide offline</button>
-  <button class="btn" id="filesbtn" title="Video files on the phones, and where they go">Files<span class="fbadge" id="filesbadge"></span></button>
+</aside>
+
+<aside class="side right">
+  <div class="slabel">Show</div>
+  <div class="seg vert" id="modeseg"><button data-m="logo">Logo</button><button data-m="stream">Stream</button><button data-m="record">Record</button></div>
   <button class="btn" id="watchbtn">Stream<span class="fbadge" id="watchers" title="watching now"></span></button>
-</div>
+  <button class="btn" id="filesbtn" title="Video files on the phones, and where they go">Files<span class="fbadge" id="filesbadge"></span></button>
+  <span class="pill" id="drivepill" hidden title="Where the Pi records. Tap for its drives."></span>
+  <span class="pill warn" id="rigpill" hidden></span>
+  <div class="ready" id="ready"></div>
+  <div class="needs" id="needs"></div>
+</aside>
 
 <div class="prog">
   <div class="screen" id="screen">
@@ -505,20 +522,33 @@ const dragEnd = () => {
   api("/api/order", {ids}).catch(() => toast("Could not save the order"));
 };
 document.addEventListener("pointerup", dragEnd); document.addEventListener("pointercancel", dragEnd);
-// ── shrink to fit: tiles get smaller so every one fits the strip without scrolling, down to 120 px wide; past that it scrolls
-function fitStrip(){
-  const st = $("#strip"), n = [...st.children].filter(x => x.classList.contains("tile") && x.style.display !== "none").length;
-  if (!n) return;
-  const W = st.clientWidth - 6, H = window.innerHeight * 0.42 - 6, gap = 10, foot = 34;
-  let best = null;
-  for (let cols = 1; cols <= Math.max(1, Math.floor((W + gap) / (120 + gap))); cols++) {
-    const w = Math.min(340, (W - gap * (cols - 1)) / cols), rows = Math.ceil(n / cols);
-    if (w < 120) break;
-    if (rows * (w * 9 / 16 + foot) + gap * (rows - 1) <= H) { best = cols; break; }
+// ── the tile rows: as big as the room under the program view allows, more per row as phones join (8 fit in two rows on an iPad),
+//    never wider than the screen; past ~110 px wide the row scrolls instead of shrinking further.
+function tileGrid(n, W, H){
+  const gap = 10, foot = 44, maxW = 300, minW = 110;
+  for (let cols = 1; cols <= n; cols++) {
+    const w = Math.min(maxW, (W - gap * (cols - 1)) / cols), rows = Math.ceil(n / cols);
+    if (w < minW) break;
+    if (rows * (w * 9 / 16 + foot) + gap * (rows - 1) <= H) return {cols, w: Math.floor(w), rows, scroll: false};
   }
-  const cols = best || Math.max(1, Math.floor((W + gap) / (120 + gap)));      // nothing fits: smallest tiles, and it scrolls
-  const v = best ? `repeat(${cols}, minmax(0, ${Math.floor(Math.min(340, (W - gap * (cols - 1)) / cols))}px))` : `repeat(${cols}, minmax(120px, 1fr))`;
+  const cols = Math.max(1, Math.min(n, Math.floor((W + gap) / (minW + gap))));
+  return {cols, w: Math.floor(Math.min(maxW, (W - gap * (cols - 1)) / cols)), rows: Math.ceil(n / cols), scroll: true};
+}
+function fitStrip(){
+  const st = $("#strip"), n = [...st.querySelectorAll(".tile")].filter(x => x.style.display !== "none").length;
+  if (!n) return;
+  const narrow = matchMedia("(max-width:760px),(orientation:portrait)").matches, W = st.clientWidth - 6, cs = getComputedStyle(document.body);
+  const pads = parseFloat(cs.paddingTop) + parseFloat(cs.paddingBottom), gap = 10;
+  // the program view takes its full width if it can: the tiles get what is left under it (at least 30 % of the screen)
+  const progW = $(".prog").clientWidth, avail = innerHeight - pads - gap;
+  const H = narrow ? innerHeight * 0.42 : Math.min(innerHeight * 0.46, Math.max(innerHeight * 0.3, avail - progW * 9 / 16)) - 6;
+  const g = tileGrid(n, W, H);
+  const v = `repeat(${g.cols}, ${g.w}px)`;
   if (st.style.gridTemplateColumns !== v) st.style.gridTemplateColumns = v;
+  if (!narrow) {
+    const rows = `${Math.floor(Math.max(160, Math.min(progW * 9 / 16, avail - Math.min(st.scrollHeight, H + 6))))}px auto`;
+    if (document.body.style.gridTemplateRows !== rows) document.body.style.gridTemplateRows = rows;
+  } else document.body.style.gridTemplateRows = "";
 }
 addEventListener("resize", () => { if (S) fitStrip(); });
 function ensureTile(a){

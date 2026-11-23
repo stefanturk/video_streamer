@@ -144,5 +144,56 @@ class ViewerSoundTests(unittest.TestCase):
             must(!v.muted && !p.sound().muted, "unmute");
         """)
 
+# Any of the page's own functions, pulled out by name, with `CHECK` run after them.
+FNS = r"""
+const fs = require("fs");
+const src = fs.readFileSync(process.argv[1], "utf8");
+const fn = name => { const m = src.match(new RegExp("function " + name + "\\([^)]*\\)\\{[\\s\\S]*?\\n\\}\\n")); if (!m) throw new Error("not found: " + name); return m[0]; };
+eval(NAMES.map(fn).join("\n"));
+const must = (ok, what) => { if (!ok) throw new Error(what); };
+CHECK
+"""
+
+
+def run_fns(names, check):
+    node = shutil.which("node")
+    if not node:
+        raise unittest.SkipTest("node is not installed")
+    js = FNS.replace("NAMES", repr(list(names))).replace("CHECK", check)
+    r = subprocess.run([node, "-e", js, PAGE], capture_output=True, text=True, timeout=20)
+    return r.returncode, r.stderr
+
+
+class TileRowTests(unittest.TestCase):
+    """The camera tiles under the program view (the owner, 2026-11-22: they ran off to the right and down; 8 is normal, more must
+    still fit by putting more in a row, so the program view stays big). iPad landscape: 1156 px wide, ~280 px under the program."""
+
+    def check(self, js):
+        rc, err = run_fns(["tileGrid"], js)
+        self.assertEqual(0, rc, err)
+
+    def test_seven_tiles_are_one_row_and_eight_are_at_most_two(self):
+        self.check(r"""
+            const g7 = tileGrid(7, 1156, 282); must(g7.rows === 1 && !g7.scroll, "7 in one row " + JSON.stringify(g7));
+            const g8 = tileGrid(8, 1156, 282); must(g8.rows <= 2 && !g8.scroll, "8 in two rows at most " + JSON.stringify(g8));
+        """)
+
+    def test_tiles_never_run_off_the_right_edge(self):
+        self.check(r"""
+            for (let n = 1; n <= 30; n++) for (const [W, H] of [[1156, 282], [1340, 300], [800, 250], [360, 300]]) {
+              const g = tileGrid(n, W, H);
+              must(g.cols * g.w + 10 * (g.cols - 1) <= W + 0.5, "too wide " + JSON.stringify({n, W, g}));
+              must(g.rows === Math.ceil(n / g.cols), "rows " + JSON.stringify({n, g}));
+            }
+        """)
+
+    def test_many_tiles_add_columns_before_scrolling(self):
+        self.check(r"""
+            const g = tileGrid(16, 1156, 282);
+            must(!g.scroll && g.cols >= 8, "16 fit by adding columns " + JSON.stringify(g));
+            const one = tileGrid(1, 1156, 282); must(one.w <= 300, "a lone tile stays a tile " + JSON.stringify(one));
+        """)
+
+
 if __name__ == "__main__":
     unittest.main()

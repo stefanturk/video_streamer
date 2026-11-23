@@ -119,6 +119,53 @@ class RelayTests(unittest.TestCase):
         self.assertEqual(0, r.buffered_ms())
 
 
+class QuietGateTests(unittest.TestCase):
+    """Session 3: in the quiet (the same moment the backdrop comes on) the show's sound fades to nothing, so viewers don't hear the room
+    pumped up between songs; it comes back fast when the band plays. And the control room sees the level actually going out."""
+    def playing(self, delay_ms=0):
+        r = Relay(delay_ms=delay_ms, agc=False)
+        self.i = 0
+        return r
+
+    def step(self, r, seconds):
+        out = []
+        for _ in range(int(seconds * RATE / BLOCK)):
+            r.feed(packet(self.i, 48000, 2, 1, tone(-6, BLOCK))); self.i += 1
+            out.append(r.next_block())
+        return out
+
+    def test_in_the_quiet_the_sound_fades_out_gently_then_stays_silent(self):
+        r = self.playing(); self.step(r, 0.2)
+        r.set_quiet(True)
+        out = self.step(r, 1.5)
+        self.assertGreater(peak(out[0]), 0.5 * peak(tone(-6, BLOCK)))         # no hard cut: a fade
+        self.assertEqual(0, peak(out[-1]))                                    # then nothing at all
+        self.assertTrue(r.status()["muted"])
+
+    def test_when_the_band_plays_again_the_sound_is_back_within_a_quarter_second(self):
+        r = self.playing(); r.set_quiet(True); self.step(r, 1.5)
+        r.set_quiet(False)
+        out = self.step(r, 0.25)
+        self.assertGreater(peak(out[-1]), 0.9 * peak(tone(-6, BLOCK)))
+        self.assertFalse(r.status()["muted"])
+
+    def test_the_level_going_out_is_measured_after_the_gain_and_the_gate(self):
+        r = self.playing(); self.step(r, 0.3)
+        self.assertAlmostEqual(-6, r.status()["out_db"], delta=1.5)
+        r.set_quiet(True); self.step(r, 3.0)                                  # the fade, then the meter's slow fall
+        self.assertLess(r.status()["out_db"], -60)
+        silent = Relay(delay_ms=0, agc=False); silent.next_block()
+        self.assertLess(silent.status()["out_db"], -60)
+
+    def test_the_gate_holds_the_auto_gain_still(self):
+        r = Relay(delay_ms=0); self.i = 0
+        self.step(r, 2.0); g = r.agc.gain_db
+        r.set_quiet(True)
+        for _ in range(int(20 * RATE / BLOCK)):                               # 20 s of room noise between songs
+            r.feed(packet(self.i, 48000, 2, 1, tone(-50, BLOCK))); self.i += 1; r.next_block()
+        self.assertAlmostEqual(g, r.agc.gain_db, delta=0.5)                   # not crept up on the noise while muted
+
+
 import json
 import os
 import shutil

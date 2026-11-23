@@ -608,6 +608,8 @@ def make_handler(app):
                     if app.public_open() and body["on"] and self._pin_denied(body):   # changing the code while the door is open is the same decision
                         return
                     app.set_film_code(bool(body["on"]), str(body.get("value") or ""))
+                elif path == "/api/quiet_mute":
+                    app.set_quiet_mute(bool(body.get("on")))
                 elif path == "/api/audio_delay":
                     app.set_audio_delay(body.get("ms"))
                 elif path == "/api/threshold":

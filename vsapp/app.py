@@ -62,7 +62,7 @@ WATCHER_ID = re.compile(r"w-[a-z0-9]{6,16}")
 AWAY_HIDE_S = 120.0       # a phone from last time that has not come this long after power-up leaves the strip, without a word
 MISSED_SHOWS_FORGET = 3   # shows in a row without a phone, then it is forgotten
 DEFAULTS = {"show": False, "live": False, "show_started": None, "output": "hdmi", "control": "auto", "band": None, "interval": 6.0, "silence_s": 4.0, "snapshot_every": 30,
-            "size": "1080p", "angles": {}, "backdrop_set": {}, "auto_backdrop": True, "watch_access": "off", "audio_delay_ms": 500, "film_code": "", "guests_open": True, "public_open": False, "film_open": False,
+            "size": "1080p", "angles": {}, "backdrop_set": {}, "auto_backdrop": True, "watch_access": "off", "audio_delay_ms": 500, "quiet_mute": True, "film_code": "", "guests_open": True, "public_open": False, "film_open": False,
             "keep_recordings": True,    # kept for old settings files: Stop show never deletes anything any more
             "drives_approved": [], "drives_ignored": [],   # lent drives the owner said yes / no to, by UUID
             "pin_hash": "", "pin_salt": "", "mac_url": "", "mac_key": "", "target": ""}   # the operator PIN (salted PBKDF2): deleting anything asks for it
@@ -1763,11 +1763,26 @@ class App:
             self.changed.notify_all()
             return int(ms)
 
+    def set_quiet_mute(self, on: bool):
+        """Whether the show's sound fades out in the quiet (with the backdrop). Off for a band that talks between songs."""
+        with self.lock:
+            self.s["quiet_mute"] = bool(on); self._save()
+            self.log("quiet_mute", on=bool(on))
+            self._gate_sound()
+            self.changed.notify_all()
+
+    def _gate_sound(self):
+        """The show's sound follows the quiet: muted while the backdrop's quiet holds, open the moment the band plays. No word from
+        the lights is never quiet (the sound stays on rather than vanish with a dead feed)."""
+        relay = getattr(self.engine, "show_audio", None)
+        if relay is not None and hasattr(relay, "set_quiet"):
+            relay.set_quiet(bool(self.silence.silent) and bool(getattr(self.audio, "online", True)) and bool(self.s.get("quiet_mute", True)))
+
     def _sound_state(self) -> dict:
         relay = getattr(self.engine, "show_audio", None)
         if relay is None:
-            return {"on": False, "delay_ms": self.s.get("audio_delay_ms", 500)}
-        return dict(relay.status(), on=True)
+            return {"on": False, "delay_ms": self.s.get("audio_delay_ms", 500), "quiet_mute": bool(self.s.get("quiet_mute", True))}
+        return dict(relay.status(), on=True, quiet_mute=bool(self.s.get("quiet_mute", True)))
 
     def set_threshold(self, value) -> float:
         """The quiet threshold, shared with the lights: it IS their silence line (one number, one detector, both iPads)."""
@@ -1822,6 +1837,7 @@ class App:
             has_logo = assets_mod.logo_for(self.assets, self.s["band"]) is not None
             self._silent = bool(silent and has_logo)
             self._why_logo(silent, sf, getattr(self.audio, "online", True), no_signal)
+            self._gate_sound()
             self._smart_pick = None
             if getattr(self, "_zoom_held", False) and self.now() - getattr(self, "_zoom_touched", 0.0) > ZOOM_IDLE_S:
                 self.zoom_off()                       # nobody touched the zoomed picture for a while: ease back out

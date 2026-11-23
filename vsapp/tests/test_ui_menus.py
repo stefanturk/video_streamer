@@ -293,6 +293,30 @@ class ArmedColourTests(unittest.TestCase):
         """)
 
 
+class SoundOutMeterTests(unittest.TestCase):
+    """Session 3: the control room shows the level actually going to the TVs and viewers (after the auto gain and the quiet gate)."""
+
+    def check(self, js):
+        rc, err = run_fns(["outLook"], js)
+        self.assertEqual(0, rc, err)
+
+    def test_the_bar_reads_the_level_going_out_and_says_when_it_is_muted_or_missing(self):
+        self.check(r"""
+            const on = x => Object.assign({on: true, source: "desk", out_db: -12, muted: false}, x || {});
+            let L = outLook(on()); must(L.w === 80 && L.text === "-12 dB" && L.cls === "", "playing: " + JSON.stringify(L));
+            L = outLook(on({out_db: -1})); must(L.cls === "hot", "near full scale is amber");
+            L = outLook(on({out_db: -90})); must(L.w === 0 && L.text === "silence", "nothing going out");
+            L = outLook(on({muted: true})); must(L.cls === "muted" && /quiet/.test(L.text), "muted in the quiet");
+            L = outLook(on({source: ""})); must(L.cls === "dead" && /nothing/.test(L.text), "no sound arriving");
+            L = outLook({on: false}); must(L.cls === "dead" && L.text === "off", "no sound at all");
+        """)
+
+    def test_the_bar_and_the_quiet_switch_are_on_the_page(self):
+        page = open(PAGE).read()
+        self.assertIn('id="omtr"', page.split('<aside class="side left">')[1].split("</aside>")[0])
+        self.assertIn('id="qmute"', page); self.assertIn("/api/quiet_mute", page)
+
+
 class UprightGuestTests(unittest.TestCase):
     """the owner, 2026-11-22: a guest's phone held upright sends nothing (the page says turn it sideways) and picks up again sideways."""
     FILM = os.path.join(os.path.dirname(PAGE), "film.html")

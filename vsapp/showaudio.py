@@ -34,14 +34,15 @@ class Agc:
         self.up_db_s, self.down_db_s, self.gate_db, self.ceiling = up_db_s, down_db_s, gate_db, ceiling
         self.gain_db = 0.0
 
-    def process(self, pcm: bytes) -> bytes:
+    def process(self, pcm: bytes, adapt: bool = True) -> bytes:
+        """`adapt=False` (the quiet gate is closing or shut): apply the gain as it is, without learning from the room noise."""
         if not pcm:
             return pcm
         frames = len(pcm) // FRAME_BYTES
         dt = frames / RATE
         rms = audioop.rms(pcm, 2)
         level = 20 * math.log10(rms / 32767.0) if rms > 0 else -120.0
-        if level > self.gate_db:
+        if adapt and level > self.gate_db:
             want = max(self.min_gain_db, min(self.max_gain_db, self.target_db - level))
             if want > self.gain_db:
                 self.gain_db = min(want, self.gain_db + self.up_db_s * dt)
@@ -59,9 +60,14 @@ class Agc:
 
 class Relay:
     """Packets in (feed), steady 20 ms blocks out (next_block). Holds `delay_ms` of sound before playing, drops any backlog past
-    delay + 250 ms (a hiccup must not leave the sound late for the rest of the night), and plays silence when it runs dry."""
+    delay + 250 ms (a hiccup must not leave the sound late for the rest of the night), and plays silence when it runs dry.
+    The quiet gate (set_quiet, from the same quiet as the backdrop): fades the sound out over FADE_OUT_S and back in over FADE_IN_S.
+    The quiet is decided on the live sound and this plays `delay_ms` behind it, so the band's first notes arrive after the gate opened."""
 
     SLACK_MS = 250
+    FADE_OUT_S, FADE_IN_S = 1.0, 0.15
+    STEPS = 8                   # the fade moves in 8 small steps a block, not one jump (no zipper noise)
+    METER_FALL_DB_S = 30.0      # the out meter's peak falls this fast
 
     def __init__(self, delay_ms: int = 500, agc: bool = True):
         self.delay_ms = max(0, int(delay_ms))
@@ -73,6 +79,30 @@ class Relay:
         self.source = ""
         self.last_packet = 0.0
         self.packets = 0
+        self.quiet = False
+        self._g = 1.0           # the gate's gain now: 1 open, 0 shut
+        self.out_db = -120.0    # the peak level going out (after the gain and the gate), falling slowly
+
+    def set_quiet(self, on: bool):
+        self.quiet = bool(on)
+
+    def _gate(self, pcm: bytes) -> bytes:
+        want = 0.0 if self.quiet else 1.0
+        if self._g == want:
+            return pcm if want == 1.0 else bytes(len(pcm))
+        step = (BLOCK / RATE) / (self.FADE_OUT_S if want < self._g else self.FADE_IN_S) / self.STEPS
+        n = len(pcm) // FRAME_BYTES // self.STEPS * FRAME_BYTES
+        parts = []
+        for k in range(self.STEPS):
+            self._g = max(want, self._g - step) if want < self._g else min(want, self._g + step)
+            chunk = pcm[k * n:(k + 1) * n] if k < self.STEPS - 1 else pcm[k * n:]
+            parts.append(audioop.mul(chunk, 2, self._g) if self._g < 1.0 else chunk)
+        return b"".join(parts)
+
+    def _meter(self, pcm: bytes):
+        pk = audioop.max(pcm, 2) if pcm else 0
+        db = 20 * math.log10(pk / 32767.0) if pk > 0 else -120.0
+        self.out_db = max(db, self.out_db - self.METER_FALL_DB_S * BLOCK / RATE)
 
     def _bytes(self, ms: float) -> int:
         return int(RATE * ms / 1000.0) * FRAME_BYTES
@@ -121,12 +151,17 @@ class Relay:
             if len(out) < need:
                 self.primed = False                         # ran dry: the next sound waits its delay again
                 out += bytes(need - len(out))
-        return self.agc.process(out) if self.agc else out
+        if self.agc:
+            out = self.agc.process(out, adapt=not self.quiet and self._g >= 1.0)
+        out = self._gate(out)
+        self._meter(out)
+        return out
 
     def status(self) -> dict:
         age = time.monotonic() - self.last_packet if self.last_packet else None
         return {"source": self.source if age is not None and age < 2.0 else "", "buffered_ms": round(self.buffered_ms()),
-                "delay_ms": self.delay_ms, "gain_db": round(self.agc.gain_db, 1) if self.agc else 0.0}
+                "delay_ms": self.delay_ms, "gain_db": round(self.agc.gain_db, 1) if self.agc else 0.0,
+                "out_db": round(self.out_db, 1), "muted": self.quiet and self._g <= 0.0}
 
     # --- threads (the Pi) ---------------------------------------------------------------------
     def listen(self, port: int = PORT, stop: Optional[threading.Event] = None):

@@ -43,7 +43,7 @@ body{display:grid;grid-template-columns:clamp(150px,15vw,210px) minmax(0,1fr) cl
   .side{flex-direction:row;flex-wrap:wrap;overflow:visible;align-items:center}
   .side .slabel{display:none}
   .side .btn,.seg.vert{width:auto}.seg.vert{flex-direction:row}.seg.vert button{width:auto}
-  .side .qmeter{width:86px}.side .ready,.side .needs{flex-basis:100%}
+  .side .qmeter,.side .omtr{width:86px}.side .ready,.side .needs{flex-basis:100%}
   .prog{order:2;height:calc((100vw - 24px) * 9 / 16);flex:none}.side.right{order:1}.side.left{order:3}.strip{order:4}
 }
 .seg{display:inline-flex;background:var(--panel);border:1px solid var(--line);border-radius:10px;padding:3px;gap:2px}
@@ -99,6 +99,10 @@ body{display:grid;grid-template-columns:clamp(150px,15vw,210px) minmax(0,1fr) cl
 /* ── angle tiles ── */
 .qmeter{position:relative;width:86px;height:30px;border-radius:8px;background:#151922;border:1px solid #2a3040;cursor:pointer;overflow:hidden;flex:0 0 auto}
 .qmeter i{position:absolute;left:0;height:11px;background:#7bd88f;transition:width .15s}.qmeter i#qk{top:4px}.qmeter i.sn{top:15px;background:#59a8ff}
+.omtr{position:relative;width:100%;height:24px;border-radius:8px;background:#151922;border:1px solid #2a3040;overflow:hidden;cursor:pointer;flex:0 0 auto}
+.omtr i{position:absolute;left:0;top:0;bottom:0;background:#2a8a4a;transition:width .2s}.omtr.hot i{background:#c8a23a}
+.omtr span{position:relative;font-size:12px;line-height:24px;padding-left:7px;color:#cfd3dc;white-space:nowrap}
+.omtr.muted{border-color:#6a3a8a;background:#2e1a3a}.omtr.dead{opacity:.4}
 .qmeter em{position:absolute;top:0;bottom:0;width:2px;background:#f2b84b}.qmeter.quiet{border-color:#f2b84b}.qmeter.dead{opacity:.35}
 /* armed / active, the lights' grammar: purple = on and waiting, green = doing it right now, red = on but it cannot do anything */
 .btn.armed,.seg button.on.armed{background:#2e1a3a;border-color:#6a3a8a;color:#dcbcff}
@@ -221,6 +225,8 @@ body{display:grid;grid-template-columns:clamp(150px,15vw,210px) minmax(0,1fr) cl
   <div class="slabel">Backdrop</div>
   <button class="btn" id="abbtn" title="Auto backdrop: the backdrop comes on by itself when the band goes quiet, like the lights' Auto Dim">Auto backdrop</button>
   <div class="qmeter" id="qmeter" title="Quiet meter"><i id="qk"></i><i id="qs" class="sn"></i><em id="qline"></em></div>
+  <div class="slabel">Sound out</div>
+  <div class="omtr" id="omtr" title="The show's sound going to the TVs and everyone watching. Tap for its settings."><i id="ol"></i><span id="otxt"></span></div>
   <button class="btn" id="hidebtn" title="Tuck away phones that are not connected">Hide offline</button>
 </aside>
 
@@ -387,6 +393,7 @@ $("#modeseg").onclick = e => {
 };
 $("#abbtn").onclick = () => api("/api/auto_backdrop", {on: !S.auto_backdrop}).then(() => toast(S.auto_backdrop ? "Auto backdrop off" : "Auto backdrop on: the backdrop comes on in the quiet"));
 $("#qmeter").onclick = () => openMeter();
+$("#omtr").onclick = () => openWatch();
 $("#ctl").onclick = e => { const b = e.target.closest("button"); if (b && !b.disabled) api("/api/control", {mode:b.dataset.v}); };
 $("#every").onclick = e => {
   const b = e.target.closest("button"); if (!b || !S) return;
@@ -691,6 +698,19 @@ function renderMeter(){
   const big = $("#qbig");
   if (big) { $("#qbk").style.width = pc(m.kick); $("#qbs").style.width = pc(m.snare); $("#qbline").style.left = $("#qbline2").style.left = pc(m.floor); $("#qbnow").textContent = "now " + Math.max(m.kick, m.snare) + " · quiet below " + m.floor + (S.audio.silent ? " · QUIET" : ""); }
 }
+// ── the sound going out (after the slow auto gain and the quiet mute), the same sound the TVs and viewers hear
+function outLook(x){
+  if (!x || !x.on) return {cls: "dead", w: 0, text: "off"};
+  if (!x.source) return {cls: "dead", w: 0, text: "nothing coming in"};
+  if (x.muted) return {cls: "muted", w: 0, text: "muted · quiet"};
+  const db = x.out_db == null ? -120 : x.out_db;
+  return {cls: db > -3 ? "hot" : "", w: Math.round(Math.max(0, Math.min(100, (db + 60) / 60 * 100))), text: db <= -60 ? "silence" : Math.round(db) + " dB"};
+}
+function renderOut(){
+  const el = $("#omtr"); if (!el) return;
+  const L = outLook(S.sound);
+  el.className = "omtr" + (L.cls ? " " + L.cls : ""); $("#ol").style.width = L.w + "%"; $("#otxt").textContent = L.text;
+}
 // the lights' slider curve (cubed: most of the useful range is under 5000)
 const thToSlider = v => Math.round(Math.cbrt(Math.max(0, v) / 20000) * 1000), sliderToTh = x => Math.max(1, Math.round(Math.pow(x / 1000, 3) * 20000));
 function openMeter(){
@@ -787,7 +807,7 @@ function render(){
   if (!S.angles.length && !empty) { empty = document.createElement("div"); empty.id = "emptymsg"; empty.className = "empty";
     empty.textContent = "No phones yet. Open the video_streamer app on a phone on this Wi-Fi: it appears here by itself."; $("#strip").prepend(empty); }
   if (S.angles.length && empty) empty.remove();
-  renderSources(); renderMeter();
+  renderSources(); renderMeter(); renderOut();
   const wb = $("#watchers"); wb.textContent = S.watchers && S.watchers.count ? "👁 " + S.watchers.count : ""; wb.style.display = wb.textContent ? "inline-block" : "none";
   const look = armLook(S), ab = $("#abbtn");
   for (const k of ["armed", "active", "dead"]) ab.classList.toggle(k, look.ab === k);
@@ -851,7 +871,9 @@ async function openWatch(){
     <label style="margin-top:14px">Show sound</label>
     <div class="hint" id="sndline">${soundLine()}</div>
     ${S.sound && S.sound.on ? `<div class="row" style="align-items:center;gap:10px"><span style="width:110px">Sound later by</span><input type="range" id="snddelay" min="0" max="1500" step="20" value="${S.sound.delay_ms}" style="flex:1"><b id="snddelayv" style="width:70px;text-align:right">${S.sound.delay_ms} ms</b></div>
-    <div class="hint">The cameras reach the TVs about half a second after the room. Clap in front of a camera and move this until the clap and the picture land together.</div>` : ""}
+    <div class="hint">The cameras reach the TVs about half a second after the room. Clap in front of a camera and move this until the clap and the picture land together.</div>
+    <div class="row" style="align-items:center;gap:10px;margin-top:8px"><span style="width:110px">In the quiet</span><div class="seg" id="qmute" style="display:flex;flex:1"><button data-v="1" class="${S.sound.quiet_mute ? "on" : ""}">Mute</button><button data-v="0" class="${S.sound.quiet_mute ? "" : "on"}">Keep playing</button></div></div>
+    <div class="hint">Mute: the sound fades out when the band goes quiet (the same moment as the backdrop), so viewers don't hear the room turned up between songs, and comes back the moment they play. Keep playing: for a band that talks between songs.</div>` : ""}
     <label style="margin-top:14px">Filming</label>
     <div class="seg" id="g_open" style="display:flex"><button data-v="1" class="${S.guests_open && S.film_code ? "on" : ""}">Open, with the code</button><button data-v="0" class="${S.guests_open && S.film_code ? "" : "on"}">Closed</button></div>
     <div class="hint">${S.film_code ? `The code is <b>${esc(S.film_code)}</b>; the QR above carries it, so scanning it is all a guest needs. <button class="btn" id="f_set" style="padding:2px 10px">Change</button>` : "Opening it makes a code; the QR carries it."} Closed: new guests see "Wait for the show to begin" and join by themselves when you open it; anyone filming carries on.</div>
@@ -866,6 +888,8 @@ async function openWatch(){
     $("#pastshows").onclick = e => { const b = e.target.closest("button[data-i]"); if (b) openReport(list[+b.dataset.i].report); };
   }).catch(() => {});
   const sd = $("#snddelay");
+  const qm = $("#qmute");
+  if (qm) qm.onclick = e => { const b = e.target.closest("button"); if (b) api("/api/quiet_mute", {on: b.dataset.v === "1"}).then(() => qm.querySelectorAll("button").forEach(x => x.classList.toggle("on", x === b))).catch(() => toast("Couldn't change it")); };
   if (sd) { let t = 0; sd.oninput = () => { $("#snddelayv").textContent = sd.value + " ms"; clearTimeout(t); t = setTimeout(() => api("/api/audio_delay", {ms: +sd.value}).catch(() => {}), 200); }; }
   $("#testtv").onclick = () => api("/api/test_tvs", {on: !S.test_tvs}).then(() => setTimeout(openWatch, 300));
   // who is filming from a link right now, with a Block button each (a blocked guest stays on screen but is never put on air)

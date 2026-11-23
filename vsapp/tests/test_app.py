@@ -2355,7 +2355,8 @@ class ShowSoundSettingTests(unittest.TestCase):
         self.dir = tempfile.mkdtemp()
         self.eng = FakeEngine(); self.eng.show_audio = Relay()
         self.path = os.path.join(self.dir, "s.json")
-        self.app = App(self.path, self.eng, Registry(), FakeAudio(), assets_dir=self.dir)
+        self.t = [1000.0]
+        self.app = App(self.path, self.eng, Registry(), FakeAudio(), assets_dir=self.dir, now=lambda: self.t[0])
 
     def test_the_delay_reaches_the_relay_is_remembered_and_shown(self):
         self.app.set_audio_delay(800)
@@ -2369,6 +2370,34 @@ class ShowSoundSettingTests(unittest.TestCase):
         for bad in (-1, 5000, "x", None, True):
             with self.assertRaises(ValueError):
                 self.app.set_audio_delay(bad)
+
+    def quiet(self, secs):
+        self.t[0] += 0.25; self.app.audio.silent_for = secs; self.app.tick()
+
+    def test_the_sound_is_muted_in_the_quiet_and_back_with_the_band(self):
+        self.quiet(0.0); self.assertFalse(self.eng.show_audio.quiet)
+        self.quiet(3.0); self.assertTrue(self.eng.show_audio.quiet)                       # the same moment as the backdrop
+        self.quiet(0.0); self.quiet(0.0)
+        self.assertFalse(self.eng.show_audio.quiet)
+
+    def test_no_word_from_the_lights_never_mutes_the_sound(self):
+        self.quiet(3.0); self.assertTrue(self.eng.show_audio.quiet)
+        self.app.audio.online = False; self.quiet(None)
+        self.assertFalse(self.eng.show_audio.quiet)
+
+    def test_muting_in_the_quiet_can_be_switched_off_and_is_remembered(self):
+        self.app.set_quiet_mute(False)
+        self.quiet(3.0); self.assertFalse(self.eng.show_audio.quiet)
+        self.assertFalse(self.app.state()["sound"]["quiet_mute"])
+        eng2 = FakeEngine(); from vsapp.showaudio import Relay; eng2.show_audio = Relay()
+        app2 = App(self.path, eng2, Registry(), FakeAudio(), assets_dir=self.dir)
+        self.assertFalse(app2.state()["sound"]["quiet_mute"])
+        self.app.set_quiet_mute(True); self.quiet(3.0)
+        self.assertTrue(self.eng.show_audio.quiet)
+
+    def test_the_state_carries_the_level_going_out(self):
+        snd = self.app.state()["sound"]
+        self.assertIn("out_db", snd); self.assertIn("muted", snd); self.assertTrue(snd["quiet_mute"])
 
     def test_without_sound_the_state_says_off(self):
         app = App(os.path.join(self.dir, "t.json"), FakeEngine(), Registry(), FakeAudio(), assets_dir=self.dir)

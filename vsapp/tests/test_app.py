@@ -1281,7 +1281,10 @@ class AppTests(unittest.TestCase):
         self.assertEqual(self.eng.last("override"), "logo")
         self.t[0] += 0.05; self.audio.silent_for = 0.0; self.app.tick()
         self.t[0] += 0.1; self.app.tick()
-        self.assertNotEqual(self.eng.last("override"), "logo")
+        self.assertFalse(self.app.silence.silent)                  # the sound wakes with the lights...
+        self.assertEqual(self.eng.last("override"), "logo")
+        self.t[0] += 2.0; self.app.report(rep("a"), "1.2.3.4"); self.app.tick()
+        self.assertNotEqual(self.eng.last("override"), "logo")     # ...the picture once the band keeps playing
 
     def _sf_quiet(self):
         self._logo(); self.app.reload_assets(); self.app.set_band("Band A")
@@ -1309,18 +1312,42 @@ class AppTests(unittest.TestCase):
         self.assertNotIn(("override", None), self.eng.calls[n:])                     # the backdrop never left
         self.assertEqual("logo", self.eng.last("override"))
 
+    def test_a_short_sound_in_the_quiet_keeps_the_backdrop_but_opens_the_sound(self):
+        """2026-11-22, the owner: "the occasional view of the band even when there is silence": the Pi's log had the logo leaving on a
+        moment of sound and coming back exactly 4 s later (the cooldown). Now a word or a hit between songs keeps the backdrop."""
+        self._sf_quiet()
+        n = len(self.eng.calls)
+        for i in range(1, 13):                                                         # 1.2 s of sound
+            self.t[0] += 0.1; self.audio.silent_for = 0.0; self.app.tick()
+        self.assertFalse(self.app.silence.silent)                                      # the sound opens at once
+        self.assertTrue(self.app.state()["audio"]["silent"])                           # the iPad still says quiet
+        for i in range(1, 60):
+            self.t[0] += 0.1; self.audio.silent_for = i / 10; self.app.tick()
+        self.assertNotIn(("override", None), self.eng.calls[n:])                      # the backdrop never left
+        self.assertEqual("logo", self.eng.last("override"))
+
+    def test_the_band_playing_on_brings_the_cameras_back(self):
+        self._sf_quiet()
+        for i in range(1, 22):                                                         # 2.1 s of sound
+            self.t[0] += 0.1; self.audio.silent_for = 0.0; self.app.tick()
+        self.assertIsNone(self.eng.last("override"))
+        self.assertFalse(self.app.state()["audio"]["silent"])
+
     def test_a_lights_feed_that_stays_away_gives_the_cameras_back(self):
         self._sf_quiet()
         self._gap(10.0)
         self.assertIsNone(self.eng.last("override"))                                  # no word for long: never claim the quiet
 
-    def test_the_music_coming_back_after_a_pause_in_the_feed_still_wakes_at_once(self):
+    def test_the_music_coming_back_after_a_pause_in_the_feed_still_wakes(self):
         self._sf_quiet()
         self._gap(2.0)
         self.audio.online = True; self.audio.silent_for = 0.0; self.audio.v = ([0.4] * 4, False)
         for _ in range(2):
             self.t[0] += 0.1; self.app.tick()
-        self.assertIsNone(self.eng.last("override"))
+        self.assertFalse(self.app.silence.silent)                  # the sound at once
+        for _ in range(20):
+            self.t[0] += 0.1; self.app.report(rep("a"), "1.2.3.4"); self.app.report(rep("b"), "1.2.3.4"); self.app.tick()
+        self.assertIsNone(self.eng.last("override"))               # the picture 2 s on
 
     def test_a_tap_under_the_logo_shows_that_phone_right_away(self):
         self._quiet_with_a_phone()

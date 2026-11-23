@@ -51,22 +51,36 @@ class AutoDim:
     same `audio_silent_for` number, so the logo comes up with the lights' Pulse and leaves when they wake.
     - quiet: silent_for >= QUIET_S + ENTER_S (about 1.7 s after the last sound);
     - wake: silent_for < SOUND_S for EXIT_S; between SOUND_S and QUIET_S nothing changes (the lights' dead band);
-    - after a wake, a new quiet spell is ignored for COOLDOWN_S (fills and stop-hits don't flap the logo)."""
+    - after a wake, a new quiet spell is ignored for COOLDOWN_S (fills and stop-hits don't flap the logo).
+    `silent` is the sound's quiet (the show sound opens on the first note). `picture` is the backdrop's: it comes with the quiet but
+    leaves only once the sound has kept going for PICTURE_WAKE_S (no gap of QUIET_S), so a word, a hit or a tuning note between songs
+    doesn't flash a camera for the 4 s cooldown (2026-11-22, the owner: "the occasional view of the band even when there is silence")."""
 
     QUIET_S, ENTER_S, SOUND_S, EXIT_S, COOLDOWN_S = 0.55, 1.15, 0.25, 0.1, 4.0
+    PICTURE_WAKE_S = 2.0
 
     def __init__(self):
         self.silent = False
+        self.picture = False
         self._sound_since: Optional[float] = None
+        self._run_since: Optional[float] = None       # the picture's count: sound with no real gap since then
         self._cool_until = 0.0
 
     def update(self, silent_for: Optional[float], now: float) -> bool:
         if silent_for is None:                       # no information: never claim silence
-            self.silent, self._sound_since = False, None
+            self.silent, self.picture, self._sound_since, self._run_since = False, False, None, None
             return False
+        if self.picture:
+            if silent_for >= self.QUIET_S:
+                self._run_since = None
+            elif silent_for < self.SOUND_S and self._run_since is None:
+                self._run_since = now
+            if self._run_since is not None and now - self._run_since >= self.PICTURE_WAKE_S - 1e-6:
+                self.picture, self._run_since = False, None
         if not self.silent:
             if now >= self._cool_until and silent_for >= self.QUIET_S + self.ENTER_S:
-                self.silent = True
+                self.silent = self.picture = True
+                self._run_since = None
         elif silent_for < self.SOUND_S:
             if self._sound_since is None:
                 self._sound_since = now

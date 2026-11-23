@@ -680,6 +680,12 @@ class App:
             a = self._ensure_angle(aid)
             if "name" in fields:
                 a["name"] = str(fields["name"])[:60]
+            if fields.get("tilt_here"):
+                # "This phone is angled correctly" (2026-11-22): whatever tilt it reports now is the right one for this angle
+                raw = (self.registry.last_of(aid) or {}).get("tilt_deg")
+                if raw is None:
+                    raise ValueError("this phone has not reported its tilt yet")
+                a["tilt_zero"] = float(raw)
             if "audio_channels" in fields:
                 a["audio_channels"] = sorted({int(c) for c in fields["audio_channels"]})
             if "screen_role" in fields and a.get("screen"):
@@ -1920,7 +1926,7 @@ class App:
             n_alerts = 0
             for aid, a in sorted(self.s["angles"].items(), key=lambda kv: kv[1].get("order", 0)):
                 overdue = self._want_stream(aid) and self.now() - self._want_since.get(aid, self.now()) > STREAM_GRACE_S
-                v = self.registry.view(aid, overdue, "record_stream" if self.s["show"] else "stream" if self._streaming() else "idle")
+                v = self.registry.view(aid, overdue, "record_stream" if self.s["show"] else "stream" if self._streaming() else "idle", a.get("tilt_zero", 0.0))
                 if v and a.get("usb"):
                     v["alerts"] = []                  # a camera on a cable has no battery, Wi-Fi or tilt, and unplugging it is not a fault
                 if v:
@@ -2050,7 +2056,7 @@ class App:
         if not phones:
             problems.append("no phones connected yet")
         for aid, a in sorted(phones, key=lambda kv: kv[1].get("order", 0)):
-            v = self.registry.view(aid, False, "idle")
+            v = self.registry.view(aid, False, "idle", a.get("tilt_zero", 0.0))
             n = a["name"]
             if v is None or v.get("offline"):
                 problems.append(f"{n}: not connected"); continue

@@ -1234,6 +1234,9 @@ function openSheet(id){
     <div class="seg" id="s_lens" style="display:flex">
       <button data-z="0.5">0.5×</button><button data-z="1">1×</button><button data-z="2">2×</button><button data-z="3">3×</button></div>
     <div class="hint">The same buttons as on the phone. This zooms the 4K recording too. The phone's level is set by itself at Start show.</div>
+    ${a.kind === "phone" ? `<label>Angle</label>
+    <div class="row"><button class="btn" id="s_tilt">This phone is angled correctly</button></div>
+    <div class="hint">Set the phone up the way you want it, then tap this. That tilt becomes the right one: "tipped over" is judged from it.</div>` : ""}
     <label>Stream</label>
     <div class="row"><button class="btn" id="s_enable"></button>${a.kind === "phone" && (a.away || (a.phone && a.phone.offline)) ? `<button class="btn" id="s_forget" style="color:var(--bad)">Forget this phone</button>` : ""}</div>
     <div class="hint">Kept out: it keeps recording, and Auto and Smart never pick it, but a tap still puts it on.</div>
@@ -1243,6 +1246,8 @@ function openSheet(id){
   $("#s_lens").onclick = e => { const b = e.target.closest("button"); if (!b) return;
     lensWant = {id, z:+b.dataset.z, until:Date.now() + 4000};      // lit at once; the phone's report confirms it
     api("/api/cmd", {id, cmd:"zoom", value:+b.dataset.z}).then(() => updateSheetLive()); updateSheetLive(); };
+  const tl = $("#s_tilt");
+  if (tl) tl.onclick = () => api("/api/angle", {id, tilt_here: true}).then(() => toast("Saved: this tilt is the right one")).catch(() => toast("This phone has not reported its tilt yet"));
   $("#s_enable").onclick = () => api("/api/angle", {id, enabled:!S.angles.find(x => x.id === id).enabled});
   $("#s_done").onclick = closeSheet;
   const fg = $("#s_forget");

@@ -1389,6 +1389,22 @@ class AppTests(unittest.TestCase):
         self.assertEqual({x["kind"] for x in a["phone"]["alerts"]}, {"battery", "tipped"})
         self.assertEqual(self.app.state()["alert_count"], 2)
 
+    def test_angled_correctly_makes_the_phones_current_tilt_the_right_one(self):
+        self.app.report(rep("a", tilt_deg=40), "1.2.3.4")
+        self.assertIn("tipped", {x["kind"] for x in self.app.state()["angles"][0]["phone"]["alerts"]})
+        self.app.set_angle("a", {"tilt_here": True})
+        a = self.app.state()["angles"][0]
+        self.assertEqual([], [x for x in a["phone"]["alerts"] if x["kind"] == "tipped"])
+        self.assertEqual(0, a["phone"]["tilt_deg"])
+        self.app.report(rep("a", tilt_deg=70), "1.2.3.4")                      # tipped further, 30 deg from the new reference
+        self.assertIn("tipped", {x["kind"] for x in self.app.state()["angles"][0]["phone"]["alerts"]})
+
+    def test_angled_correctly_needs_a_reported_tilt(self):
+        self.app.report(rep("a"), "1.2.3.4")
+        self.app.registry._last["a"].pop("tilt_deg", None)
+        with self.assertRaises(ValueError):
+            self.app.set_angle("a", {"tilt_here": True})
+
     def test_phone_that_never_reported_has_no_phone_block(self):
         self.app.set_angle("x", {"name": "Ghost"})
         self.assertIsNone(self.app.state()["angles"][0]["phone"])

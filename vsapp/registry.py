@@ -256,11 +256,13 @@ class Registry:
         with self._lock:
             return self._snap.get(pid, (None, None))
 
-    def view(self, pid: str, want_stream: bool, phone_mode: str = "record_stream") -> Optional[dict]:
+    def view(self, pid: str, want_stream: bool, phone_mode: str = "record_stream", tilt_zero: float = 0.0) -> Optional[dict]:
         with self._lock:
             r = self._last.get(pid)
             if r is None:
                 return None
+            if tilt_zero and r.get("tilt_deg") is not None:
+                r = dict(r, tilt_deg=r["tilt_deg"] - tilt_zero)       # "angled correctly" was re-set: judge the tilt from there
             age = self.now() - self._seen[pid]
             snap = self._snap.get(pid)
             v = dict(r)

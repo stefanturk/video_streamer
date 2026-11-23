@@ -19,6 +19,10 @@ Rules (agreed 2026-11-16):
           While the logo is on the rotation freezes and one phone stays warm; when it goes, a fresh interval starts.
 - zoom:   a hold on the program view zooms the on-air phone's stream (a crop, the 4K file stays wide). While zoomed, and
           until the zoom-out has eased back, nothing changes: no cut, no logo, no rotation. A tap or a Feature me ends it.
+- screen shares (2026-11-22): a computer's screen, never picked by the rotation (kept out like every guest). Its role:
+          "backdrop" = shown instead of the backdrop in the quiet (gone again when the band plays, back to the camera that was up);
+          "playing"  = what auto/smart stay on while the band plays (a tapped camera gets one interval, then the share is back).
+          A tap on a share holds it (any mode) until another camera or the logo is tapped, through the quiet too.
 - make-before-break: the outgoing phone keeps streaming until the new one's picture lands, plus `overlap` s.
 - an angle that has not landed `start_timeout` s after being asked is rolled back and skipped for `retry_after` s.
 """
@@ -28,6 +32,7 @@ from typing import Callable, Dict, List, Optional, Set
 
 MODES = ("auto", "manual", "smart")
 LOGO = "logo"          # tap("logo") = put the band logo on air
+SCREEN_ROLES = ("backdrop", "playing")
 
 
 @dataclass
@@ -77,6 +82,9 @@ class Director:
         self.zoomed: Optional[str] = None           # the phone zoomed in from the program view
         self.frozen_until = 0.0                     # the scene holds still until then (inf while zoomed)
         self._unzoom: Optional[str] = None          # a tap or a feature ended a zoom: that phone must drop its crop
+        self.screens: Dict[str, str] = {}           # screen shares on now: angle -> "backdrop" | "playing"
+        self.screen_pin: Optional[str] = None       # the share tapped on: it stays until another camera or the logo is tapped
+        self._pre_screen: Optional[str] = None      # the camera that was up when the quiet's share came on: back to it after
 
     # --- inputs from the iPad ---------------------------------------------------------------
     def set_mode(self, mode: str):
@@ -109,6 +117,15 @@ class Director:
             self.wish = None
         if self.target in new:
             self.tapped_until = 0.0
+
+    def set_screens(self, roles: Dict[str, str]):
+        """The screen shares that may show now and their role ("backdrop" or "playing"); a share that stopped (or was blocked) is left out."""
+        self.screens = {a: r for a, r in dict(roles).items() if r in SCREEN_ROLES}
+        if self.screen_pin not in self.screens:
+            self.screen_pin = None
+
+    def _screen(self, role: str, avail: List[str]) -> Optional[str]:
+        return next((a for a in avail if self.screens.get(a) == role), None)
 
     def tap(self, angle: str):
         self._tap = angle
@@ -239,14 +256,16 @@ class Director:
         avail = [a for a in available if a not in self.failed]
         self._check_landed(current)
         # the angle just kept out (a camera fell over) leaves the air at once, in every mode, unless a finger holds it
-        if self.target in self.kept_out and self.held is None and self.target not in self._holds and self._tap != self.target \
-                and t >= self.tapped_until and self.wish != self.target:
+        if self.screen_pin not in avail:
+            self.screen_pin = None
+        if self.target in self.kept_out and self.target not in self.screens and self.held is None and self.target not in self._holds \
+                and self._tap != self.target and t >= self.tapped_until and self.wish != self.target:
             self._go(self._after(self.target, avail), current)
 
         # logo inputs first: they decide whether anything else may show
         self._silent = bool(silent)
         if self._tap == LOGO:
-            self._tap, self.logo_pinned = None, True
+            self._tap, self.logo_pinned, self.screen_pin = None, True, None
             self.holders = [h for h in self.holders if h[0] != "feature"]     # the director has priority: no guest or phone stays over the logo
             if self.held is not None and self.held not in self._holder_angles():
                 self.held = None                                              # (a finger still on that camera keeps it)
@@ -267,7 +286,8 @@ class Director:
             self.holders = [h for h in self.holders if h[0] != "feature"]
             if self.held is not None and self.held not in self._holder_angles():
                 self.held = None
-        silent = logo                               # below, "silent" means: the logo is what the TVs show
+        alt = None if self.logo_pinned else self._screen("backdrop", avail)   # the quiet's share instead of the backdrop (a tapped logo is the logo)
+        silent = logo and alt is None               # below, "silent" means: the logo is what the TVs show
 
         # under the logo a requested angle cannot show up, so its start clock waits for the music to come back
         if silent and self.target is not None and not self.landed:
@@ -333,6 +353,7 @@ class Director:
             if was:
                 self.held = None
                 if keep_tap is not None:
+                    self.screen_pin = keep_tap if keep_tap in self.screens and keep_tap in avail else None
                     if self.mode == "manual":
                         self.wish = keep_tap
                     else:
@@ -346,6 +367,7 @@ class Director:
                     if self.landed:
                         self.target_since = t
             if tapped is not None:
+                self.screen_pin = tapped if tapped in self.screens and tapped in avail else None
                 if self.mode == "manual":
                     self.wish = tapped
                 elif tapped in avail:
@@ -356,14 +378,34 @@ class Director:
         # the rules
         nxt = None
         self._following = False
+        playing = self._screen("playing", avail) if self.mode != "manual" else None
+        shown_alt = False
         if self.held is None:
             if silent:
                 self._was_silent = True
+                if alt is not None and alt in avail:           # the quiet's share instead of the backdrop (unless it just failed)
+                    shown_alt = True
+                    if self.target not in self.screens:
+                        self._pre_screen = self.target
+                    self._go(alt, current)
             else:
                 if self._was_silent:
                     self._was_silent = False
                     self.target_since = t
-                if self.target not in avail:                   # nothing yet, or the on-air phone died
+                if self.screen_pin is not None:                # a tapped share holds
+                    if self.target != self.screen_pin:
+                        self._go(self.screen_pin, current)
+                elif self.target in self.screens and self.target != playing and self.wish != self.target:
+                    back = self._pre_screen if self._pre_screen in avail and self._pre_screen not in self.kept_out else None
+                    self._pre_screen = None                    # the quiet is over: its share goes, the camera that was up comes back
+                    self._go(back or self._after(self.target, avail), current)
+                elif playing is not None:                      # auto/smart stay on the share while the band plays
+                    if self.target not in avail or t >= self.tapped_until:
+                        if self.target != playing:
+                            self._go(playing, current)
+                    elif self.landed and t >= self.tapped_until - self.prewarm:
+                        nxt = playing
+                elif self.target not in avail:                   # nothing yet, or the on-air phone died
                     first = smart_choice if (self.mode == "smart" and smart_choice in avail and smart_choice not in self.kept_out) else self._after(self.target, avail)
                     self._go(first, current)
                 elif self.mode == "manual":
@@ -382,6 +424,8 @@ class Director:
                         n = self._after(self.target, avail)
                         nxt = n if n != self.target else None
         self._check_landed(current)
+        if shown_alt:
+            silent = False                             # the share is what the TVs show, not the backdrop
         if self.target is None and self.held is None:
             silent = True                              # nothing to show (all kept out, or none live): the logo
             self.leaving, self.leaving_until = None, None   # the logo is always ready, so the old phone may stop
@@ -409,7 +453,7 @@ class Director:
         return rest[0]
 
     def _logo_on(self, t: float, holding: bool) -> bool:
-        if holding:
+        if holding or self.screen_pin is not None:
             return False
         return self.logo_pinned or (self.auto_logo and self._silent and t >= self.logo_off_until)
 
@@ -417,7 +461,7 @@ class Director:
         t = self.now()
         due = None
         if self.mode != "manual" and self.landed and self.held is None and not self._was_silent and not self._following \
-                and self.zoomed is None:
+                and self.zoomed is None and self.target not in self.screens:
             due = max(0.0, self.target_since + self.interval - t)
         d = self._last
         back = None

@@ -727,3 +727,113 @@ class Zoom(Base):
         self.step()
         self.step(1.0, silent=True)
         self.assertIsNone(self.d.zoom_on())                   # the logo is on air
+
+
+class ScreenShares(Base):
+    """Session 4 (2026-11-22): a computer's screen share. Never picked by the rotation. "Backdrop in silence" shows instead of the
+    backdrop in the quiet; "Show while playing" is what Auto stays on (and comes back to) while the band plays. Tapping a share holds it."""
+    AV = ["a", "b", "c", "s"]
+
+    def setUp(self):
+        super().setUp()
+        self.d.set_kept_out({"s"})                    # the app keeps every guest (and so every share) out of the rotation
+
+    def go(self, dt=0.0, silent=False, available=None):
+        return self.step(dt, available=available or self.AV, silent=silent)
+
+    def tap(self, angle):                            # what the iPad sends for a quick tap: a finger down, then up with keep
+        self.d.hold(angle); self.go(0.05); self.d.release(angle, keep=True); return self.go(0.05)
+
+    def test_the_rotation_never_picks_a_share(self):
+        self.d.set_screens({"s": "backdrop"})
+        seen = {self.go(6.1 if i else 0).target for i in range(8)}
+        self.assertNotIn("s", seen)
+
+    def test_a_backdrop_share_shows_instead_of_the_backdrop_in_the_quiet(self):
+        self.d.set_screens({"s": "backdrop"})
+        self.go()
+        dec = self.go(0.1, silent=True)
+        self.assertEqual("s", dec.target)
+        self.assertFalse(dec.logo)
+
+    def test_without_a_share_the_quiet_still_shows_the_backdrop(self):
+        self.go()
+        self.assertTrue(self.go(0.1, silent=True).logo)
+
+    def test_when_the_band_plays_again_the_backdrop_share_goes_and_the_camera_that_was_up_comes_back(self):
+        self.d.set_screens({"s": "backdrop"})
+        self.go(); self.assertEqual("b", self.go(6.1).target)
+        self.assertEqual("s", self.go(0.1, silent=True).target)
+        self.go(20, silent=True)
+        dec = self.go(0.1)
+        self.assertEqual("b", dec.target)
+        self.assertFalse(dec.logo)
+
+    def test_a_backdrop_share_that_never_lands_falls_back_to_the_backdrop(self):
+        self.d.set_screens({"s": "backdrop"})
+        self.go()
+        self.d.update(available=self.AV, current="a", silent=True)
+        dec = self.step(3.5, available=self.AV, current="a", silent=True)
+        self.assertNotEqual("s", dec.target)
+        self.assertTrue(dec.logo)
+
+    def test_a_playing_share_is_on_while_the_band_plays_and_stays_on(self):
+        self.d.set_screens({"s": "playing"})
+        self.assertEqual("s", self.go().target)
+        for _ in range(5):
+            self.assertEqual("s", self.go(6.1).target)
+
+    def test_a_playing_share_gives_way_to_the_backdrop_in_the_quiet_then_comes_back(self):
+        self.d.set_screens({"s": "playing"})
+        self.go()
+        self.assertTrue(self.go(0.1, silent=True).logo)
+        self.assertEqual("s", self.go(0.1).target)
+
+    def test_a_tapped_camera_has_one_interval_then_the_playing_share_is_back(self):
+        self.d.set_screens({"s": "playing"})
+        self.go()
+        self.assertEqual("b", self.tap("b").target)
+        self.assertEqual("b", self.go(5.0).target)
+        self.assertEqual("s", self.go(1.2).target)
+
+    def test_the_playing_share_is_warmed_up_before_a_tapped_camera_hands_back(self):
+        self.d.set_screens({"s": "playing"})
+        self.go(); self.tap("b")
+        self.assertEqual("s", self.go(4.5).next)
+
+    def test_tapping_a_share_in_auto_holds_it_past_the_interval(self):
+        self.d.set_screens({"s": "backdrop"})
+        self.go()
+        self.assertEqual("s", self.tap("s").target)
+        for _ in range(4):
+            self.assertEqual("s", self.go(6.1).target)
+
+    def test_a_tapped_share_stays_on_through_the_quiet(self):
+        self.d.set_screens({"s": "playing"})
+        self.d.set_mode("manual"); self.go()
+        self.tap("s")
+        dec = self.go(0.1, silent=True)
+        self.assertEqual("s", dec.target); self.assertFalse(dec.logo)
+
+    def test_tapping_a_camera_ends_the_held_share_and_auto_carries_on(self):
+        self.d.set_screens({"s": "backdrop"})
+        self.go(); self.tap("s")
+        self.assertEqual("c", self.tap("c").target)
+        self.assertEqual("a", self.go(6.1).target)
+
+    def test_tapping_the_logo_ends_the_held_share(self):
+        self.d.set_screens({"s": "backdrop"})
+        self.go(); self.tap("s")
+        self.d.tap("logo")
+        self.assertTrue(self.go(0.1).logo)
+
+    def test_a_held_share_that_stops_lets_auto_carry_on(self):
+        self.d.set_screens({"s": "backdrop"})
+        self.go(); self.tap("s")
+        self.d.set_screens({})
+        self.assertNotEqual("s", self.go(0.1, available=["a", "b", "c"]).target)
+
+    def test_no_countdown_to_the_next_cut_while_a_share_is_on(self):
+        self.d.set_screens({"s": "playing"})
+        self.go()
+        self.assertIsNone(self.d.status()["next_cut_in"])

@@ -115,9 +115,10 @@ body{display:grid;grid-template-columns:clamp(150px,15vw,210px) minmax(0,1fr) cl
 .tile .none{position:absolute;inset:0;display:flex;align-items:center;justify-content:center;color:#444;font-size:11px;letter-spacing:1px;text-transform:uppercase}
 .tile .badges{position:absolute;left:6px;top:6px;display:flex;gap:4px}
 .tile .gear{position:absolute;right:4px;top:4px;width:40px;height:40px;border-radius:9px;background:rgba(0,0,0,.6);font-size:17px;color:#bbb;touch-action:manipulation}
-.tile .foot{display:flex;align-items:center;gap:6px;padding:6px 8px 7px}
-.tile .name{flex:1;font-weight:800;font-size:13px;letter-spacing:.3px;overflow:hidden;text-overflow:ellipsis;white-space:nowrap}
-.tile .bat{font-size:11.5px;font-weight:700;font-variant-numeric:tabular-nums;color:#aaa}
+.tile .foot{display:flex;align-items:center;gap:4px;padding:5px 8px 6px;height:44px}
+.tile .ftxt{flex:1;min-width:0;display:flex;flex-direction:column;gap:1px}
+.tile .name{font-weight:800;font-size:13.5px;letter-spacing:.2px;overflow:hidden;text-overflow:ellipsis;white-space:nowrap;color:#f0f0f0}
+.tile .bat{font-size:11px;font-weight:600;font-variant-numeric:tabular-nums;color:#999;overflow:hidden;text-overflow:ellipsis;white-space:nowrap}
 .tile .bat.warn{color:var(--warn)}.tile .bat.bad{color:var(--bad)}.tile .bat.ok{color:var(--ok)}
 .tile .warns{position:absolute;left:6px;bottom:6px;right:6px;display:flex;flex-wrap:wrap;gap:4px}
 .chip{font-size:10.5px;font-weight:800;padding:3px 7px;border-radius:5px;background:rgba(40,32,5,.85);color:var(--warn)}
@@ -551,13 +552,18 @@ function fitStrip(){
   } else document.body.style.gridTemplateRows = "";
 }
 addEventListener("resize", () => { if (S) fitStrip(); });
+// The name on a tile: the phone's name with its model ("Keys (7a)"), a guest's own name, on a line of its own.
+function tileName(a){
+  const model = a.phone && a.phone.model && !a.guest ? String(a.phone.model).replace(/^Pixel\s*/i, "") : "";    // "Pixel 7a" -> "7a"
+  return a.name + (model && !a.name.includes(model) ? " (" + model + ")" : "");
+}
 function ensureTile(a){
   let t = tiles[a.id]; if (t) return t;
   const el = document.createElement("div");
   el.className = "tile";
   el.innerHTML = `<div class="shot"><div class="none">no photo yet</div><img alt="" hidden><div class="badges"></div>
       <div class="warns"></div><div class="ring"></div><button class="gear" aria-label="settings">⚙︎</button></div>
-    <div class="foot"><span class="grip" title="Drag to move this tile">⠿</span><div class="name"></div><div class="bat"></div></div>`;
+    <div class="foot"><span class="grip" title="Drag to move this tile">⠿</span><div class="ftxt"><div class="name"></div><div class="bat"></div></div></div>`;
   el.dataset.id = a.id;
   $(".gear", el).addEventListener("click", e => { e.stopPropagation(); openSheet(a.id); });
   bindDrag(el, $(".grip", el));
@@ -577,8 +583,7 @@ function renderTile(a, d){
   el.style.display = (a.hidden && !showAway) || (hideOffline && (off || a.away)) ? "none" : "";
   el.classList.toggle("failed", !!a.failed && !off && !a.guest);       // "didn't start" says nothing about a phone we cannot hear, or a guest
   const air = S.airtime && S.airtime[a.id];
-  const model = a.phone && a.phone.model && !a.guest ? String(a.phone.model).replace(/^Pixel\s*/i, "") : "";    // "Pixel 7a" -> "7a"
-  $(".name", el).textContent = a.name + (model && !a.name.includes(model) ? " (" + model + ")" : "") + (air >= 1 ? " · on air " + Math.floor(air / 60) + ":" + String(Math.floor(air % 60)).padStart(2, "0") : "");
+  $(".name", el).textContent = tileName(a) + (air >= 1 ? " · " + Math.floor(air / 60) + ":" + String(Math.floor(air % 60)).padStart(2, "0") + " on air" : "");
   const bad = [];
   if (a.featured) bad.push(`<span class="b feat">★ FEATURED</span>`);
   else if (a.on_air) bad.push(`<span class="b air">${d.held === a.id ? "HOLD" : "ON AIR"}</span>`);
@@ -622,7 +627,7 @@ function renderSources(){
         ${cur ? `<img alt="" src="/source/${esc(cur.id.replace(/\.ts$/, ""))}.jpg" onerror="this.remove()">` : ""}
         <span class="lname">${esc(S.band ? (cur ? cur.name : "no logo: black") : "choose a band")}</span><button class="gear" aria-label="choose the backdrops">⚙︎</button>
         <div class="badges"></div></div>
-      <div class="foot"><div class="name">Backdrop</div><div class="bat"></div></div></div>`;
+      <div class="foot"><div class="ftxt"><div class="name">Backdrop</div><div class="bat"></div></div></div></div>`;
     $("#bdtile").onclick = e => {
       if (e.target.closest(".gear") || !S.band) return openBackdrops();
       api("/api/pick", {angle: "logo"}).then(() => toast("Backdrop on the TVs. Tap a camera to bring it back.")).catch(() => toast("This band has no backdrop"));

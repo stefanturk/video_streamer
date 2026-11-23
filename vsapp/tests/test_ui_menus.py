@@ -195,5 +195,26 @@ class TileRowTests(unittest.TestCase):
         """)
 
 
+class TileNameTests(unittest.TestCase):
+    """the owner, 2026-11-22: "bring back the names of phones and of guests": the battery text squeezed them down to "Ke…"."""
+
+    def check(self, js):
+        rc, err = run_fns(["tileName"], js)
+        self.assertEqual(0, rc, err)
+
+    def test_a_phone_shows_its_name_and_model_and_a_guest_just_their_name(self):
+        self.check(r"""
+            must(tileName({name: "Keys", phone: {model: "Pixel 7a"}}) === "Keys (7a)", tileName({name: "Keys", phone: {model: "Pixel 7a"}}));
+            must(tileName({name: "the owner + Noah", guest: true, phone: {model: "iPhone"}}) === "the owner + Noah", "guest");
+            must(tileName({name: "Wide 8a", phone: {model: "Pixel 8a"}}) === "Wide 8a", "model already in the name");
+            must(tileName({name: "Cam", kind: "usb"}) === "Cam", "no phone");
+        """)
+
+    def test_the_name_has_its_own_line_on_the_tile(self):
+        src = open(PAGE).read()
+        self.assertIn('<div class="name"></div><div class="bat"></div></div>', src)
+        self.assertIn(".tile .ftxt{", src)
+
+
 if __name__ == "__main__":
     unittest.main()

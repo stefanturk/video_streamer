@@ -120,3 +120,42 @@ class WebcamTests(unittest.TestCase):
         th.start(); time.sleep(1.0); stop.set(); th.join(2)
         self.assertGreaterEqual(len(open(count).read()), 3)
         self.assertFalse(th.is_alive())
+
+
+class FileReaderTests(unittest.TestCase):
+    """The backdrop loop (2026-11-22, the owner: "the occasional view of the band even when there is silence"). Each wrap re-read and
+    re-parsed the whole file: 2.55 s for the 65 MB backdrop on the Pi, longer than the switch's 2 s dead_after, so the backdrop went
+    "dead" and the camera underneath was on air for a moment every loop (seen in a recording of the program at the wrap)."""
+
+    def run_loops(self, n_frames, loops):
+        import os, tempfile, threading
+        from unittest import mock
+        from vsswitch import run as run_mod
+        parses = []
+
+        class F:
+            def __init__(self, pts): self.pts = pts
+
+        class FakeSplitter:
+            def __init__(self): parses.append(1)
+            def feed(self, data): return [F(i * 300) for i in range(n_frames)]   # 300/90000 s apart
+            def flush(self): return []
+
+        stop = threading.Event(); got = []
+
+        class Q:
+            def put(self, item):
+                got.append(item)
+                if len(got) >= n_frames * loops:
+                    stop.set()
+
+        fd, path = tempfile.mkstemp(); os.write(fd, b"x"); os.close(fd)
+        self.addCleanup(os.remove, path)
+        with mock.patch.object(run_mod, "Splitter", FakeSplitter):
+            run_mod.file_reader("logo", path, Q(), stop)
+        return parses, got
+
+    def test_the_file_is_parsed_once_however_many_times_it_loops(self):
+        parses, got = self.run_loops(4, 3)
+        self.assertEqual(12, len(got))
+        self.assertEqual(1, len(parses))

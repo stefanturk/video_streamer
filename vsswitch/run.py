@@ -167,12 +167,17 @@ def webcam_reader(name, device, size, ffmpeg_cmd, q, stop, retry_s=1.0, tap=None
 
 
 def file_reader(name, path, q, stop, loop=True):
-    """Dev source: replay a .ts file in real time (loops; timestamps restart each loop, like a reconnect)."""
+    """Replay a .ts file in real time (loops; timestamps restart each loop, like a reconnect). The backdrop and logo play through this.
+    The file is parsed ONCE: re-parsing at every wrap took 2.55 s for the 65 MB backdrop on the Pi, longer than the switch's dead_after,
+    so each loop the backdrop went 'dead' and the camera underneath flashed on air (2026-11-22)."""
+    with open(path, "rb") as fh:
+        data = fh.read()
+    sp = Splitter(); frames = sp.feed(data) + sp.flush()
+    del data
+    if not frames:
+        return
     while not stop.is_set():
-        with open(path, "rb") as fh:
-            data = fh.read()
-        sp = Splitter(); frames = sp.feed(data) + sp.flush()
-        t0 = time.monotonic(); p0 = frames[0].pts if frames else 0
+        t0 = time.monotonic(); p0 = frames[0].pts
         for f in frames:
             if stop.is_set():
                 return

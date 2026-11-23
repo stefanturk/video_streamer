@@ -686,7 +686,7 @@ class App:
                 if raw is None:
                     raise ValueError("this phone has not reported its tilt yet")
                 a["tilt_zero"] = float(raw)
-            if "audio_channels" in fields:
+            if "audio_channels" in fields and not a.get("screen"):      # a screen share has no mics tied to it
                 a["audio_channels"] = sorted({int(c) for c in fields["audio_channels"]})
             if "screen_role" in fields and a.get("screen"):
                 if fields["screen_role"] not in SCREEN_ROLES:

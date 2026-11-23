@@ -1227,9 +1227,9 @@ function openSheet(id){
   showSheet(`
     <h2>Angle settings</h2>
     <label>Name</label><input type="text" id="s_name" value="${esc(a.name)}" autocomplete="off">
-    <label>Mixer channels for this angle</label>
+    ${a.screen ? "" : `<label>Mixer channels for this angle</label>
     <div class="chs" id="s_chs"></div>
-    <div class="hint">Tap the channels of the people this phone films. The bars move with the live mixer. Smart mode follows these (needs the mixer multitrack).</div>
+    <div class="hint">Tap the channels of the people this phone films. The bars move with the live mixer. Smart mode follows these (needs the mixer multitrack).</div>`}
     <label>Lens</label>
     <div class="seg" id="s_lens" style="display:flex">
       <button data-z="0.5">0.5×</button><button data-z="1">1×</button><button data-z="2">2×</button><button data-z="3">3×</button></div>
@@ -1268,6 +1268,7 @@ function updateSheetLive(force){
                              : a.guest ? (a.enabled ? "Block this guest" : "Let this guest feature again")
                                         : (a.enabled ? "Keep out of the Stream" : "Put back in the Stream");
   const lv = S.audio.levels || [], box = $("#s_chs");
+  if (!box) return;                                   // a screen share has no mics to tie to it
   if (force || box.children.length !== lv.length) {
     box.innerHTML = lv.map((_, i) => `<button class="ch" data-i="${i}"><i style="height:0"></i><span>${i + 1}</span></button>`).join("") ||
       `<div class="hint">Mixer levels are offline (or only the 2-track is connected): channels appear when stage_lighting sends multitrack levels.</div>`;

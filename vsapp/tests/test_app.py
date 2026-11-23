@@ -1399,6 +1399,13 @@ class AppTests(unittest.TestCase):
         self.app.report(rep("a", tilt_deg=70), "1.2.3.4")                      # tipped further, 30 deg from the new reference
         self.assertIn("tipped", {x["kind"] for x in self.app.state()["angles"][0]["phone"]["alerts"]})
 
+    def test_a_screen_share_takes_no_mixer_channels(self):
+        self.app.report(rep("a"), "1.2.3.4")
+        self.app.set_angle("a", {"audio_channels": [1]}); self.assertEqual([1], self.app.s["angles"]["a"]["audio_channels"])
+        self.app.s["angles"]["a"]["screen"] = True
+        self.app.set_angle("a", {"audio_channels": [2, 3]})
+        self.assertEqual([1], self.app.s["angles"]["a"]["audio_channels"])
+
     def test_angled_correctly_needs_a_reported_tilt(self):
         self.app.report(rep("a"), "1.2.3.4")
         self.app.registry._last["a"].pop("tilt_deg", None)

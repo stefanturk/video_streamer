@@ -1426,11 +1426,12 @@ class PhotoLadderTests(unittest.TestCase):
         self.t[0] += 7
         self.assertEqual(self.every(), 30)
 
-    def test_photos_off_stays_off_even_while_watched(self):
+    def test_an_old_per_angle_photo_setting_is_ignored(self):
         self.every()
         self.app.set_angle("a", {"snapshot_every": 0})
+        self.assertEqual(self.every(), 30)
         self.app.saw_viewer()
-        self.assertEqual(self.every(), 0)
+        self.assertEqual(self.every(), 1)
 
     def test_state_reports_the_rate_in_use(self):
         self.every()

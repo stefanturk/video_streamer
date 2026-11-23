@@ -36,6 +36,7 @@ POLL_WAIT = 4.0        # long-poll: answer at once on a change, else after this 
 STREAM_GRACE_S = 8.0   # a phone just asked to stream is not "down" until this long has passed
 LIVE_PHOTO_S = 1       # tile photo rate while an iPad has the control room open ...
 VIEWER_S = 6.0         # ... i.e. fetched /state within this many seconds
+IDLE_PHOTO_S = 30      # tile photo rate when no iPad is open (not a setting any more)
 ZOOM_SCALE = 2.0       # tap on the program view: the stream zooms 2x on that spot ...
 ZOOM_RAMP_S = 1.2      # ... easing in over 1.2 s, and out over 1.5 s on the second tap
 ZOOM_OUT_RAMP_S = 1.5
@@ -544,10 +545,8 @@ class App:
         return self.now() - self._viewer_t <= VIEWER_S
 
     def _photo_every(self, a: dict) -> int:
-        n = int(a.get("snapshot_every", self.s["snapshot_every"]))
-        if n <= 0:
-            return 0                                # photos off stays off
-        return min(n, LIVE_PHOTO_S) if self._watched() else n
+        # one rate for every tile (2026-11-22: the per-angle "tile photo" setting is gone; a stored value is ignored)
+        return LIVE_PHOTO_S if self._watched() else IDLE_PHOTO_S
 
     def poll(self, r: dict, server_ip: str, wait: float = POLL_WAIT) -> dict:
         """Long-poll: like report, but if nothing is new for this phone, hold the answer until something is (a command, or it
@@ -683,8 +682,6 @@ class App:
                 a["name"] = str(fields["name"])[:60]
             if "audio_channels" in fields:
                 a["audio_channels"] = sorted({int(c) for c in fields["audio_channels"]})
-            if "snapshot_every" in fields:
-                a["snapshot_every"] = max(0, int(fields["snapshot_every"]))
             if "screen_role" in fields and a.get("screen"):
                 if fields["screen_role"] not in SCREEN_ROLES:
                     raise ValueError("screen_role must be backdrop or playing")
@@ -1934,7 +1931,6 @@ class App:
                                "screen": bool(a.get("screen")), "screen_role": a.get("screen_role") if a.get("screen") else None,
                                "rec_only": self._rec_only(a),
                                "audio_channels": a["audio_channels"], "enabled": a.get("enabled", True),
-                               "snapshot_every": a.get("snapshot_every", self.s["snapshot_every"]),
                                "phone": v, "live": aid in live, "on_air": st.get("current") == aid,
                                "streaming": self._want_stream(aid), "failed": bool(self._decision and aid in self._decision.failed),
                                "featured": self._featured(aid),

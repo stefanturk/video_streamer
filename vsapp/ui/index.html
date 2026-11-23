@@ -391,10 +391,16 @@ const esc = t => String(t).replace(/[&<>"]/g, c => ({"&":"&amp;","<":"&lt;",">":
 
 // ── top bar
 const MODE_TOAST = {logo: "Logo: nothing streams", stream: "Streaming: nothing is recorded", record: "Recording: every phone records"};
+function modeAsk(from, to){
+  if (to === "record") return "Start recording? Every phone starts recording" + (from === "logo" ? " and the show starts streaming." : ".");
+  if (from === "record") return "Stop recording? Every phone stops recording" + (to === "stream" ? " (streaming goes on)." : " and streaming stops.");
+  if (to === "stream") return "Start streaming? The show goes out to viewers (nothing is recorded).";
+  return "Back to the logo? Nothing streams to viewers.";
+}
 $("#modeseg").onclick = e => {
   const b = e.target.closest("button[data-m]"); if (!b || !S) return;
   const m = b.dataset.m; if (m === (S.mode || "logo")) return;
-  if (S.mode === "record" && !confirm("Stop recording? Every phone stops recording" + (m === "stream" ? " (streaming goes on)." : " and streaming stops."))) return;
+  if (!confirm(modeAsk(S.mode || "logo", m))) return;          // 2026-11-22: it changes the show and the recordings, so never one tap by accident
   api("/api/mode", {mode: m}).then(() => toast(MODE_TOAST[m]));
 };
 $("#abbtn").onclick = () => api("/api/auto_backdrop", {on: !S.auto_backdrop}).then(() => toast(S.auto_backdrop ? "Auto backdrop off" : "Auto backdrop on: the backdrop comes on in the quiet"));

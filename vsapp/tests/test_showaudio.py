@@ -42,17 +42,41 @@ class AgcTests(unittest.TestCase):
         first = agc.process(blk)
         self.assertLess(rms_db(first) - (-43), 3)                     # no jump at the start (sine RMS = peak - 3 dB)
         after5 = self.run_for(agc, blk, 5)
-        self.assertLess(rms_db(after5), -25)                          # slow: still well under the target after 5 s
+        self.assertLess(rms_db(after5), -25)                          # slow: still well under after 5 s
         after60 = self.run_for(agc, blk, 60)
-        self.assertGreater(rms_db(after60), -20)                      # and near it after a minute
+        self.assertGreater(rms_db(after60), -20)                      # and up by the full +30 dB after a minute
 
-    def test_a_loud_band_is_brought_down_and_never_clips(self):
+    def test_the_loudest_peaks_end_up_near_full_scale(self):
+        # the owner 2026-11-22: always put out near max volume: aim the peaks at 0, not the average at -14.
+        agc = Agc()
+        out = self.run_for(agc, tone(-12, BLOCK), 60)
+        self.assertGreater(peak(out), int(32767 * 0.85))               # within about 1.4 dB of full scale
+        self.assertLessEqual(peak(out), int(32767 * 0.98))
+
+    def test_it_never_turns_the_desk_down_and_never_clips(self):
         agc = Agc()
         blk = tone(-1, BLOCK)
         for _ in range(int(20 * RATE / BLOCK)):
             out = agc.process(blk)
             self.assertLessEqual(peak(out), int(32767 * 0.98))
-        self.assertLess(rms_db(out), -10)
+        self.assertGreater(agc.gain_db, -0.01)                         # already near full scale: left as it is
+        hot = tone(0, BLOCK)                                          # a desk that clips: only that is held back
+        self.assertLessEqual(peak(agc.process(hot)), int(32767 * 0.98))
+
+    def test_between_drum_hits_the_gain_does_not_creep_up(self):
+        # a hit at -7 dB once a second over a -30 dB bed: the gain settles so the hits peak near 0 and stays put between them
+        agc = Agc()
+        bed, hit = tone(-30, BLOCK), tone(-7, BLOCK)
+        def second():
+            gs = []
+            for i in range(int(RATE / BLOCK)):
+                agc.process(hit if i == 0 else bed); gs.append(agc.gain_db)
+            return gs
+        for _ in range(40):
+            second()
+        gs = second()
+        self.assertLess(max(gs) - min(gs), 0.2, gs)                    # no pumping between the hits
+        self.assertGreater(min(gs), 4.0)                              # and the hits are brought up toward 0 (about +6 dB)
 
     def test_silence_does_not_pump_the_gain_up(self):
         agc = Agc()

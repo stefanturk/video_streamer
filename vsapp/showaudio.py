@@ -1,8 +1,9 @@
 """The show's sound (2026-11-19): stage_lighting owns the desk's USB audio and hands channels 1+2 (or its aux dongle) to us as UDP
 packets on 127.0.0.1:9410. The Relay turns them into one steady 48 kHz stereo stream, paced by our clock, with silence when
-nothing comes (so the program never waits for sound), a delay to line the sound up with the cameras' lag, and a really slow AGC
-so it sits near full scale whatever level the desk sends. Stdlib only: audioop does the per-sample work in C (fine on the Pi)."""
+nothing comes (so the program never waits for sound), a delay to line the sound up with the cameras' lag, and a slow, turn-up-only AGC
+so its peaks sit near full scale whatever level the desk sends. Stdlib only: audioop does the per-sample work in C (fine on the Pi)."""
 import audioop
+import collections
 import math
 import socket
 import struct
@@ -24,15 +25,19 @@ def packet(seq: int, rate: int, ch: int, src: int, pcm: bytes) -> bytes:
 
 
 class Agc:
-    """A really slow automatic gain: it creeps toward `target_db` (RMS) by at most `up_db_s` a second and comes down by
-    `down_db_s`, never past `max_gain_db`, and holds still in silence (below `gate_db`) so the room noise between songs is not
-    pumped up. A block that would clip is turned down at once (and the gain with it), so nothing ever passes `ceiling`."""
+    """A slow automatic gain that only turns UP (the owner, 2026-11-22: always put out near max volume). It aims the loudest peak
+    of the last `hold_s` at `target_peak_db` (just under 0), creeping up by at most `up_db_s` a second, never past
+    `max_gain_db` and never below `min_gain_db` (0: the desk's own level is never turned down). It holds still in silence
+    (below `gate_db` RMS) so the room noise between songs is not pumped up. The peak hold keeps it from creeping up between
+    drum hits. A block that would clip is turned down at once (and the gain with it), so nothing ever passes `ceiling`."""
 
-    def __init__(self, target_db: float = -14.0, max_gain_db: float = 30.0, min_gain_db: float = -20.0, up_db_s: float = 0.5,
-                 down_db_s: float = 3.0, gate_db: float = -55.0, ceiling: float = 0.97):
-        self.target_db, self.max_gain_db, self.min_gain_db = target_db, max_gain_db, min_gain_db
-        self.up_db_s, self.down_db_s, self.gate_db, self.ceiling = up_db_s, down_db_s, gate_db, ceiling
+    def __init__(self, target_peak_db: float = -1.0, max_gain_db: float = 30.0, min_gain_db: float = 0.0, up_db_s: float = 0.5,
+                 hold_s: float = 3.0, gate_db: float = -55.0, ceiling: float = 0.97):
+        self.target_peak_db, self.max_gain_db, self.min_gain_db = target_peak_db, max_gain_db, min_gain_db
+        self.up_db_s, self.hold_s, self.gate_db, self.ceiling = up_db_s, hold_s, gate_db, ceiling
         self.gain_db = 0.0
+        self._t = 0.0
+        self._peaks = collections.deque()           # (seconds of sound so far, block peak) for the last hold_s
 
     def process(self, pcm: bytes, adapt: bool = True) -> bytes:
         """`adapt=False` (the quiet gate is closing or shut): apply the gain as it is, without learning from the room noise."""
@@ -42,14 +47,17 @@ class Agc:
         dt = frames / RATE
         rms = audioop.rms(pcm, 2)
         level = 20 * math.log10(rms / 32767.0) if rms > 0 else -120.0
+        pk = audioop.max(pcm, 2)
         if adapt and level > self.gate_db:
-            want = max(self.min_gain_db, min(self.max_gain_db, self.target_db - level))
+            self._t += dt
+            self._peaks.append((self._t, pk))
+            while self._peaks and self._peaks[0][0] <= self._t - self.hold_s:
+                self._peaks.popleft()
+            held = max(p for _, p in self._peaks)
+            want = max(self.min_gain_db, min(self.max_gain_db, self.target_peak_db - 20 * math.log10(max(held, 1) / 32767.0)))
             if want > self.gain_db:
                 self.gain_db = min(want, self.gain_db + self.up_db_s * dt)
-            else:
-                self.gain_db = max(want, self.gain_db - self.down_db_s * dt)
         g = 10 ** (self.gain_db / 20.0)
-        pk = audioop.max(pcm, 2)
         if pk * g > self.ceiling * 32767:
             g = self.ceiling * 32767 / pk
             self.gain_db = 20 * math.log10(g)

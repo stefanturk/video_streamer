@@ -46,6 +46,8 @@ class RenderTests(unittest.TestCase):
 
     def test_main_never_fails_and_writes_the_file_private(self):
         r = load_render()
+        for name in ("load_credentials", "TurnClient"):                     # r.turn is the shared vsapp.turn module: put it back afterwards
+            self.addCleanup(setattr, r.turn, name, getattr(r.turn, name))
         with tempfile.TemporaryDirectory() as d:
             base, out = os.path.join(d, "b.yml"), os.path.join(d, "o.yml")
             open(base, "w").write(self.BASE)

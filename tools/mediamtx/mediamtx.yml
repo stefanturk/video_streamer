@@ -26,7 +26,22 @@ webrtcLocalTCPAddress: ''
 webrtcIPsFromInterfaces: yes
 # only the real network: offering 127.0.0.1 made the iPad's connection pick a dead route (no frames)
 webrtcIPsFromInterfacesList: [eth0, wlan0]
+# Cloudflare TURN for internet guests: tools/mediamtx/render_conf.py fills this at start when the Pi has a key (see turn.py); empty otherwise
 webrtcICEServers2: []
+# Who may do what (2026-11-24, steezysound): anyone on the network may WATCH (the iPad's preview, /watch over WebRTC), but only this machine
+# may PUBLISH (guests' cameras arrive through vsapp's own /join/whip, never straight at :8889) or use the control API.
+authInternalUsers:
+- user: any
+  pass:
+  ips: []
+  permissions:
+  - action: read
+- user: any
+  pass:
+  ips: ['127.0.0.1', '::1']
+  permissions:
+  - action: publish
+  - action: api
 paths:
   program:
     source: publisher

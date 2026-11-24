@@ -146,7 +146,11 @@ Wants=network-online.target
 [Service]
 User=stefan
 WorkingDirectory=/home/stefan/video_streamer/tools/mediamtx
-ExecStart=/home/stefan/video_streamer/tools/mediamtx/bin/mediamtx /home/stefan/video_streamer/tools/mediamtx/mediamtx.yml
+# the config that runs = the repo's, plus Cloudflare relay servers when this Pi has a key (render_conf.py never fails: worst case it is a plain copy)
+RuntimeDirectory=video_mediamtx
+RuntimeDirectoryMode=0700
+ExecStartPre=/bin/sh -c '/usr/bin/python3 /home/stefan/video_streamer/tools/mediamtx/render_conf.py /home/stefan/video_streamer/tools/mediamtx/mediamtx.yml /run/video_mediamtx/mediamtx.yml || cp /home/stefan/video_streamer/tools/mediamtx/mediamtx.yml /run/video_mediamtx/mediamtx.yml'
+ExecStart=/home/stefan/video_streamer/tools/mediamtx/bin/mediamtx /run/video_mediamtx/mediamtx.yml
 Restart=always
 RestartSec=3
 MemoryMax=200M

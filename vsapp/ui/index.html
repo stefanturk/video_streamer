@@ -170,11 +170,11 @@ body{display:grid;grid-template-columns:clamp(150px,15vw,210px) minmax(0,1fr) cl
 .linkbtn{background:none;border:0;color:#8fb8ff;font-size:13px;padding:8px 0;cursor:pointer}
 .sheet label{display:block;font-size:10.5px;text-transform:uppercase;letter-spacing:1px;color:var(--dim);margin:14px 0 6px}
 .sheet input[type=text]{width:100%;background:var(--panel2);border:1px solid var(--line);border-radius:10px;color:var(--text);padding:11px;font-size:17px;-webkit-user-select:text;user-select:text}
-.chs{display:grid;grid-template-columns:repeat(auto-fill,minmax(54px,1fr));gap:6px}
+.chs{display:grid;grid-template-columns:repeat(auto-fill,minmax(72px,1fr));gap:6px}
 .ch{position:relative;overflow:hidden;background:var(--panel2);border:2px solid var(--line);border-radius:8px;min-height:46px;font-weight:700;color:var(--dim)}
 .ch.on{border-color:#fff;color:#fff}
 .ch i{position:absolute;left:0;bottom:0;width:100%;background:rgba(74,140,255,.35);transition:height .2s}
-.ch span{position:relative}
+.ch span{position:relative;display:block;line-height:1.1;padding:4px 2px}.ch small{display:block;font-size:11px;font-weight:600;white-space:nowrap;overflow:hidden;text-overflow:ellipsis}
 .row{display:flex;flex-wrap:wrap;gap:8px}
 .hint{color:var(--dim);font-size:12px;margin-top:6px;line-height:1.4}
 .qrs{display:flex;flex-wrap:wrap;gap:14px;margin-top:12px}
@@ -1267,10 +1267,14 @@ function updateSheetLive(force){
   $("#s_enable").textContent = a.screen ? (a.enabled ? "Block this screen" : "Let this screen show again")
                              : a.guest ? (a.enabled ? "Block this guest" : "Let this guest feature again")
                                         : (a.enabled ? "Keep out of the Stream" : "Put back in the Stream");
+  // What is written on the mixer for each desk channel (index 0 = channel 1); the same list stage_lighting shows.
+  const DESK_NAMES = ["Main Left","Main Right","Mon1","Mon2","Mon3","Mon4","Mon5","Mon6","Mon7","Mon8",
+    "Guit1","Guit2","Guit3","Guit4","Bass","Trump","Sax","Keys","Keys","Tom F",
+    "Vox F","Vox L","Vox R","Vox B","Kick","Snare","OH L","OH R","Tom L","Tom R","Aux L","Aux R"];
   const lv = S.audio.levels || [], box = $("#s_chs");
   if (!box) return;                                   // a screen share has no mics to tie to it
   if (force || box.children.length !== lv.length) {
-    box.innerHTML = lv.map((_, i) => `<button class="ch" data-i="${i}"><i style="height:0"></i><span>${i + 1}</span></button>`).join("") ||
+    box.innerHTML = lv.map((_, i) => `<button class="ch" data-i="${i}"><i style="height:0"></i><span>${i + 1}<small>${DESK_NAMES[i] || ""}</small></span></button>`).join("") ||
       `<div class="hint">Mixer levels are offline (or only the 2-track is connected): channels appear when stage_lighting sends multitrack levels.</div>`;
     box.onclick = e => {
       const b = e.target.closest(".ch"); if (!b) return;

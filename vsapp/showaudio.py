@@ -77,7 +77,11 @@ class Relay:
     STEPS = 8                   # the fade moves in 8 small steps a block, not one jump (no zipper noise)
     METER_FALL_DB_S = 30.0      # the out meter's peak falls this fast
 
-    def __init__(self, delay_ms: int = 500, agc: bool = True):
+    def __init__(self, delay_ms: int = 500, agc: bool = True, clock: Callable[[], float] = time.monotonic):
+        self.clock = clock
+        self.floor = 5000.0     # the quiet line (raw int16 peak), pushed in by the app from the lights' sound_floor
+        self.level_raw = 0      # the last incoming block's peak, before the AGC and the gate
+        self._loud_at = None    # when an incoming block last peaked over the line
         self.delay_ms = max(0, int(delay_ms))
         self.agc = Agc() if agc else None
         self.buf = bytearray()
@@ -139,6 +143,11 @@ class Relay:
             pcm = audioop.tostereo(pcm, 2, 1, 1)
         if rate != RATE:
             pcm, self._ratecv[rate] = audioop.ratecv(pcm, 2, 2, rate, RATE, self._ratecv.get(rate))
+        now = self.clock()
+        pk = audioop.max(pcm, 2) if pcm else 0
+        self.level_raw = pk
+        if pk > self.floor or self._loud_at is None:
+            self._loud_at = now
         with self.lock:
             if not self.primed:
                 self.buf += bytes(self._bytes(self.delay_ms))
@@ -149,7 +158,7 @@ class Relay:
                 over -= over % FRAME_BYTES
                 del self.buf[:over]
             self.source = SOURCES.get(src, "")
-            self.last_packet = time.monotonic()
+            self.last_packet = now
             self.packets += 1
 
     def next_block(self) -> bytes:
@@ -165,11 +174,18 @@ class Relay:
         self._meter(out)
         return out
 
+    def silent_for(self) -> Optional[float]:
+        """Seconds since the incoming sound last peaked over the quiet line (the clock Auto backdrop's quiet follows), or None when no sound
+        is arriving (then the app falls back to the lights' own clock)."""
+        if not self.last_packet or self._loud_at is None or self.clock() - self.last_packet > 2.0:
+            return None
+        return max(0.0, self.last_packet - self._loud_at) if self._loud_at <= self.last_packet else 0.0
+
     def status(self) -> dict:
-        age = time.monotonic() - self.last_packet if self.last_packet else None
+        age = self.clock() - self.last_packet if self.last_packet else None
         return {"source": self.source if age is not None and age < 2.0 else "", "buffered_ms": round(self.buffered_ms()),
                 "delay_ms": self.delay_ms, "gain_db": round(self.agc.gain_db, 1) if self.agc else 0.0,
-                "out_db": round(self.out_db, 1), "muted": self.quiet and self._g <= 0.0}
+                "out_db": round(self.out_db, 1), "level_raw": self.level_raw, "silent_for": self.silent_for(), "muted": self.quiet and self._g <= 0.0}
 
     # --- threads (the Pi) ---------------------------------------------------------------------
     def listen(self, port: int = PORT, stop: Optional[threading.Event] = None):

@@ -318,3 +318,47 @@ class AudioMuxTests(unittest.TestCase):
         e._emit(b"video"); self.assertEqual(seen, [b"video"])
         e.mux.bypassed = False; seen.clear()
         e._emit(b"video"); self.assertEqual(seen, [])             # not bypassed: the mux owns the output
+
+
+class QuietClockTests(unittest.TestCase):
+    """2026-11-23: the quiet is measured on the sound coming in (desk 7+8), before the AGC and the gate, so the gate can't hide it."""
+    def setUp(self):
+        self.t = [100.0]
+        self.r = Relay(delay_ms=0, agc=False, clock=lambda: self.t[0])
+        self.r.floor = 5000
+
+    def send(self, db, frames=960):
+        self.r.feed(packet(1, RATE, 2, 1, tone(db, frames)))
+
+    def test_no_packets_means_unknown(self):
+        self.assertIsNone(self.r.silent_for())
+
+    def test_loud_sound_keeps_the_clock_at_zero(self):
+        self.send(-6)
+        self.t[0] += 0.2
+        self.assertLess(self.r.silent_for(), 0.3 + 1e-9)
+        self.send(-6)
+        self.assertEqual(self.r.silent_for(), 0.0)
+
+    def test_the_clock_counts_up_while_the_sound_stays_under_the_line(self):
+        self.send(-6)
+        for _ in range(10):
+            self.t[0] += 0.1
+            self.send(-60)                                  # peak ~33, far under 5000
+        self.assertAlmostEqual(self.r.silent_for(), 1.0, places=3)
+
+    def test_a_feed_that_went_away_is_unknown_again(self):
+        self.send(-6)
+        self.t[0] += 2.5
+        self.assertIsNone(self.r.silent_for())
+
+    def test_it_measures_before_the_quiet_gate(self):
+        self.r.set_quiet(True)
+        self.send(-6)
+        self.assertEqual(self.r.silent_for(), 0.0)
+
+    def test_status_carries_the_raw_level(self):
+        self.send(-6)
+        st = self.r.status()
+        self.assertGreater(st["level_raw"], 10000)
+        self.assertEqual(st["silent_for"], 0.0)

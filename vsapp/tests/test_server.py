@@ -348,6 +348,11 @@ class ServerTests(unittest.TestCase):
         self.assertEqual(code, 200); self.assertEqual(h["Content-Type"], "image/png"); self.assertTrue(body.startswith(b"\x89PNG"))
         self.assertIn(b"apple-touch-icon", self.call("/")[1])
 
+    def test_favicon_ico_is_the_same_icon_because_safari_asks_for_it_by_name(self):
+        code, body, h = self.call("/favicon.ico")
+        self.assertEqual(code, 200); self.assertEqual(h["Content-Type"], "image/png"); self.assertTrue(body.startswith(b"\x89PNG"))
+        self.assertIn(b'type="image/png"', self.call("/")[1])
+
     def test_the_guest_camera_maths_is_served_to_guests_and_used_by_the_film_page(self):
         from vsapp.server import TLS_GET
         code, body, h = self.call("/vendor/filmcam.js")

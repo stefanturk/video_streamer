@@ -322,7 +322,7 @@ def make_handler(app):
             if path in ("/vendor/hls.min.js", "/vendor/qrcode.js"):   # third-party, pinned: cache for a day
                 with open(os.path.join(UI_DIR, "vendor", path.rsplit("/", 1)[1]), "rb") as fh:
                     return self._send(200, fh.read(), "application/javascript", {"Cache-Control": "max-age=86400"})
-            if path in ("/apple-touch-icon.png", "/apple-touch-icon-precomposed.png"):   # iPad/iPhone "Add to Home Screen"
+            if path in ("/apple-touch-icon.png", "/apple-touch-icon-precomposed.png", "/favicon.ico"):   # iPad/iPhone "Add to Home Screen"
                 with open(os.path.join(UI_DIR, "apple-touch-icon.png"), "rb") as fh:
                     return self._send(200, fh.read(), "image/png", {"Cache-Control": "max-age=86400"})
             if path == "/vendor/filmcam.js":             # the guest camera's zoom maths (ours, tested against the phone app's)

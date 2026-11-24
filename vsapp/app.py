@@ -192,6 +192,7 @@ class App:
         self.whip_base = "http://127.0.0.1:8889"
         self.turn = None                          # a vsapp.turn.TurnClient when the Pi has Cloudflare credentials: internet guests get relay credentials
         self.turn_sync = False                    # tests: revoke in the caller instead of a thread
+        self._ice_at: Dict[str, float] = {}
         self._ice: Dict[str, dict] = {}           # internet guest -> the relay credentials minted for them
         self._turn_t: Optional[float] = None
         self._turn_saved_gb = 0.0
@@ -1738,8 +1739,9 @@ class App:
             a = self.s["angles"].get(aid) or {}
             if not (self.turn and a.get("guest") and a.get("remote") and self.public_open() and self.guest_admitted(aid, ip)) or self.turn_capped():
                 return None
-            if aid in self._ice:
+            if aid in self._ice and self.now() - self._ice_at.get(aid, 0.0) < TURN_TTL_S - 1800:
                 return self._ice[aid]
+            old = self._ice.get(aid)
             client = self.turn
         try:
             ice = client.mint(TURN_TTL_S)                  # a network call: never under the lock
@@ -1747,12 +1749,14 @@ class App:
             self.log("turn", ok=False)
             return None
         with self.lock:
-            if aid not in self.s["angles"] or not self.public_open():          # left or the door closed while Cloudflare answered
-                self._revoke_async(ice)
-                return None
-            self._ice.setdefault(aid, ice)
+            if aid not in self.s["angles"] or not self.public_open() or self.turn_capped() or (aid in self._ice and self._ice[aid] is not old):
+                self._revoke_async(ice)                       # left, the door closed, the cap was hit, or a parallel call got there first
+                return self._ice.get(aid) if aid in self._ice and aid in self.s["angles"] and self.public_open() and not self.turn_capped() else None
+            self._ice[aid] = ice; self._ice_at[aid] = self.now()
+            if old:
+                self._revoke_async(old)
             self.log("turn", angle=aid, ok=True)
-            return self._ice[aid]
+            return ice
 
     def _revoke_async(self, ice: Optional[dict]):
         from . import turn as turn_mod
@@ -1765,13 +1769,15 @@ class App:
             threading.Thread(target=client.revoke, args=(user,), daemon=True).start()
 
     def _turn_release(self, aid: str):
+        self._ice_at.pop(aid, None)
         self._revoke_async(self._ice.pop(aid, None))      # a guest who leaves, is kicked or is dropped has no relay any more
 
     def _turn_account(self):
         """Each tick: the relay's use so far this month (estimated from guests x time), saved as it grows; the door closes itself at the cap."""
         t = self.now(); last, self._turn_t = self._turn_t, t
         month = time.strftime("%Y-%m", time.gmtime(self.wall()))
-        if self.s.get("turn_month") != month:
+        have = self.s.get("turn_month") or ""
+        if month != have and month >= "2025-01" and month > have:     # only forwards: the Pi has no battery clock, a boot before NTP must not zero the count
             self.s["turn_month"], self.s["turn_gb"], self._turn_saved_gb = month, 0.0, 0.0
         if last is None or not self._ice:
             return
@@ -1812,6 +1818,8 @@ class App:
         if mode not in INTERNET_MODES:
             raise ValueError("internet is off, open, code or watch_open")
         with self.lock:
+            if mode != "off" and self.turn_capped():
+                raise ValueError("this month's internet relay allowance is used up")      # before anything changes
             if mode == "off":
                 self.s["film_open"] = False
                 self.set_public(False)

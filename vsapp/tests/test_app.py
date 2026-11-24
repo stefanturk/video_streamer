@@ -2998,8 +2998,27 @@ class RelayCredentialTests(unittest.TestCase):
         self.assertEqual(["u1"], self.app.turn.revoked); self.assertEqual(0, self.app.state()["turn"]["guests"])
         self.join(); self.assertEqual("u2", self.app.guest_ice("guest-ab12", "9.9.9.9")["iceServers"][0]["username"])    # coming back gets fresh ones
 
+    def test_a_capped_month_changes_nothing_when_opening_is_refused(self):
+        self.app.set_internet("off"); self.app.s["turn_month"] = time.strftime("%Y-%m", time.gmtime(self.app.wall())); self.app.s["turn_gb"] = 900.0
+        before = (self.app.s.get("film_open"), self.app.s.get("watch_access"))
+        with self.assertRaises(ValueError):
+            self.app.set_internet("open")
+        self.assertEqual(before, (self.app.s.get("film_open"), self.app.s.get("watch_access")))
+
+    def test_a_clock_that_goes_backwards_never_zeroes_the_count(self):
+        self.app.s["turn_month"] = "2099-01"; self.app.s["turn_gb"] = 500.0
+        self.app.tick()
+        self.assertEqual((500.0, "2099-01"), (self.app.s["turn_gb"], self.app.s["turn_month"]))
+
+    def test_credentials_are_remade_near_their_ttl_and_the_old_ones_revoked(self):
+        self.join(); self.app.guest_ice("guest-ab12", "9.9.9.9")
+        self.t[0] += 5.0; self.app.report(guest(remote=True), "1.2.3.4")
+        self.t[0] += 6 * 3600 - 1700
+        self.assertEqual("u2", self.app.guest_ice("guest-ab12", "9.9.9.9")["iceServers"][0]["username"])
+        self.assertEqual(["u1"], self.app.turn.revoked)
+
     def test_a_new_month_starts_the_count_again(self):
-        self.app.s["turn_gb"] = 900.0; self.app.s["turn_month"] = "1999-01"
+        self.app.s["turn_gb"] = 900.0; self.app.s["turn_month"] = "2025-01"
         self.app.tick()
         self.assertEqual(0.0, self.app.state()["turn"]["gb"])
         self.app.set_internet("code"); self.assertTrue(self.app.state()["public_open"])

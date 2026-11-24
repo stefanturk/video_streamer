@@ -282,10 +282,10 @@ document.addEventListener("visibilitychange", async () => {
 });
 
 // --- the relay for guests on the internet (steezysound): the Pi hands an admitted guest their own TURN credentials. Wi-Fi guests (host.local, an IP) never ask. ---
-let relayIce = null;
-async function relayServers() {
+let pubGen = 0;
+async function relayServers() {                  // asked at every publish: the Pi keeps one set per guest, and a set it revoked is never reused
   if (/\.(lan|local)$|^[\d.]+$|^\[/.test(location.hostname)) return [];
-  if (relayIce) return relayIce;
+  let relayIce = null;
   try {
     const c = new AbortController(), t = setTimeout(() => c.abort(), 4000);
     const r = await fetch("/api/ice?id=" + id + cq, {method: "POST", headers: {"Content-Type": "application/json"}, body: "{}", signal: c.signal});
@@ -298,9 +298,10 @@ async function relayServers() {
 // --- the camera to MediaMTX (H.264 only: the show splices it without re-encoding) ---
 async function publish() {
   if (!stream || !last || !last.ok) return;
-  if (pc) { try { pc.close(); } catch (e) {} }
+  if (pc) { try { pc.close(); } catch (e) {} pc = null; }
+  const gen = ++pubGen;
   const ice = await relayServers();
-  if (!stream || !last || !last.ok) return;
+  if (gen !== pubGen || !stream || !last || !last.ok) return;     // a newer publish started while we waited: it owns the connection
   const my = pc = new RTCPeerConnection(ice.length ? {iceServers: ice} : undefined);
   sendState = "connecting";
   const tx = my.addTransceiver(cvTrack || camTrack, {direction: "sendonly"});

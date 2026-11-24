@@ -55,6 +55,10 @@ chmod 600 ~/.config/video_streamer/cloudflare_turn.json
 Unknown until this runs: whether a guest standing **in the venue** who scans the public QR stays on the LAN (good) or goes through the relay
 (uses quota and your uplink). Try it once with a phone on the show Wi-Fi opening the public link.
 
+## Good to know
+- The tunnel is **locally managed** (its rules are the file `~/.cloudflared/config.yml`). Don't add hostnames to it in the Cloudflare dashboard: that would bypass the checked config.
+- The 800 GB cap is our own estimate (guests x 8 Mbps). Cloudflare's own usage and your notification are the real backstop, especially if you ever set Internet to "open, no code".
+
 ## If something is wrong
 - Internet guests can't connect: `tools/pi_tunnel.sh check`; `systemctl status cloudflared video_mediamtx`; `journalctl -u cloudflared -n 40`.
 - The relay key was typed wrong: the line under the Internet control says "No Cloudflare relay key on this Pi".

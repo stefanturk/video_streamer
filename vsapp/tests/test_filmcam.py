@@ -127,7 +127,7 @@ FILM = os.path.join(os.path.dirname(__file__), "..", "ui", "film.html")
 def relay_run(host, reply):
     """Runs the page's real relayServers() under node with a fake location and fetch; returns {servers, fetched}."""
     src = open(FILM).read()
-    a, b = src.index("let relayIce"), src.index("// --- the camera to MediaMTX")
+    a, b = src.index("let pubGen"), src.index("// --- the camera to MediaMTX")
     js = ("let fetched = []; const id = 'guest-ab12', cq = '&code=x'; const location = {hostname: %s};"
           "const fetch = async (u, o) => { fetched.push(u); return %s; };" % (json.dumps(host), reply)
           + src[a:b] + "(async () => { const s = await relayServers(); const s2 = await relayServers();"
@@ -141,10 +141,18 @@ def relay_run(host, reply):
 class GuestRelayTests(unittest.TestCase):
     OK = "{ok: true, json: async () => ({iceServers: [{urls: ['turn:t'], username: 'u', credential: 'c'}]})}"
 
-    def test_a_guest_on_the_internet_asks_once_and_keeps_the_answer(self):
+    def test_a_guest_on_the_internet_asks_at_every_publish_never_reusing_revoked_ones(self):
         r = relay_run("live.steezysound.com", self.OK)
         self.assertEqual("u", r["servers"][0]["username"])
-        self.assertEqual(["/api/ice?id=guest-ab12&code=x"], r["fetched"])
+        self.assertEqual(["/api/ice?id=guest-ab12&code=x"] * 2, r["fetched"])
+
+    def test_publish_gives_up_when_a_newer_publish_started_and_clears_the_old_connection(self):
+        src = open(FILM).read()
+        i = src.index("async function publish()")
+        body = src[i:i + 900]
+        self.assertLess(body.index("pc = null"), body.index("await relayServers()"))
+        self.assertLess(body.index("++pubGen"), body.index("await relayServers()"))
+        self.assertIn("gen !== pubGen", body)
 
     def test_wifi_guests_never_ask(self):
         for host in ("host.local", "192.168.8.161", "pi.local"):

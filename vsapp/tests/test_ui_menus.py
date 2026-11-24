@@ -452,3 +452,18 @@ class UsbRecordTileTests(unittest.TestCase):
         # the owner, 2026-11-22: the USB cameras record 4K only while recording, and that 4K never goes live: the tile says so.
         h = open(os.path.join(os.path.dirname(os.path.dirname(os.path.abspath(__file__))), "ui", "index.html")).read()
         self.assertIn('a.rec_only ? `<span class="chip">recording 4K · not live</span>`', h)
+
+
+class CornerLogoSwitchTests(unittest.TestCase):
+    """The Logo switch lives in the background (Backdrop) menu, only for a band that has a corner logo file."""
+
+    def setUp(self):
+        self.html = open(os.path.join(os.path.dirname(__file__), "..", "ui", "index.html"), encoding="utf-8").read()
+        self.menu = self.html[self.html.index("function openBackdrops()"):self.html.index("// ── the quiet meter")]
+
+    def test_the_switch_is_in_the_backdrop_menu_and_only_when_the_band_has_a_logo(self):
+        self.assertIn('id="lgseg"', self.menu)
+        self.assertIn("(S.corner_logo || {}).available", self.menu)
+
+    def test_it_posts_to_the_logo_route(self):
+        self.assertIn('api("/api/logo_on"', self.menu)

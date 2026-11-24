@@ -625,6 +625,8 @@ def make_handler(app):
                     app.set_threshold(body.get("value"))
                 elif path == "/api/auto_backdrop":
                     app.set_auto_backdrop(bool(body["on"]))
+                elif path == "/api/logo_on":
+                    app.set_logo_on(bool(body["on"]))
                 elif path == "/api/interval":
                     app.set_interval(float(body["seconds"]))
                 elif path == "/api/show":

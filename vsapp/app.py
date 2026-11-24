@@ -66,7 +66,7 @@ WATCHER_ID = re.compile(r"w-[a-z0-9]{6,16}")
 AWAY_HIDE_S = 120.0       # a phone from last time that has not come this long after power-up leaves the strip, without a word
 MISSED_SHOWS_FORGET = 3   # shows in a row without a phone, then it is forgotten
 DEFAULTS = {"show": False, "live": False, "show_started": None, "output": "hdmi", "control": "auto", "band": None, "interval": 6.0, "silence_s": 4.0, "snapshot_every": 30,
-            "size": "1080p", "angles": {}, "backdrop_set": {}, "auto_backdrop": True, "watch_access": "off", "audio_delay_ms": 500, "quiet_mute": True, "film_code": "", "film_no_code": False, "guests_open": True, "public_open": False, "film_open": False,
+            "size": "1080p", "angles": {}, "backdrop_set": {}, "auto_backdrop": True, "logo_on": {}, "watch_access": "off", "audio_delay_ms": 500, "quiet_mute": True, "film_code": "", "film_no_code": False, "guests_open": True, "public_open": False, "film_open": False,
             "keep_recordings": True,    # kept for old settings files: Stop show never deletes anything any more
             "drives_approved": [], "drives_ignored": [],   # lent drives the owner said yes / no to, by UUID
             "pin_hash": "", "pin_salt": "", "mac_url": "", "mac_key": "", "target": ""}   # the operator PIN (salted PBKDF2): deleting anything asks for it
@@ -1856,7 +1856,32 @@ class App:
             self._decide()
             self.changed.notify_all()
 
+    def corner_logo(self) -> Optional[str]:
+        """This band's transparent corner logo file, or None (then the Logo switch isn't shown)."""
+        from .overlay import corner_logo_path
+        return corner_logo_path(self.assets_dir, self.s["band"])
+
+    def logo_on(self) -> bool:
+        return bool((self.s.get("logo_on") or {}).get(self.s["band"] or "", False)) and self.corner_logo() is not None
+
+    def set_logo_on(self, on: bool):
+        """The Logo switch in the background menu (per band, off until turned on): the band's logo in the bottom-left over live cameras."""
+        with self.lock:
+            if self.corner_logo() is None:
+                raise ValueError("this band has no corner logo")
+            self.s.setdefault("logo_on", {})[self.s["band"] or ""] = bool(on); self._save()
+            self.log("corner_logo", on=bool(on))
+            self._sync_corner_logo()
+            self.changed.notify_all()
+
+    def _sync_corner_logo(self):
+        from .overlay import LOGO_WIDTH
+        fn = getattr(self.engine, "set_logo", None)
+        if fn is not None:
+            fn(self.corner_logo() if self.logo_on() else None, LOGO_WIDTH.get(self.s.get("size"), LOGO_WIDTH["1080p"]))
+
     def _sync_logo(self):
+        self._sync_corner_logo()
         q = self._quiet()
         path = q["path"] if q else None
         if path:
@@ -1949,6 +1974,7 @@ class App:
                                  "in_set": x["id"] in self._backdrop_set()} for x in assets_mod.sources(self.assets, self.s["band"])],
                     "backdrop": {"set": self._backdrop_set(), "current": (q or {}).get("id"), "on": bool(self._bd_on)},
                     "auto_backdrop": bool(self.s.get("auto_backdrop", True)),
+                    "corner_logo": {"available": self.corner_logo() is not None, "on": self.logo_on()},
                     "watch_access": self.s.get("watch_access", "off"), "internet": self.internet(), "watchers": self.watchers(), "sound": self._sound_state(),
                     "engine": st, "on_air": st.get("current"), "on_air_name": self._name_of(st.get("current")),
                     "audio": {"online": bool(getattr(self.audio, "online", True)), "levels": levels, "no_signal": no_signal,

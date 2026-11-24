@@ -25,6 +25,7 @@ class FakeEngine:
     def pick(self, n): self.calls.append(("pick", n)); self.current = n      # cuts land at once
     def set_override(self, n): self.calls.append(("override", n))
     def set_fallback(self, n): self.calls.append(("fallback", n))
+    def set_logo(self, path, width=None): self.calls.append(("corner_logo", path, width))
     current = None
     def status(self): return {"current": self.current, "live": list(self.live or []), "output": self.output}
     def set_streaming(self, names): self.calls.append(("streaming", set(names)))
@@ -1264,6 +1265,43 @@ class AppTests(unittest.TestCase):
         self.assertIsNone(self.eng.last("override"))
         app2 = App(self.path, self.eng, Registry(), self.audio, assets_dir=os.path.join(self.dir, "assets"), now=lambda: self.t[0])
         self.assertFalse(app2.state()["auto_backdrop"])
+
+    def _corner(self, band="Band A"):
+        d = os.path.join(self.dir, "assets", band); os.makedirs(d, exist_ok=True)
+        p = os.path.join(d, "corner-logo.png"); open(p, "wb").write(b"png"); return p
+
+    def test_corner_logo_is_off_by_default_and_not_offered_without_a_file(self):
+        self._logo(); self.app.reload_assets(); self.app.set_band("Band A")
+        self.assertEqual({"available": False, "on": False}, self.app.state()["corner_logo"])
+        with self.assertRaises(ValueError):
+            self.app.set_logo_on(True)
+        self._corner(); self.app.reload_assets()
+        self.assertEqual({"available": True, "on": False}, self.app.state()["corner_logo"])       # off until the owner turns it on
+        self.assertIsNone(self.eng.last("corner_logo"))
+
+    def test_the_logo_switch_gives_the_engine_the_bands_file_and_off_takes_it_away(self):
+        self._logo(); p = self._corner(); self.app.reload_assets(); self.app.set_band("Band A")
+        self.app.set_logo_on(True)
+        self.assertEqual(p, self.eng.last("corner_logo"))
+        self.assertTrue(self.app.state()["corner_logo"]["on"])
+        self.app.set_logo_on(False)
+        self.assertIsNone(self.eng.last("corner_logo"))
+
+    def test_the_logo_switch_is_per_band_and_remembered(self):
+        self._logo("A"); self._logo("B"); pa = self._corner("A"); self._corner("B"); self.app.reload_assets(); self.app.set_band("A")
+        self.app.set_logo_on(True)
+        self.app.set_band("B")
+        self.assertFalse(self.app.state()["corner_logo"]["on"]); self.assertIsNone(self.eng.last("corner_logo"))      # B never turned it on
+        self.app.set_band("A")
+        self.assertEqual(pa, self.eng.last("corner_logo"))
+        app2 = App(self.path, self.eng, Registry(), self.audio, assets_dir=os.path.join(self.dir, "assets"), now=lambda: self.t[0])
+        self.assertTrue(app2.state()["corner_logo"]["on"] or app2.s["band"] != "A")        # saved with the other settings
+        self.assertEqual({"A": True}, {k: v for k, v in app2.s["logo_on"].items() if v})
+
+    def test_the_stream_size_sets_the_logo_width(self):
+        self._logo(); self._corner(); self.app.reload_assets(); self.app.set_band("Band A")
+        self.app.set_logo_on(True)
+        self.assertEqual(330, [c for c in self.eng.calls if c[0] == "corner_logo"][-1][2])
 
     def test_unknown_source_is_refused(self):
         self._logo(); self.app.reload_assets(); self.app.set_band("Band A")

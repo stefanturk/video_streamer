@@ -712,6 +712,9 @@ function openBackdrops(){
   showSheet(`<h2>Backdrop</h2><div class="hint">Pick the ones it may show. Each time the backdrop comes on (a tap, or the quiet with Auto backdrop on) it picks one of these at random and stays on it.</div>
     <div class="bdgrid" id="bdgrid">${src.map(x => `<button class="bdpick ${chosen.has(x.id) ? "on" : ""}" data-id="${esc(x.id)}">
         <img alt="" src="/source/${esc(x.id.replace(/\.ts$/, ""))}.jpg" onerror="this.remove()"><span>${esc(x.name)}<small>${x.kind === "video" ? "video" : "logo"}</small></span></button>`).join("") || `<div class="hint">This band has no logos or videos yet.</div>`}</div>
+    ${(S.corner_logo || {}).available ? `<label style="margin-top:14px">Logo in the corner</label>
+      <div class="seg" id="lgseg" style="display:flex"><button data-v="1" class="${S.corner_logo.on ? "on" : ""}">On live video</button><button data-v="0" class="${S.corner_logo.on ? "" : "on"}">Off</button></div>
+      <div class="hint">This band's logo, bottom-left, over live cameras only. Never over the backdrop or a screen share.</div>` : ""}
     <label style="margin-top:14px">Band</label>
     <div class="row" id="bands">${(S.bands || []).map(b => `<button class="btn ${b === S.band ? "go" : ""}" data-b="${esc(b)}">${esc(b)}</button>`).join("")}</div>
     <div class="row" style="margin-top:14px"><button class="btn" style="margin-left:auto" onclick="closeSheet()">Done</button></div>`);
@@ -722,6 +725,8 @@ function openBackdrops(){
     if (!next.length) return toast("Keep at least one");
     api("/api/backdrop_set", {ids: next}).then(() => b.classList.toggle("on")).catch(() => {});
   };
+  const lg = $("#lgseg");
+  if (lg) lg.onclick = e => { const b = e.target.closest("button"); if (b) api("/api/logo_on", {on: b.dataset.v === "1"}).then(() => lg.querySelectorAll("button").forEach(x => x.classList.toggle("on", x === b))).catch(() => toast("This band has no corner logo")); };
   $("#bands").onclick = e => { const b = e.target.closest("button"); if (b) api("/api/band", {band: b.dataset.b}).then(closeSheet); };
 }
 // ── the quiet meter: the lights' own kick/snare levels against their silence line, which is also ours (one threshold).

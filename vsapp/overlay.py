@@ -1,0 +1,229 @@
+"""The band's corner logo on the program (2026-11-23): a transparent white logo in the bottom-left, on live cameras only.
+
+`LogoStage` sits in the program path (switcher -> LogoStage -> show-sound mux -> sinks) only while a band's Logo switch is on. It is one
+long-running ffmpeg that re-encodes the picture with the logo laid over it. The logo comes and goes without restarting ffmpeg: the overlay
+starts disabled and `set_visible` types ffmpeg's own interactive command ("c", then `overlay@lg -1 enable 1`) into its stdin, so the stream
+the sinks see never breaks. The picture goes in through a second pipe (stdin is for those commands). It is opened as `/dev/fd/N`: ffmpeg switches its
+typed-command listening off when an input is called `pipe:` (or `fd:`, which also cannot take a number in the URL).
+
+With the switch off the stage does not exist and the video is copied untouched, as before. If the stage ever stops giving out picture, the
+engine sends the video straight to the sinks (like the show-sound mux): the picture never depends on the logo."""
+import os
+import queue
+import subprocess
+import sys
+import threading
+import time
+from typing import Callable, List, Optional
+
+CORNER_LOGO = "corner-logo.png"
+LOGO_WIDTH = {"1080p": 330, "720p": 220}          # the logo's width in pixels at each stream size (margin = 30% of it)
+
+
+def corner_logo_path(assets_dir: str, band: Optional[str]) -> Optional[str]:
+    """assets/<band>/corner-logo.png (a transparent PNG), or None: a band without one has no Logo switch."""
+    if not band:
+        return None
+    p = os.path.join(assets_dir, band, CORNER_LOGO)
+    return p if os.path.isfile(p) else None
+
+
+def default_encoder(platform: Optional[str] = None) -> str:
+    """The Mac encodes in hardware (VideoToolbox), the Pi 4 with its V4L2 H.264 encoder (the CPU is busy with everything else)."""
+    return "h264_videotoolbox" if (platform or sys.platform) == "darwin" else "h264_v4l2m2m"
+
+
+def encoder_args(encoder: str, rate: str = "8M") -> List[str]:
+    if encoder == "libx264":                          # tests / a machine with neither hardware encoder
+        return ["-c:v", "libx264", "-preset", "ultrafast", "-tune", "zerolatency", "-g", "30", "-bf", "0", "-b:v", rate]
+    return ["-c:v", encoder, "-b:v", rate, "-g", "30"]
+
+
+def logo_cmd(ffmpeg: str, video_fd: int, logo: str, width: int = LOGO_WIDTH["1080p"], encoder: Optional[str] = None,
+             rate: str = "8M") -> List[str]:
+    """ffmpeg argv: the program TS from fd `video_fd`, the logo laid over it (disabled until told), the TS back out on stdout.
+    No `-fflags nobuffer`: with it the overlay stopped after the first second of picture (checked with ffmpeg 8 on the Mac).
+    The logo is scaled and converted once, then repeated, so each frame costs only the blend (measured on the Pi 4: 34 fps with it
+    against 39 without; looping the decoded PNG as it came cost 7 fps)."""
+    m = round(width * 0.3)
+    graph = (f"[1:v]scale={width}:-1:flags=lanczos,format=yuva420p,loop=loop=-1:size=1:start=0[lg];"
+             f"[0:v][lg]overlay@lg=x={m}:y=H-h-{m}:format=yuv420:enable=0:shortest=1[o]")
+    return ([ffmpeg, "-hide_banner", "-loglevel", "error", "-fflags", "+genpts", "-probesize", "32768", "-analyzeduration", "0",
+             "-f", "mpegts", "-i", f"/dev/fd/{video_fd}", "-loop", "1", "-framerate", "30", "-i", logo,
+             "-filter_complex", graph, "-map", "[o]"] + encoder_args(encoder or default_encoder(), rate) +
+            ["-pix_fmt", "yuv420p", "-an", "-muxdelay", "0", "-muxpreload", "0", "-flush_packets", "1", "-f", "mpegts", "pipe:1"])
+
+
+def enable_command(visible: bool, at: Optional[float] = None) -> bytes:
+    """What ffmpeg's interactive prompt takes: the key `c`, then `<target> <time> <command> <argument>`. `at` is the picture's own time in
+    seconds (the stage's first frame is 0): ffmpeg holds the command until the picture reaches it, so the logo changes on the very frame
+    of a cut however far ffmpeg's input is running behind. None (-1) = now. They go in one write: ffmpeg reads the key byte alone, then
+    the rest of the line."""
+    key = b"c" if at is None else b"C"                  # `c` only sends now; queuing for a time needs the capital
+    return key + b"overlay@lg " + (b"-1" if at is None else b"%.3f" % max(0.0, at)) + b" enable " + (b"1" if visible else b"0") + b"\n"
+
+
+MASK33 = (1 << 33) - 1
+
+
+class LogoStage:
+    """Video in (`write`), the same video with the logo out through `out`. Restarts its ffmpeg if it dies; never blocks the switcher
+    (a full queue drops). `bypassed` goes true when picture goes in and little comes out: the engine then skips the stage."""
+
+    def __init__(self, ffmpeg: str, logo: str, out: Callable[[bytes], None], width: int = LOGO_WIDTH["1080p"], encoder: Optional[str] = None,
+                 window_s: float = 6.0, min_in_bytes: int = 300_000, log: Callable = lambda *a: None):
+        self.ffmpeg, self.logo, self.out, self.width, self.encoder = ffmpeg, logo, out, width, encoder
+        self.window_s, self.min_in_bytes, self.log = window_s, min_in_bytes, log
+        self.q: "queue.Queue" = queue.Queue(maxsize=400)
+        self.cmds: "queue.Queue" = queue.Queue()
+        self._ready = threading.Event()
+        self.stop = threading.Event()
+        self.proc: Optional[subprocess.Popen] = None
+        self.visible = False                           # what the picture on air wants: the logo over a live camera
+        self._base: Optional[int] = None               # PTS (90 kHz) of the first frame this ffmpeg was given: its time 0
+        self._need_key = True                          # a fresh ffmpeg is fed from a keyframe, so its time 0 is that frame
+        self.restarts = 0
+        self.dropped = 0
+        self.bypassed = False
+        self._in = self._out = 0
+        self._w0 = time.monotonic()
+        self._lock = threading.Lock()
+
+    def start(self):
+        self.stop.clear()
+        threading.Thread(target=self._run, daemon=True).start()
+        threading.Thread(target=self._commander, daemon=True).start()
+
+    def close(self):
+        self.stop.set()
+        p = self.proc
+        if p and p.poll() is None:
+            try:
+                p.stdin.close()
+            except OSError:
+                pass
+            try:
+                p.kill()
+                p.wait(timeout=2)
+            except (subprocess.TimeoutExpired, OSError):
+                pass
+
+    def set_visible(self, on: bool, at_pts: Optional[int] = None):
+        """The logo on/off from the frame with this PTS (the cut's first frame); None = from now (ffmpeg may be a little behind)."""
+        on = bool(on)
+        with self._lock:
+            if on == self.visible:
+                return
+            self.visible = on
+        at = None
+        if at_pts is not None and self._base is not None:
+            d = (at_pts - self._base) & MASK33
+            at = d / 90000.0 if d < (1 << 32) else None        # a PTS before its time 0 means "already"
+        self._send(on, at)
+
+    def _send(self, on: bool, at: Optional[float] = None):
+        self.cmds.put(enable_command(on, at))
+
+    def _commander(self):
+        """Types the commands into ffmpeg one at a time, 0.25 s apart: ffmpeg reads a typed line through a buffer, so a second command
+        arriving with the first would be swallowed with it and never run (seen: the logo came on and never went off)."""
+        while not self.stop.is_set():
+            if not self._ready.wait(0.5):              # ffmpeg only takes a command once its filters are built (its first picture is out)
+                continue
+            try:
+                cmd = self.cmds.get(timeout=0.5)
+            except queue.Empty:
+                continue
+            p = self.proc
+            if p is None or p.poll() is not None:
+                continue                               # a restarted ffmpeg is told the current state when it starts
+            try:
+                p.stdin.write(cmd); p.stdin.flush()
+            except (BrokenPipeError, OSError, ValueError):
+                pass
+            time.sleep(0.25)
+
+    def write(self, data: bytes, pts: Optional[int] = None, key: bool = True):
+        """One frame of the program. A fresh ffmpeg is only fed from a keyframe (`key`), whose `pts` becomes its time 0."""
+        if self._need_key:
+            if not key:
+                return
+            self._need_key, self._base = False, pts
+        self._in += len(data)
+        if time.monotonic() - self._w0 >= self.window_s:
+            self._judge()
+        try:
+            self.q.put_nowait(data)
+        except queue.Full:
+            self.dropped += 1
+
+    def _judge(self):
+        got_in, got_out = self._in, self._out
+        self._in = self._out = 0; self._w0 = time.monotonic()
+        if got_in < self.min_in_bytes:
+            return
+        healthy = got_out >= 0.1 * got_in             # it re-encodes at its own rate, so only "almost nothing out" is a failure
+        if not healthy and not self.bypassed:
+            self.bypassed = True
+            self.log(f"logo: the stage took {got_in // 1000} kB of picture and gave {got_out // 1000} kB: sending the video straight, without the logo")
+        elif healthy and self.bypassed:
+            self.bypassed = False
+            self.log("logo: the stage works again")
+
+    def _run(self):
+        while not self.stop.is_set():
+            r, w = os.pipe()
+            self._need_key, self._base = True, None
+            self._ready.clear()
+            for qq in (self.q, self.cmds):             # what was queued for the last ffmpeg: frames start mid-group, commands use its clock
+                while True:
+                    try:
+                        qq.get_nowait()
+                    except queue.Empty:
+                        break
+            try:
+                self.proc = subprocess.Popen(logo_cmd(self.ffmpeg, r, self.logo, self.width, self.encoder), stdin=subprocess.PIPE,
+                                             stdout=subprocess.PIPE, stderr=subprocess.DEVNULL, pass_fds=(r,))
+            except OSError:
+                os.close(r); os.close(w); time.sleep(1.0); continue
+            os.close(r)
+            done = threading.Event()
+            threading.Thread(target=self._read, args=(self.proc, done), daemon=True).start()
+            try:
+                with os.fdopen(w, "wb", buffering=0) as video:
+                    while not self.stop.is_set() and not done.is_set() and self.proc.poll() is None:
+                        try:
+                            data = self.q.get(timeout=0.5)
+                        except queue.Empty:
+                            continue
+                        video.write(data)
+            except (BrokenPipeError, OSError, ValueError):
+                pass
+            done.set()
+            if self.proc.poll() is None:
+                self.proc.kill()
+            try:
+                self.proc.wait(timeout=2)
+            except subprocess.TimeoutExpired:
+                pass
+            if self.stop.is_set():
+                return
+            self.restarts += 1
+            time.sleep(1.0)
+
+    def _read(self, proc, done: threading.Event):
+        while True:
+            chunk = proc.stdout.read1(65536) if hasattr(proc.stdout, "read1") else proc.stdout.read(65536)
+            if not chunk:
+                break
+            if not self._ready.is_set():
+                if self.visible:
+                    self.cmds.put(enable_command(True))             # a fresh ffmpeg starts with the logo hidden
+                self._ready.set()
+            self._out += len(chunk)
+            if not self.bypassed:
+                self.out(chunk)
+        done.set()
+
+    def status(self) -> dict:
+        return {"on": True, "visible": self.visible, "bypassed": self.bypassed, "restarts": self.restarts, "dropped": self.dropped}

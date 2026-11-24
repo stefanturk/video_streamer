@@ -69,7 +69,13 @@ DEFAULTS = {"show": False, "live": False, "show_started": None, "output": "hdmi"
             "size": "1080p", "angles": {}, "backdrop_set": {}, "auto_backdrop": True, "logo_on": {}, "watch_access": "off", "audio_delay_ms": 500, "quiet_mute": True, "film_code": "", "film_no_code": False, "guests_open": True, "public_open": False, "film_open": False,
             "keep_recordings": True,    # kept for old settings files: Stop show never deletes anything any more
             "drives_approved": [], "drives_ignored": [],   # lent drives the owner said yes / no to, by UUID
-            "pin_hash": "", "pin_salt": "", "mac_url": "", "mac_key": "", "target": ""}   # the operator PIN (salted PBKDF2): deleting anything asks for it
+            "pin_hash": "", "pin_salt": "", "mac_url": "", "mac_key": "", "target": "",
+            "turn_month": "", "turn_gb": 0.0}   # the operator PIN (salted PBKDF2): deleting anything asks for it
+# The steezysound door's relay (Cloudflare TURN, free 1,000 GB a month): each internet guest costs about this much, and the door closes by
+# itself at the cap, well under what Cloudflare would charge for. Our own estimate: the owner's billing alert in Cloudflare is the real backstop.
+TURN_CAP_GB = 800.0
+TURN_GUEST_MBPS = 8.0
+TURN_TTL_S = 6 * 3600
 DRIVE_STORES = set(drives_mod.STORE_FOR.values())   # storage helpers that write to the Pi's own drives (they follow the drive manager)
 MOUNT_RETRY_S = 60.0     # a drive of ours that is plugged in but not mounted: try mounting it this often
 DRIVE_LABEL_RE = re.compile(r"[A-Za-z0-9 _-]{1,11}")     # an exFAT name
@@ -184,6 +190,11 @@ class App:
         self._cuts = 0
         self.tls_port = None                      # set by __main__ when the https film link runs
         self.whip_base = "http://127.0.0.1:8889"
+        self.turn = None                          # a vsapp.turn.TurnClient when the Pi has Cloudflare credentials: internet guests get relay credentials
+        self.turn_sync = False                    # tests: revoke in the caller instead of a thread
+        self._ice: Dict[str, dict] = {}           # internet guest -> the relay credentials minted for them
+        self._turn_t: Optional[float] = None
+        self._turn_saved_gb = 0.0
         self.probe_relay = self._tcp_probe_relay
         self.disk_free_mb = self._hls_disk_free_mb
         self._relay = (-1e9, True)                # (checked at, ok): the probe is cached for a few seconds
@@ -454,6 +465,7 @@ class App:
                 self.log("feature", angle=aid, on=False)
 
     def _drop_guest(self, aid: str):
+        self._turn_release(aid)
         del self.s["angles"][aid]
         self.engine.undefine(aid)
         self.registry.forget(aid)
@@ -1711,11 +1723,72 @@ class App:
     def public_open(self) -> bool:
         return bool(self.s.get("public_open"))
 
+    # --- the relay for internet guests (Cloudflare TURN) -------------------------------------------------------------------
+    def turn_capped(self) -> bool:
+        return bool(self.turn) and float(self.s.get("turn_gb") or 0.0) >= TURN_CAP_GB
+
+    def turn_view(self) -> dict:
+        return {"on": bool(self.turn), "gb": round(float(self.s.get("turn_gb") or 0.0), 1), "cap": TURN_CAP_GB, "capped": self.turn_capped(),
+                "guests": len(self._ice)}
+
+    def guest_ice(self, aid: str, ip: str) -> Optional[dict]:
+        """Relay credentials for one admitted internet guest ({"iceServers": [...]}), minted once and kept until they leave. None for anyone
+        else: Wi-Fi guests (they never need the relay), strangers, a closed door, an used-up allowance, no Cloudflare key on this machine."""
+        with self.lock:
+            a = self.s["angles"].get(aid) or {}
+            if not (self.turn and a.get("guest") and a.get("remote") and self.public_open() and self.guest_admitted(aid, ip)) or self.turn_capped():
+                return None
+            if aid in self._ice:
+                return self._ice[aid]
+            client = self.turn
+        try:
+            ice = client.mint(TURN_TTL_S)                  # a network call: never under the lock
+        except Exception:
+            self.log("turn", ok=False)
+            return None
+        with self.lock:
+            if aid not in self.s["angles"] or not self.public_open():          # left or the door closed while Cloudflare answered
+                self._revoke_async(ice)
+                return None
+            self._ice.setdefault(aid, ice)
+            self.log("turn", angle=aid, ok=True)
+            return self._ice[aid]
+
+    def _revoke_async(self, ice: Optional[dict]):
+        from . import turn as turn_mod
+        user, client = turn_mod.username_of(ice or {}), self.turn
+        if not (user and client):
+            return
+        if self.turn_sync:
+            client.revoke(user)
+        else:
+            threading.Thread(target=client.revoke, args=(user,), daemon=True).start()
+
+    def _turn_release(self, aid: str):
+        self._revoke_async(self._ice.pop(aid, None))      # a guest who leaves, is kicked or is dropped has no relay any more
+
+    def _turn_account(self):
+        """Each tick: the relay's use so far this month (estimated from guests x time), saved as it grows; the door closes itself at the cap."""
+        t = self.now(); last, self._turn_t = self._turn_t, t
+        month = time.strftime("%Y-%m", time.gmtime(self.wall()))
+        if self.s.get("turn_month") != month:
+            self.s["turn_month"], self.s["turn_gb"], self._turn_saved_gb = month, 0.0, 0.0
+        if last is None or not self._ice:
+            return
+        self.s["turn_gb"] = float(self.s.get("turn_gb") or 0.0) + min(t - last, 5.0) * len(self._ice) * TURN_GUEST_MBPS / 8.0 / 1000.0
+        if self.turn_capped() and self.public_open():
+            self.log("turn", capped=True)
+            self.set_public(False)
+        if self.s["turn_gb"] - self._turn_saved_gb >= 1.0 or self.turn_capped():
+            self._turn_saved_gb = self.s["turn_gb"]; self._save()
+
     def set_public(self, on: bool):
         """The master switch for the steezysound door (anything that arrives through the tunnel). Never touches the Wi-Fi or a bridged
         network. On: a code is always needed (one is made if none is set). Off: the internet guests are dropped now, and only them."""
         with self.lock:
             on = bool(on)
+            if on and self.turn_capped():
+                raise ValueError("this month's internet relay allowance is used up")
             if on and not self.s.get("film_code"):
                 self.s["film_code"] = secrets.token_hex(5)[:10]
             self.s["public_open"] = on
@@ -1946,6 +2019,7 @@ class App:
             if getattr(self, "_zoom_held", False) and self.now() - getattr(self, "_zoom_touched", 0.0) > ZOOM_IDLE_S:
                 self.zoom_off()                       # nobody touched the zoomed picture for a while: ease back out
             self._forget_guests()
+            self._turn_account()
             self._usb_tick()
             self._screen_photos()
             t = self.now()
@@ -2005,7 +2079,7 @@ class App:
                     "engine": st, "on_air": st.get("current"), "on_air_name": self._name_of(st.get("current")),
                     "audio": {"online": bool(getattr(self.audio, "online", True)), "levels": levels, "no_signal": no_signal,
                               "silent": self.silence.silent, "meter": self._meter_state()},
-                    "alert_count": n_alerts, "server_time": self.now(), "interval": self.s["interval"], "size": self.s["size"], "auto_logo": self.director.auto_logo, "film_code": self.s.get("film_code") or "", "guests_open": bool(self.s.get("guests_open", True)), "film_no_code": bool(self.s.get("film_no_code")), "public_open": self.public_open(), "code_locked": self.code_locked(), "rig": self.rig_health(), "test_tvs": bool(self._test_until), "ready": self.readiness(), "report": self.show_report(),
+                    "alert_count": n_alerts, "server_time": self.now(), "interval": self.s["interval"], "size": self.s["size"], "auto_logo": self.director.auto_logo, "film_code": self.s.get("film_code") or "", "guests_open": bool(self.s.get("guests_open", True)), "film_no_code": bool(self.s.get("film_no_code")), "public_open": self.public_open(), "turn": self.turn_view(), "code_locked": self.code_locked(), "rig": self.rig_health(), "test_tvs": bool(self._test_until), "ready": self.readiness(), "report": self.show_report(),
                     "airtime": {k: round(v, 1) for k, v in self._airtime.items()}, "keep_recordings": self.s["keep_recordings"], "pin_set": self.pin_is_set(), "pi_record": self._pi_record_state(), "drives": self.drives_view(), "needs": self.needs_view(), "sending": self.send_view(), "storage": self._storage_badge(), "mac": (self.mac.public() if self.mac and hasattr(self.mac, "public") else None), "targets": self.targets_view(), "target": self.s.get("target") if self.s.get("target") in self.targets else next((k for k, v in self.targets.items() if v is self.mac), ""), "webrtc": "webrtc" in (getattr(self.engine, "sinks", None) or {}),
                     "director": self.director.status(), "why": list(getattr(self, "_why_recent", [])), "photo_every": self._photo_every({}), "smart_ok": self.picker is not None and bool(levels)}
 

@@ -2913,3 +2913,86 @@ class ScreenShareTests(unittest.TestCase):
         self.app.usb_snap_sync = True
         self.later(3)
         self.assertEqual(b"JPEG", self.app.registry.get_snapshot("guest-s1")[0])
+
+
+class FakeTurn:
+    def __init__(self, fail=False):
+        self.n, self.minted, self.revoked, self.fail = 0, 0, [], fail
+
+    def mint(self, ttl):
+        if self.fail:
+            raise RuntimeError("down")
+        self.n += 1; self.minted += 1
+        return {"iceServers": [{"urls": ["turn:t:3478"], "username": f"u{self.n}", "credential": "c"}]}
+
+    def revoke(self, user):
+        self.revoked.append(user); return True
+
+
+class RelayCredentialTests(unittest.TestCase):
+    """The steezysound door: each admitted INTERNET guest gets relay (TURN) credentials of their own, thrown away when they leave;
+    the month's use is estimated and the door closes itself at the cap."""
+    def setUp(self):
+        self.dir = tempfile.mkdtemp(); self.t = [1000.0]
+        self.app = App(os.path.join(self.dir, "s.json"), FakeEngine(), Registry(now=lambda: self.t[0]), FakeAudio(), assets_dir=self.dir,
+                       now=lambda: self.t[0], srt_base=9000)
+        self.app.turn = FakeTurn(); self.app.turn_sync = True
+        self.app.set_output("hdmi"); self.app.start_show()
+        self.app.report(rep("a"), "1.2.3.4")
+        self.app.set_internet("code")
+
+    def join(self, pid="guest-ab12", ip="9.9.9.9", remote=True):
+        self.app.report(guest(pid, remote=remote), "1.2.3.4"); self.app.note_client(pid, ip)
+
+    def test_an_admitted_internet_guest_gets_credentials_once(self):
+        self.join()
+        a = self.app.guest_ice("guest-ab12", "9.9.9.9")
+        self.assertEqual("u1", a["iceServers"][0]["username"])
+        self.assertIs(a, self.app.guest_ice("guest-ab12", "9.9.9.9"))
+        self.assertEqual(1, self.app.turn.minted)
+
+    def test_strangers_wifi_guests_and_a_closed_door_get_nothing(self):
+        self.assertIsNone(self.app.guest_ice("guest-ab12", "9.9.9.9"))                   # not in the show
+        self.join()
+        self.assertIsNone(self.app.guest_ice("guest-ab12", "8.8.8.8"))                   # not the address it joined from
+        self.join("guest-cd34", "10.0.0.5", remote=False)
+        self.assertIsNone(self.app.guest_ice("guest-cd34", "10.0.0.5"))                  # on the Wi-Fi: never needs the relay
+        self.assertEqual(0, self.app.turn.minted)
+        self.app.set_internet("off")
+        self.join("guest-ef56")
+        self.assertIsNone(self.app.guest_ice("guest-ef56", "9.9.9.9"))
+
+    def test_no_cloudflare_key_or_a_failing_cloudflare_means_no_credentials_not_a_crash(self):
+        self.join(); self.app.turn = FakeTurn(fail=True)
+        self.assertIsNone(self.app.guest_ice("guest-ab12", "9.9.9.9"))
+        self.app.turn = None
+        self.assertIsNone(self.app.guest_ice("guest-ab12", "9.9.9.9"))
+        self.assertFalse(self.app.state()["turn"]["on"])
+
+    def test_leaving_kicking_and_closing_the_door_revoke_them(self):
+        self.join(); self.app.guest_ice("guest-ab12", "9.9.9.9")
+        self.app.guest_leave("guest-ab12")
+        self.assertEqual(["u1"], self.app.turn.revoked)
+        self.join(); self.app.guest_ice("guest-ab12", "9.9.9.9")
+        self.app.set_internet("off")                                                      # drops every internet guest
+        self.assertEqual(["u1", "u2"], self.app.turn.revoked)
+        self.assertEqual(0, self.app.state()["turn"]["guests"])
+
+    def test_use_is_estimated_per_guest_second_and_the_door_closes_at_the_cap(self):
+        self.join(); self.app.guest_ice("guest-ab12", "9.9.9.9")
+        self.app.tick(); self.t[0] += 4.0; self.app.tick()
+        self.assertAlmostEqual(0.004, self.app.s["turn_gb"], places=4)         # 8 Mbps = 1 MB/s for 4 s
+        self.app.s["turn_gb"] = 799.999
+        self.t[0] += 4.0; self.app.tick()
+        st = self.app.state()
+        self.assertTrue(st["turn"]["capped"]); self.assertFalse(st["public_open"])
+        self.assertEqual(["u1"], self.app.turn.revoked)
+        with self.assertRaises(ValueError):
+            self.app.set_internet("code")                                                 # it stays shut until next month
+        self.assertFalse(self.app.state()["public_open"])
+
+    def test_a_new_month_starts_the_count_again(self):
+        self.app.s["turn_gb"] = 900.0; self.app.s["turn_month"] = "1999-01"
+        self.app.tick()
+        self.assertEqual(0.0, self.app.state()["turn"]["gb"])
+        self.app.set_internet("code"); self.assertTrue(self.app.state()["public_open"])

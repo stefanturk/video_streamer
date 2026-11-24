@@ -385,7 +385,7 @@ const src = fs.readFileSync(process.argv[1], "utf8");
 const grab = (re) => { const m = src.match(re); if (!m) throw new Error("not found: " + re); return m[0]; };
 const fn = name => grab(new RegExp("function " + name + "\\([^)]*\\)\\{[\\s\\S]*?\\n\\}\\n"));
 const line = name => grab(new RegExp("const " + name + " = [^\\n]*\\n"));
-const code = [line("esc"), grab(/const INTERNET = [\s\S]*?\n(?=async function openWatch)/), fn("soundLine"), fn("streamHtml")].join("\n");
+const code = [line("esc"), fn("relayLine"), grab(/const INTERNET = [\s\S]*?\n(?=async function openWatch)/), fn("soundLine"), fn("streamHtml")].join("\n");
 const draw = new Function("S", code + "; return streamHtml();");
 const must = (h, want) => { if (!h.includes(want)) throw new Error("missing: " + want + "\n---\n" + h); };
 const mustNot = (h, bad) => { if (h.includes(bad)) throw new Error("should not show: " + bad + "\n---\n" + h); };
@@ -418,6 +418,17 @@ class StreamMenuTests(unittest.TestCase):
             lit(st({film_no_code: true}), "Open, no code"); must(st({film_no_code: true}), "any Wi-Fi");
             lit(st({guests_open: false}), "Closed");
             lit(st({film_code: ""}), "Open, no code");            // an old settings file with no code was already open on the Wi-Fi
+        """)
+
+    def test_the_internet_control_says_what_the_relay_is_doing(self):
+        self.check(r"""
+            mustNot(st(), "relay");                                               // internet off, no key: nothing to say
+            must(st({internet: "code"}), "No Cloudflare relay key");              // door open but no key on the Pi
+            const on = {internet: "code", turn: {on: true, gb: 12.3, cap: 800, capped: false, guests: 2}};
+            must(st(on), "about 12.3 of 800 GB"); must(st(on), "2 guests using it now");
+            const one = st({internet: "code", turn: {on: true, gb: 0, cap: 800, capped: false, guests: 1}});
+            must(one, "(1 guest using it now)");
+            must(st({internet: "off", turn: {on: true, gb: 800, cap: 800, capped: true, guests: 0}}), "used up");
         """)
 
     def test_no_test_the_tvs_and_no_past_shows(self):

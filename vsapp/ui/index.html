@@ -892,6 +892,13 @@ function soundLine(){
   if (!x.source) return "On, but nothing is arriving from the lights: check the mixer's USB (or the aux) on the Pi. Silence goes out meanwhile.";
   return "On: " + (x.source === "desk" ? "mixer channels 7+8" : "the aux input") + ", slow auto gain at " + (x.gain_db >= 0 ? "+" : "") + x.gain_db + " dB. It plays on the TVs and to everyone watching.";
 }
+// What the internet guests' relay (Cloudflare) is doing: the month's estimated use against the allowance, or why the door closed itself.
+function relayLine(S){
+  const t = S.turn || {};
+  if (t.capped) return "<b>The internet is closed: this month's relay allowance (" + t.cap + " GB) is used up.</b> It reopens next month.";
+  if (!t.on) return (S.internet && S.internet !== "off") ? "No Cloudflare relay key on this Pi: internet guests can film only where their network allows a direct connection." : "";
+  return "Internet relay this month: about " + t.gb + " of " + t.cap + " GB" + (t.guests ? " (" + t.guests + " guest" + (t.guests > 1 ? "s" : "") + " using it now)" : "") + ".";
+}
 // The one Internet control (2026-11-22): replaces "Public" + "Watching from the internet". The Wi-Fi is never affected.
 const INTERNET = [["off", "Off"], ["open", "Film & watch, no code"], ["code", "Film & watch with the code"], ["watch_open", "Film with the code, anyone watches"]];
 const INTERNET_HINT = {
@@ -917,6 +924,7 @@ function streamHtml(){
         <label style="margin-top:14px">Internet (steezysound)</label>
         ${seg("inet", INTERNET, S.internet || "off")}
         <div class="hint">${S.code_locked ? "<b>Too many wrong codes: all code checks are paused for a few minutes.</b> " : ""}${INTERNET_HINT[S.internet || "off"]}</div>
+        <div class="hint">${relayLine(S)}</div>
       </div>
     </div>
     <div id="addrs"></div>

@@ -1321,6 +1321,45 @@ class AppTests(unittest.TestCase):
         self.t[0] += 0.1; self.app.tick()
         self.assertNotEqual(self.eng.last("override"), "logo")
 
+    def _relay(self, sf, level=0):
+        class R:
+            floor = 5000.0
+            def silent_for(r): return sf
+            def status(r): return {"silent_for": sf, "level_raw": level, "out_db": -20.0, "muted": False, "source": "desk"}
+            def set_delay(r, ms): pass
+            def set_quiet(r, on): pass
+        r = R(); self.eng.show_audio = r; return r
+
+    def test_the_quiet_follows_the_show_sound_relay_not_the_lights(self):
+        self._logo(); self.app.reload_assets(); self.app.set_band("Band A")
+        self.app.set_output("hdmi"); self.app.start_show()
+        self.app.report(rep("a"), "1.2.3.4")
+        self.audio.silent_for = 0.0                            # the lights hear kick/snare playing...
+        self._relay(3.0)                                       # ...but desk 7+8 has been quiet for 3 s
+        self.app.tick(); self.t[0] += 0.1; self.app.report(rep("a"), "1.2.3.4"); self.app.tick()
+        self.assertEqual(self.eng.last("override"), "logo")
+
+    def test_no_relay_sound_falls_back_to_the_lights_clock(self):
+        self._logo(); self.app.reload_assets(); self.app.set_band("Band A")
+        self.app.set_output("hdmi"); self.app.start_show()
+        self.app.report(rep("a"), "1.2.3.4")
+        self._relay(None)                                      # nothing arriving from the desk
+        self.audio.silent_for = 3.0; self.app.tick()
+        self.t[0] += 0.1; self.app.report(rep("a"), "1.2.3.4"); self.app.tick()
+        self.assertEqual(self.eng.last("override"), "logo")
+
+    def test_the_relay_gets_the_lights_quiet_line(self):
+        r = self._relay(0.0)
+        self.audio.meter = {"kick": 0, "snare": 0, "floor": 1234, "max": 20000}
+        self.app.tick()
+        self.assertEqual(r.floor, 1234.0)
+
+    def test_the_meter_shows_the_show_sound_level_even_without_the_lights(self):
+        self._relay(0.0, level=4321)
+        m = self.app.state()["audio"]["meter"]
+        self.assertEqual(m["level"], 4321)
+        self.assertEqual(m["floor"], 5000)
+
     def _sf_quiet(self):
         self._logo(); self.app.reload_assets(); self.app.set_band("Band A")
         self.app.set_output("hdmi"); self.app.start_show()

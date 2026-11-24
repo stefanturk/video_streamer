@@ -316,6 +316,17 @@ class SoundOutMeterTests(unittest.TestCase):
         self.assertIn('id="omtr"', page.split('<aside class="side left">')[1].split("</aside>")[0])
         self.assertIn('id="qmute"', page); self.assertIn("/api/quiet_mute", page)
 
+    def test_one_sound_meter_whose_tap_opens_the_sound_menu_not_the_stream_menu(self):
+        page = open(PAGE).read()
+        left = page.split('<aside class="side left">')[1].split("</aside>")[0]
+        self.assertNotIn('id="qmeter"', left)                          # the quiet meter and Sound out are one bar now
+        self.assertIn('id="qline"', left)                              # the quiet line is drawn on it
+        self.assertIn('$("#omtr").onclick = () => openSound();', page)
+        self.assertNotIn("TVs ≈ 2 s behind", page)
+        self.assertNotIn('id="meters"', page)                          # the 32 channel bars are gone
+        stream = page.split("function streamHtml")[1].split("async function openWatch")[0]
+        self.assertNotIn("snddelay", stream); self.assertNotIn("qmute", stream)   # the sound settings moved to the Sound menu
+
 
 class UprightGuestTests(unittest.TestCase):
     """the owner, 2026-11-22: a guest's phone held upright sends nothing (the page says turn it sideways) and picks up again sideways."""
@@ -459,7 +470,7 @@ class CornerLogoSwitchTests(unittest.TestCase):
 
     def setUp(self):
         self.html = open(os.path.join(os.path.dirname(__file__), "..", "ui", "index.html"), encoding="utf-8").read()
-        self.menu = self.html[self.html.index("function openBackdrops()"):self.html.index("// ── the quiet meter")]
+        self.menu = self.html[self.html.index("function openBackdrops()"):self.html.index("// ── the Sound meter")]
 
     def test_the_switch_is_in_the_backdrop_menu_and_only_when_the_band_has_a_logo(self):
         self.assertIn('id="lgseg"', self.menu)

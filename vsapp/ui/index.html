@@ -32,7 +32,6 @@ body{display:grid;grid-template-columns:clamp(150px,15vw,210px) minmax(0,1fr) cl
 .seg.vert{display:flex;flex-direction:column}
 .seg.vert button{min-height:42px;width:100%}
 .side .every{display:flex}.side .every b{flex:1;min-width:0}
-.side .qmeter{width:100%;height:30px}
 .side .pill{white-space:normal;line-height:1.25}
 .side .ready{font-size:12.5px}.side .ready span{display:block;margin:3px 0}
 .side .need{font-size:12.5px;padding:7px 8px}.side .need .nbtns{margin-left:0}
@@ -44,7 +43,7 @@ body{display:grid;grid-template-columns:clamp(150px,15vw,210px) minmax(0,1fr) cl
   .side{flex-direction:row;flex-wrap:wrap;overflow:visible;align-items:center}
   .side .slabel{display:none}
   .side .btn,.seg.vert{width:auto}.seg.vert{flex-direction:row}.seg.vert button{width:auto}
-  .side .qmeter,.side .omtr{width:86px}.side .ready,.side .needs{flex-basis:100%}
+  .side .omtr{width:110px}.side .ready,.side .needs{flex-basis:100%}
   .prog{order:2;height:calc((100vw - 24px) * 9 / 16);flex:none}.side.right{order:1}.side.left{order:3}.strip{order:4}
 }
 .seg{display:inline-flex;background:var(--panel);border:1px solid var(--line);border-radius:10px;padding:3px;gap:2px}
@@ -93,19 +92,13 @@ body{display:grid;grid-template-columns:clamp(150px,15vw,210px) minmax(0,1fr) cl
 .zring.on{display:block}.zring.in{transform:scale(.5)}
 .screen{touch-action:none}
 .big{font-size:20px;font-weight:800;text-shadow:0 1px 6px #000}
-.meters{display:flex;gap:2px;align-items:flex-end;height:28px;background:rgba(0,0,0,.55);padding:4px 6px;border-radius:6px}
-.meters i{display:block;width:5px;background:#4a8cff;border-radius:1px;min-height:2px;transition:height .25s}
-.meters.silent i{background:#444}
 
 /* ── angle tiles ── */
-.qmeter{position:relative;width:86px;height:30px;border-radius:8px;background:#151922;border:1px solid #2a3040;cursor:pointer;overflow:hidden;flex:0 0 auto}
-.qmeter i{position:absolute;left:0;height:11px;background:#7bd88f;transition:width .15s}.qmeter i#qk,.qmeter i#qkh{top:4px}.qmeter i.sn{top:15px;background:#59a8ff}
-.omtr{position:relative;width:100%;height:24px;border-radius:8px;background:#151922;border:1px solid #2a3040;overflow:hidden;cursor:pointer;flex:0 0 auto}
+.omtr{position:relative;width:100%;height:30px;border-radius:8px;background:#151922;border:1px solid #2a3040;overflow:hidden;cursor:pointer;flex:0 0 auto}
 .omtr i{position:absolute;left:0;top:0;bottom:0;background:#2a8a4a;transition:width .2s}.omtr.hot i{background:#c8a23a}
-.omtr span{position:relative;font-size:12px;line-height:24px;padding-left:7px;color:#cfd3dc;white-space:nowrap}
+.omtr span{position:relative;font-size:12px;line-height:28px;padding-left:7px;color:#cfd3dc;white-space:nowrap}
 .omtr.muted{border-color:#6a3a8a;background:#2e1a3a}.omtr.dead{opacity:.4}
-.qmeter i.hold,.qbar i.hold{opacity:.35}
-.qmeter em{position:absolute;top:0;bottom:0;width:2px;background:#f2b84b}.qmeter.quiet{border-color:#f2b84b}.qmeter.dead{opacity:.35}
+.omtr em{position:absolute;top:0;bottom:0;width:2px;background:#f2b84b}.omtr.quiet{border-color:#f2b84b}
 /* armed / active, the lights' grammar: purple = on and waiting, green = doing it right now, red = on but it cannot do anything */
 .btn.armed,.seg button.on.armed{background:#2e1a3a;border-color:#6a3a8a;color:#dcbcff}
 .btn.active,.seg button.on.active{background:#1a3a22;border-color:#2a8a4a;color:#a6f0bb}
@@ -232,9 +225,8 @@ body{display:grid;grid-template-columns:clamp(150px,15vw,210px) minmax(0,1fr) cl
   <div class="every" id="every"><button data-d="-1" aria-label="faster">−</button><b id="everytxt">every 6 s</b><button data-d="1" aria-label="slower">+</button></div>
   <div class="slabel">Backdrop</div>
   <button class="btn" id="abbtn" title="Auto backdrop: the backdrop comes on by itself when the band goes quiet, like the lights' Auto Dim">Auto backdrop</button>
-  <div class="qmeter" id="qmeter" title="Quiet meter"><i id="qkh" class="hold"></i><i id="qsh" class="hold sn"></i><i id="qk"></i><i id="qs" class="sn"></i><em id="qline"></em></div>
-  <div class="slabel">Sound out</div>
-  <div class="omtr" id="omtr" title="The show's sound going to the TVs and everyone watching. Tap for its settings."><i id="ol"></i><span id="otxt"></span></div>
+  <div class="slabel">Sound</div>
+  <div class="omtr" id="omtr" title="The show's sound (desk 7+8) against the quiet line. Tap for the sound settings."><i id="ol"></i><em id="qline"></em><span id="otxt"></span></div>
   <button class="btn" id="hidebtn" title="Tuck away phones that are not connected">Hide offline</button>
 </aside>
 
@@ -256,8 +248,6 @@ body{display:grid;grid-template-columns:clamp(150px,15vw,210px) minmax(0,1fr) cl
     <div class="msg" id="pmsg">PROGRAM<small id="pmsgsub"></small></div>
     <div class="ov tl"><span class="tag" id="airtag">OFF</span><span class="big" id="airname"></span></div>
     <div class="ov tr" id="nexttag"></div>
-    <div class="ov bl"><span class="tag" id="delaytag" style="display:none">TVs ≈ 2 s behind your taps</span></div>
-    <div class="ov br"><div class="meters" id="meters" title="mixer levels (from stage_lighting)"></div></div>
     <div class="zring" id="zring"></div>
   </div>
 </div>
@@ -406,8 +396,7 @@ $("#modeseg").onclick = e => {
   api("/api/mode", {mode: m}).then(() => toast(MODE_TOAST[m]));
 };
 $("#abbtn").onclick = () => api("/api/auto_backdrop", {on: !S.auto_backdrop}).then(() => toast(S.auto_backdrop ? "Auto backdrop off" : "Auto backdrop on: the backdrop comes on in the quiet"));
-$("#qmeter").onclick = () => openMeter();
-$("#omtr").onclick = () => openWatch();
+$("#omtr").onclick = () => openSound();
 $("#ctl").onclick = e => { const b = e.target.closest("button"); if (b && !b.disabled) api("/api/control", {mode:b.dataset.v}); };
 $("#every").onclick = e => {
   const b = e.target.closest("button"); if (!b || !S) return;
@@ -729,27 +718,15 @@ function openBackdrops(){
   if (lg) lg.onclick = e => { const b = e.target.closest("button"); if (b) api("/api/logo_on", {on: b.dataset.v === "1"}).then(() => lg.querySelectorAll("button").forEach(x => x.classList.toggle("on", x === b))).catch(() => toast("This band has no corner logo")); };
   $("#bands").onclick = e => { const b = e.target.closest("button"); if (b) api("/api/band", {band: b.dataset.b}).then(closeSheet); };
 }
-// ── the quiet meter: the lights' own kick/snare levels against their silence line, which is also ours (one threshold).
-// Recent max, like the lights' meters (stage_lighting ui LEVEL_PEAK_HOLD_MS): a dim bar holds the highest level of the last 3 s behind the live one,
-// so kick and snare can be compared while the band plays. A level at or above the held one takes over at once; a lower one waits for the hold to end.
-const PEAK_HOLD_MS = 3000, peaks = {};
-function held(key, v){
-  const now = Date.now(), p = peaks[key] || (peaks[key] = {v: 0, t: 0});
-  if (v >= p.v || now - p.t > PEAK_HOLD_MS) { p.v = v; p.t = now; }
-  return Math.max(p.v, v);
-}
+// ── the Sound meter (2026-11-23): the show's own sound (desk 7+8) against the quiet line, which is also the lights' (one threshold).
 function renderMeter(){
-  const m = S.audio && S.audio.meter, el = $("#qmeter"); if (!el) return;
-  el.classList.toggle("dead", !m);
-  if (!m) { el.title = "The lights are not sending levels"; $("#qk").style.width = $("#qs").style.width = "0"; return; }
-  const pc = v => Math.max(0, Math.min(100, v / m.max * 100)) + "%";
-  $("#qk").style.width = pc(m.kick); $("#qs").style.width = pc(m.snare); $("#qline").style.left = pc(m.floor);
-  $("#qkh").style.width = pc(held("kick", m.kick)); $("#qsh").style.width = pc(held("snare", m.snare));
-  el.classList.toggle("quiet", !!(S.audio && S.audio.silent));
-  el.title = "Kick " + m.kick + " · Snare " + m.snare + " · quiet below " + m.floor;
-  const big = $("#qbig");
-  if (big) { $("#qbkh").style.width = pc(held("kick", m.kick)); $("#qbsh").style.width = pc(held("snare", m.snare)); $("#qbk").style.width = pc(m.kick); $("#qbs").style.width = pc(m.snare); $("#qbline").style.left = $("#qbline2").style.left = pc(m.floor); $("#qbnow").textContent = "now " + Math.max(m.kick, m.snare) + " · quiet below " + m.floor + (S.audio.silent ? " · QUIET" : ""); }
+  const m = S.audio && S.audio.meter, big = $("#qbig"); if (!big) return;
+  if (!m) { $("#qbnow").textContent = "no sound level arriving"; $("#qbk").style.width = "0"; return; }
+  const pc = v => Math.max(0, Math.min(100, v / m.max * 100)) + "%", lv = meterLevel(m);
+  $("#qbk").style.width = pc(lv); $("#qbline").style.left = pc(m.floor);
+  $("#qbnow").textContent = "now " + lv + " · quiet below " + m.floor + (S.audio.silent ? " · QUIET" : "");
 }
+const meterLevel = m => m.level != null ? m.level : Math.max(m.kick || 0, m.snare || 0);
 // ── the sound going out (after the slow auto gain and the quiet mute), the same sound the TVs and viewers hear
 function outLook(x){
   if (!x || !x.on) return {cls: "dead", w: 0, text: "off"};
@@ -761,23 +738,37 @@ function outLook(x){
 function renderOut(){
   const el = $("#omtr"); if (!el) return;
   const L = outLook(S.sound);
-  el.className = "omtr" + (L.cls ? " " + L.cls : ""); $("#ol").style.width = L.w + "%"; $("#otxt").textContent = L.text;
+  const m = S.audio && S.audio.meter;
+  el.className = "omtr" + (L.cls ? " " + L.cls : "") + (S.audio && S.audio.silent ? " quiet" : "");
+  const pc = v => Math.max(0, Math.min(100, v / m.max * 100)) + "%";
+  $("#ol").style.width = m ? pc(meterLevel(m)) : L.w + "%"; $("#qline").style.display = m ? "" : "none"; if (m) $("#qline").style.left = pc(m.floor);
+  $("#otxt").textContent = L.text;
+  el.title = m ? "Sound in " + meterLevel(m) + " · quiet below " + m.floor + ". Tap for the sound settings." : "Tap for the sound settings.";
 }
 // the lights' slider curve (cubed: most of the useful range is under 5000)
 const thToSlider = v => Math.round(Math.cbrt(Math.max(0, v) / 20000) * 1000), sliderToTh = x => Math.max(1, Math.round(Math.pow(x / 1000, 3) * 20000));
-function openMeter(){
+function openSound(){
   const m = (S.audio && S.audio.meter) || {floor: 5000, max: 20000};
-  showSheet(`<h2>Auto backdrop</h2><div class="hint">The backdrop comes on when the band goes quiet, the same moment the lights dim. Quiet means kick and snare both under the amber line. The line is shared with the lights: moving it here moves it there.</div>
+  const x = S.sound || {};
+  showSheet(`<h2>Sound</h2><div class="hint">${soundLine()}</div>
+    <label style="margin-top:12px">Auto backdrop</label>
+    <div class="hint">The backdrop comes on when the show's sound goes quiet, the same moment the lights dim. Quiet means the sound is under the amber line. The line is shared with the lights: moving it here moves it there.</div>
     <div class="seg" id="abseg" style="display:flex;margin-top:10px"><button data-v="1" class="${S.auto_backdrop ? "on" : ""}">Auto backdrop on</button><button data-v="0" class="${S.auto_backdrop ? "" : "on"}">Off</button></div>
-    <div id="qbig" style="margin-top:14px"><div class="qrow"><b>Kick</b><div class="qbar"><i id="qbkh" class="hold"></i><i id="qbk"></i><em id="qbline"></em></div></div>
-      <div class="qrow"><b>Snare</b><div class="qbar"><i id="qbsh" class="hold sn"></i><i id="qbs" class="sn"></i><em id="qbline2"></em></div></div>
+    <div id="qbig" style="margin-top:14px"><div class="qrow"><b>Sound</b><div class="qbar"><i id="qbk"></i><em id="qbline"></em></div></div>
       <div class="hint" id="qbnow"></div></div>
     <label style="margin-top:12px">Quiet below</label><input type="range" id="qslider" min="1" max="1000" value="${thToSlider(m.floor)}" style="width:100%">
+    ${x.on ? `<div class="row" style="align-items:center;gap:10px;margin-top:14px"><span style="width:110px">Sound later by</span><input type="range" id="snddelay" min="0" max="1500" step="20" value="${x.delay_ms}" style="flex:1"><b id="snddelayv" style="width:70px;text-align:right">${x.delay_ms} ms</b></div>
+    <div class="hint">The cameras reach the TVs about half a second after the room. Clap in front of a camera and move this until the clap and the picture land together.</div>
+    <div class="row" style="align-items:center;gap:10px;margin-top:8px"><span style="width:110px">In the quiet</span><div class="seg" id="qmute" style="display:flex;flex:1"><button data-v="1" class="${x.quiet_mute ? "on" : ""}">Mute</button><button data-v="0" class="${x.quiet_mute ? "" : "on"}">Keep playing</button></div></div>
+    <div class="hint">Mute: the sound fades out when the band goes quiet (the same moment as the backdrop), so viewers don't hear the room turned up between songs, and comes back the moment they play. Keep playing: for a band that talks between songs.</div>` : ""}
     <div class="row" style="margin-top:14px"><button class="btn" style="margin-left:auto" onclick="closeSheet()">Done</button></div>`);
   $("#abseg").onclick = e => { const b = e.target.closest("button"); if (b) api("/api/auto_backdrop", {on: b.dataset.v === "1"}).then(() => $("#abseg").querySelectorAll("button").forEach(x => x.classList.toggle("on", x === b))); };
   let t = 0;
-  $("#qslider").oninput = e => { const v = sliderToTh(+e.target.value); if (S.audio && S.audio.meter) S.audio.meter.floor = v; renderMeter();
+  $("#qslider").oninput = e => { const v = sliderToTh(+e.target.value); if (S.audio && S.audio.meter) S.audio.meter.floor = v; renderMeter(); renderOut();
     clearTimeout(t); t = setTimeout(() => api("/api/threshold", {value: v}).catch(() => toast("The lights did not take it")), 150); };
+  const qm = $("#qmute"), sd = $("#snddelay");
+  if (qm) qm.onclick = e => { const b = e.target.closest("button"); if (b) api("/api/quiet_mute", {on: b.dataset.v === "1"}).then(() => qm.querySelectorAll("button").forEach(x => x.classList.toggle("on", x === b))).catch(() => toast("Couldn't change it")); };
+  if (sd) { let t2 = 0; sd.oninput = () => { $("#snddelayv").textContent = sd.value + " ms"; clearTimeout(t2); t2 = setTimeout(() => api("/api/audio_delay", {ms: +sd.value}).catch(() => {}), 200); }; }
   renderMeter();
 }
 
@@ -836,15 +827,7 @@ function render(){
     nt.innerHTML = `<span class="tag">next${nx ? ": " + esc(nx.name) : ""} in ${Math.ceil(d.next_cut_in)} s</span>`;
   } else if (S.control === "smart") nt.innerHTML = `<span class="tag">smart: following the music</span>`;
   else nt.innerHTML = "";
-  $("#delaytag").style.display = live && pvWanted && $("#pmsg").style.display === "none" ? "" : "none";
   setProgram(true, "connecting…");           // the TVs are always on: the logo between shows, the cameras during one
-  const m = $("#meters"); m.className = "meters" + (S.audio.silent ? " silent" : "");
-  const lv = S.audio.levels || [];
-  m.style.display = lv.length ? "" : "none";
-  while (m.children.length < lv.length) m.appendChild(document.createElement("i"));
-  while (m.children.length > lv.length) m.lastChild.remove();
-  const mx = Math.max(0.05, ...lv);
-  lv.forEach((v, i) => m.children[i].style.height = Math.max(2, 20 * v / mx) + "px");
   // tiles
   const ids = new Set(S.angles.map(a => a.id));
   for (const id of Object.keys(tiles)) if (!ids.has(id)) { tiles[id].el.remove(); delete tiles[id]; }
@@ -903,7 +886,7 @@ function soundLine(){
   const x = S.sound || {};
   if (!x.on) return "Off: the program has no sound (start vsapp with --show-audio to mux the desk in).";
   if (!x.source) return "On, but nothing is arriving from the lights: check the mixer's USB (or the aux) on the Pi. Silence goes out meanwhile.";
-  return "On: " + (x.source === "desk" ? "mixer channels 1+2" : "the aux input") + ", slow auto gain at " + (x.gain_db >= 0 ? "+" : "") + x.gain_db + " dB. It plays on the TVs and to everyone watching.";
+  return "On: " + (x.source === "desk" ? "mixer channels 7+8" : "the aux input") + ", slow auto gain at " + (x.gain_db >= 0 ? "+" : "") + x.gain_db + " dB. It plays on the TVs and to everyone watching.";
 }
 // The one Internet control (2026-11-22): replaces "Public" + "Watching from the internet". The Wi-Fi is never affected.
 const INTERNET = [["off", "Off"], ["open", "Film & watch, no code"], ["code", "Film & watch with the code"], ["watch_open", "Film with the code, anyone watches"]];
@@ -934,20 +917,10 @@ function streamHtml(){
     </div>
     <div id="addrs"></div>
     <div id="roster"></div>
-    <label style="margin-top:14px">Show sound</label>
-    <div class="hint" id="sndline">${soundLine()}</div>
-    ${S.sound && S.sound.on ? `<div class="row" style="align-items:center;gap:10px"><span style="width:110px">Sound later by</span><input type="range" id="snddelay" min="0" max="1500" step="20" value="${S.sound.delay_ms}" style="flex:1"><b id="snddelayv" style="width:70px;text-align:right">${S.sound.delay_ms} ms</b></div>
-    <div class="hint">The cameras reach the TVs about half a second after the room. Clap in front of a camera and move this until the clap and the picture land together.</div>
-    <div class="row" style="align-items:center;gap:10px;margin-top:8px"><span style="width:110px">In the quiet</span><div class="seg" id="qmute" style="display:flex;flex:1"><button data-v="1" class="${S.sound.quiet_mute ? "on" : ""}">Mute</button><button data-v="0" class="${S.sound.quiet_mute ? "" : "on"}">Keep playing</button></div></div>
-    <div class="hint">Mute: the sound fades out when the band goes quiet (the same moment as the backdrop), so viewers don't hear the room turned up between songs, and comes back the moment they play. Keep playing: for a band that talks between songs.</div>` : ""}
     <div class="row" style="margin-top:14px"><button class="btn" style="margin-left:auto" onclick="closeSheet()">Done</button></div>`;
 }
 async function openWatch(){
   showSheet(streamHtml());
-  const sd = $("#snddelay");
-  const qm = $("#qmute");
-  if (qm) qm.onclick = e => { const b = e.target.closest("button"); if (b) api("/api/quiet_mute", {on: b.dataset.v === "1"}).then(() => qm.querySelectorAll("button").forEach(x => x.classList.toggle("on", x === b))).catch(() => toast("Couldn't change it")); };
-  if (sd) { let t = 0; sd.oninput = () => { $("#snddelayv").textContent = sd.value + " ms"; clearTimeout(t); t = setTimeout(() => api("/api/audio_delay", {ms: +sd.value}).catch(() => {}), 200); }; }
   // who is filming from a link right now, with a Block button each (a blocked guest stays on screen but is never put on air)
   const guests = (S.angles || []).filter(x => x.guest && !x.screen);     // screen shares have their own tiles and their own 2 places
   const W = S.watchers || {count: 0, list: []};

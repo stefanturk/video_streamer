@@ -281,11 +281,27 @@ document.addEventListener("visibilitychange", async () => {
   if (document.visibilityState === "visible" && stream) { try { wakeLock = await navigator.wakeLock.request("screen"); } catch (e) {} kick(); }
 });
 
+// --- the relay for guests on the internet (steezysound): the Pi hands an admitted guest their own TURN credentials. Wi-Fi guests (host.local, an IP) never ask. ---
+let relayIce = null;
+async function relayServers() {
+  if (/\.(lan|local)$|^[\d.]+$|^\[/.test(location.hostname)) return [];
+  if (relayIce) return relayIce;
+  try {
+    const c = new AbortController(), t = setTimeout(() => c.abort(), 4000);
+    const r = await fetch("/api/ice?id=" + id + cq, {method: "POST", headers: {"Content-Type": "application/json"}, body: "{}", signal: c.signal});
+    clearTimeout(t);
+    if (r.ok) relayIce = ((await r.json()).iceServers) || [];
+  } catch (e) {}
+  return relayIce || [];
+}
+
 // --- the camera to MediaMTX (H.264 only: the show splices it without re-encoding) ---
 async function publish() {
   if (!stream || !last || !last.ok) return;
   if (pc) { try { pc.close(); } catch (e) {} }
-  const my = pc = new RTCPeerConnection();
+  const ice = await relayServers();
+  if (!stream || !last || !last.ok) return;
+  const my = pc = new RTCPeerConnection(ice.length ? {iceServers: ice} : undefined);
   sendState = "connecting";
   const tx = my.addTransceiver(cvTrack || camTrack, {direction: "sendonly"});
   sender = tx.sender;

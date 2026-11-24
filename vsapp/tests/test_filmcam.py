@@ -119,3 +119,38 @@ class FilmCamTests(unittest.TestCase):
 
 if __name__ == "__main__":
     unittest.main()
+
+
+FILM = os.path.join(os.path.dirname(__file__), "..", "ui", "film.html")
+
+
+def relay_run(host, reply):
+    """Runs the page's real relayServers() under node with a fake location and fetch; returns {servers, fetched}."""
+    src = open(FILM).read()
+    a, b = src.index("let relayIce"), src.index("// --- the camera to MediaMTX")
+    js = ("let fetched = []; const id = 'guest-ab12', cq = '&code=x'; const location = {hostname: %s};"
+          "const fetch = async (u, o) => { fetched.push(u); return %s; };" % (json.dumps(host), reply)
+          + src[a:b] + "(async () => { const s = await relayServers(); const s2 = await relayServers();"
+          "console.log(JSON.stringify({servers: s, again: s2, fetched}));})();")
+    out = subprocess.run([NODE, "-e", js], capture_output=True, text=True, timeout=20)
+    assert out.returncode == 0, out.stderr
+    return json.loads(out.stdout)
+
+
+@unittest.skipUnless(NODE, "node is not installed")
+class GuestRelayTests(unittest.TestCase):
+    OK = "{ok: true, json: async () => ({iceServers: [{urls: ['turn:t'], username: 'u', credential: 'c'}]})}"
+
+    def test_a_guest_on_the_internet_asks_once_and_keeps_the_answer(self):
+        r = relay_run("live.steezysound.com", self.OK)
+        self.assertEqual("u", r["servers"][0]["username"])
+        self.assertEqual(["/api/ice?id=guest-ab12&code=x"], r["fetched"])
+
+    def test_wifi_guests_never_ask(self):
+        for host in ("host.local", "192.168.8.161", "pi.local"):
+            r = relay_run(host, self.OK)
+            self.assertEqual(([], []), (r["servers"], r["fetched"]), host)
+
+    def test_a_refused_or_broken_answer_means_no_relay_not_a_dead_page(self):
+        self.assertEqual([], relay_run("live.steezysound.com", "{ok: false}")["servers"])
+        self.assertEqual([], relay_run("live.steezysound.com", "(() => { throw new Error('x'); })()")["servers"])

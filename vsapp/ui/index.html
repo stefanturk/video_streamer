@@ -24,18 +24,18 @@ button{font:inherit;color:inherit;border:0;background:none;cursor:pointer}
    Record, Stream, Files) and its warnings in the right; the camera tiles in a row underneath. fitStrip() sizes the rows. ── */
 body{display:grid;grid-template-columns:clamp(150px,15vw,210px) minmax(0,1fr) clamp(150px,15vw,210px);grid-template-rows:minmax(0,1fr) auto;
   grid-template-areas:"left prog right" "strip strip strip";align-content:start}
-.side{min-height:0;overflow-y:auto;display:flex;flex-direction:column;gap:8px;-webkit-overflow-scrolling:touch}
+.side{min-height:0;overflow:hidden;display:flex;flex-direction:column;gap:6px}      /* 2026-11-23: the bars never scroll: they are sized to fit */
 .side.left{grid-area:left}.side.right{grid-area:right}
 .side .slabel{font-size:10.5px;font-weight:800;letter-spacing:1.2px;text-transform:uppercase;color:var(--dim);margin-top:4px}
 .side .slabel:first-child{margin-top:0}
-.side .btn{width:100%;min-height:44px}
+.side .btn{width:100%;min-height:38px}
 .seg.vert{display:flex;flex-direction:column}
-.seg.vert button{min-height:42px;width:100%}
+.seg.vert button{min-height:36px;width:100%}
 .side .every{display:flex}.side .every b{flex:1;min-width:0}
 .side .pill{white-space:normal;line-height:1.25}
-.side .ready{font-size:12.5px}.side .ready span{display:block;margin:3px 0}
-.side .need{font-size:12.5px;padding:7px 8px}.side .need .nbtns{margin-left:0}
 #offline{position:fixed;left:50%;top:8px;transform:translateX(-50%);z-index:8}
+/* a short window (a small iPad, a laptop): tighter again, still no scrolling */
+@media (max-height:720px){.side{gap:4px}.side .btn{min-height:32px}.seg.vert button{min-height:30px}.side .slabel{margin-top:2px}}
 /* a phone, or an iPad held upright: everything stacks and the page scrolls */
 @media (max-width:760px),(orientation:portrait){
   html,body{overflow:auto}
@@ -43,7 +43,7 @@ body{display:grid;grid-template-columns:clamp(150px,15vw,210px) minmax(0,1fr) cl
   .side{flex-direction:row;flex-wrap:wrap;overflow:visible;align-items:center}
   .side .slabel{display:none}
   .side .btn,.seg.vert{width:auto}.seg.vert{flex-direction:row}.seg.vert button{width:auto}
-  .side .omtr{width:110px}.side .ready,.side .needs{flex-basis:100%}
+  .side .omtr{width:110px}
   .prog{order:2;height:calc((100vw - 24px) * 9 / 16);flex:none}.side.right{order:1}.side.left{order:3}.strip{order:4}
 }
 .seg{display:inline-flex;background:var(--panel);border:1px solid var(--line);border-radius:10px;padding:3px;gap:2px}
@@ -85,7 +85,10 @@ body{display:grid;grid-template-columns:clamp(150px,15vw,210px) minmax(0,1fr) cl
 .screen .msg{position:absolute;inset:0;display:flex;flex-direction:column;align-items:center;justify-content:center;gap:6px;color:#555;font-weight:700;letter-spacing:1px;text-align:center;padding:20px}
 .screen .msg small{font-weight:500;color:#444;letter-spacing:.3px}
 .ov{position:absolute;display:flex;gap:6px;align-items:center}
-.ov.tl{left:10px;top:10px}.ov.tr{right:10px;top:10px}.ov.bl{left:10px;bottom:10px}.ov.br{right:10px;bottom:10px}
+.ov.tl{left:10px;top:10px}.ov.tr{right:10px;top:10px}.ov.bm{left:10px;right:10px;bottom:10px;flex-direction:column;align-items:flex-start;pointer-events:none;z-index:6}
+.ov.bm>*{pointer-events:auto;max-width:100%}
+.ov.bm .ready,.ov.bm .need,.ov.bm .more{background:rgba(10,10,10,.85)}.ov.bm .more{border-radius:8px;padding:4px 10px;font-size:12px;font-weight:700;color:#cfcfcf;border:1px solid #2a2a2a}
+.ov.bl{left:10px;bottom:10px}.ov.br{right:10px;bottom:10px}
 .tag{font-size:11px;font-weight:800;letter-spacing:1.5px;padding:4px 9px;border-radius:6px;background:rgba(0,0,0,.7);color:#ddd;text-transform:uppercase}
 .tag.air{background:var(--air);color:#fff}.tag.hold{background:#fff;color:#000}.tag.logo{background:#3a2a08;color:#ffd77a}
 .zring{position:absolute;width:84px;height:84px;margin:-42px 0 0 -42px;border:3px solid #fff;border-radius:50%;box-shadow:0 0 18px rgba(255,255,255,.6);pointer-events:none;display:none;transition:transform 1.2s ease-in-out}
@@ -237,8 +240,6 @@ body{display:grid;grid-template-columns:clamp(150px,15vw,210px) minmax(0,1fr) cl
   <button class="btn" id="filesbtn" title="Video files on the phones, and where they go">Files<span class="fbadge" id="filesbadge"></span></button>
   <span class="pill" id="drivepill" hidden title="Where the Pi records. Tap for its drives."></span>
   <span class="pill warn" id="rigpill" hidden></span>
-  <div class="ready" id="ready"></div>
-  <div class="needs" id="needs"></div>
 </aside>
 
 <div class="prog">
@@ -248,6 +249,7 @@ body{display:grid;grid-template-columns:clamp(150px,15vw,210px) minmax(0,1fr) cl
     <div class="msg" id="pmsg">PROGRAM<small id="pmsgsub"></small></div>
     <div class="ov tl"><span class="tag" id="airtag">OFF</span><span class="big" id="airname"></span></div>
     <div class="ov tr" id="nexttag"></div>
+    <div class="ov bm" id="bmsgs"><div class="ready" id="ready"></div><div class="needs" id="needs"></div></div>
     <div class="zring" id="zring"></div>
   </div>
 </div>
@@ -349,11 +351,12 @@ function fixBtn(kind){
 function paintNeeds(){
   // What needs a hand (never automatic): copy a phone's files when its storage is low, plug a low battery in. Quiet during a show unless red.
   const e = $("#needs"); if (!e) return;
-  const list = (S.needs || []).filter(n => !S.show || n.level === "bad");
-  const sig = JSON.stringify(list);
+  const all = (S.needs || []).filter(n => !S.show || n.level === "bad"), list = all.slice(0, 2), more = all.length - list.length;      // two at most on the picture
+  const sig = JSON.stringify(all);
   if (e.dataset.sig === sig) return; e.dataset.sig = sig;
-  e.classList.toggle("on", list.length > 0);
-  e.innerHTML = list.map((n, i) => `<div class="need ${n.level === "bad" ? "bad" : "warn"}"><b>${esc(n.name)}</b><span>${esc(n.text)}</span><span class="nbtns">${n.action === "collect" ? `<button class="go" data-i="${i}" data-a="yes">Copy now</button>` : ""}<button data-i="${i}" data-a="no">Not now</button></span></div>`).join("");
+  e.classList.toggle("on", all.length > 0);
+  e.innerHTML = list.map((n, i) => `<div class="need ${n.level === "bad" ? "bad" : "warn"}"><b>${esc(n.name)}</b><span>${esc(n.text)}</span><span class="nbtns">${n.action === "collect" ? `<button class="go" data-i="${i}" data-a="yes">Copy now</button>` : ""}<button data-i="${i}" data-a="no">Not now</button></span></div>`).join("") + (more > 0 ? `<div class="more" id="needmore">+${more} more: tap for Files</div>` : "");
+  const nm = $("#needmore"); if (nm) nm.onclick = openFiles;
   e.querySelectorAll("button").forEach(b => b.onclick = async () => {
     const n = list[+b.dataset.i];
     if (b.dataset.a === "yes") { await post("/api/collect", {id: n.id}); toast("Collecting"); }
@@ -459,6 +462,7 @@ function canZoom(S){
 //    hold to pan: the picture drifts toward the finger, gently (no finger-follow, that was the jerky part). The scene holds still.
 (function(){
   const scr = $("#screen"), ring = $("#zring");
+  $("#bmsgs").addEventListener("pointerdown", e => e.stopPropagation());       // the messages on the picture are buttons, not a zoom hold
   const PAN_SPEED = 0.3, PAN_SEND_MS = 120, TAP_PX = 10;
   let zoomed = false, pid = null, down = null, timer = null, panning = false, cx = 0.5, cy = 0.5, tx = 0.5, ty = 0.5, raf = 0, lastSend = 0, lastT = 0, zoomedAt = 0;
   const unit = (e) => { const r = scr.getBoundingClientRect();

@@ -761,6 +761,31 @@ class JoinServerTests(unittest.TestCase):
         self.assertEqual([201, 201, 429], [whip("203.0.113.5"), whip("203.0.113.5"), whip("203.0.113.5")])
         self.assertEqual(201, whip("203.0.113.9"))                                          # a different guest still gets in
 
+    def test_only_an_admitted_internet_guest_gets_relay_credentials_and_never_the_key(self):
+        class T:
+            def mint(self, ttl): return {"iceServers": [{"urls": ["turn:t:3478"], "username": "u1", "credential": "c1"}]}
+            def revoke(self, u): return True
+        self.app.turn = T(); self.app.turn_sync = True
+        self.open_public()
+        ice = lambda gid, ip="203.0.113.7", code="ilovetone": self.tunnel(f"/api/ice?id={gid}&code={code}", b"{}", ip=ip)
+        self.assertEqual(403, ice("guest-aa11")[0])                                         # not in the show yet
+        self.app.report({"id": "guest-aa11", "guest": True, "remote": True}, "127.0.0.1")
+        self.app.note_client("guest-aa11", "203.0.113.7")
+        self.assertEqual(403, ice("guest-aa11", code="wrong")[0])
+        self.assertEqual(403, ice("guest-aa11", ip="203.0.113.99")[0])                      # a stranger who knows the id and the code
+        code, body = ice("guest-aa11")
+        self.assertEqual(200, code); self.assertEqual("u1", json.loads(body)["iceServers"][0]["username"])
+        self.assertNotIn(b"Bearer", body)
+        wifi = self.call("/api/ice?id=guest-aa11&code=ilovetone", b"{}")                    # not through the tunnel: nothing to give
+        self.assertEqual(403, wifi[0])
+        self.app.set_public(False)
+        self.assertEqual(503, ice("guest-aa11")[0])
+
+    def test_a_wifi_guest_is_told_there_is_no_relay(self):
+        self.app.report({"id": "guest-bb22", "guest": True}, "127.0.0.1"); self.app.note_client("guest-bb22", "127.0.0.1")
+        code, body = self.call("/api/ice?id=guest-bb22", b"{}")
+        self.assertEqual((200, {"iceServers": []}), (code, json.loads(body)))
+
     def test_the_forwarded_address_is_ignored_unless_the_tunnel_sent_it(self):
         self.app.whip_per_min = 2
         self.app.trusted_proxies = ()                                                       # nobody is a trusted tunnel
@@ -881,7 +906,7 @@ class JoinServerTests(unittest.TestCase):
     WATCH_POST = {"/api/watch/hello"}
     LOG_POST = {"/api/client_log"}                                                        # anyone with a page open: rate-limited, only written to the log                                                     # the same: refused through the tunnel while Watching is off
     NEEDS_CODE_GET = {"/film/upload/status"}
-    NEEDS_CODE_POST = {"/api/phone/report", "/api/phone/poll", "/api/phone/snapshot", "/join/whip", "/join/leave",
+    NEEDS_CODE_POST = {"/api/phone/report", "/api/phone/poll", "/api/phone/snapshot", "/join/whip", "/join/leave", "/api/ice",
                        "/film/upload/start", "/film/upload/chunk"}
 
     def test_every_guest_door_route_is_classified(self):
@@ -893,7 +918,7 @@ class JoinServerTests(unittest.TestCase):
         self.open_public()
         guest = {"id": "guest-aa11", "guest": True}
         cases = [("/api/phone/report", guest), ("/api/phone/poll?wait=0", guest), ("/film/upload/start", {"name": "a.mp4", "size": 10}),
-                 ("/join/whip?id=guest-aa11", b"v=0"), ("/join/leave?id=guest-aa11", b"{}"), ("/api/phone/snapshot?id=guest-aa11", b"\xff\xd8x")]
+                 ("/join/whip?id=guest-aa11", b"v=0"), ("/join/leave?id=guest-aa11", b"{}"), ("/api/ice?id=guest-aa11", b"{}"), ("/api/phone/snapshot?id=guest-aa11", b"\xff\xd8x")]
         for path, body in cases:
             for extra in ("", "&code=wrong" if "?" in path else "?code=wrong"):
                 data = body if isinstance(body, bytes) else json.dumps({**body, **({"code": "wrong"} if extra else {})}).encode()

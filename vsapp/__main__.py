@@ -109,6 +109,10 @@ def main(argv=None):
                     hls_dir=a.hls_dir or default_hls_dir(), webrtc_srt=a.webrtc_srt, show_audio=relay)
     engine.start()
     app = App(settings, engine, Registry(), audio, assets_dir=assets_dir, srt_base=a.srt_base if not a.sim else 9300)
+    from .turn import TurnClient, load_credentials
+    _cf = load_credentials()                       # the Pi's own 0600 file; without it internet guests simply get no relay
+    if _cf:
+        app.turn = TurnClient(*_cf)
     if a.record_dir or a.drives:
         from vsapp.uploads import GuestUploads
         from vsswitch.record import mount_ok as _mount_ok

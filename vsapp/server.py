@@ -27,7 +27,7 @@ CSP = ("default-src 'self'; script-src 'self' 'unsafe-inline'; style-src 'self' 
        "media-src 'self' blob: mediastream:; worker-src blob:; connect-src *; frame-ancestors 'self'; base-uri 'none'; form-action 'self'")
 # What the guests' https door serves: the guest pages and what they need, nothing of the control room.
 TLS_GET = {"/video", "/video.html", "/film", "/film.html", "/share", "/share.html", "/join", "/join.html", "/watch", "/watch.html", "/api/addresses", "/health", "/vendor/hls.min.js", "/vendor/program.js", "/vendor/filmcam.js", "/apple-touch-icon.png", "/film/upload/status", "/film/send", "/film/send.html", "/api/access", "/vendor/qrcode.js", "/vendor/clientlog.js"}
-TLS_POST = {"/api/phone/report", "/api/phone/poll", "/api/phone/snapshot", "/join/whip", "/join/leave", "/film/upload/start", "/film/upload/chunk", "/api/watch/hello", "/api/client_log"}
+TLS_POST = {"/api/phone/report", "/api/phone/poll", "/api/phone/snapshot", "/join/whip", "/join/leave", "/api/ice", "/film/upload/start", "/film/upload/chunk", "/api/watch/hello", "/api/client_log"}
 
 
 def make_handler(app):
@@ -430,7 +430,7 @@ def make_handler(app):
                     if path not in TLS_POST:
                         self._body(MAX_JPEG)                                # read the body first: a refusal is not cut off by it
                         return self._send(404, {"error": "not found"})
-                    per = {"/join/whip": getattr(app, "whip_per_min", 10), "/api/phone/snapshot": getattr(app, "snap_per_min", 120)}
+                    per = {"/join/whip": getattr(app, "whip_per_min", 10), "/api/ice": getattr(app, "ice_per_min", 6), "/api/phone/snapshot": getattr(app, "snap_per_min", 120)}
                     if limited(path, ip, per.get(path, getattr(app, "guest_per_min", 240))):
                         self._body(MAX_JPEG)
                         return self._send(429, {"error": "slow down"}, extra={"Retry-After": "10"})
@@ -476,6 +476,16 @@ def make_handler(app):
                     if not self._code_ok(self._code(query), m.group(1)):
                         return self._send(403, {"error": "code"})
                     return self._send(200, {"ok": app.guest_leave(m.group(1))})
+                if path == "/api/ice":               # relay credentials for one admitted internet guest (never the Cloudflare key itself)
+                    self._body(MAX_JSON)
+                    m = re.search(r"(?:^|&)id=([\w\-]+)", query)
+                    if not m or not GUEST_ID.fullmatch(m.group(1)):
+                        raise ValueError("bad guest id")
+                    if not self._code_ok(self._code(query), m.group(1)):
+                        return self._send(403, {"error": "code"})
+                    if not app.guest_ok(m.group(1)) or not app.guest_admitted(m.group(1), self._ip()):
+                        return self._send(403, {"error": "not in the show"})
+                    return self._send(200, app.guest_ice(m.group(1), self._ip()) or {"iceServers": []})
                 if path == "/join/whip":             # a guest's camera offer, passed on to MediaMTX (no second certificate there)
                     offer = self._body(MAX_SDP)      # read first, so a refusal below is not cut off by the unread body
                     m = re.search(r"(?:^|&)id=([\w\-]+)", query)

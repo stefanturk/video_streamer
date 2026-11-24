@@ -207,3 +207,72 @@ class ScreenShareSourceTests(unittest.TestCase):
         self.assertIsNone(seen["args"][-1])
         e.undefine("guest-s1")
         self.assertEqual([], spy.closed)
+
+
+class _FakeStage:
+    def __init__(self):
+        self.told, self.written, self.visible, self.bypassed = [], [], False, False
+
+    def set_visible(self, on, at_pts=None):
+        self.told.append((on, at_pts)); self.visible = on
+
+    def write(self, data, pts=None, key=True):
+        self.written.append((data, pts, key))
+
+    def close(self):
+        self.closed = True
+
+
+class CornerLogoTests(unittest.TestCase):
+    """2026-11-23: the band's corner logo shows over live cameras only: never over the backdrop or a screen share."""
+
+    def engine(self):
+        e = Engine(hold=1.0)
+        e.sources = {"cam": {"kind": "phone"}, "guest": {"kind": "guest"}, "usb": {"kind": "usb"}, "logo": {"kind": "clip"}, "share": {"kind": "screen"}}
+        e.logo = _FakeStage()
+        return e
+
+    def test_on_over_every_live_camera(self):
+        e = self.engine()
+        for n in ("cam", "guest", "usb"):
+            e.sw.current = n; e._logo_follow()
+            self.assertTrue(e.logo.visible, n)
+
+    def test_off_over_the_backdrop_and_over_a_screen_share(self):
+        e = self.engine()
+        for n in ("cam", "logo", "cam", "share"):
+            e.sw.current = n; e._logo_follow()
+        self.assertEqual([True, False, True, False], [t[0] for t in e.logo.told])
+
+    def test_it_is_told_the_time_of_the_cuts_first_frame(self):
+        e = self.engine(); e.sw.current = "cam"; e.sw.last_out_pts = 123456
+        e._logo_follow()
+        self.assertEqual((True, 123456), e.logo.told[-1])
+
+    def test_nothing_on_air_means_no_logo(self):
+        e = self.engine(); e.sw.current = None; e._logo_follow()
+        self.assertFalse(e.logo.visible)
+
+    def test_the_picture_goes_through_the_stage_not_around_it(self):
+        e = self.engine(); got = []; e._emit_mux = got.append
+        e.sw.last_out_pts = 900
+        e._emit(b"frame", True)
+        self.assertEqual([(b"frame", 900, True)], e.logo.written); self.assertEqual([], got)
+
+    def test_a_stage_that_fails_is_skipped_so_the_picture_never_stops(self):
+        e = self.engine(); got = []; e._emit_mux = got.append; e.logo.bypassed = True
+        e._emit(b"frame", True)
+        self.assertEqual([b"frame"], got); self.assertEqual(1, len(e.logo.written))       # still measured, so it can come back
+
+    def test_without_a_logo_the_video_is_copied_as_before(self):
+        e = Engine(hold=1.0); got = []; e._emit_mux = got.append
+        e._emit(b"frame", True)
+        self.assertEqual([b"frame"], got); self.assertFalse(e.status()["logo"]["on"])
+
+    def test_set_logo_creates_one_stage_replaces_it_and_clears_it(self):
+        e = Engine(hold=1.0); self.addCleanup(e.set_logo, None)
+        e.set_logo("/nope/a.png"); first = e.logo
+        self.assertIsNotNone(first)
+        e.set_logo("/nope/a.png"); self.assertIs(first, e.logo)                 # same logo, same width: untouched
+        e.set_logo("/nope/b.png"); self.assertIsNot(first, e.logo)
+        e.set_logo(None); self.assertIsNone(e.logo)

@@ -307,7 +307,36 @@ class Engine:
         self.last_key: Dict[str, bytes] = {}        # usb / screen angle -> its latest keyframe (PAT/PMT + packets): the tile photo is decoded from it
         self.show_audio = show_audio                # showaudio.Relay or None: the show's sound, muxed into the program
         self.mux = AudioMux(show_audio, hls_ffmpeg, self._fan, log=log) if show_audio is not None else None
+        self.logo = None                            # overlay.LogoStage while a band's Logo switch is on: the corner logo on live cameras
+        self._logo_key = None
         self.recorder = recorder                    # vsswitch.record.Recorder or None: the bytes of every GUEST stream are tapped to it (phones are not: their 4K stays on the phone)
+
+    def set_logo(self, path: Optional[str], width: Optional[int] = None):
+        """The band's corner logo on live cameras: a transparent PNG, or None for no logo (the stage is then not in the path at all and
+        the video is copied untouched). The same path and width again changes nothing."""
+        from .overlay import LOGO_WIDTH, LogoStage
+        key = (path, width or LOGO_WIDTH["1080p"])
+        if key == self._logo_key:
+            return
+        old, self.logo, self._logo_key = self.logo, None, None
+        if old is not None:
+            old.close()
+        if path:
+            st = LogoStage(self.pull_ffmpeg, path, self._emit_mux, width=key[1], log=self.log)
+            self.logo, self._logo_key = st, key
+            st.start()
+            self._logo_follow()
+
+    LIVE_CAMERAS = ("phone", "guest", "usb")        # the logo shows over these; never over the backdrop (clip) or a screen share
+
+    def _logo_follow(self):
+        """The logo follows what is on air: on over a live camera, off over the backdrop or a screen share. Told as the cut's first frame
+        goes out, with that frame's time, so it changes on the very frame of the cut."""
+        lg = self.logo
+        if lg is None:
+            return
+        cur = self.sw.current
+        lg.set_visible(bool(cur) and (self.sources.get(cur) or {}).get("kind") in self.LIVE_CAMERAS, self.sw.last_out_pts)
 
     def record_start(self, show_id: str) -> str:
         """Start recording what we receive for this show. "" = recording; otherwise the reason it is not."""
@@ -417,6 +446,7 @@ class Engine:
         with self.lock:
             st = self.sw.status()
         st.update(output=self.output, frames_in=self.frames_in, streaming=sorted(self.streaming),
+                  logo=self.logo.status() if self.logo else {"on": False},
                   show_sound={"mux": self.mux is not None, "bypassed": bool(self.mux and self.mux.bypassed)},
                   sinks={k: {"on": s.thread is not None, "bytes": s.bytes, "dropped": s.dropped, "configured": bool(s.cmd)}
                          for k, s in self.sinks.items()})
@@ -434,6 +464,8 @@ class Engine:
         self._running.clear()
         if self.mux:
             self.mux.close()
+        if self.logo:
+            self.logo.close()
         for n in list(self._stops):
             self._stop_source(n)
         for s in self.sinks.values():
@@ -481,10 +513,21 @@ class Engine:
                 pkts = self.sw.on_frame(name, f)
             if pkts:
                 data = b"".join(pkts)
-                self._emit(data)
+                self._logo_follow()
+                self._emit(data, f.key)
 
-    def _emit(self, data: bytes):
-        """The switcher's program out to the sinks. With show sound it goes through the mux (which feeds the sinks itself); if the
+    def _emit(self, data: bytes, key: bool = True):
+        """The switcher's program out. With the corner logo on it goes through the logo stage first (which then feeds the rest itself);
+        if the stage is failing to pass the picture, the video goes straight on instead and the stage just keeps being measured."""
+        lg = self.logo
+        if lg is not None:
+            lg.write(data, self.sw.last_out_pts, key)
+            if not lg.bypassed:
+                return
+        self._emit_mux(data)
+
+    def _emit_mux(self, data: bytes):
+        """With show sound the picture goes through the mux (which feeds the sinks itself); if the
         mux is failing to pass the picture, the video goes straight out instead and the mux just keeps being measured."""
         if self.mux:
             self.mux.write(data)                      # the sound joins in the mux, which then feeds the sinks

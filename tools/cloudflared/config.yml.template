@@ -1,0 +1,12 @@
+# cloudflared on the Pi: the steezysound door. Outbound only (the Pi opens the connection to Cloudflare; nothing is opened on the router).
+# Rendered by tools/cloudflared/render_tunnel.py into ~/.cloudflared/config.yml.
+# ONLY the https guest door (:443) is ever the target: it serves the guest pages and nothing else. The control room (:80, :9200), the lights
+# (:9000), MediaMTX (:8889) and SSH are never reachable this way, and tools/cloudflared/preflight.py refuses any other target.
+tunnel: __TUNNEL_ID__
+credentials-file: __CREDENTIALS__
+ingress:
+  - hostname: __HOSTNAME__
+    service: https://localhost:443
+    originRequest:
+      noTLSVerify: true          # our own certificate (host.local); the public side has Cloudflare's real one
+  - service: http_status:404

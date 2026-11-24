@@ -1,0 +1,16 @@
+[Unit]
+Description=cloudflared tunnel for the steezysound door (live.steezysound.com -> https://localhost:443)
+After=network-online.target video_streamer.service
+Wants=network-online.target
+
+[Service]
+User=stefan
+ExecStart=/usr/bin/cloudflared --no-autoupdate --config /home/stefan/.cloudflared/config.yml tunnel run
+Restart=on-failure
+RestartSec=5
+# a tunnel that is down only closes the public door: the Wi-Fi and the bridged networks never depend on it
+MemoryMax=150M
+Nice=10
+
+[Install]
+WantedBy=multi-user.target

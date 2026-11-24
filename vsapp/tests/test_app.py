@@ -2991,6 +2991,13 @@ class RelayCredentialTests(unittest.TestCase):
             self.app.set_internet("code")                                                 # it stays shut until next month
         self.assertFalse(self.app.state()["public_open"])
 
+    def test_a_tunnel_that_drops_forgets_the_guest_and_their_relay(self):
+        # the rehearsal's "tunnel drop": the page can no longer report, so after the usual silence the tile goes and the credentials are revoked
+        self.join(); self.app.guest_ice("guest-ab12", "9.9.9.9")
+        self.t[0] += 11.0; self.app.tick()
+        self.assertEqual(["u1"], self.app.turn.revoked); self.assertEqual(0, self.app.state()["turn"]["guests"])
+        self.join(); self.assertEqual("u2", self.app.guest_ice("guest-ab12", "9.9.9.9")["iceServers"][0]["username"])    # coming back gets fresh ones
+
     def test_a_new_month_starts_the_count_again(self):
         self.app.s["turn_gb"] = 900.0; self.app.s["turn_month"] = "1999-01"
         self.app.tick()

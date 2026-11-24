@@ -781,6 +781,32 @@ class JoinServerTests(unittest.TestCase):
         self.app.set_public(False)
         self.assertEqual(503, ice("guest-aa11")[0])
 
+    def test_rehearsal_door_off_mid_show_and_the_cap_both_cut_internet_guests_but_not_the_wifi(self):
+        class T:
+            n = 0; revoked = []
+            def mint(self, ttl): T.n += 1; return {"iceServers": [{"urls": ["turn:t:1"], "username": f"u{T.n}", "credential": "c"}]}
+            def revoke(self, u): T.revoked.append(u); return True
+        self.app.turn = T(); self.app.turn_sync = True
+        self.open_public()
+        poll = lambda gid, ip: self.tunnel("/api/phone/poll?wait=0", json.dumps({"id": gid, "guest": True, "code": "ilovetone"}).encode(), ip=ip)
+        ice = lambda gid, ip: self.tunnel(f"/api/ice?id={gid}&code=ilovetone", b"{}", ip=ip)
+        self.assertEqual(200, poll("guest-aa11", "203.0.113.1")[0]); self.assertEqual(200, ice("guest-aa11", "203.0.113.1")[0])
+        wifi = lambda: self.call("/api/phone/poll?wait=0", json.dumps({"id": "guest-wf22", "guest": True, "code": "ilovetone"}).encode())
+        self.assertEqual(200, wifi()[0])
+        # the door goes off mid-show
+        self.app.set_internet("off")
+        self.assertEqual(["u1"], T.revoked)
+        self.assertEqual(503, poll("guest-aa11", "203.0.113.1")[0]); self.assertEqual(503, ice("guest-aa11", "203.0.113.1")[0])
+        self.assertEqual(200, wifi()[0])                                                    # the Wi-Fi guest never noticed
+        # open again, a guest in, then the month's allowance runs out
+        self.open_public()
+        self.assertEqual(200, poll("guest-bb33", "203.0.113.2")[0]); self.assertEqual(200, ice("guest-bb33", "203.0.113.2")[0])
+        self.app._turn_account(); self.app.s["turn_gb"] = 799.999; self.app._turn_t = self.app.now() - 4.0; self.app._turn_account()
+        self.assertEqual(503, ice("guest-bb33", "203.0.113.2")[0]); self.assertEqual(["u1", "u2"], T.revoked)
+        self.assertEqual(200, wifi()[0])
+        with self.assertRaises(ValueError):
+            self.app.set_internet("code")
+
     def test_a_wifi_guest_is_told_there_is_no_relay(self):
         self.app.report({"id": "guest-bb22", "guest": True}, "127.0.0.1"); self.app.note_client("guest-bb22", "127.0.0.1")
         code, body = self.call("/api/ice?id=guest-bb22", b"{}")

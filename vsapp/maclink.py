@@ -2,6 +2,7 @@
 Mac: GET /status tells it what the Mac has verified, POST /announce readies a file for a phone, POST /ack clears what it has noted."""
 import json
 import re
+import socket
 import threading
 import urllib.error
 import urllib.request
@@ -43,7 +44,15 @@ class MacLink:
         """The address a phone should upload to. A helper running on the Pi is polled on 127.0.0.1, which a phone cannot reach: use the
         address the phone itself reached the Pi on."""
         m = re.fullmatch(r"(https?://)(127\.0\.0\.1|localhost)(:\d+)?", self.base)
-        return f"{m.group(1)}{host}{m.group(3) or ''}" if (m and host) else self.base
+        if m and host:
+            return f"{m.group(1)}{host}{m.group(3) or ''}"
+        m = re.fullmatch(r"(https?://)([A-Za-z0-9-]+\.local)(:\d+)?", self.base)
+        if m:                                           # the Mac by its Bonjour name: phones get its address (Android may not resolve .local)
+            try:
+                return f"{m.group(1)}{socket.gethostbyname(m.group(2))}{m.group(3) or ''}"
+            except OSError:
+                pass
+        return self.base
 
     def announce(self, pid: str, f: dict, token: str) -> bool:
         try:
@@ -63,7 +72,8 @@ class MacLink:
         done = []
         for v in st.get("verified", []):
             try:
-                self.collector.verified(str(v["pid"]), int(v["id"]), str(v["name"]), int(v["size"]), str(v["sha"]), str(v.get("dest", "")))
+                self.collector.verified(str(v["pid"]), int(v["id"]), str(v["name"]), int(v["size"]), str(v["sha"]), str(v.get("dest", "")),
+                                        kind=str(st.get("kind") or ""), archive=bool(st.get("archive")))
                 done.append(v["token"])
             except (KeyError, TypeError, ValueError):
                 continue

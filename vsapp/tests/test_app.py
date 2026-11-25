@@ -220,7 +220,7 @@ class AppTests(unittest.TestCase):
 
     def test_delete_is_all_or_nothing(self):
         self.app.report(rep("a", recording=False, files=self._files(1, 2)), "1.2.3.4")
-        self.app.collector.verified("a", 1, "VS_1.mp4", 5_000_000_000, "f" * 64)
+        self.app.collector.verified("a", 1, "VS_1.mp4", 5_000_000_000, "f" * 64, kind="pi-record")
         with self.assertRaises(ValueError): self.app.delete_files("a", [1, 2])
         cmds = self.app.report(rep("a", recording=False, files=self._files(1, 2)), "1.2.3.4")["commands"]
         self.assertEqual(["1"], [c["id"] for c in cmds if c["cmd"] == "delete"])         # only the copied one (cleared by itself), never 2
@@ -388,7 +388,7 @@ class AppTests(unittest.TestCase):
     def test_a_copied_file_is_cleared_off_the_phone_by_itself_but_never_during_a_show(self):
         self.app.mac = self._Mac()
         self.app.report(rep("a", recording=False, files=self._files(1, 2)), "1.2.3.4")
-        self.app.collector.verified("a", 1, "VS_1.mp4", 5_000_000_000, "f" * 64)
+        self.app.collector.verified("a", 1, "VS_1.mp4", 5_000_000_000, "f" * 64, kind="pi-record")
         self.app.start_show()
         self.assertNotIn("delete", self._cmds("a", recording=True, files=self._files(1, 2)))
         self.app.stop_show()
@@ -446,7 +446,7 @@ class AppTests(unittest.TestCase):
         self.rec_root = os.path.join(root, "rec"); show = os.path.join(self.rec_root, "show1"); os.makedirs(show)
         open(os.path.join(show, "Front.ts"), "wb").write(b"x" * 100000)
         self.app.engine.recorder = type("R", (), {"root": self.rec_root})()
-        h = mh.Helper(os.path.join(root, "dest"), os.path.join(root, "state"), floor_gb=0.0)
+        h = mh.Helper(os.path.join(root, "dest"), os.path.join(root, "state"), floor_gb=0.0, archive=True)
         srv = mh.serve(h, 0, "127.0.0.1"); self.addCleanup(srv.shutdown)
         self.app.targets["mac"] = type("M", (), {"base": "http://127.0.0.1:%d" % srv.server_address[1], "key": h.key, "ready": lambda s: True,
                                                  "label": "Mac"})()
@@ -528,6 +528,23 @@ class AppTests(unittest.TestCase):
         self.assertTrue(self.app.auto_send_tick()); self._wait_send()
         self.assertFalse(os.path.exists(self.vid)); self.assertFalse(os.path.exists(os.path.join(show, "Front.ts")))
 
+    def test_an_empty_file_or_one_that_keeps_failing_does_not_hold_up_newer_shows(self):
+        from unittest import mock
+        show = self._auto_setup()
+        open(os.path.join(show, "dead-camera.ts"), "wb").close()                      # 0 bytes: a camera that died at the start
+        newer = os.path.join(self.rec_root, "20261124-220315"); os.makedirs(newer)
+        open(os.path.join(newer, "usb.ts"), "wb").write(b"u" * 1000)
+        real = sender_mod_real = __import__("vsapp.sender", fromlist=["send_show"]).send_show
+        def flaky(folder, *a, **k):                                                   # the older show's video is refused every time
+            r = real(folder, *a, **k)
+            if folder.endswith("212149"):
+                r.failed.append(("Front.ts", "refused")); r.failed_rels.append("Front.ts"); r.sent.pop("Front.ts", None)
+            return r
+        with mock.patch("vsapp.app.sender_mod.send_show", side_effect=flaky):
+            self.assertTrue(self.app.auto_send_tick()); self._wait_send()            # the older show: its Front.ts fails
+            self.assertTrue(self.app.auto_send_tick()); self._wait_send()            # next tick: the newer show, not the same one again
+        self.assertTrue(any(f.endswith("usb.ts") for f in self._landed()))
+
     def test_nothing_is_sent_during_a_show_or_while_paused(self):
         self._auto_setup()
         self.app.start_show()
@@ -543,6 +560,7 @@ class AppTests(unittest.TestCase):
         self.app.targets["mac"].info = {"archive": True, "label": "2TB"}
         self.app.mac = self._Mac()
         self.app.report(rep("a", recording=False, files=[{"id": 9, "name": "VS_20261124_212151.mp4", "size": 30_000_000, "t": 1}]), "1.2.3.4")
+        self.app.refresh_activity()                                                 # run_forever does this every 3 s
         a = self.app.state()["activity"]
         self.assertEqual("copying", a["state"])
         self.assertEqual(3, a["files_left"])                                       # the phone's file, the Pi's Front.ts and its phone video
@@ -554,6 +572,7 @@ class AppTests(unittest.TestCase):
     def test_when_everything_is_on_the_2tb_the_bar_says_so(self):
         self._auto_setup(archive=True)
         self.app.auto_send_tick(); self._wait_send()
+        self.app.refresh_activity()
         a = self.app.state()["activity"]
         self.assertEqual(("done", 0), (a["state"], a["files_left"])); self.assertIn("2TB", a["line"])
 

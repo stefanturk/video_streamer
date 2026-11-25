@@ -40,7 +40,11 @@ def phone_files(phones_dir: str) -> List[Tuple[str, str, str, float]]:
         d = os.path.join(phones_dir, pid)
         if pid.startswith(".") or not os.path.isdir(d):
             continue
-        for n in sorted(os.listdir(d)):
+        try:
+            names = sorted(os.listdir(d))
+        except OSError:
+            continue
+        for n in names:
             p = os.path.join(d, n)
             if n.startswith(".") or not n.lower().endswith(VIDEO_EXT) or not os.path.isfile(p):
                 continue
@@ -51,7 +55,12 @@ def phone_files(phones_dir: str) -> List[Tuple[str, str, str, float]]:
                     t = time.mktime(time.strptime(m.group(1) + m.group(2), "%Y%m%d%H%M%S"))
                 except ValueError:
                     t = None
-            out.append((pid, n, p, t if t is not None else os.path.getmtime(p)))
+            if t is None:
+                try:
+                    t = os.path.getmtime(p)
+                except OSError:
+                    continue                          # gone meanwhile (the sender cleared it)
+            out.append((pid, n, p, t))
     return out
 
 
@@ -91,6 +100,8 @@ def pending_files(show_dir: str, extras: Dict[str, str], record: Dict[str, list]
             st = os.stat(path)
         except OSError:
             return
+        if st.st_size == 0:
+            return                                    # an empty file (a camera that died at the start): nothing to send, never "work"
         r = record.get(rel)
         if not r or r[0] != st.st_size or abs(r[1] - st.st_mtime) > 1e-3:
             out.append((rel, st.st_size))

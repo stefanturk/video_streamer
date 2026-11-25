@@ -305,6 +305,21 @@ class AutoCollectTests(unittest.TestCase):
         self.c.verified("idle", 1, f(1)["name"], f(1)["size"], "d" * 64)
         self.assertEqual(1, self.c.state_for("air", False)[0]["id"])       # back off air: it carries on
 
+    def test_only_a_copy_on_pi_record_or_the_archive_lets_the_phone_clear(self):
+        """2026-11-24 review: a copy on the SD card or a friend's lent drive is not where the 4K should rest; the phone keeps it."""
+        self.phone("a", [f(1), f(2), f(3), f(4)])
+        self.c.verified("a", 1, f(1)["name"], f(1)["size"], "1" * 64, "/home/stefan/vs_store/phones/a/x.mp4", kind="pi-sd")
+        self.c.verified("a", 2, f(2)["name"], f(2)["size"], "2" * 64, "/mnt/vs/guest/video_streamer/phones/a/x.mp4", kind="pi-guest")
+        self.c.verified("a", 3, f(3)["name"], f(3)["size"], "3" * 64, "/mnt/vs/pirecord/video_streamer/phones/a/x.mp4", kind="pi-record")
+        self.c.verified("a", 4, f(4)["name"], f(4)["size"], "4" * 64, "/Volumes/2TB Storage/x.mp4", kind="mac", archive=True)
+        self.assertEqual([False, False, True, True], [self.c.may_clear("a", f(i)) for i in (1, 2, 3, 4)])
+        self.assertTrue(all(self.c.is_verified("a", f(i)) for i in (1, 2, 3, 4)))     # all still count as copied
+
+    def test_an_older_record_on_pi_record_still_lets_the_phone_clear(self):
+        self.phone("a", [f(1)])
+        self.c.verified("a", 1, f(1)["name"], f(1)["size"], "1" * 64, "/mnt/vs/pirecord/video_streamer/phones/a/x.mp4")
+        self.assertTrue(self.c.may_clear("a", f(1)))
+
     def test_a_verified_file_is_reported_so_the_phone_can_clear_it(self):
         self.phone("a", [f(1)])
         self.c.state_for("a", False)

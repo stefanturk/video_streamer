@@ -19,7 +19,7 @@ class SenderTests(unittest.TestCase):
     def setUp(self):
         self.root = tempfile.mkdtemp()
         self.dest, self.state = os.path.join(self.root, "dest"), os.path.join(self.root, "state")
-        self.h = mh.Helper(self.dest, self.state, floor_gb=0.0)
+        self.h = mh.Helper(self.dest, self.state, floor_gb=0.0, archive=True)     # the 2TB: the only place the Pi clears its copy for
         self.srv = mh.serve(self.h, 0, "127.0.0.1")
         self.addCleanup(self.srv.shutdown)
         self.base = "http://127.0.0.1:%d" % self.srv.server_address[1]
@@ -81,6 +81,18 @@ class SenderTests(unittest.TestCase):
         r2 = self._send(skip=r1.sent)
         self.assertEqual(n, len(self.h.done))
         self.assertEqual(["vs-manifest.json"], r2.verified)                           # only the manifest goes again (it may have grown)
+
+    def test_the_pis_copy_is_cleared_only_when_that_files_own_check_says_it_is_on_the_archive(self):
+        """2026-11-24 review: the 2TB can go mid-send and the Mac-disk helper take the port; a file verified THERE must stay on the Pi."""
+        self.h.archive = False
+        r = self._send(delete_after=True)
+        self.assertEqual([], r.deleted)
+        self.assertTrue(os.path.exists(os.path.join(self.show, "Band A Video", "Front.ts")))
+        self.assertTrue(all(v[2] is False for v in r.sent.values()))                  # recorded as NOT on the archive
+        self.h.archive = True
+        r = self._send(delete_after=True)
+        self.assertFalse(os.path.exists(os.path.join(self.show, "Band A Video", "Front.ts")))
+        self.assertTrue(r.sent["Band A Video/Front.ts"][2])
 
     def test_a_second_run_sends_nothing_again_and_still_succeeds(self):
         self._send()

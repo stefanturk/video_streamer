@@ -1356,7 +1356,12 @@ class App:
             names = [n for n in os.listdir(root) if not n.startswith(".") and n != "guest-uploads" and os.path.isdir(os.path.join(root, n))]
         except OSError:
             return []
-        return sorted(names, key=lambda n: os.path.getmtime(os.path.join(root, n)), reverse=True)
+        def mtime(n):
+            try:
+                return os.path.getmtime(os.path.join(root, n))
+            except OSError:
+                return 0.0
+        return sorted(names, key=mtime, reverse=True)
 
     def send_view(self) -> dict:
         shows = self._shows_on_drive()
@@ -1365,7 +1370,8 @@ class App:
         v = {"running": False, "show": "", "file": "", "n": 0, "of": 0, "verified": [], "failed": [], "deleted": [], "cancelled": False}
         v.update({k: (list(x) if isinstance(x, list) else x) for k, x in self._send.items()})
         v["can"] = bool(shows) and ready and not self.s["show"] and not v["running"]
-        v["last_show"] = shows[0] if shows else ""
+        real = [x for x in shows if not x.startswith("Other ")]
+        v["last_show"] = real[0] if real else ""
         return v
 
     def _sent_path(self) -> str:
@@ -1441,15 +1447,33 @@ class App:
         return out
 
     def activity_view(self) -> dict:
-        """The one line on top of the iPad: what is moving, how much is left, about how long, and what is next. Cached 2 s: every poll of
-        /state reads it, and it looks at the drive."""
+        """The one line on top of the iPad: what is moving, how much is left, about how long, and what is next. Never looks at the drive
+        here (state() holds the lock and is polled every second; 2026-11-24 review): refresh_activity() builds it in the background, and
+        during a show it is just the Recording line."""
+        if self.s["show"]:
+            return {"state": "recording", "line": "Recording · copying waits until Stop show", "files_left": 0, "left_gb": 0,
+                    "eta_s": 0, "next": [], "paused": bool(self.collector.paused)}
         c = getattr(self, "_activity_cache", None)
-        key = (bool(self.s["show"]), bool(self.collector.paused), bool(self._send.get("running")), self._send.get("n"))
-        if c and c[1] == key and time.monotonic() - c[0] < 2.0:
-            return c[2]
-        v = self._activity_view()
-        self._activity_cache = (time.monotonic(), key, v)
-        return v
+        if c is None:
+            return {"state": "idle", "line": "", "files_left": 0, "left_gb": 0, "eta_s": 0, "next": [], "paused": bool(self.collector.paused)}
+        return dict(c, paused=bool(self.collector.paused))
+
+    @staticmethod
+    def _safe(fn):
+        try:
+            return fn()
+        except Exception as e:                        # extras on /state must never break the iPads
+            print("state extra error:", getattr(fn, "__name__", fn), e, flush=True)
+            return None
+
+    def refresh_activity(self):
+        """Build the activity line from the drive and the phones (outside the app lock). Called every few seconds by run_forever."""
+        if self.s["show"]:
+            return
+        try:
+            self._activity_cache = self._activity_view()
+        except Exception as e:                        # a drive hiccup must never break the bar
+            print("activity error:", e, flush=True)
 
     def _activity_view(self) -> dict:
         link = self.targets.get("mac")
@@ -1527,7 +1551,8 @@ class App:
                         wavs.append(place(rel) if not here or rel in r else None); a_size += size
                     elif rel.endswith("gaps.log") and here:
                         try:
-                            gaps = sum(1 for _ in open(path))
+                            with open(path) as fh:
+                                gaps = sum(1 for _ in fh)
                         except OSError:
                             pass
                     continue
@@ -1561,19 +1586,27 @@ class App:
             root = self._rec_root()
             if not root:
                 return False
-            got, other = self._phone_extras()
-            rec = self._sent_record()
-            for name, extras in other.items():
-                os.makedirs(os.path.join(root, name), exist_ok=True)       # a home for phone files from no show
-                got[name] = extras
-            archive = bool((getattr(link, "info", None) or {}).get("archive"))
-            for show in sorted(self._shows_on_drive(), key=lambda n: (autosend_mod.show_start(n) or 0, n)):
-                extras = got.get(show, {})
-                if autosend_mod.work_left(os.path.join(root, show), extras, rec.get(show, {}), archive):
-                    self.send_show(show, delete_after=archive, extras=extras, skip=autosend_mod.done_record(rec.get(show, {}), archive),
-                                   auto=True, archive=archive)
-                    return True
-            return False
+        # the drive scan runs outside the lock (2026-11-24 review); send_show re-checks the show and the running send under it
+        got, other = self._phone_extras()
+        rec = self._sent_record()
+        for name, extras in other.items():
+            try:
+                os.makedirs(os.path.join(root, name), exist_ok=True)   # a home for phone files from no show
+            except OSError as e:
+                print("auto send: no folder for", name, e, flush=True); continue
+            got[name] = extras
+        archive = bool((getattr(link, "info", None) or {}).get("archive"))
+        now = time.monotonic()
+        backoff = getattr(self, "_send_backoff", {})
+        for show in sorted(self._shows_on_drive(), key=lambda n: (autosend_mod.show_start(n) or 0, n)):
+            extras = got.get(show, {})
+            todo = [rel for rel, _ in autosend_mod.pending_files(os.path.join(root, show), extras, rec.get(show, {}), archive)
+                    if backoff.get((show, rel), (0, 0))[1] <= now]
+            if todo:
+                self.send_show(show, delete_after=archive, extras=extras, skip=autosend_mod.done_record(rec.get(show, {}), archive),
+                               auto=True, archive=archive)
+                return True
+        return False
 
     def send_show(self, show: str = "", delete_after: bool = False, extras: Optional[dict] = None, skip: Optional[dict] = None,
                   auto: bool = False, archive: bool = False) -> dict:
@@ -1607,10 +1640,18 @@ class App:
                 r = sender_mod.send_show(folder, base, key, secret, delete_after=bool(delete_after), progress=progress, cancelled=stop_when,
                                          extras=extras, skip=skip, _before_piece=self._piece_sent)
                 out = {"verified": r.verified, "failed": [list(f) for f in r.failed], "deleted": r.deleted, "cancelled": r.cancelled}
+                bo = getattr(self, "_send_backoff", {})
+                self._send_backoff = bo
+                for rel in r.failed_rels:                  # a file that failed waits longer each time, so newer shows go meanwhile
+                    n = bo.get((show, rel), (0, 0))[0] + 1
+                    bo[(show, rel)] = (n, time.monotonic() + min(3600, 60 * 2 ** (n - 1)))
+                    self.log("send_retry_later", show=show, file=rel, tries=n)
+                for rel in r.sent:
+                    bo.pop((show, rel), None)
                 if r.sent:
                     with self.lock:
                         rec = self._sent_record()
-                        rec.setdefault(show, {}).update({k: (v[:2] + [bool(archive)] if k not in (skip or {}) else v) for k, v in r.sent.items()})
+                        rec.setdefault(show, {}).update(r.sent)        # [size, mtime, on_archive], each file's own answer from the helper
                         write_atomic(self._sent_path(), json.dumps(rec))
             except Exception as e:                     # never let a thread die silently: say what went wrong
                 out = {"failed": [["", str(e)]]}
@@ -1651,14 +1692,15 @@ class App:
             return []
         out, now = [], self.now()
         for f in self.registry.files_of(aid):
-            if f.get("pending") or not self.collector.is_verified(aid, f):
+            if f.get("pending") or not self.collector.may_clear(aid, f):
                 continue
             k = (aid, f["id"])
             if now - self._clear_told.get(k, -1e9) < self.CLEAR_RETRY_S:
                 continue
+            if k not in self._clear_told:
+                self.log("auto_clear", angle=aid, file=f["name"])
             self._clear_told[k] = now
             out.append({"cmd": "delete", "id": str(f["id"]), "name": f["name"], "size": str(f["size"]), "force": "0"})
-            self.log("auto_clear", angle=aid, file=f["name"])
         return out
 
     # --- what needs a hand: copy prompts for a phone short on storage, plug-in reminders for a low battery -------------------------
@@ -2359,7 +2401,7 @@ class App:
         self._serving = True
         for link in list(self.targets.values()):
             self._start_link_thread(link)
-        next_send = 0.0
+        next_send = next_act = 0.0
         while not stop.is_set():
             try:
                 self.tick()
@@ -2371,6 +2413,9 @@ class App:
                     self.auto_send_tick()
                 except Exception as e:
                     print("auto send error:", e, flush=True)
+            if time.monotonic() >= next_act:
+                next_act = time.monotonic() + 3.0
+                self.refresh_activity()
             stop.wait(0.25)
 
     # --- view -------------------------------------------------------------------------------
@@ -2406,7 +2451,7 @@ class App:
                     "backdrop": {"set": self._backdrop_set(), "current": (q or {}).get("id"), "on": bool(self._bd_on)},
                     "auto_backdrop": bool(self.s.get("auto_backdrop", True)),
                     "corner_logo": {"available": self.corner_logo() is not None, "on": self.logo_on()},
-                    "watch_access": self.s.get("watch_access", "off"), "internet": self.internet(), "watchers": self.watchers(), "sound": self._sound_state(), "audio_check": self.audio_check(), "activity": self.activity_view(),
+                    "watch_access": self.s.get("watch_access", "off"), "internet": self.internet(), "watchers": self.watchers(), "sound": self._sound_state(), "audio_check": self._safe(self.audio_check), "activity": self._safe(self.activity_view),
                     "engine": st, "on_air": st.get("current"), "on_air_name": self._name_of(st.get("current")),
                     "audio": {"online": bool(getattr(self.audio, "online", True)), "levels": levels, "no_signal": no_signal,
                               "silent": self.silence.silent, "meter": self._meter_state()},

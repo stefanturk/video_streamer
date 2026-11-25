@@ -82,14 +82,27 @@ class Collector:
             return
         write_atomic(self.path, json.dumps(self._copied))               # synced: the list of what is safe must survive a power cut
 
+    def may_clear(self, pid: str, f: dict) -> bool:
+        """The phone may delete its own copy by itself: verified on PI RECORD or on the archive (2026-11-24, the owner); a copy on the SD card,
+        a lent drive or a Mac's own disk is not enough. Records from before kinds were kept count when they are on PI RECORD's mount."""
+        with self._lock:
+            r = self._copied.get(_key(pid, f))
+        if not r:
+            return False
+        return bool(r.get("archive")) or r.get("kind") in self.CLEAR_KINDS or (not r.get("kind") and str(r.get("dest", "")).startswith("/mnt/vs/pirecord/"))
+
     def is_verified(self, pid: str, f: dict) -> bool:
         with self._lock:
             return _key(pid, f) in self._copied
 
-    def verified(self, pid: str, fid: int, name: str, size: int, sha: str, dest: str = ""):
-        """The Mac confirmed this file arrived whole with this SHA-256: it counts as copied, and the next one can start."""
+    CLEAR_KINDS = ("pi-record",)       # helpers whose verified copy lets the phone clear its own (plus any archive: the 2TB)
+
+    def verified(self, pid: str, fid: int, name: str, size: int, sha: str, dest: str = "", kind: str = "", archive: bool = False):
+        """The Mac confirmed this file arrived whole with this SHA-256: it counts as copied, and the next one can start. `kind` and
+        `archive` say which helper holds it (may_clear)."""
         with self._lock:
-            self._copied[_key(pid, {"id": fid, "name": name, "size": size})] = {"sha": sha, "t": self.now(), "dest": dest}
+            self._copied[_key(pid, {"id": fid, "name": name, "size": size})] = {"sha": sha, "t": self.now(), "dest": dest, "kind": kind,
+                                                                                 "archive": bool(archive)}
             self._save()
             if (self._active.get(pid) or {}).get("id") == fid:
                 self._active.pop(pid, None)

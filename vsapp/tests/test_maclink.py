@@ -82,5 +82,17 @@ class MacLinkTests(unittest.TestCase):
         self.assertEqual(200, self.phone_put(e["url"], DATA, sha))
 
 
+class PhoneAddressTests(unittest.TestCase):
+    def test_a_mac_known_by_its_local_name_is_handed_to_phones_as_its_address(self):
+        """2026-11-24: the Pi knows the Mac as stefan.local (its address changes); Android phones may not resolve .local names."""
+        from unittest import mock
+        from vsapp.maclink import MacLink
+        link = MacLink("http://stefan.local:9300", "k", None, lambda: 0.0)
+        with mock.patch("vsapp.maclink.socket.gethostbyname", return_value="192.168.68.70"):
+            self.assertEqual("http://192.168.68.70:9300", link.url_for("192.168.68.53"))
+        with mock.patch("vsapp.maclink.socket.gethostbyname", side_effect=OSError):
+            self.assertEqual("http://stefan.local:9300", link.url_for("192.168.68.53"))   # cannot resolve: the name as it is
+
+
 if __name__ == "__main__":
     unittest.main()

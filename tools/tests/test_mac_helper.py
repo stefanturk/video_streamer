@@ -55,6 +55,20 @@ class HelperTests(unittest.TestCase):
         self.assertIn(folder, synced)                                    # the rename into place is on disk
         self.assertIn(os.path.realpath(os.path.join(self.root, "state")), synced)     # and so is the "verified" record
 
+    def test_verified_says_archive_only_on_the_archive_and_only_while_the_file_is_really_there(self):
+        """2026-11-24 review: the Pi clears its copy on this answer, so it must be about THIS drive and THIS file, per file."""
+        self.h.archive = True
+        self.announce(); self.put(DATA, 0, sha=hashlib.sha256(DATA).hexdigest())
+        st, _, r = self.req("HEAD", f"/put/{TOKEN}")
+        self.assertEqual(("verified", "1"), (r.getheader("X-State"), r.getheader("X-Archive")))
+        self.assertTrue(r.getheader("X-Boot"))
+        os.remove(os.path.join(self.root, "dest", "pixel-7a", "VS_1.mp4"))          # gone from the drive (another drive mounted there)
+        st, _, r = self.req("HEAD", f"/put/{TOKEN}")
+        self.assertNotEqual("1", r.getheader("X-Archive"))
+        self.h.archive = False
+        self.announce(token="t" * 24, name="VS_2.mp4"); self.put(DATA, 0, token="t" * 24, sha=hashlib.sha256(DATA).hexdigest())
+        self.assertEqual("0", self.req("HEAD", "/put/" + "t" * 24)[2].getheader("X-Archive"))
+
     def test_only_the_pi_with_the_key_can_ask_or_announce(self):
         self.assertEqual(404, self.req("GET", "/status")[0])
         self.assertEqual(404, self.req("POST", "/announce", b"{}")[0])

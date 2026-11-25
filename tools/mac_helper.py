@@ -93,6 +93,7 @@ class Helper:
         self.dest, self.state_dir, self.floor = dest, state_dir, floor_gb * 1e9
         self.require_mount, self.now, self.label, self.kind = require_mount, now, label, kind
         self.archive = archive          # dest is the long-term drive (the 2TB): a file verified here may be cleared from the Pi
+        self.boot = secrets.token_hex(6)  # this run: a send that sees it change (the 2TB went, another helper took the port) stops clearing
         self._mount_ok = mount_ok or (lambda p: globals()["mount_ok"](p, allow_root))
         os.makedirs(state_dir, exist_ok=True)
         if not require_mount:
@@ -306,7 +307,7 @@ class Helper:
         probe = self.probe(final)
         with self.lock:
             self.verified[token] = {"pid": a["pid"], "id": a["id"], "name": a["name"], "size": a["size"], "sha": sha, "dest": final, "probe": probe, "t": self.now()}
-            self.done[token] = {"size": a["size"], "sha": sha, "t": self.now()}
+            self.done[token] = {"size": a["size"], "sha": sha, "t": self.now(), "dest": final}
             self.announced.pop(token, None); self._save()
         self.log("verified", a["pid"], a["name"], sha[:12], probe)
         return 200, "verified"
@@ -400,7 +401,12 @@ def make_handler(helper: Helper):
             t = self._token()
             rec = (helper.verified.get(t) or helper.done.get(t)) if t else None
             if rec:
-                return self._send(200, None, {"X-Received": rec["size"], "X-State": "verified"})
+                # X-Archive: the Pi may clear ITS copy on this answer, so it is "1" only when this helper is the archive (the 2TB) AND the
+                # file is on its drive now at the verified size (2026-11-24 review: a different drive at the same path, a moved file).
+                p = rec.get("dest")
+                here = bool(p) and os.path.isfile(p) and os.path.getsize(p) == rec["size"] and helper.ready()
+                return self._send(200, None, {"X-Received": rec["size"], "X-State": "verified",
+                                              "X-Archive": "1" if (helper.archive and here) else "0", "X-Boot": helper.boot})
             if not t or t not in helper.announced:
                 return self._send(404)
             if not helper.ready():

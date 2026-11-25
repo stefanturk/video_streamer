@@ -32,6 +32,7 @@ class Result:
     failed: List[Tuple[str, str]] = field(default_factory=list)    # (name, why)
     deleted: List[str] = field(default_factory=list)        # names removed from this drive (only ever verified ones)
     cancelled: bool = False
+    failed_rels: List[str] = field(default_factory=list)    # the rel of each failed file (so a retry can back off per file)
     sent: Dict[str, list] = field(default_factory=dict)     # rel -> [size, mtime] of each verified file as it was sent (to skip it next time)
 
 
@@ -172,6 +173,7 @@ def send_show(show_dir: str, base: str, key: str, secret: str, delete_after: boo
     link = _Link(base, key)
     extras = dict(extras or {})
     rels = files_of(show_dir) + sorted(r for r in extras if r not in ("", MANIFEST))
+    boot0 = None                                                               # the helper run this send started with
     used, files = set(), {}
     for rel in rels:
         n = sent_name(rel)
@@ -195,7 +197,7 @@ def send_show(show_dir: str, base: str, key: str, secret: str, delete_after: boo
                 res.sent[rel] = list(skip[rel]); continue                       # sent before, unchanged
             size = os.path.getsize(path)
             if size <= 0:
-                res.failed.append((name, "empty file: nothing to send")); continue
+                res.failed.append((name, "empty file: nothing to send")); res.failed_rels.append(rel); continue
             sha = _sha(path)
             token = token_for(secret, show, rel, size, sha)
             if progress:
@@ -203,21 +205,32 @@ def send_show(show_dir: str, base: str, key: str, secret: str, delete_after: boo
             out = send_file(link, token, show, idx, name, path, size, sha, piece=piece, cancelled=cancelled, before_piece=_before_piece,
                             retries=retries, wait=wait)
         except (SenderError, OSError) as e:
-            res.failed.append((name, str(e)))
+            res.failed.append((name, str(e))); res.failed_rels.append(rel)
             continue
         if out == "cancelled":
             res.cancelled = True
             break
         res.verified.append(name)
+        # Is THIS file on the archive (the 2TB) right now? Asked per file, after it is verified: the 2TB can be unplugged mid-send and the
+        # Mac-disk helper take the same port within seconds (2026-11-24 review). A changed helper run (X-Boot) clears nothing more.
+        on_archive = False
         try:
-            res.sent[rel] = [size, os.stat(path).st_mtime]
+            st, hd, _ = link.call("HEAD", "/put/" + token)
+            boot = hd.get("x-boot") or ""
+            if boot0 is None:
+                boot0 = boot
+            on_archive = st == 200 and hd.get("x-state") == "verified" and hd.get("x-archive") == "1" and boot == boot0 and bool(boot)
+        except (OSError, http.client.HTTPException):
+            on_archive = False
+        try:
+            res.sent[rel] = [size, os.stat(path).st_mtime, on_archive]
         except OSError:
             pass
         try:
             link.call("POST", "/ack", json.dumps({"tokens": [token]}).encode(), {"Content-Type": "application/json"})
         except (OSError, http.client.HTTPException):
             pass                                                               # the helper keeps its record a while longer: harmless
-        if delete_after and rel != MANIFEST:
+        if delete_after and rel != MANIFEST and on_archive:
             try:
                 if os.path.getsize(path) == size and _sha(path) == sha:        # unchanged since the verified copy was made
                     os.remove(path); res.deleted.append(name)

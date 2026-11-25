@@ -320,6 +320,26 @@ class AutoCollectTests(unittest.TestCase):
         self.c.verified("a", 1, f(1)["name"], f(1)["size"], "1" * 64, "/mnt/vs/pirecord/video_streamer/phones/a/x.mp4")
         self.assertTrue(self.c.may_clear("a", f(1)))
 
+    def test_a_phone_that_stops_making_progress_hands_the_slot_on(self):
+        """2026-11-24: the 8a got too hot while charging and its upload sat at 377 MB; the Moto (63%) waited behind it."""
+        up = lambda sent: [{"id": 1, "name": f(1)["name"], "sent": sent, "size": f(1)["size"], "state": "waiting"}]
+        self.phone("hot", [f(1, t=1000)], uploads=up(0)); self.phone("ok", [f(1, t=5000)])
+        self.assertTrue(self.c.state_for("hot", False))
+        self.phone("hot", [f(1, t=1000)], uploads=up(377)); self.c.state_for("hot", False)
+        for _ in range(10):                                                # 100 s, still at 377, still reporting
+            self.t[0] += 10; self.phone("hot", [f(1, t=1000)], uploads=up(377)); self.phone("ok", [f(1, t=5000)])
+            self.c.state_for("hot", False)
+        self.assertTrue(self.c.state_for("ok", False))                       # the slot moved on
+        self.assertEqual([], self.c.state_for("hot", False))                 # and it waits its turn again
+
+    def test_the_token_for_a_file_does_not_change_when_the_helpers_address_is_written_differently(self):
+        """2026-11-24: the Mac went from 192.168.8.104 to stefan.local; new tokens stranded a 1.4 GB part file."""
+        self.phone("a", [f(1)])
+        t1 = self.c._token("a", f(1), type("L", (), {"base": "http://192.168.8.104:9300", "key": "K"})())
+        t2 = self.c._token("a", f(1), type("L", (), {"base": "http://stefan.local:9300", "key": "K"})())
+        t3 = self.c._token("a", f(1), type("L", (), {"base": "http://stefan.local:9300", "key": "OTHER"})())
+        self.assertEqual(t1, t2); self.assertNotEqual(t1, t3)
+
     def test_a_verified_file_is_reported_so_the_phone_can_clear_it(self):
         self.phone("a", [f(1)])
         self.c.state_for("a", False)

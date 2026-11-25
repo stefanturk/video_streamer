@@ -379,6 +379,12 @@ class AppTests(unittest.TestCase):
         self.assertGreaterEqual(fs.call_count, 2)                         # the file, then its folder
         self.assertTrue(json.load(open(self.path))["keep_recordings"])
 
+    def test_a_phone_too_hot_to_upload_lets_another_copy(self):
+        """2026-11-24: the 8a at heat 3 (charging) could not upload but held the only slot."""
+        self.app.mac = self._Mac()
+        self.assertEqual([], self.app.report(rep("hot", recording=False, thermal=3, files=self._files(1)), "1.2.3.4")["collect"])
+        self.assertEqual(1, len(self.app.report(rep("cool", recording=False, thermal=0, files=self._files(1)), "1.2.3.4")["collect"]))
+
     def test_collecting_runs_by_itself(self):
         """2026-11-24 (the owner): turn the rig on and everything moves; this replaces the 21 Nov 'never automatic' rule."""
         self.app.mac = self._Mac()

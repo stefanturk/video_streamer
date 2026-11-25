@@ -20,6 +20,7 @@ from vsswitch.durable import write_atomic
 MAX_ACTIVE = 1          # the Wi-Fi and the Pi's card are shared, so two phones at once finish no sooner in total; one at a time gets the neediest safe first
 LOW_BATTERY = 20        # % (not charging): this phone copies before the oldest show
 LOW_ROOM_MIN = 30       # minutes of recording left on the phone: likewise
+STALL_S = 90            # the phone with the slot reports but its upload has not moved this long (too hot, a stuck app): the slot moves on
 FRESH_S = 30            # a phone that has not reported for this long cannot take the slot (it may be gone) and does not hold it from one that is there
 
 
@@ -41,6 +42,7 @@ class Collector:
         self._active: Dict[str, dict] = {}            # pid -> the entry its reply carries now
         self._asked: Dict[str, int] = {}              # pid -> when its queue was first asked for (a counter): the last tie-break
         self._seq = 0
+        self._held: Dict[str, float] = {}             # pid -> until when it does not take the slot (it stalled)
         self._rate: Dict[str, dict] = {}              # pid -> {fid, t, sent, size, bps}: how fast the running upload goes, from the phone's own reports
         self._copied: Dict[str, dict] = self._load()
         self._secret = self._load_secret()
@@ -74,7 +76,10 @@ class Collector:
         return sec
 
     def _token(self, pid: str, x: dict, link) -> str:
-        msg = f"{getattr(link, 'base', '')}|{_key(pid, x)}".encode()
+        # The helper's key, not its address: the same Mac reached as 192.168.8.104 or stefan.local must get the SAME token, or its part
+        # file is stranded (2026-11-24: 1.4 GB). Links without a key (tests, old) fall back to the address.
+        who = getattr(link, "key", "") or getattr(link, "base", "")
+        msg = f"{who}|{_key(pid, x)}".encode()
         return base64.urlsafe_b64encode(hmac.new(self._secret, msg, hashlib.sha256).digest()[:18]).decode()
 
     def _save(self):
@@ -201,7 +206,8 @@ class Collector:
     def _first_in_line(self, pid: str) -> bool:
         """Is this phone the one that should take a free slot, among the phones that are here and waiting?"""
         fresh = self._fresh
-        here = [p for p, q in self._queue.items() if q and p not in self._active and fresh(p) and not self.busy(p)]
+        now = self.now()
+        here = [p for p, q in self._queue.items() if q and p not in self._active and fresh(p) and not self.busy(p) and self._held.get(p, 0) <= now]
         if fresh(pid) and pid not in here:
             here.append(pid)
         return not here or min(here, key=self._rank) == pid
@@ -217,11 +223,16 @@ class Collector:
         now, sent = self.now(), up["sent"]
         prev = self._rate.get(pid)
         if prev is None or prev["fid"] != cur["id"] or sent < prev["sent"]:
-            self._rate[pid] = {"fid": cur["id"], "t": now, "sent": sent, "size": cur["size"], "bps": None}
+            self._rate[pid] = {"fid": cur["id"], "t": now, "sent": sent, "size": cur["size"], "bps": None, "moved": now}
         elif now > prev["t"]:
             inst = (sent - prev["sent"]) / (now - prev["t"])
             bps = None if inst <= 0 else (inst if prev["bps"] is None else 0.5 * prev["bps"] + 0.5 * inst)
-            self._rate[pid] = {"fid": cur["id"], "t": now, "sent": sent, "size": cur["size"], "bps": bps}
+            self._rate[pid] = {"fid": cur["id"], "t": now, "sent": sent, "size": cur["size"], "bps": bps,
+                               "moved": now if sent > prev["sent"] else prev.get("moved", prev["t"])}
+
+    def _stalled(self, pid: str) -> bool:
+        r = self._rate.get(pid)
+        return bool(r) and pid in self._active and self.now() - r.get("moved", r["t"]) >= STALL_S
 
     def speed(self, pid: str) -> Optional[float]:
         """Bytes per second of this phone's running upload, or None when it is not moving or there is not enough to tell yet."""
@@ -257,6 +268,13 @@ class Collector:
                 if self._active.pop(pid, None) is not None:                  # on air (or next): it streams, so it gives the slot up; same token later
                     self._rate.pop(pid, None)
                 return []
+            if self._stalled(pid):
+                self._active.pop(pid, None); self._rate.pop(pid, None)
+                self._held[pid] = self.now() + STALL_S                       # its turn comes again after the others had theirs
+                self.log("collect_slot_freed", angle=pid, why="no progress")
+                return []
+            if self._held.get(pid, 0) > self.now() and pid not in self._active:
+                return []
             if pid in self._active:
                 have = {x["id"]: x for x in self.registry.files_of(pid)}
                 cur = self._active[pid]
@@ -268,12 +286,15 @@ class Collector:
                     if not q:
                         return []
             if pid not in self._active:
-                for other in [p for p in self._active if p != pid and (not self._fresh(p) or self.busy(p))]:
-                    # A phone that stopped reporting mid-file (battery died, app closed, walked off) frees the slot for the next one.
-                    # Its file stays first in its own queue and the token is the same, so when it is back it carries on from the bytes
-                    # the helper already has (2026-11-24: the 8a died at 88% and held up the 7a and the Moto).
+                for other in [p for p in self._active if p != pid and (not self._fresh(p) or self.busy(p) or self._stalled(p))]:
+                    # A phone that stopped reporting mid-file (battery died, app closed, walked off), went on air, or whose upload stopped
+                    # moving (too hot) frees the slot for the next one. Its file stays first in its own queue and the token is the same, so
+                    # later it carries on from the bytes the helper already has (2026-11-24: the 8a died at 88%, then got too hot at 377 MB).
+                    why = "streaming" if self.busy(other) else "no progress" if self._stalled(other) else "not heard from"
+                    if why == "no progress":
+                        self._held[other] = self.now() + STALL_S
                     self._active.pop(other, None); self._rate.pop(other, None)
-                    self.log("collect_slot_freed", angle=other, why="streaming" if self.busy(other) else "not heard from")
+                    self.log("collect_slot_freed", angle=other, why=why)
                 if len(self._active) >= MAX_ACTIVE or not self._first_in_line(pid):
                     return []
                 files = {x["id"]: x for x in self.registry.files_of(pid)}

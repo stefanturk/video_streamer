@@ -1678,8 +1678,11 @@ class App:
         self.log("copy_paused" if on else "copy_resumed")
 
     def _copy_busy(self, aid: str) -> bool:
-        """This phone is sending its picture (on air, or warming up as next): it does not upload meanwhile."""
+        """This phone is sending its picture (on air, or warming up as next), or is too hot (its app will not upload at heat 3+): it does
+        not take the copy slot meanwhile."""
         if self._want_stream(aid):
+            return True
+        if ((self.registry.last_of(aid) or {}).get("thermal") or 0) >= 3:
             return True
         return bool((self.registry.last_of(aid) or {}).get("streaming")) and self._streaming()
 
@@ -1743,10 +1746,10 @@ class App:
             return f"{getattr(self.mac, 'label', '') or 'the destination'} is not ready: plug in the drive or start the helper"
         if self.s["show"]:
             return "a show is on: files move after Stop show"
-        if self._copy_busy(aid):
-            return "on air: it copies once another camera is showing"
         if (last.get("thermal") or 0) >= 3:
             return "too hot: let it cool down"
+        if self._copy_busy(aid):
+            return "on air: it copies once another camera is showing"
         return ""
 
     def _guest_videos(self) -> dict:

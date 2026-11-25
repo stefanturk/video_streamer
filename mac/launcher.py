@@ -35,6 +35,7 @@ import urllib.error
 import urllib.request
 
 APP_NAME = "Video Streamer"
+ADVERTISE_NAME = "videostreamer-mac"      # the phone app only keeps names starting "videostreamer-"
 HOST = "127.0.0.1"
 PORT = 9200                     # the Pi answers on 80 (and 9200): the Mac never pretends to be host.local
 SRT_BASE = 9100                 # phones stream here, one UDP port per phone
@@ -119,8 +120,10 @@ def helper_args(dest: str, state: str, port: int = HELPER_PORT) -> list:
 
 
 def advertise_cmd(port: int = PORT) -> list:
-    """Tell phones on this Wi-Fi where the control room is, by name (macOS' own dns-sd; the Android app browses for the same service)."""
-    return ["dns-sd", "-R", APP_NAME, "_videostreamer._tcp", "local", str(port)]
+    """Tell phones on this Wi-Fi where the control room is, by name (macOS' own dns-sd; the Android app browses for the same service).
+    The name MUST start with "videostreamer-": the phone's NsdFinder (NSD_PREFIX in ControlRoomLogic.kt) ignores every other name,
+    so a plain "Video Streamer" was never found (2026-11-25, the 8A on HomeNet)."""
+    return ["dns-sd", "-R", ADVERTISE_NAME, "_videostreamer._tcp", "local", str(port)]
 
 
 def helper_script(res: str = HERE) -> str:

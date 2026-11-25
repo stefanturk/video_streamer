@@ -110,7 +110,8 @@ class T(unittest.TestCase):
         self.assertTrue(launcher.collect_dest(self.d).endswith("Movies/VideoStreamer"))          # a damaged file never blocks starting
 
     def test_the_mac_tells_phones_where_it_is_by_name(self):
-        self.assertEqual(launcher.advertise_cmd(9200), ["dns-sd", "-R", "Video Streamer", "_videostreamer._tcp", "local", "9200"])
+        self.assertEqual(launcher.advertise_cmd(9200), ["dns-sd", "-R", "videostreamer-mac", "_videostreamer._tcp", "local", "9200"])
+        self.assertTrue(launcher.ADVERTISE_NAME.startswith("videostreamer-"))     # the phone ignores any other name
 
     def test_the_collecting_services_start_the_helper_and_the_announcement_and_stop_with_it(self):
         started = []

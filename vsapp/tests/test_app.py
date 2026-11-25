@@ -612,6 +612,32 @@ class AppTests(unittest.TestCase):
         self.app.name_sets(["20261120-210000"], band="Pabsy")                       # renaming an old set never touches the screen
         self.assertEqual("Band AeBungus", self.app.s["band"])
 
+    def _fake_logo(self, band, out_dir):
+        b = os.path.join(out_dir, band); os.makedirs(os.path.join(b, "logos"), exist_ok=True)
+        open(os.path.join(b, "corner-logo.png"), "wb").write(b"png"); open(os.path.join(b, "logos", band + ".ts"), "wb").write(b"ts")
+        self.made.append(band); return ""
+
+    def _wait_logos(self):
+        for th in list(self.app._logo_threads):
+            th.join(5)
+
+    def test_a_new_band_gets_its_text_logo_and_the_screen_switches_to_it(self):
+        self.made = []; self.app.make_text_logo = self._fake_logo
+        self.app.set_next(band="Rourke"); self._wait_logos()
+        self.assertEqual(["Rourke"], self.made)
+        self.assertEqual("Rourke", self.app.s["band"]); self.assertIn("Rourke", self.app.assets)
+        self.assertTrue(self.app.corner_logo().endswith(os.path.join("band_logos", "Rourke", "corner-logo.png")))
+        self.assertNotIn("Rourke", self.app.state()["naming"]["bands_typed"])        # it has a logo now: listed with those
+        self.app.set_next(band="Rourke"); self._wait_logos()
+        self.assertEqual(["Rourke"], self.made)                                     # made once
+
+    def test_while_recording_the_text_logo_waits_for_stop(self):
+        self.made = []; self.app.make_text_logo = self._fake_logo
+        self.app.start_show(); self.app.set_next(band="Pabsy"); self._wait_logos()
+        self.assertEqual([], self.made)                                             # never during a set: the Pi's CPU is busy
+        self.app.stop_show(); self._wait_logos()
+        self.assertEqual(["Pabsy"], self.made)
+
     def test_show_cards_carry_the_band_where_and_a_readable_title(self):
         show = self._auto_setup()
         self.app.name_sets(["20261124-212149"], band="Rourke", where="Venue A")

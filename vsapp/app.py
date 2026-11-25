@@ -125,6 +125,10 @@ class App:
                  now: Callable[[], float] = time.time, srt_base: int = 9000, log_path: Optional[str] = None):
         self.path, self.engine, self.registry, self.audio = settings_path, engine, registry, audio
         self.assets_dir, self.now, self.srt_base = assets_dir, now, srt_base
+        # 2026-11-25: text logos made for typed bands live beside the settings, not in assets/ (pi_install.sh replaces that folder)
+        self.made_logos_dir = os.path.join(os.path.dirname(os.path.abspath(settings_path)), "band_logos")
+        self.make_text_logo = None                # (band, out_dir) -> '' | why  (vsapp.textlogo.make on the Pi); None = no text logos
+        self._logo_threads, self._logo_waiting = [], set()
         self.log_path = log_path or os.path.join(os.path.dirname(os.path.abspath(settings_path)), "showlog.jsonl")
         self.lock = threading.RLock()
         self._boot_t = now()                      # this power-up: phones not heard from since are "not here yet"
@@ -1030,6 +1034,9 @@ class App:
         if self.multitrack is not None:
             self.multitrack.stop()
             self._desk_names_soon()               # a channel renamed during the set counts
+        for band in sorted(self._logo_waiting):   # text logos asked for during the set
+            self._text_logo_soon(band)
+        self._logo_waiting.clear()
 
     def refresh_desk_names(self) -> bool:
         """Ask the desk for its channel names (2026-11-25: the set's WAVs say "11 KICK.wav"). The last good names stay when the desk
@@ -1691,6 +1698,8 @@ class App:
             self._nudge = None                                 # answered
         if band is not None and nxt["band"] in self.assets and nxt["band"] != self.s.get("band"):
             self.set_band(nxt["band"])                         # a band with its own logos and videos: the screen follows
+        elif band is not None and nxt["band"] and nxt["band"] not in self.assets:
+            self._text_logo_soon(nxt["band"])                  # a new band: its name becomes its logo, then the screen follows
         if live:
             self.name_sets([live], band=band, where=where)
 
@@ -1731,6 +1740,33 @@ class App:
             return None
         return {"band": band, "until": t0 + self.NUDGE_S}
 
+    def _text_logo_soon(self, band: str):
+        """Make a typed band's text logo in the background, never while a set records (it would take CPU from the cameras)."""
+        if self.make_text_logo is None:
+            return
+        if self.s["show"]:
+            self._logo_waiting.add(band); return
+        def run():
+            try:
+                why = self.make_text_logo(band, self.made_logos_dir)
+            except Exception as e:
+                why = str(e)
+            if why:
+                self.log("text_logo_failed", band=band, why=why[:200]); return
+            self.reload_assets()
+            with self.lock:
+                follow = (self.s.get("next_set") or {}).get("band") == band and band in self.assets
+            if follow:
+                self.set_band(band)
+        th = threading.Thread(target=run, daemon=True, name="text-logo")
+        self._logo_threads = [t for t in self._logo_threads if t.is_alive()] + [th]
+        th.start()
+
+    def band_dir(self, band: Optional[str]) -> Optional[str]:
+        """The folder a band's logos and videos are in: its own under assets/, or its made text logo."""
+        e = self.assets.get(band or "")
+        return os.path.join(e.get("dir") or self.assets_dir, band) if e and band else None
+
     def naming_view(self) -> dict:
         """Files' Band and Where pickers: the next set, the bands with their own logos and videos, the bands typed before, past venues."""
         sets = (self.s.get("sets") or {}).values()
@@ -1750,7 +1786,7 @@ class App:
         over = None
         if band:
             try:
-                with open(os.path.join(self.assets_dir, band, "band.json")) as fh:
+                with open(os.path.join(self.band_dir(band) or os.path.join(self.assets_dir, band), "band.json")) as fh:
                     over = (json.load(fh) or {}).get("shows_folder")
             except (OSError, ValueError, AttributeError):
                 over = None
@@ -2154,7 +2190,7 @@ class App:
             self._sync_logo()
 
     def reload_assets(self):
-        self.assets = assets_mod.scan(self.assets_dir)
+        self.assets = assets_mod.scan_all([self.assets_dir, self.made_logos_dir])
         self._sync_logo()
 
     def _backdrop_set(self) -> List[str]:
@@ -2565,7 +2601,8 @@ class App:
     def corner_logo(self) -> Optional[str]:
         """This band's transparent corner logo file, or None (then the Logo switch isn't shown)."""
         from .overlay import corner_logo_path
-        return corner_logo_path(self.assets_dir, self.s["band"])
+        d = self.band_dir(self.s["band"])
+        return corner_logo_path(os.path.dirname(d), self.s["band"]) if d else None
 
     def logo_on(self) -> bool:
         return bool((self.s.get("logo_on") or {}).get(self.s["band"] or "", False)) and self.corner_logo() is not None

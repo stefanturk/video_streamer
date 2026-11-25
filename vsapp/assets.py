@@ -84,11 +84,20 @@ def scan(root: str) -> Dict[str, Dict[str, List[str]]]:
         bdir = os.path.join(root, band)
         if not os.path.isdir(bdir) or band.startswith("."):
             continue
-        entry = {}
+        entry = {"dir": root}
         for kind in ("logos", "loops"):
             d = os.path.join(bdir, kind)
             entry[kind] = sorted(os.path.join(d, f) for f in os.listdir(d) if f.endswith(".ts")) if os.path.isdir(d) else []
         out[band] = entry
+    return out
+
+
+def scan_all(roots) -> Dict[str, Dict[str, List[str]]]:
+    """Several asset folders as one: the first that has a band wins (a real band's own folder beats a made text logo, 2026-11-25)."""
+    out: Dict[str, Dict[str, List[str]]] = {}
+    for r in roots:
+        for band, entry in scan(r).items():
+            out.setdefault(band, entry)
     return out
 
 

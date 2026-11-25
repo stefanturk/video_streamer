@@ -384,7 +384,8 @@ def make_handler(app):
                                         "filming": app.filming_ip(self._ip())})   # this client is a phone in the show
             m = re.fullmatch(r"/source/(logos|loops)/([\w \-][\w .\-]*)\.jpg", urllib.parse.unquote(path))
             if m or path.startswith("/source/"):
-                fp = os.path.join(app.assets_dir, app.s["band"] or "", m.group(1), m.group(2) + ".jpg") if m and app.s["band"] else None
+                bd = app.band_dir(app.s["band"]) if m else None
+                fp = os.path.join(bd, m.group(1), m.group(2) + ".jpg") if bd else None
                 if not fp or ".." in fp or not os.path.isfile(fp):
                     return self._send(404, {"error": "no photo"})
                 with open(fp, "rb") as fh:

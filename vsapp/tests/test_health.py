@@ -89,5 +89,19 @@ class HealthMonitorTests(unittest.TestCase):
         self.assertNotIn("t", d["viewers"][0])
 
 
+class FirstSampleTests(unittest.TestCase):
+    def test_a_sample_moments_after_the_last_gives_no_cpu_rather_than_a_huge_one(self):
+        """2026-11-24 on the Pi: the first sample came milliseconds after start and said the app used 414,000 % of a core."""
+        d = tempfile.mkdtemp(); self.addCleanup(shutil.rmtree, d)
+        mono = Mono()
+        m = HealthMonitor(FakeEngine(), None, read_rig=lambda: {}, mtx_api=None, proc_root=d, mono=mono)
+        sum(i * i for i in range(300000))                     # some CPU used between start and the first sample
+        mono.t += 0.001
+        v = m.sample()
+        self.assertIsNone(v["cpu_app"]); self.assertIsNone(v["cpu_short_jobs"])
+        mono.t += 1.0
+        self.assertIsNotNone(m.sample()["cpu_app"])
+
+
 if __name__ == "__main__":
     unittest.main()

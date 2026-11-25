@@ -136,10 +136,11 @@ class HealthMonitor:
         v["cpu_total"] = None if c.get("total_pct") is None else round(c["total_pct"] * (os.cpu_count() or 1), 1)
         for k in list(JOBS) + ["hdmi"]:
             v[f"cpu_{k}"] = c.get(k)
-        t = os.times()
-        v["cpu_app"] = round(100 * ((t.user - self._times.user) + (t.system - self._times.system)) / dt, 1); self._times = t
-        ru = resource.getrusage(resource.RUSAGE_CHILDREN)
-        v["cpu_short_jobs"] = round(100 * ((ru.ru_utime - self._ru.ru_utime) + (ru.ru_stime - self._ru.ru_stime)) / dt, 1); self._ru = ru
+        t, ru = os.times(), resource.getrusage(resource.RUSAGE_CHILDREN)
+        ok = dt >= 0.5                     # a sample moments after the last (the very first one) would divide by almost nothing
+        v["cpu_app"] = round(100 * ((t.user - self._times.user) + (t.system - self._times.system)) / dt, 1) if ok else None
+        v["cpu_short_jobs"] = round(100 * ((ru.ru_utime - self._ru.ru_utime) + (ru.ru_stime - self._ru.ru_stime)) / dt, 1) if ok else None
+        self._times, self._ru = t, ru
         # the machine
         try:
             r = self.read_rig()

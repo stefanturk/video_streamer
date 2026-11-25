@@ -76,6 +76,9 @@ DEFAULTS = {"show": False, "live": False, "show_started": None, "output": "hdmi"
             "next_set": {"band": "", "where": ""},      # 2026-11-25: who plays the next set, and where (picked in Files)
             "sets": {},                 # set id -> {start, stop, band, where, cameras, desk}: what show.json names each set
             "desk_names": {},           # USB channel -> the desk's name, last read
+            # the owner's channel list (2026-11-25), used where the desk gives no name (it was on its Default show): USB 11-32
+            "channel_names": dict(zip(map(str, range(11, 33)), ["Guit1", "Guit2", "Guit3", "Guit4", "Bass", "Trump", "Sax", "Keys", "Keys",
+                                  "Tom F", "Vox F", "Vox L", "Vox R", "Vox B", "Kick", "Snare", "OH L", "OH R", "Tom L", "Tom R", "Ipod L", "Ipod R"])),
             "keep_recordings": True,    # kept for old settings files: Stop show never deletes anything any more
             "drives_approved": [], "drives_ignored": [],   # lent drives the owner said yes / no to, by UUID
             "pin_hash": "", "pin_salt": "", "mac_url": "", "mac_key": "", "target": "",
@@ -1819,6 +1822,7 @@ class App:
             sets = {k: dict(v) for k, v in (self.s.get("sets") or {}).items()}
             angles = {aid: a.get("name") or aid for aid, a in self.s["angles"].items()}
             desk_now = dict(self.s.get("desk_names") or {})
+            chan_list = dict(self.s.get("channel_names") or {})
         info = {}
         for show in shows:
             if show.startswith("Other "):
@@ -1840,7 +1844,8 @@ class App:
                 shows_folder, set_name = names.get(show) or (setnames.UNNAMED_FOLDER, f"{show} {setnames.UNNAMED_SET}")
             cams = dict(angles, **(st.get("cameras") or {}))
             data = showfile_mod.build(show, folder, band=band, where=where, shows_folder=shows_folder, set_name=set_name,
-                                      cameras=cams, desk=st.get("desk") or desk_now, start=st.get("start"), stop=st.get("stop"),
+                                      cameras=cams, desk=dict(chan_list, **{k: v for k, v in (st.get("desk") or desk_now).items() if v}),
+                                      start=st.get("start"), stop=st.get("stop"),
                                       extras=extras_by_show.get(show, {}), direct=direct.get(show, []), gone=list(sent.get(show, {})))
             old = showfile_mod.read(folder)
             data = showfile_mod.keep_sent(old, data)

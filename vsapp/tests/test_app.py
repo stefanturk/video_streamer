@@ -578,6 +578,18 @@ class AppTests(unittest.TestCase):
         from vsapp import showfile
         self.assertEqual("Pabsy", showfile.read(show)["band"])
 
+    def test_stefans_channel_list_names_the_wavs_when_the_desk_has_no_names(self):
+        # 2026-11-25: the desk sat on its Default show (no names); the owner's list: USB 11 Guit1 ... 32 Ipod R. A desk name wins.
+        from vsapp import showfile
+        show = self._auto_setup()
+        os.makedirs(os.path.join(show, "x Audio")); open(os.path.join(show, "x Audio", "Ch25.wav"), "wb").write(b"w")
+        open(os.path.join(show, "x Audio", "Ch19.wav"), "wb").write(b"w"); open(os.path.join(show, "x Audio", "Ch32.wav"), "wb").write(b"w")
+        self.app.s["desk_names"] = {"32": "PHONE"}
+        self.app.name_sets(["20261124-212149"], band="Rourke")
+        f = showfile.read(show)["files"]
+        self.assertEqual("Audio/25 Kick.wav", f["x Audio/Ch25.wav"]["to"]); self.assertEqual("Audio/19 Keys.wav", f["x Audio/Ch19.wav"]["to"])
+        self.assertEqual("Audio/32 PHONE.wav", f["x Audio/Ch32.wav"]["to"])
+
     def test_a_set_from_before_names_were_given_is_an_unnamed_set(self):
         from vsapp import showfile
         show = self._auto_setup()

@@ -131,6 +131,27 @@ class FilerTests(unittest.TestCase):
         self.assertIn("20261124-214024", self.f.status()["refused"])
 
 
+class MigrateTests(unittest.TestCase):
+    """2026-11-24/25: with the 2TB away the sets wait on the Mac's disk in the same layout, then move to the 2TB, checked."""
+
+    def test_sets_move_across_checked_and_the_receiving_folder_stays(self):
+        d = tempfile.mkdtemp(); self.addCleanup(shutil.rmtree, d)
+        mac, tb = os.path.join(d, "mac"), os.path.join(d, "2TB")
+        for rel, data in (("Rourke Shows/2026-11-24 Venue A/2026-11-24 Venue A Video/Front.mp4", b"a" * 50),
+                          ("Rourke Shows/2026-11-24 Venue A/.video_streamer/vs-manifest.json", b"{}"),
+                          ("inbox/S1/half.mp4", b"waiting")):
+            p = os.path.join(mac, rel); os.makedirs(os.path.dirname(p), exist_ok=True); open(p, "wb").write(data)
+        os.makedirs(os.path.join(tb, "Rourke Shows", "2026-11-24 Venue A", "2026-11-24 Venue A Video"))
+        open(os.path.join(tb, "Rourke Shows", "2026-11-24 Venue A", "2026-11-24 Venue A Video", "Front.mp4"), "wb").write(b"different")
+        self.assertEqual(2, mf.migrate(mac, tb))
+        v = os.path.join(tb, "Rourke Shows", "2026-11-24 Venue A", "2026-11-24 Venue A Video")
+        self.assertEqual(b"different", open(os.path.join(v, "Front.mp4"), "rb").read())       # never overwritten
+        self.assertEqual(b"a" * 50, open(os.path.join(v, "Front 2.mp4"), "rb").read())
+        self.assertFalse(os.path.exists(os.path.join(mac, "Rourke Shows")))
+        self.assertTrue(os.path.isfile(os.path.join(mac, "inbox", "S1", "half.mp4")))        # the receiving folder is not a set
+        self.assertEqual(0, mf.migrate(mac, tb))
+
+
 class AgreesWithThePiTests(unittest.TestCase):
     def test_the_filer_flattens_names_exactly_like_the_pis_sender(self):
         from vsapp.sender import sent_name

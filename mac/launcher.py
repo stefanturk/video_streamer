@@ -136,8 +136,9 @@ def helper_script(res: str = HERE) -> str:
 class Services:
     """The helper that receives the phones' files and the announcement of this Mac, started once, stopped with the show."""
 
-    def __init__(self, data: str, popen=subprocess.Popen, helper_script=helper_script, state: str = HELPER_STATE):
-        self.data, self.popen, self.state = data, popen, state
+    def __init__(self, data: str, popen=subprocess.Popen, helper_script=helper_script, state: str = HELPER_STATE,
+                 helper_busy=lambda: port_busy(HELPER_PORT)):
+        self.data, self.popen, self.state, self.helper_busy = data, popen, state, helper_busy
         self.script = helper_script() if callable(helper_script) else helper_script
         self.procs = []
 
@@ -146,7 +147,10 @@ class Services:
             return
         ensure_key(self.state)
         quiet = dict(stdout=subprocess.DEVNULL, stderr=subprocess.DEVNULL)
-        for cmd in ([sys.executable, "-u", self.script] + helper_args(collect_dest(self.data), self.state), advertise_cmd()):
+        cmds = [advertise_cmd()]
+        if not self.helper_busy():                  # the background receiver (started at login) already answers: use it, never a second
+            cmds.insert(0, [sys.executable, "-u", self.script] + helper_args(collect_dest(self.data), self.state))
+        for cmd in cmds:
             try:
                 self.procs.append(self.popen(cmd, **quiet))
             except OSError as e:
@@ -161,6 +165,142 @@ class Services:
                 except subprocess.TimeoutExpired:
                     p.kill()
         self.procs = []
+
+
+# --- 2026-11-25: started at login, quietly receiving and filing every set (the owner: "wake up with everything on the drive") ----------
+ARCHIVE_VOL = "/Volumes/2TB Storage"
+AGENT = os.path.expanduser("~/Library/LaunchAgents/com.stefan.videostreamer.background.plist")
+AGENT_LABEL = "com.stefan.videostreamer.background"
+
+
+def background_plan(vol_present: bool, vol: str = ARCHIVE_VOL, home: str = os.path.expanduser("~"), state: str = HELPER_STATE):
+    """(receiving folder, helper state folder, helper arguments): the 2TB when it is plugged in, else this Mac's disk, same layout.
+    Both count as safe for the Pi to clear (2026-11-25); each has its own state so a half-received file never crosses drives."""
+    if vol_present:
+        root = vol
+        dest = os.path.join(vol, "video_streamer", "inbox")
+        st = os.path.join(state, "2tb")
+        extra = ["--require-mount", "--label", "2TB"]
+    else:
+        root = os.path.join(home, "Movies", "VideoStreamer")
+        dest = os.path.join(root, "inbox")
+        st = os.path.join(state, "mac")
+        extra = ["--label", "Mac disk"]
+    return dest, st, ["--dest", dest, "--state", st, "--port", str(HELPER_PORT), "--kind", "mac", "--archive", "--file-into", root] + extra
+
+
+def share_key(state: str = HELPER_STATE) -> str:
+    """One key for both places (the Pi knows only one)."""
+    k = ensure_key(state)
+    for sub in ("2tb", "mac"):
+        os.makedirs(os.path.join(state, sub), exist_ok=True)
+        p = os.path.join(state, sub, "key")
+        with open(p, "w") as fh:
+            fh.write(k)
+        os.chmod(p, 0o600)
+    return k
+
+
+def login_plist(app: str) -> str:
+    """The login agent: it opens the real app (in the background, a new instance) so macOS asks the APP for the 2TB, once."""
+    args = ["/usr/bin/open", "-n", "-g", "-j", "-a", app, "--args", "--background"]
+    arr = "".join(f"<string>{a}</string>" for a in args)
+    return ('<?xml version="1.0" encoding="UTF-8"?>\n<!DOCTYPE plist PUBLIC "-//Apple//DTD PLIST 1.0//EN" '
+            '"http://www.apple.com/DTDs/PropertyList-1.0.dtd">\n<plist version="1.0"><dict>\n'
+            f"  <key>Label</key><string>{AGENT_LABEL}</string>\n  <key>ProgramArguments</key><array>{arr}</array>\n"
+            "  <key>RunAtLoad</key><true/>\n</dict></plist>\n")
+
+
+def app_path() -> str:
+    """This app's bundle (…/Video Streamer.app), when running from one."""
+    p = os.path.abspath(os.path.join(HERE, "..", ".."))
+    return p if p.endswith(".app") else ""
+
+
+def set_login(on: bool, app: str = "") -> str:
+    """Start at login (default on): write or remove the agent. Returns what happened."""
+    app = app or app_path()
+    if on:
+        if not app:
+            return "not running from the app: nothing to start at login"
+        os.makedirs(os.path.dirname(AGENT), exist_ok=True)
+        want = login_plist(app)
+        try:
+            have = open(AGENT).read()
+        except OSError:
+            have = ""
+        if have != want:
+            with open(AGENT, "w") as fh:
+                fh.write(want)
+            subprocess.run(["launchctl", "unload", AGENT], capture_output=True)
+            subprocess.run(["launchctl", "load", "-w", AGENT], capture_output=True)
+        return "starts at login"
+    subprocess.run(["launchctl", "unload", "-w", AGENT], capture_output=True)
+    try:
+        os.remove(AGENT)
+    except OSError:
+        pass
+    return "no longer starts at login"
+
+
+def login_wanted(data: str) -> bool:
+    try:
+        return bool(json.load(open(os.path.join(data, "login.json"))).get("start_at_login", True))
+    except (OSError, ValueError, AttributeError):
+        return True
+
+
+def background(poll_s: float = 5.0) -> None:
+    """The receiver (with the filer) on the 2TB or this Mac's disk, switching within seconds when the 2TB comes or goes; the Mac
+    kept awake only while files arrive; sets that waited on the Mac's disk moved to the 2TB once it is back."""
+    os.environ.update(with_engine_path(os.environ))
+    share_key()
+    script = helper_script()
+    cur, proc, awake = None, None, None
+    sys.path.insert(0, os.path.dirname(script))
+    mover = None
+    while True:
+        want = os.path.isdir(ARCHIVE_VOL)
+        if want != cur or proc is None or proc.poll() is not None:
+            if proc is not None and proc.poll() is None:
+                proc.terminate()
+                try:
+                    proc.wait(timeout=10)
+                except subprocess.TimeoutExpired:
+                    proc.kill()
+            dest, st, args = background_plan(want)
+            os.makedirs(dest, exist_ok=True)
+            os.makedirs(st, exist_ok=True)
+            proc = subprocess.Popen([sys.executable, "-u", script] + args, stdout=open(os.path.join(st, "helper.out"), "ab"),
+                                    stderr=subprocess.STDOUT)
+            cur = want
+            print(time.strftime("%F %T"), "receiver on", "the 2TB" if want else "this Mac's disk", flush=True)
+        if want and (mover is None or not mover.is_alive()):
+            src = os.path.join(os.path.expanduser("~"), "Movies", "VideoStreamer")
+            def move(src=src):
+                try:
+                    import mac_filer
+                    n = mac_filer.migrate(src, ARCHIVE_VOL, log=lambda *m: print(*m, flush=True))
+                    if n:
+                        print(time.strftime("%F %T"), "moved", n, "files from this Mac's disk to the 2TB", flush=True)
+                except Exception as e:
+                    print("moving to the 2TB:", e, flush=True)
+            mover = threading.Thread(target=move, daemon=True); mover.start()
+        busy = _helper_busy()                       # keep the Mac awake while something arrives (a whole night's sets)
+        if busy and (awake is None or awake.poll() is not None):
+            awake = subprocess.Popen(["caffeinate", "-i", "-t", "300"])
+        time.sleep(poll_s if not busy else 2.0)
+
+
+def _helper_busy() -> bool:
+    """Is the receiver taking a file right now (its /status 'busy' or an active upload)? Needs the key."""
+    try:
+        key = open(os.path.join(HELPER_STATE, "key")).read().strip()
+        req = urllib.request.Request("http://127.0.0.1:%d/status" % HELPER_PORT, headers={"X-Helper-Key": key})
+        st = json.load(urllib.request.urlopen(req, timeout=3))
+        return bool(st.get("busy") or st.get("active"))
+    except Exception:
+        return False
 
 
 def _exit_with_parent(parent_pid: int) -> None:
@@ -304,6 +444,17 @@ def main(argv: list) -> int:
     if argv and argv[0] == "--serve":
         serve()
         return 0
+    if argv and argv[0] == "--background":
+        background()
+        return 0
+    if argv and argv[0] == "--login":
+        print(set_login(len(argv) < 2 or argv[1] != "off"))
+        return 0
+    if login_wanted(data_dir()):
+        try:
+            set_login(True)                  # the first time the app opens it also starts at every login from then on
+        except OSError as e:
+            print("start at login:", e, flush=True)
     local = Local()
     try:
         import webview                     # imported late so the helpers above work without it

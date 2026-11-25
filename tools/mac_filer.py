@@ -175,6 +175,42 @@ def move_in(src: str, dst: str) -> str:
     return dst
 
 
+def migrate(src_root: str, dst_root: str, log: Callable = lambda *a: None, skip=("inbox",)) -> int:
+    """Every set waiting on this Mac's disk (src_root) moved to the 2TB (dst_root) in the same layout: each file renamed or copied
+    and SHA-checked, never overwriting (a different file with a taken name gets " 2"), then emptied folders removed. The receiving
+    folder is not a set and stays. Returns how many files moved."""
+    if not os.path.isdir(src_root) or not os.path.isdir(dst_root):
+        return 0
+    n = 0
+    for top in sorted(os.listdir(src_root)):
+        if top in skip or top.startswith(".") or not os.path.isdir(os.path.join(src_root, top)):
+            continue
+        for root, dirs, files in os.walk(os.path.join(src_root, top), topdown=False):
+            for f in files:
+                if f.endswith(".part") or f == ".DS_Store":
+                    continue
+                src = os.path.join(root, f)
+                rel = os.path.relpath(src, src_root)
+                try:
+                    move_in(src, os.path.join(dst_root, rel)); n += 1
+                except OSError as e:
+                    log("could not move to the 2TB", rel, e)
+            for dname in dirs:
+                try:
+                    os.rmdir(os.path.join(root, dname))
+                except OSError:
+                    pass
+        try:
+            os.remove(os.path.join(src_root, top, ".DS_Store"))
+        except OSError:
+            pass
+        try:
+            os.rmdir(os.path.join(src_root, top))
+        except OSError:
+            pass
+    return n
+
+
 class Filer:
     def __init__(self, root: str, state_dir: str, log: Callable = lambda *a: None, ffmpeg: str = "ffmpeg", ffprobe: str = "ffprobe"):
         self.root, self.state_dir, self.log, self.ffmpeg, self.ffprobe = root, state_dir, log, ffmpeg, ffprobe

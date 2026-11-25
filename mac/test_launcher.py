@@ -122,7 +122,8 @@ class T(unittest.TestCase):
             def terminate(self): self.dead = True
             def wait(self, timeout=None): return 0
             def kill(self): self.dead = True
-        svc = launcher.Services(self.d, popen=lambda cmd, **kw: started.append(P(cmd)) or started[-1], helper_script="/H/mac_helper.py")
+        svc = launcher.Services(self.d, popen=lambda cmd, **kw: started.append(P(cmd)) or started[-1], helper_script="/H/mac_helper.py",
+                                helper_busy=lambda: False)
         svc.start()
         self.assertTrue(any("mac_helper.py" in " ".join(p.cmd) for p in started))
         self.assertTrue(any(p.cmd[0] == "dns-sd" for p in started))
@@ -134,3 +135,42 @@ class T(unittest.TestCase):
 
 if __name__ == "__main__":
     unittest.main()
+
+
+class BackgroundTests(unittest.TestCase):
+    """2026-11-25 (the owner): the Mac app starts at login and quietly receives and files every set; one app only."""
+
+    def test_with_the_2tb_it_receives_onto_it_files_into_its_root_and_counts_as_safe(self):
+        dest, state, args = launcher.background_plan(True, vol="/Volumes/2TB Storage", home="/Users/x")
+        self.assertEqual("/Volumes/2TB Storage/video_streamer/inbox", dest)
+        val = lambda k: args[args.index(k) + 1]
+        self.assertEqual(("/Volumes/2TB Storage", "2TB"), (val("--file-into"), val("--label")))
+        self.assertIn("--archive", args); self.assertIn("--require-mount", args)
+        self.assertTrue(state.endswith("/2tb"))
+
+    def test_without_the_2tb_it_uses_the_macs_disk_in_the_same_layout(self):
+        dest, state, args = launcher.background_plan(False, vol="/Volumes/2TB Storage", home="/Users/x")
+        self.assertEqual("/Users/x/Movies/VideoStreamer/inbox", dest)
+        self.assertEqual("/Users/x/Movies/VideoStreamer", args[args.index("--file-into") + 1])
+        self.assertIn("--archive", args); self.assertNotIn("--require-mount", args)          # 2026-11-25: safe on the Mac is enough
+        self.assertTrue(state.endswith("/mac"))
+
+    def test_both_places_share_one_key(self):
+        d = tempfile.mkdtemp()
+        k = launcher.ensure_key(d)
+        launcher.share_key(d)
+        for sub in ("2tb", "mac"):
+            self.assertEqual(k, open(os.path.join(d, sub, "key")).read().strip())
+
+    def test_the_login_agent_opens_the_real_app_so_macos_asks_the_app_for_the_2tb(self):
+        p = launcher.login_plist("/Applications/Video Streamer.app")
+        self.assertIn("<string>/usr/bin/open</string>", p); self.assertIn("<string>-n</string>", p)
+        self.assertIn("<string>/Applications/Video Streamer.app</string>", p); self.assertIn("<string>--background</string>", p)
+        self.assertIn("<key>RunAtLoad</key><true/>", p)
+
+    def test_the_window_does_not_start_a_second_receiver_when_one_answers(self):
+        started = []
+        s = launcher.Services(tempfile.mkdtemp(), popen=lambda cmd, **k: started.append(cmd) or type("P", (), {"poll": lambda self: 0})(),
+                              helper_script="/x/mac_helper.py", state=tempfile.mkdtemp(), helper_busy=lambda: True)
+        s.start()
+        self.assertFalse(any("/x/mac_helper.py" in c for c in started))

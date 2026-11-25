@@ -556,6 +556,45 @@ class AppTests(unittest.TestCase):
         self.assertTrue(self.app.auto_send_tick()); self._wait_send()
         self.assertFalse(os.path.exists(self.vid)); self.assertFalse(os.path.exists(os.path.join(show, "Front.ts")))
 
+    # --- 2026-11-25: show.json says what every file of a set is called on the 2TB -----------------------------------------
+    def test_each_set_gets_a_show_json_that_goes_first_and_stays_on_the_pi(self):
+        from vsapp import showfile
+        show = self._auto_setup()
+        self.app.name_sets(["20261124-212149"], band="Rourke", where="Venue A")
+        j = showfile.read(show)
+        self.assertEqual(("Rourke", "Venue A", "2026-11-24 Venue A", "Rourke Shows"), (j["band"], j["where"], j["set"], j["shows_folder"]))
+        self.assertEqual("phone", j["files"]["Phones/pixel-8a/VS_20261124_212152.mp4"]["kind"])
+        self.assertTrue(self.app.auto_send_tick()); self._wait_send()
+        self.assertTrue(any(f.endswith("show.json") for f in self._landed()))
+        self.assertTrue(os.path.exists(os.path.join(show, "show.json")))             # never cleared from the Pi
+        self.assertFalse(self.app.auto_send_tick())                                 # unchanged: not rewritten, not sent again
+
+    def test_renaming_a_sent_set_sends_its_show_json_again(self):
+        show = self._auto_setup()
+        self.assertTrue(self.app.auto_send_tick()); self._wait_send()
+        self.assertFalse(self.app.auto_send_tick())
+        self.app.name_sets(["20261124-212149"], band="Pabsy")
+        self.assertTrue(self.app.auto_send_tick()); self._wait_send()
+        from vsapp import showfile
+        self.assertEqual("Pabsy", showfile.read(show)["band"])
+
+    def test_a_set_from_before_names_were_given_is_an_unnamed_set(self):
+        from vsapp import showfile
+        show = self._auto_setup()
+        self.app.auto_send_tick(); self._wait_send()
+        self.assertEqual(("2026-11-24 Unnamed set", "Unnamed sets"), (showfile.read(show)["set"], showfile.read(show)["shows_folder"]))
+
+    def test_record_takes_the_next_sets_band_and_where_and_the_cameras_names(self):
+        self.app.report(rep("a"), server_ip="192.168.8.161")
+        self.app.set_next(band="Rourke", where="Venue A")
+        self.app.start_show()
+        sid = self.app.show_tag()
+        got = self.app.s["sets"][sid]
+        self.assertEqual(("Rourke", "Venue A"), (got["band"], got["where"]))
+        self.assertIn("a", got["cameras"])
+        self.app.stop_show()
+        self.assertIsNotNone(self.app.s["sets"][sid]["stop"])
+
     def test_an_empty_file_or_one_that_keeps_failing_does_not_hold_up_newer_shows(self):
         from unittest import mock
         show = self._auto_setup()

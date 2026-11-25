@@ -36,6 +36,9 @@ class Result:
     sent: Dict[str, list] = field(default_factory=dict)     # rel -> [size, mtime] of each verified file as it was sent (to skip it next time)
 
 
+SHOW_JSON = "show.json"           # 2026-11-25: what every file of the set is called on the 2TB (vsapp/showfile.py); never cleared
+
+
 def token_for(secret: str, show: str, rel: str, size: int, sha: str) -> str:
     """The same file always gets the same token, so a restart (or a second run) finds the helper's part and verified record."""
     mac = hmac.new(secret.encode(), f"{show}|{rel}|{size}|{sha}".encode(), hashlib.sha256).hexdigest()
@@ -173,6 +176,7 @@ def send_show(show_dir: str, base: str, key: str, secret: str, delete_after: boo
     link = _Link(base, key)
     extras = dict(extras or {})
     rels = files_of(show_dir) + sorted(r for r in extras if r not in ("", MANIFEST))
+    rels = sorted(rels, key=lambda r: r != SHOW_JSON)          # show.json first: the Mac files nothing of a set without it
     boot0 = None                                                               # the helper run this send started with
     used, files = set(), {}
     for rel in rels:
@@ -231,7 +235,7 @@ def send_show(show_dir: str, base: str, key: str, secret: str, delete_after: boo
             link.call("POST", "/ack", json.dumps({"tokens": [token]}).encode(), {"Content-Type": "application/json"})
         except (OSError, http.client.HTTPException):
             pass                                                               # the helper keeps its record a while longer: harmless
-        if delete_after and rel != MANIFEST and on_archive:
+        if delete_after and rel not in (MANIFEST, SHOW_JSON) and on_archive:
             try:
                 if os.path.getsize(path) == size and _sha(path) == sha:        # unchanged since the verified copy was made
                     os.remove(path); res.deleted.append(name)

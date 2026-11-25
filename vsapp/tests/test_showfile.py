@@ -1,0 +1,111 @@
+"""vsapp/showfile.py: show.json, what every file of a set is called on the 2TB (2026-11-25). The Pi decides; the Mac's filer obeys."""
+import json
+import os
+import tempfile
+import unittest
+
+from vsapp import showfile
+
+
+def put(root, rel, data=b"x", mtime=None):
+    p = os.path.join(root, rel)
+    os.makedirs(os.path.dirname(p), exist_ok=True)
+    with open(p, "wb") as fh:
+        fh.write(data)
+    if mtime is not None:
+        os.utime(p, (mtime, mtime))
+    return p
+
+
+class BuildTests(unittest.TestCase):
+    def setUp(self):
+        self.d = tempfile.mkdtemp()
+        self.show = os.path.join(self.d, "20261124-214024")
+        put(self.show, "usb.ts", mtime=100); put(self.show, "usb-2.ts", mtime=200); put(self.show, "guest-ab12.ts", mtime=150)
+        for ch in (7, 8, 11, 12, 14):
+            put(self.show, f"20261124-214024 Audio/Ch{ch:02d}.wav")
+        put(self.show, "20261124-214024 Audio/Ch11-2.wav"); put(self.show, "20261124-214024 Audio/gaps.log")
+        put(self.show, "vs-manifest.json"); put(self.show, "manifest.json")
+        self.phone = put(self.d, "phones/pixel-8a-28ed/VS_20261124_214030.mp4")
+
+    def build(self, **kw):
+        args = dict(band="Rourke", where="Venue A", shows_folder="Rourke Shows", set_name="2026-11-24 Venue A",
+                    cameras={"usb": "USB camera", "guest-ab12": "Sam", "pixel-8a-28ed": "Front", "moto-x": "Moto"},
+                    desk={"11": "KICK", "12": "SNARE"}, start=1795930824.0, stop=1795933410.0,
+                    extras={"Phones/pixel-8a-28ed/VS_20261124_214030.mp4": self.phone},
+                    direct=[("moto-x", "VS_20261124_214031.mp4", 1795930831.0)])
+        args.update(kw)
+        return showfile.build("20261124-214024", self.show, **args)
+
+    def test_the_set_says_who_and_where(self):
+        j = self.build()
+        self.assertEqual({"v": 1, "id": "20261124-214024", "set": "2026-11-24 Venue A", "band": "Rourke", "where": "Venue A",
+                          "shows_folder": "Rourke Shows"}, {k: j[k] for k in ("v", "id", "set", "band", "where", "shows_folder")})
+
+    def test_cameras_by_name_with_ts_repackaged_as_mp4(self):
+        f = self.build()["files"]
+        self.assertEqual({"to": "Video/USB camera.mp4", "kind": "camera", "remux": True}, f["usb.ts"])
+        self.assertEqual("Video/USB camera 2.mp4", f["usb-2.ts"]["to"])            # the second clip, later in time
+        self.assertEqual("Video/Sam.mp4", f["guest-ab12.ts"]["to"])
+        self.assertEqual({"to": "Video/Front.mp4", "kind": "phone"}, f["Phones/pixel-8a-28ed/VS_20261124_214030.mp4"])
+
+    def test_a_phone_file_that_went_straight_to_the_mac_is_named_too(self):
+        self.assertEqual({"to": "Video/Moto.mp4", "kind": "phone"}, self.build()["direct"]["moto-x/VS_20261124_214031.mp4"])
+
+    def test_channels_by_the_desks_names_and_the_show_mix_as_one_full_show_file(self):
+        f = self.build()["files"]
+        self.assertEqual({"to": "Audio/11 KICK.wav", "kind": "channel", "usb": 11}, f["20261124-214024 Audio/Ch11.wav"])
+        self.assertEqual("Audio/11 KICK 2.wav", f["20261124-214024 Audio/Ch11-2.wav"]["to"])
+        self.assertEqual("Audio/14 CH 4.wav", f["20261124-214024 Audio/Ch14.wav"]["to"])
+        self.assertEqual({"to": "Full Show (desk).wav", "kind": "mix", "side": "L"}, f["20261124-214024 Audio/Ch07.wav"])
+        self.assertEqual("R", f["20261124-214024 Audio/Ch08.wav"]["side"])
+        self.assertEqual("Audio/gaps.log", f["20261124-214024 Audio/gaps.log"]["to"])
+
+    def test_the_pis_own_notes_go_out_of_sight(self):
+        f = self.build()["files"]
+        self.assertEqual(".video_streamer/vs-manifest.json", f["vs-manifest.json"]["to"])
+        self.assertEqual(".video_streamer/manifest.json", f["manifest.json"]["to"])
+        self.assertNotIn("show.json", f)
+
+    def test_missing_desk_names_are_said(self):
+        self.assertTrue(self.build(desk={})["desk_names_missing"])
+        self.assertFalse(self.build()["desk_names_missing"])
+
+    def test_write_is_atomic_and_read_back(self):
+        j = self.build()
+        showfile.write(self.show, j)
+        self.assertEqual(j, showfile.read(self.show))
+        self.assertEqual([], [n for n in os.listdir(self.show) if n.endswith(".tmp")])
+        self.assertIsNone(showfile.read(self.d))
+
+
+class KeepSentTests(unittest.TestCase):
+    def test_a_sent_and_cleared_file_keeps_its_name_and_new_ones_number_around_it(self):
+        old = {"files": {"a.ts": {"to": "Video/Front.mp4", "kind": "camera"}, "b.ts": {"to": "Video/Front 2.mp4", "kind": "camera"}}, "direct": {}}
+        new = {"files": {"b.ts": {"to": "Video/Front.mp4", "kind": "camera"}, "c.ts": {"to": "Video/Front 2.mp4", "kind": "camera"}}, "direct": {}}
+        got = showfile.keep_sent(old, new)["files"]
+        self.assertEqual("Video/Front.mp4", got["a.ts"]["to"])                    # gone from the Pi: kept as sent
+        self.assertNotEqual(got["b.ts"]["to"].lower(), "video/front.mp4")
+        self.assertEqual(3, len({v["to"].lower() for v in got.values()}))
+
+    def test_nothing_changed_is_the_same_file(self):
+        j = {"files": {"a.ts": {"to": "Video/Front.mp4", "kind": "camera"}}, "direct": {}}
+        self.assertEqual(j, showfile.keep_sent(j, j))
+
+
+class SetNamesTests(unittest.TestCase):
+    def test_sets_of_one_night_and_band_folder_number_in_start_order(self):
+        from datetime import datetime
+        from zoneinfo import ZoneInfo
+        t0 = datetime(2026, 11, 24, 21, 0, tzinfo=ZoneInfo("America/Los_Angeles")).timestamp() - 1795930000
+        sets = {"b": {"start": 200.0 + 1795930000 + t0, "band": "Rourke", "where": "Venue A"},
+                "a": {"start": 100.0 + 1795930000 + t0, "band": "Rourke", "where": "Venue A"},
+                "c": {"start": 300.0 + 1795930000 + t0, "band": "Pabsy", "where": "Venue A"}}
+        got = showfile.set_names(sets, lambda band: f"{band} Shows")
+        self.assertEqual(("Rourke Shows", "2026-11-24 Venue A"), got["a"])
+        self.assertEqual(("Rourke Shows", "2026-11-24 Venue A 2"), got["b"])
+        self.assertEqual(("Pabsy Shows", "2026-11-24 Venue A"), got["c"])
+
+
+if __name__ == "__main__":
+    unittest.main()

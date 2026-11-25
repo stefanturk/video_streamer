@@ -20,6 +20,7 @@ from . import net
 from . import autosend as autosend_mod
 from . import sender as sender_mod
 from . import setnames
+from . import showfile as showfile_mod
 from .collect import Collector
 from vsswitch.durable import write_atomic
 from .maclink import MacLink
@@ -72,6 +73,9 @@ MISSED_SHOWS_FORGET = 3   # shows in a row without a phone, then it is forgotten
 DEFAULTS = {"show": False, "live": False, "show_started": None, "output": "hdmi", "control": "auto", "band": None, "interval": 6.0, "silence_s": 4.0, "snapshot_every": 30,
             "size": "1080p", "angles": {}, "backdrop_set": {}, "auto_backdrop": True, "logo_on": {}, "watch_access": "off", "audio_delay_ms": 0, "quiet_mute": True, "film_code": "", "film_no_code": False, "guests_open": True, "public_open": False, "film_open": False,
             "copy_paused": False,       # the Pause button for automatic copying (2026-11-24)
+            "next_set": {"band": "", "where": ""},      # 2026-11-25: who plays the next set, and where (picked in Files)
+            "sets": {},                 # set id -> {start, stop, band, where, cameras, desk}: what show.json names each set
+            "desk_names": {},           # USB channel -> the desk's name, last read
             "keep_recordings": True,    # kept for old settings files: Stop show never deletes anything any more
             "drives_approved": [], "drives_ignored": [],   # lent drives the owner said yes / no to, by UUID
             "pin_hash": "", "pin_salt": "", "mac_url": "", "mac_key": "", "target": "",
@@ -923,6 +927,11 @@ class App:
                 if not a.get("usb"):
                     self.registry.queue(aid, {"cmd": "level"}); self._leveled.add(aid)
             self.log("show", on=True)
+            nxt = self.s.get("next_set") or {}
+            self.s.setdefault("sets", {})[setnames.stamp(t0)] = {
+                "start": t0, "stop": None, "band": nxt.get("band") or "", "where": nxt.get("where") or "",
+                "cameras": {aid: a.get("name") or aid for aid, a in self.s["angles"].items()}}
+            self._save()
             self._pi_rec_why = ""
             rs = getattr(self.engine, "record_start", None)
             if rs is not None:
@@ -1002,6 +1011,11 @@ class App:
             if self._show_t0 is not None and self._show_t1 is None:
                 self._show_t1 = self.now()
                 self._keep_show()
+                st = (self.s.get("sets") or {}).get(setnames.stamp(self._show_t0))
+                if st is not None:
+                    st["stop"] = self._show_t1
+                    st["cameras"] = dict(st.get("cameras") or {}, **{aid: a.get("name") or aid for aid, a in self.s["angles"].items()},
+                                         **(getattr(self, "_guest_names", None) or {}))
             self.log("show", on=False)
             for aid, a in self.s["angles"].items():
                 if not a.get("usb"):
@@ -1025,7 +1039,12 @@ class App:
             return False
         from .deskname import usb_names
         with self.lock:
-            self.s["desk_names"] = {str(k): v for k, v in sorted(usb_names(got).items())}; self._save()
+            self.s["desk_names"] = {str(k): v for k, v in sorted(usb_names(got).items())}
+            if self._show_t0 is not None:                     # the set being (or just) recorded keeps the names it was played with
+                st = (self.s.get("sets") or {}).get(setnames.stamp(self._show_t0))
+                if st is not None:
+                    st["desk"] = dict(self.s["desk_names"])
+            self._save()
         return True
 
     def _desk_names_soon(self):
@@ -1642,6 +1661,113 @@ class App:
             cards.append({"id": show, "title": autosend_mod.show_title(show), "video": video, "audio": audio, "status": status})
         return cards
 
+    # --- 2026-11-25: set names (band and where) and show.json --------------------------------------------------------------
+    OTHER_FOLDER = "Other recordings"
+
+    def set_next(self, band: Optional[str] = None, where: Optional[str] = None):
+        """Who plays the next set and where. While a set records, it is renamed too (the owner: change it during the set)."""
+        with self.lock:
+            nxt = dict(self.s.get("next_set") or {})
+            if band is not None:
+                nxt["band"] = setnames.safe(band)
+            if where is not None:
+                nxt["where"] = setnames.safe(where)
+            self.s["next_set"] = nxt; self._save()
+            live = setnames.stamp(self._show_t0) if self.s["show"] and self._show_t0 is not None else None
+        if live:
+            self.name_sets([live], band=band, where=where)
+
+    def name_sets(self, ids, band: Optional[str] = None, where: Optional[str] = None) -> list:
+        """Give sets a band and/or a where (several at once: "these two were Pabsy"). Their show.json is written again now, so the
+        Mac re-files them on the next send. Returns the ids changed."""
+        changed = []
+        with self.lock:
+            sets = self.s.setdefault("sets", {})
+            for sid in ids:
+                sid = str(sid)
+                if sid.startswith("Other "):
+                    continue                                   # phone clips from no set have no band
+                st = sets.setdefault(sid, {"start": autosend_mod.show_start(sid), "stop": None, "band": "", "where": "", "cameras": {}})
+                if band is not None:
+                    st["band"] = setnames.safe(band)
+                if where is not None:
+                    st["where"] = setnames.safe(where)
+                changed.append(sid)
+            self._save()
+        if changed and self._rec_root():
+            got, _ = self._phone_extras()
+            self.refresh_show_files(got)
+        return changed
+
+    def _shows_folder_of(self, band: str) -> str:
+        """'<Band> Shows', or what assets/<band>/band.json says ({"shows_folder": "Band A Shows"})."""
+        over = None
+        if band:
+            try:
+                with open(os.path.join(self.assets_dir, band, "band.json")) as fh:
+                    over = (json.load(fh) or {}).get("shows_folder")
+            except (OSError, ValueError, AttributeError):
+                over = None
+        return setnames.shows_folder(band, over)
+
+    def _direct_by_set(self, shows: list) -> dict:
+        """{set: [(phone, file, time)]} for phone files that went straight to the Mac, placed in their set by time like those on PI RECORD."""
+        files = []
+        for it in self.collector.copied_items():
+            if it.get("kind") == "mac":
+                t = autosend_mod.name_time(it.get("name") or "")
+                if t is not None:
+                    files.append((it["pid"], it["name"], "", t))
+        got, other = autosend_mod.assign([s for s in shows if not s.startswith("Other ")], files)
+        out = {}
+        for grp in (got, other):
+            for show, items in grp.items():
+                for rel in items:
+                    _, pid, name = rel.split("/", 2)
+                    out.setdefault(show, []).append((pid, name, autosend_mod.name_time(name) or 0.0))
+        return out
+
+    def refresh_show_files(self, extras_by_show: dict) -> list:
+        """(Re)write every set's show.json on PI RECORD, only where it changed (an unchanged file is not sent again). Returns the sets written."""
+        root = self._rec_root()
+        if not root:
+            return []
+        shows = self._shows_on_drive()
+        with self.lock:
+            sets = {k: dict(v) for k, v in (self.s.get("sets") or {}).items()}
+            angles = {aid: a.get("name") or aid for aid, a in self.s["angles"].items()}
+            desk_now = dict(self.s.get("desk_names") or {})
+        info = {}
+        for show in shows:
+            if show.startswith("Other "):
+                continue
+            st = sets.get(show) or {"start": autosend_mod.show_start(show), "band": "", "where": ""}
+            info[show] = st
+        names = showfile_mod.set_names({k: v for k, v in info.items() if v.get("start")}, self._shows_folder_of)
+        direct = self._direct_by_set(shows)
+        written = []
+        for show in shows:
+            folder = os.path.join(root, show)
+            if show.startswith("Other "):
+                day = show[len("Other "):]
+                band, where, shows_folder, set_name, st = "", "", self.OTHER_FOLDER, f"{day} Other", {}
+            else:
+                st = info.get(show) or {}
+                band, where = st.get("band") or "", st.get("where") or ""
+                shows_folder, set_name = names.get(show) or (setnames.UNNAMED_FOLDER, f"{show} {setnames.UNNAMED_SET}")
+            cams = dict(angles, **(st.get("cameras") or {}))
+            data = showfile_mod.build(show, folder, band=band, where=where, shows_folder=shows_folder, set_name=set_name,
+                                      cameras=cams, desk=st.get("desk") or desk_now, start=st.get("start"), stop=st.get("stop"),
+                                      extras=extras_by_show.get(show, {}), direct=direct.get(show, []))
+            old = showfile_mod.read(folder)
+            data = showfile_mod.keep_sent(old, data)
+            if old != data:
+                try:
+                    showfile_mod.write(folder, data); written.append(show)
+                except OSError as e:
+                    print("show.json: cannot write", show, e, flush=True)
+        return written
+
     def auto_send_tick(self) -> bool:
         """2026-11-24 (the owner): whenever nothing records, the Mac helper is ready and copying is not paused, send the oldest show with
         anything not yet on the Mac (its folder plus its phones' 4K). The Pi's copy is cleared only when the helper is the archive (the 2TB).
@@ -1662,6 +1788,7 @@ class App:
             except OSError as e:
                 print("auto send: no folder for", name, e, flush=True); continue
             got[name] = extras
+        self.refresh_show_files(got)                   # every set's show.json first: the Mac files nothing without it
         archive = bool((getattr(link, "info", None) or {}).get("archive"))
         now = time.monotonic()
         backoff = getattr(self, "_send_backoff", {})

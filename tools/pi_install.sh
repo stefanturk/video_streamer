@@ -187,3 +187,13 @@ echo \"helper_sd: \$(systemctl is-active video_helper_sd 2>/dev/null)  video_str
 
 # The mixer relay (HomeNet -> :8200 -> the mixer): its own small service, installed the same way every time.
 if [ $START = 1 ]; then tools/pi_mixer_relay.sh || echo "warning: the mixer relay did not install (the show itself is fine)"; fi
+
+# This Mac's helper (tools/mac_helper.sh install): the Pi learns its name and key here, so the iPad never asks for them (2026-11-24).
+# <name>.local resolves on the Pi through avahi, so the Mac's changing address does not matter.
+if [ $START = 1 ] && [ -s "$HOME/.video_streamer_helper/key" ]; then
+  MAC_URL="http://$(scutil --get LocalHostName 2>/dev/null || hostname -s).local:9300"
+  MAC_KEY="$(tr -cd 'A-Za-z0-9_-' < "$HOME/.video_streamer_helper/key")"
+  sleep 3
+  "$PISSH" "curl -s -m 5 -X POST -H 'Content-Type: application/json' -d '{\"url\":\"$MAC_URL\",\"key\":\"$MAC_KEY\"}' http://127.0.0.1:9200/api/mac >/dev/null && echo 'the Pi knows this Mac: $MAC_URL'" \
+    || echo "note: could not tell the Pi about this Mac (it can be set in Files later)"
+fi

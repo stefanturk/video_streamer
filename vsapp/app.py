@@ -1401,16 +1401,17 @@ class App:
             for name, extras in other.items():
                 os.makedirs(os.path.join(root, name), exist_ok=True)       # a home for phone files from no show
                 got[name] = extras
+            archive = bool((getattr(link, "info", None) or {}).get("archive"))
             for show in sorted(self._shows_on_drive(), key=lambda n: (autosend_mod.show_start(n) or 0, n)):
                 extras = got.get(show, {})
-                if autosend_mod.work_left(os.path.join(root, show), extras, rec.get(show, {})):
-                    archive = bool((getattr(link, "info", None) or {}).get("archive"))
-                    self.send_show(show, delete_after=archive, extras=extras, skip=rec.get(show, {}), auto=True)
+                if autosend_mod.work_left(os.path.join(root, show), extras, rec.get(show, {}), archive):
+                    self.send_show(show, delete_after=archive, extras=extras, skip=autosend_mod.done_record(rec.get(show, {}), archive),
+                                   auto=True, archive=archive)
                     return True
             return False
 
     def send_show(self, show: str = "", delete_after: bool = False, extras: Optional[dict] = None, skip: Optional[dict] = None,
-                  auto: bool = False) -> dict:
+                  auto: bool = False, archive: bool = False) -> dict:
         """Send a recorded show to the Mac helper, one file at a time (by hand, or by auto_send_tick). The Pi's own copy goes only per
         verified file, and only with delete_after."""
         with self.lock:
@@ -1443,7 +1444,8 @@ class App:
                 out = {"verified": r.verified, "failed": [list(f) for f in r.failed], "deleted": r.deleted, "cancelled": r.cancelled}
                 if r.sent:
                     with self.lock:
-                        rec = self._sent_record(); rec.setdefault(show, {}).update(r.sent)
+                        rec = self._sent_record()
+                        rec.setdefault(show, {}).update({k: (v[:2] + [bool(archive)] if k not in (skip or {}) else v) for k, v in r.sent.items()})
                         write_atomic(self._sent_path(), json.dumps(rec))
             except Exception as e:                     # never let a thread die silently: say what went wrong
                 out = {"failed": [["", str(e)]]}

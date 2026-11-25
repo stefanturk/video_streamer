@@ -520,6 +520,14 @@ class AppTests(unittest.TestCase):
         self.assertTrue(os.path.exists(self.vid)); self.assertTrue(os.path.exists(os.path.join(show, "Front.ts")))
         self.assertFalse(self.app.auto_send_tick())                                 # remembered as sent
 
+    def test_sent_to_the_macs_disk_it_goes_again_once_the_2tb_is_there_and_only_then_is_cleared(self):
+        show = self._auto_setup(archive=False)
+        self.assertTrue(self.app.auto_send_tick()); self._wait_send()
+        self.assertTrue(os.path.exists(self.vid))
+        self.helper.archive = True; self.app.targets["mac"].info = {"archive": True}       # the 2TB was plugged into the Mac
+        self.assertTrue(self.app.auto_send_tick()); self._wait_send()
+        self.assertFalse(os.path.exists(self.vid)); self.assertFalse(os.path.exists(os.path.join(show, "Front.ts")))
+
     def test_nothing_is_sent_during_a_show_or_while_paused(self):
         self._auto_setup()
         self.app.start_show()

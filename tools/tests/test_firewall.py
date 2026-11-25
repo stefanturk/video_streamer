@@ -29,6 +29,8 @@ def accepted(proto):
 class WifiGuardTests(unittest.TestCase):
     def test_the_wifi_may_reach_the_pages_the_control_room_and_the_video_ports(self):
         self.assertTrue({80, 443, 9200, 8889, 9300} <= accepted("tcp"))                 # 9300: phones send their 4K to the Pi's SD helper
+        # 2026-11-24: a phone that reached the Pi over the Wi-Fi uploaded to PI RECORD's helper on that same address and hung (dropped)
+        self.assertTrue({9301, 9302} <= accepted("tcp"))
         self.assertTrue({8189, 5353} <= accepted("udp"))
         self.assertTrue(set(range(9100, 9132)) <= accepted("udp"))                    # SRT ports for up to 32 angles
 

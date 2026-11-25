@@ -90,6 +90,13 @@ class WorkLeftTests(unittest.TestCase):
         self.assertTrue(work_left(self.d, {"Phones/8a/VS_1.mp4": p}, {}))
         self.assertFalse(work_left(self.d, {"Phones/8a/VS_1.mp4": p}, {"Phones/8a/VS_1.mp4": [5, os.path.getmtime(p)]}))
 
+    def test_sent_to_a_non_archive_counts_as_done_only_while_no_archive_is_there(self):
+        p = self.put("usb.ts")
+        rec = {"usb.ts": [5, os.path.getmtime(p), False]}
+        self.assertFalse(work_left(self.d, {}, rec, archive=False))
+        self.assertTrue(work_left(self.d, {}, rec, archive=True))
+        self.assertFalse(work_left(self.d, {}, {"usb.ts": [5, os.path.getmtime(p), True]}, archive=True))
+
     def test_a_file_that_changed_since_it_was_sent_is_work_again(self):
         p = self.put("usb.ts", 5)
         rec = {"usb.ts": [5, os.path.getmtime(p)]}

@@ -75,9 +75,16 @@ def assign(shows: List[str], files) -> Tuple[Dict[str, Dict[str, str]], Dict[str
     return got, other
 
 
-def work_left(show_dir: str, extras: Dict[str, str], record: Dict[str, list]) -> bool:
+def done_record(record: Dict[str, list], archive: bool) -> Dict[str, list]:
+    """The entries that count as sent now: [size, mtime, on_archive]. One sent to a Mac's own disk counts only while no archive (the 2TB)
+    is there; once it is, the file goes again so it lands on the 2TB and the Pi may clear its copy."""
+    return {k: v for k, v in record.items() if not archive or len(v) < 3 or v[2]}
+
+
+def work_left(show_dir: str, extras: Dict[str, str], record: Dict[str, list], archive: bool = False) -> bool:
     """Anything in this show not yet sent as it is now (size and modification time as recorded when the helper verified it)?
     The show's own notes (manifest.json, vs-manifest.json) are not work by themselves."""
+    record = done_record(record, archive)
     def changed(rel, path):
         try:
             st = os.stat(path)

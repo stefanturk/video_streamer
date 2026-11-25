@@ -218,9 +218,19 @@ class AppTests(unittest.TestCase):
         self.assertEqual([{"cmd": "delete", "id": "1", "name": "VS_1.mp4", "size": "5000000000", "force": "0"}], d)
         self.assertEqual([], [c for c in self.app.report(rep("a", recording=False), "1.2.3.4")["commands"] if c["cmd"] == "delete"])
 
+    def test_a_filed_video_stays_on_the_phone_30_days_unless_it_is_nearly_full(self):
+        day = 86400; self.t[0] = 100 * day
+        old = [{"id": 1, "name": "VS_1.mp4", "size": 5_000_000_000, "t": 100 * day - 10 * day}]
+        self.app.report(rep("a", recording=False, files=old), "1.2.3.4")
+        self.app.collector.verified("a", 1, "VS_1.mp4", 5_000_000_000, "f" * 64, kind="pi-record")
+        dels = lambda **kw: [c["id"] for c in self.app.report(rep("a", recording=False, files=old, **kw), "1.2.3.4")["commands"] if c["cmd"] == "delete"]
+        self.assertEqual([], dels(free_gb=80, total_gb=100))                              # 10 days old, plenty of room: kept
+        self.assertEqual(["1"], dels(free_gb=20, total_gb=100))                           # under 30% free: the oldest filed goes
+
     def test_delete_is_all_or_nothing(self):
         self.app.report(rep("a", recording=False, files=self._files(1, 2)), "1.2.3.4")
         self.app.collector.verified("a", 1, "VS_1.mp4", 5_000_000_000, "f" * 64, kind="pi-record")
+        self.t[0] += 31 * 86400                                                           # past the 30 days they are kept
         with self.assertRaises(ValueError): self.app.delete_files("a", [1, 2])
         cmds = self.app.report(rep("a", recording=False, files=self._files(1, 2)), "1.2.3.4")["commands"]
         self.assertEqual(["1"], [c["id"] for c in cmds if c["cmd"] == "delete"])         # only the copied one (cleared by itself), never 2
@@ -398,6 +408,7 @@ class AppTests(unittest.TestCase):
         self.app.start_show()
         self.assertNotIn("delete", self._cmds("a", recording=True, files=self._files(1, 2)))
         self.app.stop_show()
+        self.t[0] += 31 * 86400
         cmds = self.app.report(rep("a", recording=False, files=self._files(1, 2)), "1.2.3.4")["commands"]
         dels = [c for c in cmds if c["cmd"] == "delete"]
         self.assertEqual([("1", "0")], [(c["id"], c["force"]) for c in dels])        # only the verified one, never forced

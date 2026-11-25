@@ -19,6 +19,7 @@ from . import assets as assets_mod
 from . import net
 from . import autosend as autosend_mod
 from . import sender as sender_mod
+from . import retention
 from . import setnames
 from . import showfile as showfile_mod
 from .collect import Collector
@@ -1973,13 +1974,19 @@ class App:
     CLEAR_RETRY_S = 120
 
     def _auto_clear(self, aid: str) -> List[dict]:
-        """Delete commands for files this phone still holds that are verified on the drive (2026-11-24, the owner: the phone clears
-        itself once PI RECORD has a verified copy). Never during a show, never forced, each file asked again only after CLEAR_RETRY_S."""
+        """Delete commands for files this phone still holds that are verified on the drive and old enough (2026-11-25, the owner: keep a
+        filed recording 30 days, sooner only when the phone is under 30% free, oldest first: vsapp/retention.py). Never during a show,
+        never forced, each file asked again only after CLEAR_RETRY_S."""
         if self.s["show"]:
             return []
         out, now = [], self.now()
-        for f in self.registry.files_of(aid):
-            if f.get("pending") or not self.collector.may_clear(aid, f):
+        files = [f for f in self.registry.files_of(aid) if not f.get("pending") and self.collector.may_clear(aid, f)]
+        last = self.registry.last_of(aid) or {}
+        ids = set(retention.pick(files, now, free_gb=last.get("free_gb"), total_gb=last.get("total_gb"),
+                                 keep_days=self.s.get("keep_days", retention.KEEP_DAYS),
+                                 min_free_pct=self.s.get("min_free_pct", retention.MIN_FREE_PCT)))
+        for f in files:
+            if f["id"] not in ids:
                 continue
             k = (aid, f["id"])
             if now - self._clear_told.get(k, -1e9) < self.CLEAR_RETRY_S:

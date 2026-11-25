@@ -110,6 +110,20 @@ class CollectorTests(unittest.TestCase):
         self.phone("here", [f(1)], battery_pct=90); self.c.request("here")
         self.assertTrue(self.state("here"))
 
+    def test_a_phone_that_died_mid_upload_gives_the_slot_to_the_next_and_resumes_when_back(self):
+        """2026-11-24: the Pixel 8a's battery died at 88% of a file; it kept the only slot, so the 7a and the Moto waited for it."""
+        self.phone("dead", [f(1), f(2)], battery_pct=50); self.c.request("dead")
+        first = self.state("dead")[0]
+        self.phone("next", [f(1)], battery_pct=50); self.c.request("next")
+        self.assertEqual([], self.state("next"))                          # one at a time while "dead" is still there
+        self.t[0] += 60                                                   # "dead" has not reported for a minute
+        self.phone("next", [f(1)], battery_pct=50)
+        self.assertTrue(self.state("next"))                               # the slot moved on
+        self.c.verified("next", 1, f(1)["name"], f(1)["size"], "c" * 64)
+        self.phone("dead", [f(1), f(2)], battery_pct=40)                  # back (charged): the same file again, same token = it resumes
+        back = self.state("dead")
+        self.assertEqual((first["id"], first["token"]), (back[0]["id"], back[0]["token"]))
+
     def test_a_running_upload_is_never_pushed_aside_by_a_lower_battery_phone(self):
         self.phone("a", [f(1)], battery_pct=90); self.c.request("a"); self.assertTrue(self.state("a"))
         self.phone("b", [f(1)], battery_pct=2); self.c.request("b")

@@ -151,11 +151,13 @@ class Collector:
         pct, sm = last.get("battery_pct"), last.get("storage_minutes_left")
         return (1 if last.get("charging") else 0, 101 if pct is None else pct, 1e9 if sm is None else sm, self._asked.get(pid, 0))
 
+    def _fresh(self, p: str) -> bool:
+        a = self.registry.age(p)
+        return a is not None and a <= FRESH_S
+
     def _first_in_line(self, pid: str) -> bool:
         """Is this phone the one that should take a free slot, among the phones that are here and waiting?"""
-        def fresh(p):
-            a = self.registry.age(p)
-            return a is not None and a <= FRESH_S
+        fresh = self._fresh
         here = [p for p, q in self._queue.items() if q and p not in self._active and fresh(p)]
         if fresh(pid) and pid not in here:
             here.append(pid)
@@ -216,6 +218,12 @@ class Collector:
                     if not q:
                         return []
             if pid not in self._active:
+                for other in [p for p in self._active if p != pid and not self._fresh(p)]:
+                    # A phone that stopped reporting mid-file (battery died, app closed, walked off) frees the slot for the next one.
+                    # Its file stays first in its own queue and the token is the same, so when it is back it carries on from the bytes
+                    # the helper already has (2026-11-24: the 8a died at 88% and held up the 7a and the Moto).
+                    self._active.pop(other, None); self._rate.pop(other, None)
+                    self.log("collect_slot_freed", angle=other, why="not heard from")
                 if len(self._active) >= MAX_ACTIVE or not self._first_in_line(pid):
                     return []
                 files = {x["id"]: x for x in self.registry.files_of(pid)}

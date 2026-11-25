@@ -5,7 +5,8 @@
 #   tools/mac_helper.sh uninstall  stop starting it at login
 #   tools/mac_helper.sh run        the supervisor itself (what launchd runs): the 2TB when it is plugged in (the archive: the Pi may then
 #                                  clear its copy), else this Mac's own disk; it switches within ~5 s when the 2TB comes or goes
-#   tools/mac_helper.sh start [dest] | stop | status | key     by hand, as before (start [dest] = one fixed folder, no switching)
+#   tools/mac_helper.sh start         by hand: the 2TB if it is plugged in (the archive), else this Mac's disk; stop | status | key
+#   tools/mac_helper.sh start <folder> one fixed folder (never counted as the archive)
 # While it runs it costs almost nothing: it only listens, and wakes up when the Pi polls or sends a piece.
 HERE="$(cd "$(dirname "$0")" && pwd)"
 STATE="$HOME/.video_streamer_helper"; PIDF="$STATE/pid"; PORT=9300
@@ -69,9 +70,15 @@ PLIST
     launchctl unload -w "$AGENT" 2>/dev/null; rm -f "$AGENT"; echo "no longer started at login";;
   start)
     if alive; then echo "already running (pid $(cat "$PIDF"))"; else
-      DEST="${2:-$HOME/Movies/VideoStreamer}"
+      key >/dev/null
+      if [ -z "$2" ] && [ -d "$ARCHIVE_VOL" ]; then
+        # no folder given and the 2TB is plugged in: the archive, so the Pi may clear its copy of each file verified there
+        DEST="$ARCHIVE_DEST"; mkdir -p "$DEST"; EXTRA=(--archive --require-mount --label 2TB --kind mac); ST="$STATE/2tb"
+      else
+        DEST="${2:-$MAC_DEST}"; EXTRA=(--label "Mac disk" --kind mac); ST="$STATE/mac"
+      fi
       # caffeinate -i keeps the Mac from idle-sleeping only while the helper runs; the helper itself needs no other power setting
-      nohup caffeinate -i python3 "$HERE/mac_helper.py" --dest "$DEST" --state "$STATE" --port $PORT >>"$STATE/helper.out" 2>&1 &
+      nohup caffeinate -i python3 "$HERE/mac_helper.py" --dest "$DEST" --state "$ST" --port $PORT "${EXTRA[@]}" >>"$STATE/helper.out" 2>&1 &
       echo $! >"$PIDF"; sleep 1
       alive || { echo "failed to start, see $STATE/helper.out"; exit 1; }
     fi

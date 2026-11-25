@@ -51,7 +51,9 @@ def logo_cmd(ffmpeg: str, video_fd: int, logo: str, width: int = LOGO_WIDTH["108
     return ([ffmpeg, "-hide_banner", "-loglevel", "error", "-fflags", "+genpts", "-probesize", "32768", "-analyzeduration", "0",
              "-f", "mpegts", "-i", f"/dev/fd/{video_fd}", "-loop", "1", "-framerate", "30", "-i", logo,
              "-filter_complex", graph, "-map", "[o]"] + encoder_args(encoder or default_encoder(), rate) +
-            ["-pix_fmt", "yuv420p", "-an", "-muxdelay", "0", "-muxpreload", "0", "-flush_packets", "1", "-f", "mpegts", "pipe:1"])
+            # the rate is said, not guessed: from a 32 KB probe ffmpeg often can't tell it, and the Pi's encoder then refuses to start
+            # ("Failed enabling i/p port, ret -3", 2026-11-24). Not passthrough: with it the Mac's ffmpeg 8 gave out no picture.
+            ["-r", "30", "-pix_fmt", "yuv420p", "-an", "-muxdelay", "0", "-muxpreload", "0", "-flush_packets", "1", "-f", "mpegts", "pipe:1"])
 
 
 def enable_command(visible: bool, at: Optional[float] = None) -> bytes:

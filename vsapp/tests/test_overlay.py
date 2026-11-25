@@ -30,6 +30,15 @@ class CommandTests(unittest.TestCase):
         self.assertEqual("h264_v4l2m2m", default_encoder("linux"))
         self.assertIn("h264_v4l2m2m", logo_cmd("ffmpeg", 7, "/a/l.png", encoder=default_encoder("linux")))
 
+    def test_the_encoder_is_told_the_frame_rate_not_left_to_guess(self):
+        """2026-11-24 on the Pi: with a 32 KB probe ffmpeg often can't guess the rate, the Pi's encoder is then started with none and
+        refuses ("output set status ON failed: err=No such process", dmesg "Failed enabling i/p port, ret -3"), so Logo never showed.
+        Saying 30 fps fixed it 3 of 3 (90 frames in, 90 out)."""
+        for enc in ("h264_v4l2m2m", "h264_videotoolbox", "libx264"):
+            c = logo_cmd("ffmpeg", 7, "/a/l.png", encoder=enc)
+            self.assertEqual("30", c[c.index("-r") + 1], enc)
+            self.assertLess(c.index("-map"), c.index("-r"), "an output option, after the inputs")
+
     def test_the_typed_command_is_the_key_then_one_line(self):
         self.assertEqual(b"coverlay@lg -1 enable 1\n", enable_command(True))
         self.assertEqual(b"coverlay@lg -1 enable 0\n", enable_command(False))

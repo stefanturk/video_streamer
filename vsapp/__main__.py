@@ -144,6 +144,8 @@ def main(argv=None):
     if a.multitrack_port and a.record_dir:
         from vsswitch.multitrack import MultitrackRecorder
         app.multitrack = MultitrackRecorder(port=a.multitrack_port, floor_bytes=int(a.record_floor_gb * 1e9), allow_root=a.record_allow_root, log=print)
+        from .deskname import read_names
+        app.desk_names = read_names            # the desk's channel names for the WAVs (listen only)
     from .health import HealthMonitor
     tele_dir = os.path.join(os.path.dirname(os.path.abspath(settings)), "telemetry")
     app.health = HealthMonitor(engine, None if a.sim else tele_dir, app.read_rig, mtx_api=a.mtx_api)

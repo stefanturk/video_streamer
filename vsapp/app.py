@@ -127,6 +127,8 @@ class App:
         self._show_seen: set = set()              # phones heard from during the current show (missed-show count)
         self._snoozed: set = set()                # (phone, kind) prompts the operator put off with 'Not now'
         self.multitrack = None                    # vsswitch.multitrack.MultitrackRecorder (the desk's channels, one WAV each) or None
+        self.desk_names = None                    # () -> {desk input: name} | None (vsapp.deskname.read_names on the Pi): names the set's WAVs
+        self._desk_threads = []
         self._mt_why = ""
         self._send: dict = {}                     # the show being sent to the Mac right now (or the last one's outcome)
         self._send_stop = threading.Event()
@@ -937,6 +939,7 @@ class App:
                     self._mt_why = "no recording drive: the desk's channels are not being recorded"
                 if self._mt_why:
                     self.log("multitrack_off", why=self._mt_why)
+                self._desk_names_soon()
             self._usb_resize()                        # 4K while the Pi records it (and then off the live picture)
             self._decide()
             self.changed.notify_all()                 # every phone hears record=true now, not at its next poll
@@ -1011,6 +1014,32 @@ class App:
             rstop()
         if self.multitrack is not None:
             self.multitrack.stop()
+            self._desk_names_soon()               # a channel renamed during the set counts
+
+    def refresh_desk_names(self) -> bool:
+        """Ask the desk for its channel names (2026-11-25: the set's WAVs say "11 KICK.wav"). The last good names stay when the desk
+        can't be reached. True when the desk answered."""
+        reader = self.desk_names
+        got = reader() if reader is not None else None
+        if got is None:
+            return False
+        from .deskname import usb_names
+        with self.lock:
+            self.s["desk_names"] = {str(k): v for k, v in sorted(usb_names(got).items())}; self._save()
+        return True
+
+    def _desk_names_soon(self):
+        """In the background: the desk can take seconds to answer, and Record and Stop never wait for it."""
+        if self.desk_names is None:
+            return
+        def run():
+            try:
+                self.refresh_desk_names()
+            except Exception as e:                # never takes the show down
+                self.log("desk_names_error", why=str(e)[:200])
+        th = threading.Thread(target=run, daemon=True, name="desk-names")
+        self._desk_threads = [t for t in self._desk_threads if t.is_alive()] + [th]
+        th.start()
 
     def set_keep_recordings(self, on: bool):
         with self.lock:

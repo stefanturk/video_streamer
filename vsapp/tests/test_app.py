@@ -435,6 +435,28 @@ class AppTests(unittest.TestCase):
         self.app.stop_show()
         self.assertEqual(("stop",), mt.calls[-1])
 
+    def test_the_desks_channel_names_are_read_and_the_last_good_ones_kept(self):
+        # 2026-11-25: a set's WAVs say "11 KICK.wav"; a desk that can't be reached keeps the names read before
+        self.app.desk_names = lambda: {1: "KICK", 2: "SNARE"}
+        self.assertTrue(self.app.refresh_desk_names())
+        self.assertEqual({"11": "KICK", "12": "SNARE"}, self.app.s["desk_names"])
+        self.app.desk_names = lambda: None
+        self.assertFalse(self.app.refresh_desk_names())
+        self.assertEqual({"11": "KICK", "12": "SNARE"}, self.app.s["desk_names"])
+
+    def test_record_and_stop_read_the_desk_names_only_with_the_multitrack_on(self):
+        calls = []
+        self.app.desk_names = lambda: calls.append(1) or {3: "TOM"}
+        self.app.start_show(); self.app.stop_show()
+        self.assertEqual([], calls)                                   # no multitrack: nothing to name
+        root = tempfile.mkdtemp()
+        self.app.engine.recorder = type("R", (), {"root": root, "dir": os.path.join(root, "s"), "show": "s"})()
+        self.app.multitrack = self._MT()
+        self.app.start_show(); self.app.stop_show()
+        for th in list(self.app._desk_threads):
+            th.join(5)
+        self.assertEqual(2, len(calls)); self.assertEqual({"13": "TOM"}, self.app.s["desk_names"])
+
     def test_a_multitrack_that_cannot_start_is_said_plainly_and_the_show_goes_on(self):
         root = tempfile.mkdtemp()
         self.app.engine.recorder = type("R", (), {"root": root, "dir": os.path.join(root, "show"), "show": "show"})()

@@ -928,6 +928,7 @@ class App:
                     self.registry.queue(aid, {"cmd": "level"}); self._leveled.add(aid)
             self.log("show", on=True)
             nxt = self.s.get("next_set") or {}
+            self._nudge = self._nudge_for(t0, nxt.get("band") or "")
             self.s.setdefault("sets", {})[setnames.stamp(t0)] = {
                 "start": t0, "stop": None, "band": nxt.get("band") or "", "where": nxt.get("where") or "",
                 "cameras": {aid: a.get("name") or aid for aid, a in self.s["angles"].items()}}
@@ -1609,6 +1610,12 @@ class App:
                                                     "size_gb": round(c["size"] / 1e9, 2), "phone": False, "pi": False,
                                                     "mac": "2tb" if c["archive"] else "mac"})
         names = set(self._shows_on_drive() if root else []) | set(rec) | set(on_phone)
+        with self.lock:
+            set_info = {k: dict(v) for k, v in (self.s.get("sets") or {}).items()}
+        for n in names:
+            if not n.startswith("Other ") and n not in set_info and autosend_mod.show_start(n):
+                set_info[n] = {"start": autosend_mod.show_start(n), "band": "", "where": ""}
+        set_names = showfile_mod.set_names({k: v for k, v in set_info.items() if v.get("start")}, self._shows_folder_of)
         cards = []
         for show in sorted(names, key=lambda n: (autosend_mod.show_start(n) or 0, n), reverse=True)[:limit]:
             folder = os.path.join(root, show) if root else ""
@@ -1658,7 +1665,14 @@ class App:
             places = [v["mac"] for v in video] + ([audio["mac"]] if audio else [])
             status = ("safe" if places and all(p == "2tb" for p in places) else "on_mac" if places and all(places) else
                       "on_phones" if any(v["phone"] for v in video) else "on_pi")
-            cards.append({"id": show, "title": autosend_mod.show_title(show), "video": video, "audio": audio, "status": status})
+            st = set_info.get(show) or {}
+            band, where = st.get("band") or "", st.get("where") or ""
+            folder_name = (set_names.get(show) or ("", ""))[1]
+            t0 = st.get("start") or autosend_mod.show_start(show)
+            title = (f"{band} at {where}" if band and where else band or where or
+                     ("Phone videos from no set" if show.startswith("Other ") else setnames.UNNAMED_SET))
+            cards.append({"id": show, "title": title, "when": setnames.title(t0) if t0 else show, "band": band, "where": where,
+                          "set": folder_name, "video": video, "audio": audio, "status": status})
         return cards
 
     # --- 2026-11-25: set names (band and where) and show.json --------------------------------------------------------------
@@ -1674,6 +1688,9 @@ class App:
                 nxt["where"] = setnames.safe(where)
             self.s["next_set"] = nxt; self._save()
             live = setnames.stamp(self._show_t0) if self.s["show"] and self._show_t0 is not None else None
+            self._nudge = None                                 # answered
+        if band is not None and nxt["band"] in self.assets and nxt["band"] != self.s.get("band"):
+            self.set_band(nxt["band"])                         # a band with its own logos and videos: the screen follows
         if live:
             self.name_sets([live], band=band, where=where)
 
@@ -1698,6 +1715,35 @@ class App:
             got, _ = self._phone_extras()
             self.refresh_show_files(got)
         return changed
+
+    NUDGE_S = 10.0          # the "Still Rourke?" line shows this long, never blocking anything
+    BACK_TO_BACK_S = 900.0  # a set starting this soon after the last one is the same band carrying on: no nudge
+
+    def _nudge_for(self, t0: float, band: str) -> Optional[dict]:
+        """Record pressed with the same band as the night's last set, after a break: maybe another band forgot to be named."""
+        if not band:
+            return None
+        prev = [v for v in (self.s.get("sets") or {}).values() if (v.get("stop") or 0) and (v.get("start") or 0) < t0]
+        if not prev:
+            return None
+        last = max(prev, key=lambda v: v.get("start") or 0)
+        if last.get("band") != band or setnames.night_date(last["start"]) != setnames.night_date(t0) or t0 - last["stop"] < self.BACK_TO_BACK_S:
+            return None
+        return {"band": band, "until": t0 + self.NUDGE_S}
+
+    def naming_view(self) -> dict:
+        """Files' Band and Where pickers: the next set, the bands with their own logos and videos, the bands typed before, past venues."""
+        sets = (self.s.get("sets") or {}).values()
+        nxt = dict({"band": "", "where": ""}, **(self.s.get("next_set") or {}))
+        known = sorted(self.assets)
+        typed = sorted({v.get("band") for v in sets if v.get("band")} | ({nxt["band"]} if nxt["band"] else set()) - set(known), key=str.lower)
+        venues = sorted({v.get("where") for v in sets if v.get("where")} | ({nxt["where"]} if nxt["where"] else set()), key=str.lower)
+        out = {"next": nxt, "bands_with_logo": known, "bands_typed": typed, "venues": venues,
+               "recording": setnames.stamp(self._show_t0) if self.s["show"] and self._show_t0 is not None else None}
+        nd = getattr(self, "_nudge", None)
+        if nd and self.now() < nd["until"]:
+            out["nudge"] = {"band": nd["band"]}
+        return out
 
     def _shows_folder_of(self, band: str) -> str:
         """'<Band> Shows', or what assets/<band>/band.json says ({"shows_folder": "Band A Shows"})."""
@@ -1981,7 +2027,8 @@ class App:
                     "show": bool(self.s["show"]),
                     "guest_videos": guest_videos, "sending": self.send_view(),
                     "drives": self.drives_view(),
-                    "pi_record": self._pi_record_state(), "shows": shows, "activity": self.activity_view()}
+                    "pi_record": self._pi_record_state(), "shows": shows, "activity": self.activity_view(),
+                    "naming": self.naming_view()}
 
     def _pi_record_state(self) -> dict:
         rs = getattr(self.engine, "record_status", None)
@@ -2641,7 +2688,7 @@ class App:
                                "away": away, "hidden": away and self.now() - self._boot_t >= AWAY_HIDE_S})
             levels, no_signal = self._last_audio
             q = self._quiet()
-            return {"show": self.s["show"], "live": self._streaming(), "mode": self._mode(), "output": self.s["output"], "control": self.s["control"], "band": self.s["band"], "bands": sorted(self.assets),
+            return {"show": self.s["show"], "live": self._streaming(), "mode": self._mode(), "output": self.s["output"], "control": self.s["control"], "band": self.s["band"], "bands": sorted(self.assets), "naming": self._safe(self.naming_view) or {},
                     "has_logo": self._quiet() is not None, "angles": angles,
                     "sources": [{"id": x["id"], "kind": x["kind"], "name": x["name"], "quiet": x["id"] == (q or {}).get("id"),
                                  "in_set": x["id"] in self._backdrop_set()} for x in assets_mod.sources(self.assets, self.s["band"])],

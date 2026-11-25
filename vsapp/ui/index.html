@@ -209,6 +209,10 @@ body{display:grid;grid-template-columns:clamp(150px,15vw,210px) minmax(0,1fr) cl
 .actcard{width:100%;text-align:left;background:var(--panel2);border:1px solid var(--line);border-radius:10px;padding:7px 9px;font-size:11.5px;line-height:1.3;color:var(--text);cursor:pointer}
 .actcard .abar{display:block;height:4px;border-radius:2px;background:#2a2a2a;margin-top:5px;overflow:hidden}.actcard .abar i{display:block;height:100%;background:var(--accent);width:0;transition:width .6s}
 .actcard.ok{border-color:rgba(68,224,122,.35)}.actcard.warn{border-color:rgba(224,192,68,.45)}.actcard.rec{border-color:rgba(224,32,32,.45)}
+.namebox{border:1px solid var(--line,#333);border-radius:12px;padding:10px 12px;margin:8px 0 12px}.namebox .nrow{display:flex;flex-wrap:wrap;gap:6px;align-items:center;margin-top:6px}
+.nchip{border:1px solid var(--line,#444);background:none;color:inherit;border-radius:16px;padding:5px 11px;font:inherit;font-size:13px}.nchip.on{background:var(--accent,#2f6fed);border-color:transparent;color:#fff}.nchip small{opacity:.7;margin-left:4px}
+.namebox input{flex:1;min-width:140px}.tick{width:22px;height:22px;border-radius:6px;border:1px solid var(--line,#555);background:none;color:inherit;margin-right:8px;font-size:13px;line-height:1}.tick.on{background:var(--accent,#2f6fed);color:#fff;border-color:transparent}
+.nudge{font-size:12px;background:#3a2f12;color:#f2d38a;border-radius:6px;padding:5px 7px;cursor:pointer}.nudge b{text-decoration:underline}
 .acheck{font-size:11.5px;line-height:1.3;display:flex;flex-direction:column;gap:3px}.acheck .ok{color:var(--ok)}.acheck .bad{color:#fff;background:#b3242a;border-radius:6px;padding:4px 6px;font-weight:700}
 .fcard{background:var(--panel2);border:1px solid var(--line);border-radius:12px;padding:11px 12px;margin:10px 0}
 .fcard.safe{border-color:#1f5a35}
@@ -238,6 +242,7 @@ body{display:grid;grid-template-columns:clamp(150px,15vw,210px) minmax(0,1fr) cl
   <div class="slabel">Sound</div>
   <div class="omtr" id="omtr" title="The show's sound (desk 7+8) against the quiet line. Tap for the sound settings."><i id="ol"></i><em id="qline"></em><span id="otxt"></span></div>
   <div class="acheck" id="acheck" hidden></div>
+  <div class="nudge" id="nudge" hidden></div>
   <button class="btn" id="hidebtn" title="Tuck away phones that are not connected">Hide offline</button>
 </aside>
 
@@ -374,7 +379,7 @@ function paintNeeds(){
   });
 }
 function readyBanner(){
-  rigChip(); paintHide(); troubleWatch(); paintFilesBadge(); paintNeeds(); paintActivity(); paintAudioCheck();
+  rigChip(); paintHide(); troubleWatch(); paintFilesBadge(); paintNeeds(); paintActivity(); paintAudioCheck(); paintNudge();
   if (prevShow === true && S.show === false && S.report && S.report.seconds > 5) openShowOver();     // the show just stopped: files first, the report one tap away
   prevShow = S.show;
   const e = $("#ready"), r = S.ready;
@@ -809,6 +814,13 @@ function paintActivity(){
   actMax = a.left_gb > 0 ? Math.max(actMax, a.left_gb) : 0;                  // the bar fills as the pile shrinks
   $("#actfill").style.width = a.state === "done" ? "100%" : actMax ? Math.round(100 * (1 - a.left_gb / actMax)) + "%" : "0%";
 }
+// 2026-11-25: Record pressed with the same band as the night's last set: a quiet line for 10 s, never blocking. A tap opens Files.
+function paintNudge(){
+  const n = S && S.naming && S.naming.nudge, el = $("#nudge");
+  if (!n) { el.hidden = true; return; }
+  el.hidden = false; el.innerHTML = `Still ${esc(n.band)}? <b>Change</b>`;
+}
+$("#nudge").onclick = () => openFiles();
 function paintAudioCheck(){
   const ac = S && S.audio_check, el = $("#acheck");
   if (!ac || (!ac.desk && !ac.sound)) { el.hidden = true; return; }
@@ -1014,6 +1026,7 @@ function fileChip(f, up, speed){
   return `<span class="fchip ${f.state}">${{safe: "Safe", queued: "Waiting", pending: "Writing…", todo: "On phone only"}[f.state] || f.state}</span>`;
 }
 function filesHtml(j, mode){
+  curNaming = j.naming || (S && S.naming) || {};
   // A ready destination says so even while live (2026-11-22: it said "not ready" while streaming); only Collect waits for Logo.
   const destOk = !!(j.mac && j.mac.ready), onLogo = (S.mode || "logo") === "logo";
   const macOk = destOk && onLogo;                                        // never offer Collect while streaming or recording
@@ -1050,7 +1063,7 @@ function filesHtml(j, mode){
     : `<h2>Files</h2>${gvLine}`;
   const foot = mode === "over"
     ? `<div class="row" style="margin-top:14px"><button class="btn" id="seereport">Show report</button><button class="btn" id="seefiles">Files</button><button class="btn" style="margin-left:auto" onclick="closeSheet()">Done</button></div>`
-    : `<div class="hint">Copies run by themselves whenever nothing is recording: phones to PI RECORD (or straight to the Mac), then on to the 2TB. A phone clears a video once PI RECORD has it checked; the Pi clears its copy once the 2TB has it. Anything else needs your PIN.</div>
+    : `<div class="hint">Copies run by themselves whenever nothing is recording: phones to PI RECORD (or straight to the Mac), then on to the 2TB. A phone clears a video once PI RECORD has it checked; the Pi clears its copy once the Mac has filed it in its band's folder. Anything else needs your PIN.</div>
        <div class="row" style="margin-top:14px"><button class="btn" style="margin-left:auto" onclick="closeSheet()">Done</button></div>`;
   const pr = j.pi_record, pir = pr ? `<div class="macbox ${pr.on ? "ok" : ""}"><span class="dot"></span><div style="flex:1"><b>${pr.on ? "The Pi is recording the show" : "The Pi is not recording"}</b><div class="fsum">${pr.on ? "Every stream it receives is saved, also the ones that are not on the TVs." : esc(pr.why || "Starts with the show once a recording drive is set.")}</div></div></div>` : "";
   const sd = j.sending || {};
@@ -1065,10 +1078,10 @@ function filesHtml(j, mode){
   const more = mac + drivesHtml(j.drives, "rows") + sendBox;
   if (mode === "over") {
     const last = (j.shows || []).slice(0, 1);
-    return head + activityHtml(j.activity, true) + drivesHtml(j.drives, "cards") + showCardsHtml(last) +
+    return head + namingHtml() + activityHtml(j.activity, true) + drivesHtml(j.drives, "cards") + renameBarHtml() + showCardsHtml(last) +
       fold("phones", "Phones", phones, phonesNeed) + foot;
   }
-  return head + activityHtml(j.activity, true) + drivesHtml(j.drives, "cards") + `<label>Shows</label>` + showCardsHtml(j.shows) +
+  return head + namingHtml() + activityHtml(j.activity, true) + drivesHtml(j.drives, "cards") + `<label>Sets</label>` + renameBarHtml() + showCardsHtml(j.shows) +
     fold("phones", `Phones (${j.phones.length})`, phones, phonesNeed) + fold("more", "Destinations and drives", more, destNeed) + foot;
 }
 const foldOpen = {};
@@ -1088,6 +1101,33 @@ function placeChip(v){
   if (v.phone) return `<span class="fchip ${v.state === "copying" ? "copying" : "todo"}">${v.state === "copying" ? "Copying…" : "On the phone"}</span>`;
   return `<span class="fchip todo">?</span>`;
 }
+// 2026-11-25 (the owner): who plays and where, picked in Files with the logo; changeable before, during and after a set.
+let newBandOpen = false;
+const ticked = new Set();                              // set ids ticked for "give these a band / where"
+let curNaming = {};                                    // the Files sheet's copy (fresh with every /api/files)
+function bandChips(cur, attr){
+  const n = curNaming;
+  const known = (n.bands_with_logo || []).map(b => `<button class="nchip ${b === cur ? "on" : ""}" ${attr}="${esc(b)}">${esc(b)}<small>logo</small></button>`);
+  const typed = (n.bands_typed || []).map(b => `<button class="nchip ${b === cur ? "on" : ""}" ${attr}="${esc(b)}">${esc(b)}</button>`);
+  return known.concat(typed).join("");
+}
+function namingHtml(){
+  const n = curNaming, nx = n.next || {}, rec = !!n.recording;
+  const venues = (n.venues || []).map(v => `<option value="${esc(v)}">`).join("");
+  return `<div class="namebox"><label style="margin:0">${rec ? "Now recording" : "Next set"}</label>
+    <div class="nrow"><span class="fsum" style="width:46px">Band</span>${bandChips(nx.band, "data-nb")}<button class="nchip" id="nbnew">New band…</button></div>
+    ${newBandOpen ? `<div class="nrow"><input type="text" id="nbname" placeholder="Band name" autocapitalize="words" autocorrect="off" spellcheck="false"><button class="btn go" id="nbok">Use</button></div>` : ""}
+    <div class="nrow"><span class="fsum" style="width:46px">Where</span><input type="text" id="nwhere" list="nvenues" placeholder="Venue (e.g. Venue A)" value="${esc(nx.where || "")}" autocapitalize="words" autocorrect="off" spellcheck="false"><datalist id="nvenues">${venues}</datalist></div>
+    <div class="nrow"><button class="linkbtn" id="nlogo">Logo and backdrop…</button><span class="fsum" style="margin-left:auto">${rec ? "Changing it renames this set too" : "Used when you press Record"}</span></div></div>`;
+}
+let renameBand = null;
+function renameBarHtml(){
+  if (!ticked.size) return "";
+  return `<div class="namebox"><b>${ticked.size} set${ticked.size === 1 ? "" : "s"} ticked</b>
+    <div class="nrow"><span class="fsum" style="width:46px">Band</span>${bandChips(renameBand, "data-rb")}<input type="text" id="rbname" placeholder="or type a band" value="${esc(renameBand && !(curNaming.bands_with_logo || []).concat(curNaming.bands_typed || []).includes(renameBand) ? renameBand : "")}" autocapitalize="words" autocorrect="off" spellcheck="false"></div>
+    <div class="nrow"><span class="fsum" style="width:46px">Where</span><input type="text" id="rwhere" list="nvenues" placeholder="leave empty to keep" autocapitalize="words" autocorrect="off" spellcheck="false"></div>
+    <div class="nrow"><button class="btn" id="rbclear">Untick all</button><button class="btn go" id="rbapply" style="margin-left:auto">Rename</button></div></div>`;
+}
 function showCardsHtml(shows){
   return (shows || []).map(sh => {
     const vids = sh.video.map(v => `<div class="frow"><span class="fn">🎥 ${esc(v.source)}</span><span class="fsum">${v.size_gb} GB</span>${placeChip(v)}</div>`).join("") ||
@@ -1096,8 +1136,9 @@ function showCardsHtml(shows){
       ? `<div class="frow"><span class="fn">🎚 Desk audio · ${sh.audio.channels} channels</span><span class="fsum">${sh.audio.size_gb} GB${sh.audio.gaps ? ` · <span class="warnred">${sh.audio.gaps} tiny gaps</span>` : ""}</span>${placeChip({mac: sh.audio.mac, pi: true})}</div>`
       : `<div class="frow"><span class="fn" style="color:var(--dim)">🎚 No desk audio recorded</span></div>`;
     const st = {safe: "✓ all safe on the 2TB", on_mac: "on the Mac", on_phones: "some still on phones", on_pi: "on PI RECORD"}[sh.status] || "";
-    return `<div class="fcard ${sh.status === "safe" ? "safe" : ""}"><div class="fhead"><b>${esc(sh.title)}</b><span class="fsum">${st}</span></div>${vids}${au}</div>`;
-  }).join("") || `<div class="hint">No shows recorded yet.</div>`;
+    const tick = sh.id && !String(sh.id).startsWith("Other ") ? `<button class="tick ${ticked.has(sh.id) ? "on" : ""}" data-tick="${esc(sh.id)}" title="Tick to give it a band or where">${ticked.has(sh.id) ? "✓" : ""}</button>` : "";
+    return `<div class="fcard ${sh.status === "safe" ? "safe" : ""}"><div class="fhead">${tick}<b>${esc(sh.title)}</b><span class="fsum">${esc(sh.when || "")}${st ? " · " + st : ""}</span></div>${sh.set ? `<div class="fsum" style="margin:2px 0 4px">📁 ${esc(sh.set)}</div>` : ""}${vids}${au}</div>`;
+  }).join("") || `<div class="hint">No sets recorded yet.</div>`;
 }
 // The Pi's drives in the Files sheet: the "Recording to ..." chip, one line per drive, and a card for each new guest drive that waits
 // for Use as is / Reformat / Ignore. Nothing is written to a guest's drive before one of those.
@@ -1178,7 +1219,26 @@ function wireFiles(j, mode){
   const st = $("#sendstop"); if (st) st.onclick = async () => { await post("/api/send/cancel"); toast("Stopping after this piece"); refreshFiles(true); };
   const rp = $("#seereport"); if (rp) rp.onclick = () => { filesMode = null; openReport(); };
   const sf = $("#seefiles"); if (sf) sf.onclick = () => openFiles();
+  const nw = $("#nwhere"); if (nw) nw.onchange = () => post("/api/next", {where: nw.value.trim()}).then(() => { toast(nw.value.trim() ? "Where: " + nw.value.trim() : "No venue"); refreshFiles(true); });
+  const nn = $("#nbnew"); if (nn) nn.onclick = () => { newBandOpen = !newBandOpen; refreshFiles(true); setTimeout(() => { const i = $("#nbname"); if (i) i.focus(); }, 50); };
+  const useNew = () => { const v = ($("#nbname") || {}).value; if (!v || !v.trim()) return; newBandOpen = false; post("/api/next", {band: v.trim()}).then(() => { toast("Band: " + v.trim()); refreshFiles(true); }); };
+  const nk = $("#nbok"); if (nk) nk.onclick = useNew;
+  const ni = $("#nbname"); if (ni) ni.onkeydown = e => { if (e.key === "Enter") useNew(); };
+  const nl = $("#nlogo"); if (nl) nl.onclick = () => { filesMode = null; openBackdrops(); };
+  const rc = $("#rbclear"); if (rc) rc.onclick = () => { ticked.clear(); renameBand = null; refreshFiles(true); };
+  const ra = $("#rbapply"); if (ra) ra.onclick = async () => {
+    const typed = ($("#rbname") || {}).value, where = ($("#rwhere") || {}).value;
+    const band = (typed && typed.trim()) || renameBand;
+    if (!band && !(where && where.trim())) return toast("Pick a band or type a where");
+    const body = {ids: [...ticked]}; if (band) body.band = band; if (where && where.trim()) body.where = where.trim();
+    const r = await post("/api/sets/name", body);
+    toast(r.ok ? `Renamed ${ticked.size} set${ticked.size === 1 ? "" : "s"}` : (r.j.error || "error"));
+    if (r.ok) { ticked.clear(); renameBand = null; } refreshFiles(true);
+  };
   sh.onclick = e => {
+    const nb = e.target.closest("button[data-nb]"); if (nb) { post("/api/next", {band: nb.dataset.nb}).then(() => { toast("Band: " + nb.dataset.nb); refreshFiles(true); }); return; }
+    const tk = e.target.closest("button[data-tick]"); if (tk) { const id = tk.dataset.tick; ticked.has(id) ? ticked.delete(id) : ticked.add(id); refreshFiles(true); return; }
+    const rb = e.target.closest("button[data-rb]"); if (rb) { renameBand = renameBand === rb.dataset.rb ? null : rb.dataset.rb; refreshFiles(true); return; }
     const fo = e.target.closest("button[data-fold]"); if (fo) { const id = fo.dataset.fold; foldOpen[id] = !fo.textContent.trim().startsWith("▾"); refreshFiles(true); return; }
     const ex = e.target.closest("button[data-expand]"); if (ex) { const id = ex.dataset.expand; filesOpen.has(id) ? filesOpen.delete(id) : filesOpen.add(id); refreshFiles(true); return; }
     const c = e.target.closest("button[data-collect]"); if (c) { post("/api/collect", {id: c.dataset.collect}).then(() => { toast("Collecting"); refreshFiles(true); }); return; }

@@ -595,6 +595,41 @@ class AppTests(unittest.TestCase):
         self.app.stop_show()
         self.assertIsNotNone(self.app.s["sets"][sid]["stop"])
 
+    def test_the_state_offers_known_bands_typed_bands_and_past_venues(self):
+        os.makedirs(os.path.join(self.dir, "assets", "Band AeBungus", "logos")); self.app.reload_assets()
+        self.app.name_sets(["20261120-210000"], band="Pabsy", where="Kilowatt")
+        self.app.set_next(band="Rourke", where="Venue A")
+        n = self.app.state()["naming"]
+        self.assertEqual({"band": "Rourke", "where": "Venue A"}, n["next"])
+        self.assertEqual(["Band AeBungus"], n["bands_with_logo"])
+        self.assertEqual(["Pabsy", "Rourke"], n["bands_typed"])
+        self.assertEqual(["Venue A", "Kilowatt"], n["venues"])
+
+    def test_picking_a_known_band_for_the_next_set_switches_its_logo_too(self):
+        os.makedirs(os.path.join(self.dir, "assets", "Band AeBungus", "logos")); self.app.reload_assets()
+        self.app.set_next(band="Band AeBungus")
+        self.assertEqual("Band AeBungus", self.app.s["band"])
+        self.app.name_sets(["20261120-210000"], band="Pabsy")                       # renaming an old set never touches the screen
+        self.assertEqual("Band AeBungus", self.app.s["band"])
+
+    def test_show_cards_carry_the_band_where_and_a_readable_title(self):
+        show = self._auto_setup()
+        self.app.name_sets(["20261124-212149"], band="Rourke", where="Venue A")
+        card = [c for c in self.app.shows_view() if c["id"] == "20261124-212149"][0]
+        self.assertEqual(("Rourke", "Venue A", "2026-11-24 Venue A"), (card["band"], card["where"], card["set"]))
+        self.assertEqual("Rourke at Venue A", card["title"]); self.assertEqual("Tue 24 Nov, 21:21", card["when"])
+
+    def test_record_with_the_same_band_as_the_last_set_nudges_quietly(self):
+        self.app.set_next(band="Rourke")
+        self.app.start_show(); self.t[0] += 1800; self.app.stop_show()
+        self.t[0] += 1200                                                           # 20 min later: maybe another band now
+        self.app.start_show()
+        self.assertEqual("Rourke", (self.app.state()["naming"].get("nudge") or {}).get("band"))
+        self.t[0] += 11
+        self.assertIsNone(self.app.state()["naming"].get("nudge"))                 # gone by itself after 10 s
+        self.app.stop_show(); self.t[0] += 300; self.app.start_show()              # back to back (5 min): the same band, no nudge
+        self.assertIsNone(self.app.state()["naming"].get("nudge"))
+
     def test_an_empty_file_or_one_that_keeps_failing_does_not_hold_up_newer_shows(self):
         from unittest import mock
         show = self._auto_setup()

@@ -16,17 +16,19 @@ const fn = name => grab(new RegExp("function " + name + "\\([^)]*\\)\\{[\\s\\S]*
 const line = name => grab(new RegExp("const " + name + " = [^\\n]*\\n"));
 const code = [line("esc"), line("gb"), line("mbps"), line("driveLevel"), "const driveLook = {};", fn("dur"), fn("fileChip"), fn("battIcon"),
               fn("diskIcon"), "const filesOpen = new Set(); let macFormOpen = false;", fn("driveSummary"), fn("drivesHtml"), fn("filesHtml"),
-              line("foldOpen"), fn("activityHtml"), fn("placeChip"), fn("showCardsHtml")].join("\n");
+              line("foldOpen"), fn("activityHtml"), fn("placeChip"), fn("showCardsHtml"),
+              "let curNaming = {}; let newBandOpen = false; const ticked = new Set(); let renameBand = null;",
+              fn("bandChips"), fn("namingHtml"), fn("renameBarHtml")].join("\n");
 const must = (h, want) => { if (!h.includes(want)) throw new Error("missing: " + want + "\n---\n" + h); };
 const mustNot = (h, bad) => { if (h.includes(bad)) throw new Error("should not show: " + bad + "\n---\n" + h); };
-const make = new Function("S", code + "; return (j, mode, open, folds) => { filesOpen.clear(); (open || []).forEach(x => filesOpen.add(x)); for (const k in foldOpen) delete foldOpen[k]; Object.assign(foldOpen, folds || {}); return filesHtml(j, mode); };");
+const make = new Function("S", code + "; return (j, mode, open, folds, tick) => { ticked.clear(); (tick || []).forEach(x => ticked.add(x)); filesOpen.clear(); (open || []).forEach(x => filesOpen.add(x)); for (const k in foldOpen) delete foldOpen[k]; Object.assign(foldOpen, folds || {}); return filesHtml(j, mode); };");
 const diskOf = new Function(code + "; return diskIcon;")();
 const sd = {id: "sd", name: "Pi SD card", ready: true, reachable: true, active: true, free_gb: 24};
 const file = (n, state) => ({id: "f" + n, name: "clip" + n + ".mov", size: 2e9, state});
 const phone = (files, extra) => Object.assign({id: "p1", name: "Pixel 8a", online: true, battery_pct: 80, free_gb: 40, files, uploads: []}, extra || {});
 const OPEN = {phones: true, more: true};
-const files = (S, extra, open, folds) => make(S)(Object.assign({mac: {ready: true, free_gb: 24}, targets: [sd], phones: [phone([file(1, "todo")])],
-                                                    unsafe_files: 1, unsafe_gb: 2, drives: null, pin_set: true}, extra || {}), "files", open, folds || OPEN);
+const files = (S, extra, open, folds, tick) => make(S)(Object.assign({mac: {ready: true, free_gb: 24}, targets: [sd], phones: [phone([file(1, "todo")])],
+                                                    unsafe_files: 1, unsafe_gb: 2, drives: null, pin_set: true}, extra || {}), "files", open, folds || OPEN, tick);
 CHECK
 """
 
@@ -52,6 +54,22 @@ class FilesMenuTests(unittest.TestCase):
               const h = files({mode: m});
               mustNot(h, "not ready"); must(h, "Pi SD card ready"); mustNot(h, 'id="collectall"'); mustNot(h, "data-collect=");
             }
+        """)
+
+    def test_band_and_where_sit_on_top_and_ticked_sets_can_be_renamed_together(self):
+        # 2026-11-25 (the owner): pick the band (with its logo) and the venue in Files; fix several sets at once afterwards
+        self.check(r"""
+            const naming = {next: {band: "Rourke", where: "Venue A"}, bands_with_logo: ["Band AeBungus"], bands_typed: ["Pabsy", "Rourke"],
+                            venues: ["Venue A", "Kilowatt"], recording: null};
+            const shows = [{id: "20261124-212149", title: "Rourke at Venue A", when: "Tue 24 Nov, 21:21", set: "2026-11-24 Venue A", video: [], audio: null, status: "on_pi"},
+                           {id: "Other 2026-11-24", title: "Phone videos from no set", when: "", set: "", video: [], audio: null, status: "on_pi"}];
+            let h = files({mode: "logo"}, {naming, shows});
+            must(h, "Next set"); must(h, 'class="nchip on" data-nb="Rourke"'); must(h, 'data-nb="Band AeBungus"'); must(h, "<small>logo</small>");
+            must(h, 'value="Venue A"'); must(h, '<option value="Kilowatt">'); must(h, "Logo and backdrop"); must(h, "New band");
+            must(h, "Rourke at Venue A"); must(h, "📁 2026-11-24 Venue A"); must(h, 'data-tick="20261124-212149"'); mustNot(h, 'data-tick="Other');
+            mustNot(h, "sets ticked");
+            h = files({mode: "record"}, {naming: Object.assign({}, naming, {recording: "x"}), shows}, null, null, ["20261124-212149"]);
+            must(h, "Now recording"); must(h, "renames this set too"); must(h, "1 set ticked"); must(h, 'id="rbapply"');
         """)
 
     def test_a_destination_that_is_really_not_ready_still_says_so(self):

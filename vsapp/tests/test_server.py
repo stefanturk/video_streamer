@@ -161,6 +161,11 @@ class ServerTests(unittest.TestCase):
         self.js("/api/phone/report", {"id": "a", "model": "Pixel", "files": [{"id": 1, "name": "VS_1.mp4", "size": 9, "t": 1}]})
         code, r = self.js("/api/collect", {"id": "a"})                       # it queued itself on the report already (automatic copying)
         self.assertEqual((200, [], {"1": "already queued"}), (code, r["result"]["queued"], r["result"]["skipped"]))
+        self.assertEqual(200, self.js("/api/next", {"band": "Rourke", "where": "Venue A"})[0])          # 2026-11-25: Band and Where
+        self.assertEqual({"band": "Rourke", "where": "Venue A"}, self.app.s["next_set"])
+        self.assertEqual(200, self.js("/api/sets/name", {"ids": ["20261124-210637", "20261124-212149"], "band": "Pabsy"})[0])
+        self.assertEqual("Pabsy", self.app.s["sets"]["20261124-212149"]["band"])
+        self.assertEqual(400, self.js("/api/sets/name", {"ids": "all", "band": "x"})[0])
         self.assertEqual(200, self.js("/api/copy/pause", {"on": True})[0]); self.assertTrue(self.app.collector.paused)
         self.assertEqual(200, self.js("/api/copy/pause", {"on": False})[0]); self.assertFalse(self.app.collector.paused)
         self.assertEqual(400, self.js("/api/collect", {"id": "a", "ids": "all"})[0])

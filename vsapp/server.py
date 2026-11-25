@@ -669,6 +669,18 @@ def make_handler(app):
                     app.set_output(str(body["mode"]))
                 elif path == "/api/band":
                     app.set_band(body.get("band") or None)
+                elif path == "/api/next":                              # 2026-11-25: who plays the next set (and the one recording), where
+                    band, where = body.get("band"), body.get("where")
+                    if (band is not None and not isinstance(band, str)) or (where is not None and not isinstance(where, str)):
+                        raise ValueError("bad name")
+                    app.set_next(band=band, where=where)
+                elif path == "/api/sets/name":                         # give recent sets a band and/or where, several at once
+                    ids, band, where = body.get("ids"), body.get("band"), body.get("where")
+                    if not isinstance(ids, list) or not ids or len(ids) > 64 or not all(isinstance(i, str) for i in ids):
+                        raise ValueError("bad ids")
+                    if (band is not None and not isinstance(band, str)) or (where is not None and not isinstance(where, str)):
+                        raise ValueError("bad name")
+                    app.name_sets(ids, band=band, where=where)
                 elif path == "/api/order":
                     ids = body.get("ids")
                     if not isinstance(ids, list) or len(ids) > 64:

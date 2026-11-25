@@ -254,7 +254,7 @@ body{display:grid;grid-template-columns:clamp(150px,15vw,210px) minmax(0,1fr) cl
 <div class="prog">
   <div class="screen" id="screen">
     <div id="prd" style="position:absolute;left:6px;bottom:4px;font:11px monospace;color:#fff9;z-index:5;pointer-events:none"></div>
-    <video id="pv" autoplay playsinline></video>
+    <video id="pv" autoplay playsinline muted></video>
     <div class="msg" id="pmsg">PROGRAM<small id="pmsgsub"></small></div>
     <div class="ov tl"><span class="tag" id="airtag">OFF</span><span class="big" id="airname"></span></div>
     <div class="ov tr" id="nexttag"></div>
@@ -449,7 +449,7 @@ const logoNow = () => api("/api/pick", {angle: "logo"}).then(() => toast("Logo o
 
 // ── program view: the shared player (vendor/program.js, also /watch): WebRTC ~0.3 s behind, HLS when there's no MediaMTX
 const pv = $("#pv"); let pvWanted = false;
-const program = ProgramPlayer(pv, {webrtc: () => S && S.webrtc,
+const program = ProgramPlayer(pv, {silent: true, webrtc: () => S && S.webrtc,
   status: t => { $("#pmsg").style.display = (t === null) ? "none" : "flex"; },
   readout: t => { const e = $("#prd"); if (e) e.textContent = t; }});
 function setProgram(want, why){

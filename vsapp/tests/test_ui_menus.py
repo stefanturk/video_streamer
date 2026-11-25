@@ -172,6 +172,22 @@ class ViewerSoundTests(unittest.TestCase):
             must(!v.muted && !p.sound().muted, "unmute");
         """)
 
+    def test_a_silent_player_never_makes_a_sound_whatever_is_touched(self):
+        # 2026-11-25 (the owner): the control panel must never have sound
+        self.check(r"""
+            allow = true;
+            const v2 = {muted: false, volume: 1, paused: true, addEventListener() {}, play() { this.paused = false; return Promise.resolve(); }};
+            const q = window.ProgramPlayer(v2, {silent: true});
+            q.setMuted(false); touch(); await tick();
+            must(v2.muted, "still muted after unmute and a touch");
+        """)
+
+    def test_the_control_panel_uses_a_silent_player(self):
+        src = open(PAGE, encoding="utf-8").read()
+        self.assertRegex(src, r'<video id="pv"[^>]*\bmuted\b')
+        self.assertRegex(src, r"ProgramPlayer\(pv, \{silent: true,")
+
+
 # Any of the page's own functions, pulled out by name, with `CHECK` run after them.
 FNS = r"""
 const fs = require("fs");

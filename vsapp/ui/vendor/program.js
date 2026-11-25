@@ -34,17 +34,20 @@
     // Sound is on at full volume by default (the device's volume is the control). Browsers refuse unmuted autoplay until the page
     // has been touched (iPhone/iPad always), so a refused play() falls back to muted, says so (sound().blocked, for a "Tap for
     // sound" button), and the first tap, click or key anywhere un-mutes it. The viewer's own Mute (setMuted) is never undone by that.
-    let userMuted = false, blocked = false;
+    // opts.silent (the control panel, 2026-11-25 the owner: it must never have sound): always muted, no sound asked for at all.
+    const silent = !!opts.silent;
+    let userMuted = silent, blocked = false;
     const tell = () => { if (opts.sound) opts.sound(self.sound()); };
     self.sound = () => ({muted: userMuted, blocked});
     function playLoud() {
+      if (silent) { v.muted = true; v.play().catch(() => {}); return; }
       v.muted = userMuted; if (!userMuted) v.volume = 1;
       const pr = v.play();
       if (pr && pr.then) pr.then(() => { if (!v.muted) { blocked = false; tell(); } }, () => { v.muted = true; blocked = !userMuted; tell(); v.play().catch(() => {}); });
       tell();
     }
     function unmuteOnTouch() { if (v.muted && !userMuted) playLoud(); }
-    self.setMuted = on => { userMuted = !!on; if (userMuted) { v.muted = true; blocked = false; tell(); } else playLoud(); };
+    self.setMuted = on => { userMuted = silent || !!on; if (userMuted) { v.muted = true; blocked = false; tell(); } else playLoud(); };
     ["pointerdown", "keydown", "touchend"].forEach(ev => document.addEventListener(ev, unmuteOnTouch, {passive: true}));
 
     function teardown() {
@@ -57,7 +60,7 @@
     async function whep(my) {
       const p = new RTCPeerConnection(); pc = p;
       p.addTransceiver("video", {direction: "recvonly"});
-      p.addTransceiver("audio", {direction: "recvonly"});      // the show's sound (MediaMTX sends Opus); without this line WebRTC was silent
+      if (!silent) p.addTransceiver("audio", {direction: "recvonly"});      // the show's sound (MediaMTX sends Opus); without this line WebRTC was silent
       p.ontrack = e => { if (!v.srcObject) v.srcObject = e.streams[0] || new MediaStream([e.track]); playLoud(); };
       p.onconnectionstatechange = () => {
         if (pc !== p) return;

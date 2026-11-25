@@ -25,6 +25,10 @@ class CommandTests(unittest.TestCase):
         s = " ".join(logo_cmd("ffmpeg", 7, "/a/l.png", width=330, encoder="libx264"))
         self.assertIn("scale=330:-1", s); self.assertIn("loop=loop=-1:size=1", s); self.assertIn("format=yuva420p", s)
 
+    def test_the_logo_sits_tight_in_the_bottom_left_corner(self):
+        s = " ".join(logo_cmd("ffmpeg", 7, "/a/l.png", width=330, encoder="libx264"))
+        self.assertIn("overlay@lg=x=20:y=H-h-20:", s)               # 2026-11-25 (the owner): fully in the corner, not 99 px in
+
     def test_the_encoder_is_hardware_on_both_machines(self):
         self.assertEqual("h264_videotoolbox", default_encoder("darwin"))
         self.assertEqual("h264_v4l2m2m", default_encoder("linux"))
@@ -65,7 +69,7 @@ class StageTests(unittest.TestCase):
                         "-bf", "0", "-b:v", "3M", "-pix_fmt", "yuv420p", "-f", "mpegts", self.src], check=True)
 
     def bright_at(self, path, t):
-        r = subprocess.run([FFMPEG, "-v", "error", "-ss", str(t), "-i", path, "-frames:v", "1", "-vf", "crop=60:30:50:285,format=gray", "-f", "rawvideo", "-"],
+        r = subprocess.run([FFMPEG, "-v", "error", "-ss", str(t), "-i", path, "-frames:v", "1", "-vf", "crop=60:30:30:300,format=gray", "-f", "rawvideo", "-"],
                            capture_output=True, check=True)
         return sum(r.stdout) / max(1, len(r.stdout))
 
@@ -91,7 +95,7 @@ class StageTests(unittest.TestCase):
             time.sleep(1 / 30)                                   # real time, as a live program arrives
         time.sleep(2.0)
         out = os.path.join(self.d, "out.ts"); open(out, "wb").write(b"".join(got))
-        r = subprocess.run([FFMPEG, "-v", "error", "-i", out, "-vf", "crop=60:30:50:285,format=gray,scale=1:1", "-f", "rawvideo", "-"], capture_output=True, check=True)
+        r = subprocess.run([FFMPEG, "-v", "error", "-i", out, "-vf", "crop=60:30:30:300,format=gray,scale=1:1", "-f", "rawvideo", "-"], capture_output=True, check=True)
         v = list(r.stdout)
         self.assertGreater(len(v), 150)
         self.assertEqual(0, st.restarts)                          # one ffmpeg the whole time: the stream never broke

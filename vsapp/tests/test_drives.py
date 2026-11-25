@@ -243,7 +243,7 @@ const fs = require("fs");
 const src = fs.readFileSync(process.argv[1], "utf8");
 const grab = (re) => { const m = src.match(re); if (!m) throw new Error("not found: " + re); return m[0]; };
 const code = [grab(/const esc = [^\n]*\n/), grab(/const driveLevel = [^\n]*\n/), grab(/const driveLook = [^\n]*\n/),
-              grab(/function driveSummary\(lk\)\{[\s\S]*?\n\}\n/), grab(/function drivesHtml\(dv\)\{[\s\S]*?\n\}\n/)].join("\n");
+              grab(/function driveSummary\(lk\)\{[\s\S]*?\n\}\n/), grab(/function drivesHtml\(dv(, part)?\)\{[\s\S]*?\n\}\n/)].join("\n");
 const {drivesHtml, driveLook} = new Function(code + "; return {drivesHtml, driveLook};")();
 const dv = {banner: "PI RECORD missing: recording to the SD card (short shows only)", level: "warn", drives: [
   {uuid: "HFS", name: "2TB Storage", role: "mac_format", fstype: "hfsplus", state: "", reason: "Mac format"},

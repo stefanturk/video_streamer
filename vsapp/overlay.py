@@ -20,7 +20,7 @@ from typing import Callable, List, Optional
 from .lagprobe import FrameCounter, stage_lag_s
 
 CORNER_LOGO = "corner-logo.png"
-LOGO_WIDTH = {"1080p": 330, "720p": 220}          # the logo's width in pixels at each stream size (margin = 30% of it)
+LOGO_WIDTH = {"1080p": 330, "720p": 220}          # the logo's width in pixels at each stream size (margin = 6% of it: tight in the corner)
 
 
 def corner_logo_path(assets_dir: str, band: Optional[str]) -> Optional[str]:
@@ -48,7 +48,7 @@ def logo_cmd(ffmpeg: str, video_fd: int, logo: str, width: int = LOGO_WIDTH["108
     No `-fflags nobuffer`: with it the overlay stopped after the first second of picture (checked with ffmpeg 8 on the Mac).
     The logo is scaled and converted once, then repeated, so each frame costs only the blend (measured on the Pi 4: 34 fps with it
     against 39 without; looping the decoded PNG as it came cost 7 fps)."""
-    m = round(width * 0.3)
+    m = round(width * 0.06)                           # 2026-11-25 (the owner): fully in the bottom-left corner (was 30%: 99 px in)
     graph = (f"[1:v]scale={width}:-1:flags=lanczos,format=yuva420p,loop=loop=-1:size=1:start=0[lg];"
              f"[0:v][lg]overlay@lg=x={m}:y=H-h-{m}:format=yuv420:enable=0:shortest=1[o]")
     return ([ffmpeg, "-hide_banner", "-loglevel", "error", "-fflags", "+genpts", "-probesize", "32768", "-analyzeduration", "0",

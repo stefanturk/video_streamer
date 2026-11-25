@@ -15,16 +15,18 @@ const grab = (re) => { const m = src.match(re); if (!m) throw new Error("not fou
 const fn = name => grab(new RegExp("function " + name + "\\([^)]*\\)\\{[\\s\\S]*?\\n\\}\\n"));
 const line = name => grab(new RegExp("const " + name + " = [^\\n]*\\n"));
 const code = [line("esc"), line("gb"), line("mbps"), line("driveLevel"), "const driveLook = {};", fn("dur"), fn("fileChip"), fn("battIcon"),
-              fn("diskIcon"), "const filesOpen = new Set(); let macFormOpen = false;", fn("driveSummary"), fn("drivesHtml"), fn("filesHtml")].join("\n");
+              fn("diskIcon"), "const filesOpen = new Set(); let macFormOpen = false;", fn("driveSummary"), fn("drivesHtml"), fn("filesHtml"),
+              line("foldOpen"), fn("activityHtml"), fn("placeChip"), fn("showCardsHtml")].join("\n");
 const must = (h, want) => { if (!h.includes(want)) throw new Error("missing: " + want + "\n---\n" + h); };
 const mustNot = (h, bad) => { if (h.includes(bad)) throw new Error("should not show: " + bad + "\n---\n" + h); };
-const make = new Function("S", code + "; return (j, mode, open) => { filesOpen.clear(); (open || []).forEach(x => filesOpen.add(x)); return filesHtml(j, mode); };");
+const make = new Function("S", code + "; return (j, mode, open, folds) => { filesOpen.clear(); (open || []).forEach(x => filesOpen.add(x)); for (const k in foldOpen) delete foldOpen[k]; Object.assign(foldOpen, folds || {}); return filesHtml(j, mode); };");
 const diskOf = new Function(code + "; return diskIcon;")();
 const sd = {id: "sd", name: "Pi SD card", ready: true, reachable: true, active: true, free_gb: 24};
 const file = (n, state) => ({id: "f" + n, name: "clip" + n + ".mov", size: 2e9, state});
 const phone = (files, extra) => Object.assign({id: "p1", name: "Pixel 8a", online: true, battery_pct: 80, free_gb: 40, files, uploads: []}, extra || {});
-const files = (S, extra, open) => make(S)(Object.assign({mac: {ready: true, free_gb: 24}, targets: [sd], phones: [phone([file(1, "todo")])],
-                                                    unsafe_files: 1, unsafe_gb: 2, drives: null, pin_set: true}, extra || {}), "files", open);
+const OPEN = {phones: true, more: true};
+const files = (S, extra, open, folds) => make(S)(Object.assign({mac: {ready: true, free_gb: 24}, targets: [sd], phones: [phone([file(1, "todo")])],
+                                                    unsafe_files: 1, unsafe_gb: 2, drives: null, pin_set: true}, extra || {}), "files", open, folds || OPEN);
 CHECK
 """
 
@@ -45,11 +47,11 @@ class FilesMenuTests(unittest.TestCase):
     def test_a_ready_destination_says_ready_while_live_and_only_collecting_waits(self):
         # the owner, 2026-11-22: "Pi SD card (24 GB free)" was tappable while the box above said "Chosen destination not ready".
         self.check(r"""
-            const live = files({mode: "live"});
-            mustNot(live, "not ready"); must(live, "Pi SD card ready"); must(live, "Collecting waits until you're back on Logo");
-            mustNot(live, 'id="collectall"'); mustNot(live, "data-collect=");
-            const logo = files({mode: "logo"});
-            must(logo, "Pi SD card ready"); must(logo, 'id="collectall"'); mustNot(logo, "Collecting waits");
+            // 2026-11-24: copying runs by itself, so there is no Collect button at all, live or not
+            for (const m of ["live", "logo"]) {
+              const h = files({mode: m});
+              mustNot(h, "not ready"); must(h, "Pi SD card ready"); mustNot(h, 'id="collectall"'); mustNot(h, "data-collect=");
+            }
         """)
 
     def test_a_destination_that_is_really_not_ready_still_says_so(self):
@@ -79,6 +81,32 @@ class FilesMenuTests(unittest.TestCase):
             must(open, "clip1.mov"); must(open, "clip3.mov"); must(open, "Hide files");
             const two = files({mode: "logo"}, {phones: [phone([file(1, "todo"), file(2, "safe")])]});
             must(two, "clip1.mov"); must(two, "clip2.mov"); mustNot(two, "data-expand");
+        """)
+
+    def test_shows_come_first_with_video_and_audio_and_where_each_copy_is(self):
+        """2026-11-24 (the owner): group video and audio by show, so I can see everything was captured; simpler, hide what I don't need."""
+        self.check(r"""
+            const shows = [{id: "s2", title: "Tue 24 Nov, 22:03", status: "safe", video: [{source: "USB camera", name: "usb.ts", size_gb: 2.1, mac: "2tb", pi: false}],
+                            audio: {channels: 32, size_gb: 1.9, gaps: 0, mac: "2tb"}},
+                           {id: "s1", title: "Tue 24 Nov, 21:51", status: "on_phones", video: [{source: "Pixel 8a", name: "VS_1.mp4", size_gb: 0.7, phone: true, pi: false, mac: null, state: "todo"}],
+                            audio: {channels: 24, size_gb: 0.4, gaps: 113, mac: null}}];
+            const h = files({mode: "logo"}, {shows, activity: {state: "copying", line: "Copying · 3 files · 1.4 GB left · about 6 min", paused: false,
+                             next: [{from: "phone", to: "PI RECORD", source: "Pixel 8a", name: "VS_1.mp4", size_gb: 0.7, note: ""}]}}, [], {});
+            must(h, "Copying · 3 files · 1.4 GB left · about 6 min"); must(h, 'id="copypause"'); must(h, ">Pause<"); must(h, "Next");
+            must(h, "Tue 24 Nov, 22:03"); must(h, "Desk audio · 32 channels"); must(h, "2TB ✓"); must(h, "113 tiny gaps"); must(h, "On the phone");
+            must(h, "✓ all safe on the 2TB");
+            mustNot(h, "Pi SD card ready"); mustNot(h, "clip1.mov");             // destinations and phones folded away when nothing needs a hand
+            must(h, 'data-fold="more"'); must(h, 'data-fold="phones"');
+            const none = files({mode: "logo"}, {shows: [{id: "s3", title: "x", status: "on_pi", video: [], audio: null}]}, [], {});
+            must(none, "No desk audio recorded");
+        """)
+
+    def test_a_phone_that_needs_a_hand_or_no_destination_opens_its_fold(self):
+        self.check(r"""
+            const stuck = files({mode: "logo"}, {phones: [phone([file(1, "todo")], {blocked: "not connected: open the app"})]}, [], {});
+            must(stuck, "not connected: open the app");
+            const nodest = files({mode: "logo"}, {mac: {ready: false}, targets: []}, [], {});
+            must(nodest, "No destination yet");
         """)
 
     def test_free_space_is_a_small_storage_icon_coloured_by_how_much_is_left(self):

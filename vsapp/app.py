@@ -1414,8 +1414,19 @@ class App:
         with self.lock:
             self._send["bytes_done"] = got
 
+    def _phone_dest_name(self) -> str:
+        """Where the phones send right now, in words: the 2TB (the Mac on its archive), the Mac, PI RECORD, ..."""
+        m = self.mac
+        if m is None:
+            return "nowhere yet"
+        info = getattr(m, "info", None) or {}
+        if m is self.targets.get("mac"):
+            return "2TB" if info.get("archive") else "the Mac"
+        return str(getattr(m, "label", "") or info.get("label") or "the Pi's drive")
+
     def _phone_items(self) -> List[dict]:
         out = []
+        to = self._phone_dest_name()
         for pid in self.registry.ids():
             last = self.registry.last_of(pid) or {}
             ups = {u.get("id"): u for u in last.get("uploads") or []}
@@ -1425,7 +1436,7 @@ class App:
                     continue
                 st = self.collector.file_state(pid, f)
                 sent = int((ups.get(f["id"]) or {}).get("sent") or 0) if st == "copying" else 0
-                out.append({"from": "phone", "to": "PI RECORD", "source": name, "name": f["name"], "size": int(f["size"]),
+                out.append({"from": "phone", "to": to, "source": name, "name": f["name"], "size": int(f["size"]),
                             "left": max(0, int(f["size"]) - sent), "t": autosend_mod.name_time(f["name"]) or f.get("t") or 0,
                             "state": st, "away": self.registry.age(pid) is None or self.registry.age(pid) > OFFLINE_S})
         return sorted(out, key=lambda x: (x["state"] != "copying", x["t"]))
@@ -1492,20 +1503,23 @@ class App:
         eta = max(phone_t, mac_t)
         n = len(ph) + len(pi)
         gb = round((ph_left + pi_left) / 1e9, 1)
+        tot = ph_left + pi_left
+        amount = f"{gb} GB" if tot >= 1e8 else f"{max(1, round(tot / 1e6))} MB"
+        nf = f"{n} file" + ("" if n == 1 else "s")
         mins = max(1, round(eta / 60)) if eta else 0
         if self.s["show"]:
-            state, line = "recording", "Recording · copying waits until Stop show" + (f" ({n} files, {gb} GB)" if n else "")
+            state, line = "recording", "Recording · copying waits until Stop show" + (f" ({nf}, {amount})" if n else "")
         elif self.collector.paused:
-            state, line = "paused", f"Copying paused · {n} files, {gb} GB waiting" if n else "Copying paused"
+            state, line = "paused", f"Copying paused · {nf}, {amount} waiting" if n else "Copying paused"
         elif not n:
             state = "done"
             line = "Everything is safe on the 2TB ✓" if archive else ("Everything is copied ✓" if ready else "All copied to PI RECORD ✓")
         elif not ph and not ready:
-            state, line = "waiting", f"On PI RECORD · {n} files, {gb} GB go to the 2TB once the Mac is here"
+            state, line = "waiting", f"On PI RECORD · {nf}, {amount} go to the 2TB once the Mac is here"
         else:
             moving = any(x["state"] == "copying" for x in ph) or bool(sd.get("running"))
             state = "copying" if moving else "waiting"
-            line = f"Copying · {n} files · {gb} GB left · about {mins} min" if moving else f"Waiting to copy · {n} files, {gb} GB"
+            line = f"Copying · {nf} · {amount} left · about {mins} min" if moving else f"Waiting to copy · {nf}, {amount}"
         return {"state": state, "line": line, "files_left": n, "left_gb": gb, "eta_s": round(eta) if eta else 0,
                 "next": [{k: x[k] for k in ("from", "to", "source", "name") if k in x} | {"size_gb": round(x["size"] / 1e9, 2),
                           "note": "phone not connected" if x.get("away") else ""} for x in (ph + pi)[:10]],

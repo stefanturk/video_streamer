@@ -69,6 +69,28 @@ class HelperTests(unittest.TestCase):
         self.announce(token="t" * 24, name="VS_2.mp4"); self.put(DATA, 0, token="t" * 24, sha=hashlib.sha256(DATA).hexdigest())
         self.assertEqual("0", self.req("HEAD", "/put/" + "t" * 24)[2].getheader("X-Archive"))
 
+    def test_with_a_filer_a_file_is_safe_only_once_it_is_at_its_final_place(self):
+        """2026-11-25: the Pi and phones clear their copy on X-Archive, so with the filer on it waits until the file is filed."""
+        import mac_filer, time as _t
+        root = os.path.join(self.root, "2TB"); os.makedirs(root)
+        self.h.archive = True; self.h.filer = mac_filer.Filer(root, os.path.join(self.root, "state")); self.h.start_filer()
+        show = {"v": 1, "id": "S1", "set": "2026-11-24 Venue A", "shows_folder": "Rourke Shows",
+                "files": {"Phones/pixel-7a/VS_1.mp4": {"to": "Video/Front.mp4", "kind": "phone"}}, "direct": {}}
+        self.announce(pid="S1", name="Phones__pixel-7a__VS_1.mp4"); self.put(DATA, 0, sha=hashlib.sha256(DATA).hexdigest())
+        r = self.req("HEAD", f"/put/{TOKEN}")[2]
+        self.assertEqual(("0", "1"), (r.getheader("X-Archive"), r.getheader("X-Filing")))      # no show.json yet: waiting
+        body = json.dumps(show).encode(); tok2 = "s" * 24
+        self.pi("POST", "/announce", {"token": tok2, "pid": "S1", "id": 1, "name": "show.json", "size": len(body)})
+        self.req("PUT", f"/put/{tok2}?offset=0", body, {"X-Sha256": hashlib.sha256(body).hexdigest()})
+        for _ in range(100):
+            r = self.req("HEAD", f"/put/{TOKEN}")[2]
+            if r.getheader("X-Archive") == "1":
+                break
+            _t.sleep(0.05)
+        self.assertEqual(("1", None), (r.getheader("X-Archive"), r.getheader("X-Filing")))
+        self.assertTrue(os.path.isfile(os.path.join(root, "Rourke Shows", "2026-11-24 Venue A", "2026-11-24 Venue A Video", "Front.mp4")))
+        self.assertEqual({"Rourke Shows/2026-11-24 Venue A"}, {os.path.relpath(v, root) for v in self.h.status()["filer"]["sets"].values()})
+
     def test_a_file_that_arrived_under_one_token_ends_its_stale_twins(self):
         """2026-11-24: the Moto's first try of a file (another token) sat in "active" at 0% after the same file arrived whole."""
         self.announce(token="old" + "x" * 21); self.put(DATA[:1000], 0, token="old" + "x" * 21)

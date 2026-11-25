@@ -94,6 +94,26 @@ class SenderTests(unittest.TestCase):
         self.assertFalse(os.path.exists(os.path.join(self.show, "Band A Video", "Front.ts")))
         self.assertTrue(r.sent["Band A Video/Front.ts"][2])
 
+    def test_with_the_macs_filer_each_file_is_cleared_in_the_same_pass_once_it_is_at_its_final_place(self):
+        """2026-11-25: the Mac answers "safe" only once a file is filed; the Pi waits for that instead of sending it again later."""
+        import mac_filer
+        from vsapp import showfile
+        root = os.path.join(self.root, "2TB"); os.makedirs(root)
+        self.h.filer = mac_filer.Filer(root, self.state)
+        real = self.h.filer.file_all
+        def file_all(recs):                                      # a big .ts takes the Mac a while: the Pi must wait for it
+            import time; time.sleep(0.4); return real(recs)
+        self.h.filer.file_all = file_all; self.h.start_filer()
+        j = showfile.build("2026-11-21 Band A", self.show, band="Band A", where="Kilowatt", shows_folder="Band A Shows",
+                           set_name="2026-11-21 Kilowatt", cameras={}, desk={}, start=None, stop=None)
+        j["files"]["Band A Video/Front.ts"] = {"to": "Video/Front.ts", "kind": "camera"}          # a plain move (no ffmpeg needed here)
+        showfile.write(self.show, j)
+        r = self._send(delete_after=True)
+        self.assertEqual([], r.failed)
+        self.assertFalse(os.path.exists(os.path.join(self.show, "Band A Video", "Front.ts")))      # cleared in this pass
+        self.assertTrue(os.path.exists(os.path.join(self.show, "show.json")))                       # never cleared
+        self.assertTrue(os.path.isfile(os.path.join(root, "Band A Shows", "2026-11-21 Kilowatt", "2026-11-21 Kilowatt Video", "Front.ts")))
+
     def test_each_sent_file_records_which_drive_holds_it(self):
         """2026-11-25 (the owner): the Pi may clear once a file is safely on the Mac, 2TB or not; the cards still say which."""
         self.h.label = "Mac disk"

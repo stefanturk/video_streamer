@@ -36,6 +36,7 @@ class Result:
     sent: Dict[str, list] = field(default_factory=dict)     # rel -> [size, mtime] of each verified file as it was sent (to skip it next time)
 
 
+FILING_WAIT_S = 300.0     # how long to wait for the Mac to file a verified file before moving on (it is then cleared on a later pass)
 SHOW_JSON = "show.json"           # 2026-11-25: what every file of the set is called on the 2TB (vsapp/showfile.py); never cleared
 
 
@@ -167,7 +168,7 @@ def send_file(link: _Link, token: str, pid: str, fid: int, name: str, path: str,
 def send_show(show_dir: str, base: str, key: str, secret: str, delete_after: bool = False, piece: int = PIECE,
               progress: Optional[Callable[[str, int, int], None]] = None, cancelled: Callable[[], bool] = lambda: False,
               retries: int = 5, wait: float = 2.0, _before_piece: Optional[Callable] = None,
-              extras: Optional[Dict[str, str]] = None, skip: Optional[Dict[str, list]] = None) -> Result:
+              extras: Optional[Dict[str, str]] = None, skip: Optional[Dict[str, list]] = None, filing_wait_s: float = FILING_WAIT_S) -> Result:
     """Send every finished file of a show folder, one file at a time. Files go to the helper under the show's folder name.
     `extras` {rel: path}: files that live elsewhere but belong to this show (its phones' 4K as "Phones/<phone>/<name>").
     `skip` {rel: [size, mtime]}: files already sent as they are now (a Result.sent from before) are not sent again."""
@@ -220,6 +221,10 @@ def send_show(show_dir: str, base: str, key: str, secret: str, delete_after: boo
         on_archive, label = False, ""
         try:
             st, hd, _ = link.call("HEAD", "/put/" + token)
+            waited = 0.0
+            while st == 200 and hd.get("x-filing") == "1" and waited < filing_wait_s and not cancelled():
+                time.sleep(1.0); waited += 1.0                     # 2026-11-25: the Mac is putting it at its final name (a .ts -> .mp4)
+                st, hd, _ = link.call("HEAD", "/put/" + token)
             boot = hd.get("x-boot") or ""
             if boot0 is None:
                 boot0 = boot

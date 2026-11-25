@@ -1,0 +1,343 @@
+#!/usr/bin/env python3
+"""The filer: puts each checked file of a set at its final name and place (2026-11-25, the owner: "wake up with everything on the
+drive, ready to make movies"). Standard library only; it runs inside the Mac helper (tools/mac_helper.py --file-into ROOT), never on
+the Pi.
+
+The Pi decides every name and sends it in the set's show.json (vsapp/showfile.py); this only carries it out:
+
+    <root>/<shows_folder>/<set>/<set> Video/Front.mp4      ("Video/x"  in show.json)
+    <root>/<shows_folder>/<set>/<set> Audio/11 KICK.wav    ("Audio/x")
+    <root>/<shows_folder>/<set>/<set> Full Show (desk).wav (a top-level "x"; USB 7+8 made into one stereo WAV)
+    <root>/<shows_folder>/<set>/.video_streamer/...        (the Pi's own notes)
+
+- A file waits where it was received until its set's show.json is here.
+- A camera's .ts is repackaged as .mp4 (no re-encode), and kept only when its frames and length match.
+- A file is never overwritten: a different file with a taken name gets " 2"; an identical one is not stored twice.
+- A new set or band folder in show.json moves the set's folder, unless an app already worked in it (movie_maker's "<set> Data",
+  Ableton's "<set> Project" or an .als, a Final Cut library): then it stays and the refusal is reported.
+- A record is "filed" only once the file is at its final place: only then may the Pi or a phone clear its copy (X-Archive)."""
+import hashlib
+import json
+import os
+import re
+import shutil
+import subprocess
+import time
+import wave
+from typing import Callable, Dict, Optional, Tuple
+
+SHOW_JSON = "show.json"
+HIDDEN = ".video_streamer/"
+APP_WORK = re.compile(r"( Data| Project)$|\.(als|fcpbundle)$", re.I)
+_SAFE = re.compile(r"[^A-Za-z0-9._-]")
+CHUNK = 1 << 20
+MIX_FRAMES = 1 << 16
+
+
+def sent_name(rel: str) -> str:
+    """The name the Pi's sender gives a file (vsapp/sender.py sent_name: the two must agree; tools/tests check they do)."""
+    return _SAFE.sub("_", rel.replace("/", "__"))[:96].lstrip(".") or "file"
+
+
+def _sha(path: str) -> str:
+    h = hashlib.sha256()
+    with open(path, "rb") as fh:
+        for blk in iter(lambda: fh.read(CHUNK), b""):
+            h.update(blk)
+    return h.hexdigest()
+
+
+def _fsync_dir(path: str):
+    try:
+        fd = os.open(path, os.O_RDONLY)
+    except OSError:
+        return
+    try:
+        os.fsync(fd)
+    except OSError:
+        pass
+    finally:
+        os.close(fd)
+
+
+def place(set_name: str, to: str) -> str:
+    """show.json's relative 'to' -> the path inside the set's folder."""
+    if to.startswith(HIDDEN):
+        return to
+    if to.startswith("Video/"):
+        return f"{set_name} Video/" + to[len("Video/"):]
+    if to.startswith("Audio/"):
+        return f"{set_name} Audio/" + to[len("Audio/"):]
+    return f"{set_name} {to}"
+
+
+def free_name(path: str) -> str:
+    """'x.mp4' when free, else 'x 2.mp4', 'x 3.mp4' ..."""
+    if not os.path.exists(path):
+        return path
+    stem, ext = os.path.splitext(path)
+    n = 2
+    while os.path.exists(f"{stem} {n}{ext}"):
+        n += 1
+    return f"{stem} {n}{ext}"
+
+
+def _frames(path: str, ffprobe: str) -> Tuple[Optional[int], Optional[float]]:
+    """(video packets, duration in s) of a file, or (None, None)."""
+    try:
+        r = subprocess.run([ffprobe, "-v", "error", "-select_streams", "v:0", "-count_packets", "-show_entries",
+                            "stream=nb_read_packets:format=duration", "-of", "json", path], capture_output=True, timeout=600)
+        j = json.loads(r.stdout or b"{}")
+        n = int((j.get("streams") or [{}])[0].get("nb_read_packets") or 0) or None
+        d = float((j.get("format") or {}).get("duration") or 0) or None
+        return n, d
+    except (OSError, subprocess.SubprocessError, ValueError, TypeError):
+        return None, None
+
+
+def remux(src: str, dst: str, ffmpeg: str = "ffmpeg", ffprobe: str = "ffprobe") -> str:
+    """The .ts repackaged as .mp4 at `dst` (same pictures and sound, no re-encode). '' when done and checked, else why not."""
+    part = dst + ".part.mp4"
+    try:
+        r = subprocess.run([ffmpeg, "-v", "error", "-y", "-fflags", "+genpts", "-i", src, "-map", "0", "-c", "copy", "-dn", "-sn",
+                            "-movflags", "+faststart", part], capture_output=True, timeout=3600)
+    except (OSError, subprocess.SubprocessError) as e:
+        return f"ffmpeg did not run: {e}"
+    if r.returncode != 0 or not os.path.isfile(part):
+        try:
+            os.remove(part)
+        except OSError:
+            pass
+        return "ffmpeg refused: " + (r.stderr or b"").decode("utf-8", "replace").strip()[-200:]
+    (n0, d0), (n1, d1) = _frames(src, ffprobe), _frames(part, ffprobe)
+    if not n0 or not n1 or abs(n0 - n1) > 1 or (d0 and d1 and abs(d0 - d1) > 0.5):
+        os.remove(part)
+        return f"the .mp4 does not match the .ts ({n0} vs {n1} frames)"
+    with open(part, "rb+") as fh:
+        os.fsync(fh.fileno())
+    os.rename(part, dst)
+    _fsync_dir(os.path.dirname(dst))
+    return ""
+
+
+def stereo(left: str, right: str, dst: str) -> str:
+    """Two mono WAVs of the same format -> one stereo WAV at `dst`. '' when done, else why not."""
+    part = dst + ".part.wav"
+    try:
+        with wave.open(left, "rb") as L, wave.open(right, "rb") as R:
+            if (L.getnchannels(), R.getnchannels()) != (1, 1) or L.getsampwidth() != R.getsampwidth() or L.getframerate() != R.getframerate():
+                return "the two show-mix files do not match"
+            w = L.getsampwidth()
+            with wave.open(part, "wb") as out:
+                out.setnchannels(2); out.setsampwidth(w); out.setframerate(L.getframerate())
+                while True:
+                    a, b = L.readframes(MIX_FRAMES), R.readframes(MIX_FRAMES)
+                    if not a and not b:
+                        break
+                    n = max(len(a), len(b)) // w
+                    a, b = a.ljust(n * w, b"\0"), b.ljust(n * w, b"\0")       # one side shorter (a dropped packet): silence
+                    buf = bytearray(2 * n * w)
+                    for i in range(w):
+                        buf[i::2 * w] = a[i::w]
+                        buf[w + i::2 * w] = b[i::w]
+                    out.writeframes(bytes(buf))
+        with open(part, "rb+") as fh:
+            os.fsync(fh.fileno())
+        os.rename(part, dst)
+        _fsync_dir(os.path.dirname(dst))
+        return ""
+    except (OSError, wave.Error, EOFError) as e:
+        try:
+            os.remove(part)
+        except OSError:
+            pass
+        return f"could not make the stereo file: {e}"
+
+
+def move_in(src: str, dst: str) -> str:
+    """The file at its final place (a rename on the same drive; across drives a checked copy, then the original goes). The final path."""
+    os.makedirs(os.path.dirname(dst), exist_ok=True)
+    if os.path.exists(dst):
+        if os.path.getsize(dst) == os.path.getsize(src) and _sha(dst) == _sha(src):
+            os.remove(src); return dst                                  # already there, identical
+        dst = free_name(dst)
+    try:
+        os.rename(src, dst)
+    except OSError:
+        part = dst + ".part"
+        shutil.copyfile(src, part)
+        with open(part, "rb+") as fh:
+            os.fsync(fh.fileno())
+        if _sha(part) != _sha(src):
+            os.remove(part); raise OSError("the copy did not match")
+        os.rename(part, dst); os.remove(src)
+    _fsync_dir(os.path.dirname(dst))
+    return dst
+
+
+class Filer:
+    def __init__(self, root: str, state_dir: str, log: Callable = lambda *a: None, ffmpeg: str = "ffmpeg", ffprobe: str = "ffprobe"):
+        self.root, self.state_dir, self.log, self.ffmpeg, self.ffprobe = root, state_dir, log, ffmpeg, ffprobe
+        self.state_path = os.path.join(state_dir, "filer.json")
+        try:
+            self.state = json.load(open(self.state_path))
+        except (OSError, ValueError):
+            self.state = {}
+        self.state.setdefault("sets", {})                 # set id -> its folder now (to move it on a rename)
+        self.refused: Dict[str, str] = {}                 # set id -> why its folder was not moved
+        self.problems: Dict[str, str] = {}                # final path -> what went wrong (a .ts kept as it is)
+
+    def _save(self):
+        tmp = self.state_path + ".tmp"
+        with open(tmp, "w") as fh:
+            json.dump(self.state, fh); fh.flush(); os.fsync(fh.fileno())
+        os.replace(tmp, self.state_path)
+
+    # --- which set a file belongs to ------------------------------------------------------------------------------------
+    @staticmethod
+    def shows(recs: Dict[str, dict]) -> Dict[str, dict]:
+        """{pid the Pi sent the set under: its show.json} from the received records (the newest copy of each)."""
+        out = {}
+        for r in sorted(recs.values(), key=lambda r: r.get("t") or 0):
+            if r.get("name") == SHOW_JSON:
+                p = r.get("src") or r.get("dest")
+                try:
+                    with open(p) as fh:
+                        j = json.load(fh)
+                    if isinstance(j, dict) and j.get("set") and j.get("shows_folder"):
+                        out[r.get("pid")] = j
+                except (OSError, ValueError, TypeError):
+                    pass
+        return out
+
+    @staticmethod
+    def _entry(rec: dict, shows: Dict[str, dict]):
+        """(show.json, its entry) for one received file, or (None, None) while its set's show.json is not here yet."""
+        pid, name = rec.get("pid"), rec.get("name")
+        j = shows.get(pid)
+        if j is not None:
+            if name == SHOW_JSON:
+                return j, {"to": SHOW_JSON, "kind": "note"}
+            names: Dict[str, str] = {}
+            for rel in sorted(list((j.get("files") or {}).keys())):
+                n, i = sent_name(rel), 2
+                while n in names:
+                    stem, ext = os.path.splitext(sent_name(rel)); n = f"{stem}_{i}{ext}"; i += 1
+                names[n] = rel
+            stem, ext = os.path.splitext(name or "")
+            base = re.sub(r"_\d+$", "", stem) + ext                    # the helper's own "_2" for a second copy of one name
+            rel = names.get(name) or names.get(base)
+            if rel:
+                return j, j["files"][rel]
+        for j in shows.values():
+            e = (j.get("direct") or {}).get(f"{pid}/{name}")
+            if e:
+                return j, e
+        return None, None
+
+    def set_folder(self, j: dict) -> str:
+        return os.path.join(self.root, j["shows_folder"], j["set"])
+
+    # --- moving a set when it is renamed --------------------------------------------------------------------------------------
+    def _rename_set(self, j: dict, recs: Dict[str, dict]) -> str:
+        """The set's folder where show.json says now; moved there from its old place if it was renamed. The folder in use."""
+        sid, want = j.get("id") or j["set"], self.set_folder(j)
+        old = self.state["sets"].get(sid)
+        if not old or old == want or not os.path.isdir(old):
+            if self.state["sets"].get(sid) != want:
+                self.state["sets"][sid] = want; self._save()
+            self.refused.pop(sid, None)
+            return want
+        work = [n for n in os.listdir(old) if APP_WORK.search(n)]
+        if work:
+            self.refused[sid] = f"already opened in an app ({work[0]}): rename it there"
+            return old
+        target = free_name(want) if os.path.exists(want) else want
+        os.makedirs(os.path.dirname(target), exist_ok=True)
+        old_set, new_set = os.path.basename(old), os.path.basename(target)
+        os.rename(old, target)
+        for n in os.listdir(target):                       # "<old> Video" -> "<new> Video", "<old> Full Show ..." -> "<new> Full Show ..."
+            if n.startswith(old_set + " "):
+                os.rename(os.path.join(target, n), os.path.join(target, new_set + n[len(old_set):]))
+        for r in recs.values():                            # the records follow, so X-Archive still finds each file
+            d = r.get("dest") or ""
+            if r.get("filed") and d.startswith(old + os.sep):
+                rest = d[len(old) + 1:]
+                if rest.startswith(old_set + " "):
+                    rest = new_set + rest[len(old_set):]
+                r["dest"] = os.path.join(target, rest)
+        try:
+            os.rmdir(os.path.dirname(old))                 # an emptied band folder goes
+        except OSError:
+            pass
+        self.state["sets"][sid] = target; self._save()
+        self.refused.pop(sid, None)
+        self.log("moved set", old, "->", target)
+        return target
+
+    # --- the work ----------------------------------------------------------------------------------------------------------
+    def file_all(self, recs: Dict[str, dict]) -> int:
+        """File every received record that can be: `recs` {token: {pid, name, dest, size, ...}} is updated in place (dest = the final
+        path, filed = True, filed_size). Returns how many were filed now."""
+        shows = self.shows(recs)
+        folders = {}
+        for j in shows.values():
+            try:
+                folders[id(j)] = self._rename_set(j, recs)
+            except OSError as e:
+                self.log("rename failed", j.get("set"), e); folders[id(j)] = self.state["sets"].get(j.get("id") or j["set"]) or self.set_folder(j)
+        n = 0
+        mixes: Dict[Tuple[int, str], Dict[str, Tuple[str, dict]]] = {}
+        for tok, r in sorted(recs.items(), key=lambda kv: kv[1].get("t") or 0):
+            if r.get("filed"):
+                continue
+            src = r.get("dest")
+            if not src or not os.path.isfile(src):
+                continue
+            j, e = self._entry(r, shows)
+            if j is None:
+                continue
+            folder = folders[id(j)]
+            dst = os.path.join(folder, place(os.path.basename(folder), e["to"]))
+            try:
+                if e.get("kind") == "mix":
+                    mixes.setdefault((id(j), dst), {})[e.get("side", "L")] = (tok, r)
+                    continue
+                if e["to"] == SHOW_JSON:
+                    os.makedirs(folder, exist_ok=True)
+                    shutil.copyfile(src, os.path.join(folder, SHOW_JSON))     # the received one stays: it tells the filer about the set
+                    r.update(filed=True, src=src, filed_size=os.path.getsize(src)); n += 1
+                    continue
+                if e.get("remux") and src.lower().endswith(".ts"):
+                    os.makedirs(os.path.dirname(dst), exist_ok=True)
+                    final = free_name(dst)
+                    why = remux(src, final, self.ffmpeg, self.ffprobe)
+                    if not why:
+                        os.remove(src)
+                        r.update(dest=final, filed=True, filed_size=os.path.getsize(final)); n += 1
+                        self.problems.pop(final, None)
+                        continue
+                    self.log("remux failed, keeping the .ts", src, why)
+                    dst = os.path.splitext(dst)[0] + ".ts"
+                    self.problems[dst] = why
+                final = move_in(src, dst)
+                r.update(dest=final, filed=True, filed_size=os.path.getsize(final)); n += 1
+            except OSError as ex:
+                self.log("could not file", src, ex)
+        for (_, dst), sides in mixes.items():
+            if "L" not in sides or "R" not in sides:
+                continue                                    # the other side is not here yet
+            (tl, rl), (tr, rr) = sides["L"], sides["R"]
+            os.makedirs(os.path.dirname(dst), exist_ok=True)
+            final = free_name(dst)
+            why = stereo(rl["dest"], rr["dest"], final)
+            if why:
+                self.log("full show:", why); self.problems[dst] = why
+                continue
+            for r in (rl, rr):
+                os.remove(r["dest"]); r.update(dest=final, filed=True, filed_size=os.path.getsize(final))
+            n += 2
+        return n
+
+    def status(self) -> dict:
+        return {"root": self.root, "sets": dict(self.state.get("sets") or {}), "refused": dict(self.refused), "problems": dict(self.problems)}

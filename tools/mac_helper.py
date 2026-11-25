@@ -107,6 +107,50 @@ class Helper:
         self.done = self._load("done.json")              # token -> {size,sha,t}: kept after the ack so the phone can still hear "verified"
         self.busy_until = 0.0
         self.log_path = os.path.join(state_dir, "helper.log")
+        self.filer = None                     # tools/mac_filer.Filer on the Mac (--file-into): each checked file goes to its final place
+        self._file_kick = threading.Event()
+
+    # --- the filer (2026-11-25): only on the Mac ------------------------------------------------------------------------
+    def start_filer(self):
+        """One background worker files whatever can be filed, whenever a file is verified (and once at the start)."""
+        if self.filer is None:
+            return
+        def run():
+            while True:
+                self._file_kick.wait(30.0); self._file_kick.clear()
+                try:
+                    self.file_now()
+                except Exception as e:                                    # never takes the receiver down
+                    self.log("filer error", e)
+        threading.Thread(target=run, daemon=True, name="filer").start()
+        self._file_kick.set()
+
+    def file_now(self) -> int:
+        with self.lock:
+            recs = {t: dict(r) for t, r in self.done.items() if r.get("pid") and r.get("name")}
+        n = self.filer.file_all(recs)
+        with self.lock:
+            for t, r in recs.items():
+                if t in self.done:
+                    for k in ("dest", "filed", "filed_size", "src"):
+                        if k in r:
+                            self.done[t][k] = r[k]
+                    if t in self.verified:
+                        self.verified[t]["dest"] = r.get("dest", self.verified[t].get("dest"))
+            self._save()
+        return n
+
+    def is_safe(self, rec: dict) -> bool:
+        """May the Pi (or a phone) clear its copy of this file? Only from the archive, with the file really there now; with the
+        filer on, only once it is at its final place."""
+        if not self.archive or not self.ready():
+            return False
+        p = rec.get("dest")
+        if self.filer is not None:
+            if not rec.get("filed"):
+                return False
+            return bool(p) and os.path.isfile(p) and os.path.getsize(p) == rec.get("filed_size", rec["size"])
+        return bool(p) and os.path.isfile(p) and os.path.getsize(p) == rec["size"]
 
     # --- persistence ----------------------------------------------------------------------------
     def _key(self) -> str:
@@ -201,7 +245,8 @@ class Helper:
                     "free_gb": round(self.free() / 1e9, 1) if ok else 0, "floor_gb": round(self.floor / 1e9, 1), "dest": self.dest,
                     "busy": time.time() < self.busy_until,
                     "active": [{"pid": a["pid"], "name": a["name"], "got": self.part_size(t), "size": a["size"]} for t, a in self.announced.items()],
-                    "verified": [dict(v, token=t) for t, v in self.verified.items()]}
+                    "verified": [dict(v, token=t) for t, v in self.verified.items()],
+                    **({"filer": self.filer.status()} if self.filer is not None else {})}
 
     def announce(self, token: str, pid: str, fid: int, name: str, size: int, sha: str = "", ip: str = "") -> int:
         """The Pi says: this phone will send this file under this token. 200 ok, 503 drive not there, 507 no room, 400 junk.
@@ -307,7 +352,7 @@ class Helper:
         probe = self.probe(final)
         with self.lock:
             self.verified[token] = {"pid": a["pid"], "id": a["id"], "name": a["name"], "size": a["size"], "sha": sha, "dest": final, "probe": probe, "t": self.now()}
-            self.done[token] = {"size": a["size"], "sha": sha, "t": self.now(), "dest": final}
+            self.done[token] = {"size": a["size"], "sha": sha, "t": self.now(), "dest": final, "pid": a["pid"], "name": a["name"]}
             for t2, a2 in list(self.announced.items()):   # the same file announced under another token (an older try): it is here now
                 if t2 != token and (a2.get("pid"), a2.get("name"), a2.get("size")) == (a["pid"], a["name"], a["size"]) \
                         and not (t2 in self.locks and self.locks[t2].locked()):
@@ -318,6 +363,7 @@ class Helper:
                         pass
             self.announced.pop(token, None); self._save()
         self.log("verified", a["pid"], a["name"], sha[:12], probe)
+        self._file_kick.set()
         return 200, "verified"
 
     @staticmethod
@@ -411,11 +457,12 @@ def make_handler(helper: Helper):
             if rec:
                 # X-Archive: the Pi may clear ITS copy on this answer, so it is "1" only when this helper is the archive (the 2TB) AND the
                 # file is on its drive now at the verified size (2026-11-24 review: a different drive at the same path, a moved file).
-                p = rec.get("dest")
-                here = bool(p) and os.path.isfile(p) and os.path.getsize(p) == rec["size"] and helper.ready()
-                return self._send(200, None, {"X-Received": rec["size"], "X-State": "verified",
-                                              "X-Archive": "1" if (helper.archive and here) else "0", "X-Boot": helper.boot,
-                                              "X-Label": re.sub(r"[^A-Za-z0-9 ._()-]", "", helper.label or "")[:40]})
+                full = helper.done.get(t) or rec
+                hdr = {"X-Received": rec["size"], "X-State": "verified", "X-Archive": "1" if helper.is_safe(full) else "0",
+                       "X-Boot": helper.boot, "X-Label": re.sub(r"[^A-Za-z0-9 ._()-]", "", helper.label or "")[:40]}
+                if helper.filer is not None and not full.get("filed"):
+                    hdr["X-Filing"] = "1"                                      # not at its final place yet: ask again in a moment
+                return self._send(200, None, hdr)
             if not t or t not in helper.announced:
                 return self._send(404)
             if not helper.ready():
@@ -503,8 +550,16 @@ def main(argv=None):
     ap.add_argument("--label", default="", help="the name the iPad shows, e.g. 'Pi 2TB drive'")
     ap.add_argument("--archive", action="store_true", help="--dest is the long-term drive (the 2TB): the Pi may clear its copy of a file verified here")
     ap.add_argument("--kind", default="", help="pi-drive | pi-sd | mac | other (the iPad adds a warning for pi-sd)")
+    ap.add_argument("--file-into", default="", help="the Mac only: put each checked file of a set at its final name under this folder "
+                                                    "(the 2TB's root: '<Band> Shows/<date> <Where>/...', tools/mac_filer.py)")
+    ap.add_argument("--ffmpeg", default="ffmpeg"); ap.add_argument("--ffprobe", default="ffprobe")
     a = ap.parse_args(argv)
     h = Helper(a.dest, a.state, a.floor_gb, require_mount=a.require_mount, allow_root=a.allow_root, label=a.label, kind=a.kind, archive=a.archive)
+    if a.file_into:
+        sys.path.insert(0, os.path.dirname(os.path.abspath(__file__)))
+        import mac_filer
+        h.filer = mac_filer.Filer(a.file_into, a.state, log=h.log, ffmpeg=a.ffmpeg, ffprobe=a.ffprobe)
+        h.start_filer()
     srv = serve(h, a.port)
     print(f"mac_helper on port {srv.server_address[1]}  dest={a.dest}\n  key: {h.key}", flush=True)
     try:

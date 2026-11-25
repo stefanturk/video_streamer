@@ -19,6 +19,7 @@ from . import assets as assets_mod
 from . import net
 from . import autosend as autosend_mod
 from . import sender as sender_mod
+from . import setnames
 from .collect import Collector
 from vsswitch.durable import write_atomic
 from .maclink import MacLink
@@ -923,7 +924,7 @@ class App:
             self._pi_rec_why = ""
             rs = getattr(self.engine, "record_start", None)
             if rs is not None:
-                self._pi_rec_why = rs(time.strftime("%Y%m%d-%H%M%S", time.localtime(t0))) or ""
+                self._pi_rec_why = rs(setnames.stamp(t0)) or ""
                 if self._pi_rec_why:
                     self.log("pi_record_off", why=self._pi_rec_why)
             self._mt_why = ""
@@ -968,7 +969,7 @@ class App:
     def show_tag(self) -> Optional[str]:
         """The current show's name (its start time, like its recording folders), else the last one's; None before any show this run."""
         t0 = self._show_t0 if self._show_t0 is not None else (self.s.get("show_started") if self.s.get("show") else None)
-        return time.strftime("%Y%m%d-%H%M%S", time.localtime(t0)) if isinstance(t0, (int, float)) else None
+        return setnames.stamp(t0) if isinstance(t0, (int, float)) else None
 
     def _count_missed_shows(self):
         """At Stop show: a phone that was not here for the whole show counts one missed show; one that came resets to 0. Three in a
@@ -1197,7 +1198,7 @@ class App:
             self.uploads.root = root or None
         rs = getattr(self.engine, "record_start", None)
         if root and rs is not None and self.s["show"] and rec is not None and getattr(rec, "show", "") is None:
-            tag = self.show_tag() or time.strftime("%Y%m%d-%H%M%S", time.localtime(self.now()))
+            tag = self.show_tag() or setnames.stamp(self.now())
             self._pi_rec_why = rs(tag) or ""                       # the show began with nowhere to record: it records from now
             if not self.s["show"]:                                 # Stop show landed meanwhile: do not leave a recorder running after the show
                 rstop = getattr(self.engine, "record_stop", None)

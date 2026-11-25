@@ -10,6 +10,7 @@ import time
 from typing import Dict, List, Optional, Tuple
 
 from .sender import MANIFEST, files_of
+from .setnames import night_date, parse_stamp, title
 
 SHOW_RE = re.compile(r"(\d{8})-(\d{6})")
 NAME_TIME = re.compile(r"(\d{8})_(\d{6})")
@@ -23,10 +24,7 @@ def show_start(name: str) -> Optional[float]:
     m = SHOW_RE.fullmatch(name)
     if not m:
         return None
-    try:
-        return time.mktime(time.strptime(m.group(1) + m.group(2), "%Y%m%d%H%M%S"))
-    except ValueError:
-        return None
+    return parse_stamp(m.group(1) + m.group(2))
 
 
 def phone_files(phones_dir: str) -> List[Tuple[str, str, str, float]]:
@@ -51,10 +49,7 @@ def phone_files(phones_dir: str) -> List[Tuple[str, str, str, float]]:
             m = NAME_TIME.search(n)
             t = None
             if m:
-                try:
-                    t = time.mktime(time.strptime(m.group(1) + m.group(2), "%Y%m%d%H%M%S"))
-                except ValueError:
-                    t = None
+                t = parse_stamp(m.group(1) + m.group(2))
             if t is None:
                 try:
                     t = os.path.getmtime(p)
@@ -80,7 +75,7 @@ def assign(shows: List[str], files) -> Tuple[Dict[str, Dict[str, str]], Dict[str
         if home is not None:
             got[home][rel] = path
         else:
-            other.setdefault("Other " + time.strftime("%Y-%m-%d", time.localtime(t)), {})[rel] = path
+            other.setdefault("Other " + night_date(t), {})[rel] = path
     return got, other
 
 
@@ -121,13 +116,10 @@ def name_time(name: str) -> Optional[float]:
     m = NAME_TIME.search(name or "")
     if not m:
         return None
-    try:
-        return time.mktime(time.strptime(m.group(1) + m.group(2), "%Y%m%d%H%M%S"))
-    except ValueError:
-        return None
+    return parse_stamp(m.group(1) + m.group(2))
 
 
 def show_title(show: str) -> str:
     """'20261124-220315' -> 'Tue 24 Nov, 22:03'; anything else as it is."""
     t = show_start(show)
-    return time.strftime("%a %d %b, %H:%M", time.localtime(t)) if t is not None else show
+    return title(t) if t is not None else show

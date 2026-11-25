@@ -56,7 +56,7 @@ class AssignTests(unittest.TestCase):
     def test_a_file_long_after_the_last_show_of_its_day_is_other_not_that_show(self):
         got, other = assign(self.SHOWS, [self.f("8a", "20261125-020000")])
         self.assertEqual({}, {k: v for k, v in got.items() if v})
-        self.assertIn("Other 2026-11-25", other)
+        self.assertIn("Other 2026-11-24", other)       # 02:00 belongs to the night before (Pacific)
 
     def test_show_start_reads_the_folder_name(self):
         self.assertEqual(ts("20261124-212149"), show_start("20261124-212149"))

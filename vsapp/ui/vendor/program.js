@@ -99,7 +99,8 @@
       if (v.currentTime === last) { if (++still >= 6) { still = 0; start(); } } else { still = 0; last = v.currentTime; }
     }, 1000);
 
-    // How far behind the live edge the picture is, in seconds (null = unknown): the number to compare between devices.
+    // How much picture the PLAYER itself holds back, in seconds (null = unknown). It cannot see the camera, the Pi's ffmpeg or MediaMTX,
+    // so it is NOT how far behind live the picture is (2026-11-24: it said 0.6 s while the rig was 4 s late).
     setInterval(async () => {
       try {
         if (self.mode === "hls" && hls && hls.latency != null) self.delay = hls.latency;
@@ -109,7 +110,7 @@
           st.forEach(r => { if (r.type === "inbound-rtp" && r.kind === "video" && r.jitterBufferEmittedCount) self.delay = r.jitterBufferDelay / r.jitterBufferEmittedCount; });
         } else self.delay = null;
       } catch (e) { self.delay = null; }
-      if (opts.readout) opts.readout((self.mode || "-").toUpperCase() + (self.delay != null ? " " + self.delay.toFixed(1) + " s behind" : ""));
+      if (opts.readout) opts.readout((self.mode || "-").toUpperCase() + (self.delay != null ? " · player buffer " + self.delay.toFixed(1) + " s" : ""));
     }, 2000);
 
     self.start = () => { wanted = true; return start(); };

@@ -36,6 +36,7 @@ POLL_WAIT = 4.0        # long-poll: answer at once on a change, else after this 
 STREAM_GRACE_S = 8.0   # a phone just asked to stream is not "down" until this long has passed
 LIVE_PHOTO_S = 1       # tile photo rate while an iPad has the control room open ...
 VIEWER_S = 6.0         # ... i.e. fetched /state within this many seconds
+KEY_PHOTO_MIN_S = 6.0   # a camera's tile photo is made by a fresh ffmpeg (about half a core): never more often than this (2026-11-24)
 IDLE_PHOTO_S = 30      # tile photo rate when no iPad is open (not a setting any more)
 ZOOM_SCALE = 2.0       # tap on the program view: the stream zooms 2x on that spot ...
 ZOOM_RAMP_S = 1.2      # ... easing in over 1.2 s, and out over 1.5 s on the second tap
@@ -852,7 +853,7 @@ class App:
     def _key_photo(self, aid: str, a: dict):
         kf = getattr(self.engine, "key_frame", None)
         every = self._photo_every(a)
-        if kf is None or every <= 0 or self._usb_snapping or self.now() - self._snap_at.get(aid, -1e9) < max(2.0, every):
+        if kf is None or every <= 0 or self._usb_snapping or self.now() - self._snap_at.get(aid, -1e9) < max(KEY_PHOTO_MIN_S, every):
             return
         ts = kf(aid)
         if not ts:
@@ -878,7 +879,7 @@ class App:
     def _ffmpeg_snapshot(ts: bytes) -> Optional[bytes]:
         """One keyframe of MPEG-TS -> a small JPEG. Never raises: no photo this time is fine."""
         try:
-            r = subprocess.run(["ffmpeg", "-v", "error", "-f", "mpegts", "-i", "pipe:0", "-frames:v", "1", "-vf", "scale=640:-2",
+            r = subprocess.run(["nice", "-n", "19", "ffmpeg", "-v", "error", "-threads", "1", "-f", "mpegts", "-i", "pipe:0", "-frames:v", "1", "-vf", "scale=640:-2",
                                 "-f", "image2pipe", "-c:v", "mjpeg", "-"], input=ts, capture_output=True, timeout=15)
             return r.stdout if r.returncode == 0 and r.stdout[:2] == b"\xff\xd8" else None
         except (OSError, subprocess.SubprocessError):

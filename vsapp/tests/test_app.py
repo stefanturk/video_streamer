@@ -2298,6 +2298,35 @@ class UsbCameraTests(unittest.TestCase):
         self._tick(); self._tick(5)
         self.assertEqual(b"JPEG", self.app.registry.get_snapshot("usb")[0])
 
+    def test_tile_photos_of_a_camera_come_at_most_every_6_seconds(self):
+        # 2026-11-24: a photo every 2 s cost a fresh ffmpeg (about half a core) each time and starved the live picture on the Pi
+        self.app.usb_seen(self.DEV); self.eng.live = ["usb"]
+        self.eng.keyframes["usb"] = b"TS"
+        made = []
+        self.app.make_snapshot = lambda ts: made.append(1) or b"JPEG"
+        self.app.usb_snap_sync = True
+        def watched_tick(dt):                                  # an iPad is open: the 1-second tile photo rate applies
+            self.t[0] += dt; self.app._viewer_t = self.t[0]; self.app.tick()
+        watched_tick(0.3); watched_tick(2); watched_tick(2)
+        self.assertEqual(1, len(made))
+        watched_tick(3)
+        self.assertEqual(2, len(made))
+
+    def test_the_photo_job_runs_at_the_lowest_priority_on_one_thread(self):
+        seen = []
+        class R: returncode = 0; stdout = b"\xff\xd8x"
+        import vsapp.app as appmod
+        orig = appmod.subprocess.run
+        appmod.subprocess.run = lambda cmd, **kw: seen.append(cmd) or R()
+        try:
+            App._ffmpeg_snapshot(b"TS")
+        finally:
+            appmod.subprocess.run = orig
+        cmd = seen[0]
+        self.assertEqual(["nice", "-n", "19"], cmd[:3])
+        self.assertIn("ffmpeg", cmd)
+        self.assertEqual("1", cmd[cmd.index("-threads") + 1])
+
 
 class OnAirMeansStreamingTests(unittest.TestCase):
     """2026-11-19: a phone picked while the logo is up is not on air: no FEATURED, no red frame, until the show streams."""

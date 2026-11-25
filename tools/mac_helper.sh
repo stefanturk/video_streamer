@@ -37,8 +37,8 @@ case "$1" in
               --label "2TB" --kind mac >>"$STATE/helper.out" 2>&1 &
         else
           mkdir -p "$MAC_DEST"
-          python3 "$HERE/mac_helper.py" --dest "$MAC_DEST" --state "$STATE/mac" --port $PORT --label "Mac disk (2TB not plugged in)" \
-              --kind mac >>"$STATE/helper.out" 2>&1 &
+          python3 "$HERE/mac_helper.py" --dest "$MAC_DEST" --state "$STATE/mac" --port $PORT --label "Mac disk" \
+              --kind mac --archive >>"$STATE/helper.out" 2>&1 &
         fi
         pid=$!; cur=$want; echo "$(date '+%F %T') helper on $want (pid $pid)" >>"$STATE/helper.out"
       fi
@@ -76,6 +76,7 @@ PLIST
         DEST="$ARCHIVE_DEST"; mkdir -p "$DEST"; EXTRA=(--archive --require-mount --label 2TB --kind mac); ST="$STATE/2tb"
       else
         DEST="${2:-$MAC_DEST}"; EXTRA=(--label "Mac disk" --kind mac); ST="$STATE/mac"
+        [ -z "$2" ] && EXTRA+=(--archive)     # 2026-11-25 (the owner): safe on the Mac is enough for the Pi to clear its copy
       fi
       # caffeinate -i keeps the Mac from idle-sleeping only while the helper runs; the helper itself needs no other power setting
       nohup caffeinate -i python3 "$HERE/mac_helper.py" --dest "$DEST" --state "$ST" --port $PORT "${EXTRA[@]}" >>"$STATE/helper.out" 2>&1 &

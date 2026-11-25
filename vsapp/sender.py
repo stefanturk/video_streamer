@@ -213,17 +213,18 @@ def send_show(show_dir: str, base: str, key: str, secret: str, delete_after: boo
         res.verified.append(name)
         # Is THIS file on the archive (the 2TB) right now? Asked per file, after it is verified: the 2TB can be unplugged mid-send and the
         # Mac-disk helper take the same port within seconds (2026-11-24 review). A changed helper run (X-Boot) clears nothing more.
-        on_archive = False
+        on_archive, label = False, ""
         try:
             st, hd, _ = link.call("HEAD", "/put/" + token)
             boot = hd.get("x-boot") or ""
             if boot0 is None:
                 boot0 = boot
             on_archive = st == 200 and hd.get("x-state") == "verified" and hd.get("x-archive") == "1" and boot == boot0 and bool(boot)
+            label = (hd.get("x-label") or "")[:40]
         except (OSError, http.client.HTTPException):
             on_archive = False
         try:
-            res.sent[rel] = [size, os.stat(path).st_mtime, on_archive]
+            res.sent[rel] = [size, os.stat(path).st_mtime, on_archive, label]     # label: the drive that holds it ("2TB", "Mac disk")
         except OSError:
             pass
         try:

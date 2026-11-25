@@ -94,6 +94,12 @@ class SenderTests(unittest.TestCase):
         self.assertFalse(os.path.exists(os.path.join(self.show, "Band A Video", "Front.ts")))
         self.assertTrue(r.sent["Band A Video/Front.ts"][2])
 
+    def test_each_sent_file_records_which_drive_holds_it(self):
+        """2026-11-25 (the owner): the Pi may clear once a file is safely on the Mac, 2TB or not; the cards still say which."""
+        self.h.label = "Mac disk"
+        r = self._send()
+        self.assertEqual("Mac disk", r.sent["show.json"][3])
+
     def test_a_second_run_sends_nothing_again_and_still_succeeds(self):
         self._send()
         n = len(self.h.done)

@@ -414,7 +414,8 @@ def make_handler(helper: Helper):
                 p = rec.get("dest")
                 here = bool(p) and os.path.isfile(p) and os.path.getsize(p) == rec["size"] and helper.ready()
                 return self._send(200, None, {"X-Received": rec["size"], "X-State": "verified",
-                                              "X-Archive": "1" if (helper.archive and here) else "0", "X-Boot": helper.boot})
+                                              "X-Archive": "1" if (helper.archive and here) else "0", "X-Boot": helper.boot,
+                                              "X-Label": re.sub(r"[^A-Za-z0-9 ._()-]", "", helper.label or "")[:40]})
             if not t or t not in helper.announced:
                 return self._send(404)
             if not helper.ready():

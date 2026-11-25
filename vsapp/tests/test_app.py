@@ -608,6 +608,14 @@ class AppTests(unittest.TestCase):
         moto = [v for v in card["video"] if v["name"] == "VS_20261124_212150.mp4"]
         self.assertEqual([("Moto G", "2tb", False)], [(v["source"], v["mac"], v["pi"]) for v in moto])
 
+    def test_a_card_says_macs_disk_or_2tb_from_the_drive_that_holds_each_file(self):
+        show = self._auto_setup(archive=True)
+        self.helper.label = "Mac disk"
+        self.app.auto_send_tick(); self._wait_send()
+        card = self.app.shows_view()[0]
+        self.assertTrue(all(v["mac"] == "mac" and not v["pi"] for v in card["video"]))    # cleared from the Pi, and it says Mac's disk
+        self.assertEqual("on_mac", card["status"])
+
     def test_a_snooze_for_an_unknown_phone_or_prompt_is_ignored(self):
         self.app.snooze_need("nobody", "storage"); self.app.snooze_need("a", "bogus")
         self.assertEqual(set(), self.app._snoozed)

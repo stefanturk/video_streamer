@@ -1564,7 +1564,12 @@ class App:
         for show in sorted(names, key=lambda n: (autosend_mod.show_start(n) or 0, n), reverse=True)[:limit]:
             folder = os.path.join(root, show) if root else ""
             r = rec.get(show, {})
-            place = lambda rel: (None if rel not in r else ("2tb" if len(r[rel]) > 2 and r[rel][2] else "mac"))
+            def place(rel):
+                v = r.get(rel)
+                if v is None:
+                    return None
+                on_2tb = len(v) > 2 and v[2] and (len(v) < 4 or not v[3] or str(v[3]).upper().startswith("2TB"))
+                return "2tb" if on_2tb else "mac"
             rels = {rel: os.path.join(folder, rel) for rel in (sender_mod.files_of(folder) if folder and os.path.isdir(folder) else [])}
             rels.update(got.get(show, {}))
             for rel in r:

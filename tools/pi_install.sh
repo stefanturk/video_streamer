@@ -11,6 +11,8 @@
 #   tools/pi_install.sh --drives   the Pi picks its drive itself (docs/pi-drive-setup.md; run `pi_drive.sh setup --apply` on the Pi first):
 #                                  PI RECORD, else an approved lent drive, else the SD card (use together with --sd-storage).
 #                                  Adds a storage helper for each (ports 9301 PI RECORD, 9302 lent drive) and starts vsapp with --drives.
+#   tools/pi_install.sh --multitrack  also record the desk's channels (one 24-bit WAV each, "<show> Audio") beside the video, from
+#                                  stage_lighting's VST2 tap on UDP 9411 (settings.json ui24.video_tap_multitrack; docs/multitrack.md)
 #
 # Same safe pattern as stage_lighting/scripts/pideploy.sh: scp through the router hop (never pipe files
 # through ssh stdin), check the sha256 on the Pi, compile-check, then swap in.
@@ -18,9 +20,9 @@ set -eu
 cd "$(dirname "$0")/.."
 SL="$HOME/Desktop/Python/stage_lighting"
 PISSH="$SL/scripts/pissh.sh"
-SIM=0; START=1; SDS=0; DRV=0
+SIM=0; START=1; SDS=0; DRV=0; MT=0
 for a in "$@"; do
-    case "$a" in --sim) SIM=1;; --no-start) START=0;; --sd-storage) SDS=1;; --drives) DRV=1;; *) echo "unknown option $a"; exit 2;; esac
+    case "$a" in --sim) SIM=1;; --no-start) START=0;; --sd-storage) SDS=1;; --drives) DRV=1;; --multitrack) MT=1;; *) echo "unknown option $a"; exit 2;; esac
 done
 
 TAR="$(mktemp -t vsapp_pi).tgz"
@@ -107,6 +109,9 @@ IOSchedulingPriority=6
 WantedBy=multi-user.target
 UNIT
   sudo install -m 644 /tmp/video_helper_sd.service /etc/systemd/system/video_helper_sd.service && rm /tmp/video_helper_sd.service
+fi
+if [ $MT = 1 ]; then
+  sed -i 's|^ExecStart=.*|& --multitrack-port 9411|' /tmp/video_streamer.service
 fi
 if [ $DRV = 1 ]; then
   mkdir -p ~/vs_store/state_pirecord ~/vs_store/state_guest

@@ -137,6 +137,16 @@ class Helper:
                         continue
                     r["pid"], r["name"] = parts
                 recs[t] = r
+            known = {os.path.abspath(r.get("dest") or "") for r in recs.values()}
+        for pid in self._listdir(self.dest):                       # files here with no record (received by another run): a
+            folder = os.path.join(self.dest, pid)                  # show.json may still name them; the filer leaves the rest alone
+            if pid.startswith(".") or not os.path.isdir(folder):
+                continue
+            for name in self._listdir(folder):
+                p = os.path.abspath(os.path.join(folder, name))
+                if name.startswith(".") or p in known or not os.path.isfile(p):
+                    continue
+                recs["file:" + p] = {"pid": pid, "name": name, "dest": p, "size": os.path.getsize(p), "t": os.path.getmtime(p)}
         n = self.filer.file_all(recs)
         with self.lock:
             for t, r in recs.items():
@@ -148,6 +158,13 @@ class Helper:
                         self.verified[t]["dest"] = r.get("dest", self.verified[t].get("dest"))
             self._save()
         return n
+
+    @staticmethod
+    def _listdir(p):
+        try:
+            return sorted(os.listdir(p))
+        except OSError:
+            return []
 
     def is_safe(self, rec: dict) -> bool:
         """May the Pi (or a phone) clear its copy of this file? Only from the archive, with the file really there now; with the

@@ -87,7 +87,7 @@ def assign(shows: List[str], files) -> Tuple[Dict[str, Dict[str, str]], Dict[str
 def done_record(record: Dict[str, list], archive: bool) -> Dict[str, list]:
     """The entries that count as sent now: [size, mtime, on_archive]. One sent to a Mac's own disk counts only while no archive (the 2TB)
     is there; once it is, the file goes again so it lands on the 2TB and the Pi may clear its copy."""
-    return {k: v for k, v in record.items() if not archive or len(v) < 3 or v[2]}
+    return {k: v for k, v in record.items() if not archive or (len(v) >= 3 and v[2])}    # no mark (before 2026-11-24 late): unknown, so again
 
 
 def pending_files(show_dir: str, extras: Dict[str, str], record: Dict[str, list], archive: bool = False) -> List[Tuple[str, int]]:

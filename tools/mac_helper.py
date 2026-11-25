@@ -308,6 +308,14 @@ class Helper:
         with self.lock:
             self.verified[token] = {"pid": a["pid"], "id": a["id"], "name": a["name"], "size": a["size"], "sha": sha, "dest": final, "probe": probe, "t": self.now()}
             self.done[token] = {"size": a["size"], "sha": sha, "t": self.now(), "dest": final}
+            for t2, a2 in list(self.announced.items()):   # the same file announced under another token (an older try): it is here now
+                if t2 != token and (a2.get("pid"), a2.get("name"), a2.get("size")) == (a["pid"], a["name"], a["size"]) \
+                        and not (t2 in self.locks and self.locks[t2].locked()):
+                    self.announced.pop(t2, None); self.hashers.pop(t2, None)
+                    try:
+                        os.remove(self.part_path(t2))
+                    except OSError:
+                        pass
             self.announced.pop(token, None); self._save()
         self.log("verified", a["pid"], a["name"], sha[:12], probe)
         return 200, "verified"

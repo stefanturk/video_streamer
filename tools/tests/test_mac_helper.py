@@ -69,6 +69,14 @@ class HelperTests(unittest.TestCase):
         self.announce(token="t" * 24, name="VS_2.mp4"); self.put(DATA, 0, token="t" * 24, sha=hashlib.sha256(DATA).hexdigest())
         self.assertEqual("0", self.req("HEAD", "/put/" + "t" * 24)[2].getheader("X-Archive"))
 
+    def test_a_file_that_arrived_under_one_token_ends_its_stale_twins(self):
+        """2026-11-24: the Moto's first try of a file (another token) sat in "active" at 0% after the same file arrived whole."""
+        self.announce(token="old" + "x" * 21); self.put(DATA[:1000], 0, token="old" + "x" * 21)
+        self.announce(); self.put(DATA, 0, sha=hashlib.sha256(DATA).hexdigest())
+        active = json.loads(self.pi("GET", "/status")[1])["active"]
+        self.assertEqual([], active)
+        self.assertFalse(os.path.exists(self.h.part_path("old" + "x" * 21)))
+
     def test_only_the_pi_with_the_key_can_ask_or_announce(self):
         self.assertEqual(404, self.req("GET", "/status")[0])
         self.assertEqual(404, self.req("POST", "/announce", b"{}")[0])

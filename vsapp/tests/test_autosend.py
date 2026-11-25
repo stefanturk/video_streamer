@@ -97,6 +97,11 @@ class WorkLeftTests(unittest.TestCase):
         self.assertTrue(work_left(self.d, {}, rec, archive=True))
         self.assertFalse(work_left(self.d, {}, {"usb.ts": [5, os.path.getmtime(p), True]}, archive=True))
 
+    def test_a_record_from_before_the_archive_mark_goes_again_when_the_archive_is_there(self):
+        p = self.put("usb.ts")
+        self.assertTrue(work_left(self.d, {}, {"usb.ts": [5, os.path.getmtime(p)]}, archive=True))
+        self.assertFalse(work_left(self.d, {}, {"usb.ts": [5, os.path.getmtime(p)]}, archive=False))
+
     def test_a_file_that_changed_since_it_was_sent_is_work_again(self):
         p = self.put("usb.ts", 5)
         rec = {"usb.ts": [5, os.path.getmtime(p)]}

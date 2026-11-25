@@ -68,6 +68,7 @@ AWAY_HIDE_S = 120.0       # a phone from last time that has not come this long a
 MISSED_SHOWS_FORGET = 3   # shows in a row without a phone, then it is forgotten
 DEFAULTS = {"show": False, "live": False, "show_started": None, "output": "hdmi", "control": "auto", "band": None, "interval": 6.0, "silence_s": 4.0, "snapshot_every": 30,
             "size": "1080p", "angles": {}, "backdrop_set": {}, "auto_backdrop": True, "logo_on": {}, "watch_access": "off", "audio_delay_ms": 0, "quiet_mute": True, "film_code": "", "film_no_code": False, "guests_open": True, "public_open": False, "film_open": False,
+            "copy_paused": False,       # the Pause button for automatic copying (2026-11-24)
             "keep_recordings": True,    # kept for old settings files: Stop show never deletes anything any more
             "drives_approved": [], "drives_ignored": [],   # lent drives the owner said yes / no to, by UUID
             "pin_hash": "", "pin_salt": "", "mac_url": "", "mac_key": "", "target": "",
@@ -161,7 +162,12 @@ class App:
         self.mac = None                           # the ACTIVE storage helper's link (name kept from when it was only a Mac); None = nowhere to send
         self.targets: Dict[str, object] = {}      # id -> link, every helper we know: "pi" (the 2TB), "pi-sd", "mac"...
         self.collector = Collector(self.registry, now, self.log, lambda: self.mac,
-                                   os.path.join(os.path.dirname(os.path.abspath(settings_path)), "copied.json"))
+                                   os.path.join(os.path.dirname(os.path.abspath(settings_path)), "copied.json"),
+                                   busy=self._copy_busy)
+        # 2026-11-24 (the owner): copying runs by itself (show by show, paused while recording); a copied file is cleared off the phone
+        self.collector.auto = True
+        self.collector.paused = bool(self.s.get("copy_paused"))
+        self._clear_told: Dict[tuple, float] = {}  # (phone, file id) -> when the phone was last asked to clear that copied file
         self._told_collect: Dict[str, list] = {}  # last `collect` state each phone was given
         self._serving = False
         self.uploads = None                       # vsapp.uploads.GuestUploads once a recording folder is set (guests' "send a video")
@@ -320,11 +326,12 @@ class App:
             a = self._ensure_angle(aid, r.get("model"))
             if self.s["show"]:
                 self._show_seen.add(aid)
-            # Copying a phone's files is never automatic: it starts only from the Collect button or a "yes" to a prompt (needs_view).
+            # Copying runs by itself (2026-11-24, the owner): the reply's `collect` comes from the collector, which queues every finished file.
             gap = self.registry.age(aid)
             if gap is None or gap > OFFLINE_S:
                 self._snoozed = {k for k in self._snoozed if k[0] != aid}      # a phone that came back gets its prompts again
             cmds = self.registry.report(r)
+            cmds = cmds + self._auto_clear(aid)
             b = r.get("battery_pct")
             if self.s["show"] and isinstance(b, (int, float)) and not isinstance(b, bool):
                 self._bat_min[aid] = min(self._bat_min.get(aid, 101), int(b))      # lowest battery this show, for the report
@@ -1400,11 +1407,41 @@ class App:
         self._send_stop.set()
 
     def stop_collect(self):
-        """The Stop copying button: every running and queued copy is cancelled."""
+        """The old Stop copying button: now the same as Pause (copying is automatic, so a cancel would only queue it all again)."""
+        self.pause_copy(True)
+
+    def pause_copy(self, on: bool):
+        """Pause / Resume every copy (phones to the drive). Kept across restarts; a running file resumes where it stopped."""
         with self.lock:
-            self.collector.cancel_all()
+            self.collector.paused = bool(on)
+            self.s["copy_paused"] = bool(on); self._save()
             self.changed.notify_all()
-        self.log("collect_stopped")
+        self.log("copy_paused" if on else "copy_resumed")
+
+    def _copy_busy(self, aid: str) -> bool:
+        """This phone is sending its picture (on air, or warming up as next): it does not upload meanwhile."""
+        if self._want_stream(aid):
+            return True
+        return bool((self.registry.last_of(aid) or {}).get("streaming")) and self._streaming()
+
+    CLEAR_RETRY_S = 120
+
+    def _auto_clear(self, aid: str) -> List[dict]:
+        """Delete commands for files this phone still holds that are verified on the drive (2026-11-24, the owner: the phone clears
+        itself once PI RECORD has a verified copy). Never during a show, never forced, each file asked again only after CLEAR_RETRY_S."""
+        if self.s["show"]:
+            return []
+        out, now = [], self.now()
+        for f in self.registry.files_of(aid):
+            if f.get("pending") or not self.collector.is_verified(aid, f):
+                continue
+            k = (aid, f["id"])
+            if now - self._clear_told.get(k, -1e9) < self.CLEAR_RETRY_S:
+                continue
+            self._clear_told[k] = now
+            out.append({"cmd": "delete", "id": str(f["id"]), "name": f["name"], "size": str(f["size"]), "force": "0"})
+            self.log("auto_clear", angle=aid, file=f["name"])
+        return out
 
     # --- what needs a hand: copy prompts for a phone short on storage, plug-in reminders for a low battery -------------------------
     def snooze_need(self, aid: str, kind: str):
@@ -1446,8 +1483,8 @@ class App:
             return f"{getattr(self.mac, 'label', '') or 'the destination'} is not ready: plug in the drive or start the helper"
         if self.s["show"]:
             return "a show is on: files move after Stop show"
-        if self.s.get("live"):
-            return "streaming is on: files move once it is back to Logo"
+        if self._copy_busy(aid):
+            return "on air: it copies once another camera is showing"
         if (last.get("thermal") or 0) >= 3:
             return "too hot: let it cool down"
         return ""
@@ -1517,8 +1554,8 @@ class App:
     # --- collecting and deleting a phone's 4K files (storage step 3) ----------------------------
     def collect(self, pid: str, ids=None) -> dict:
         with self.lock:
-            if self._mode() != "logo":
-                raise ValueError("files move once it is back to Logo")
+            if self.s["show"]:
+                raise ValueError("files move after Stop show")
             r = self.collector.request(pid, None if ids is None else [int(i) for i in ids])
             self.log("collect", angle=pid, queued=len(r["queued"]))
             self.changed.notify_all()
@@ -1533,6 +1570,7 @@ class App:
             for f in files:
                 self.registry.queue(pid, {"cmd": "delete", "id": str(f["id"]), "name": f["name"], "size": str(f["size"]),
                                           "force": "1" if force else "0"})
+                self._clear_told[(pid, f["id"])] = self.now()     # the automatic clear does not ask a second time
                 self.log("delete", angle=pid, file=f["name"], force=bool(force))
             self.changed.notify_all()
             return len(files)
@@ -2100,7 +2138,7 @@ class App:
                     "audio": {"online": bool(getattr(self.audio, "online", True)), "levels": levels, "no_signal": no_signal,
                               "silent": self.silence.silent, "meter": self._meter_state()},
                     "alert_count": n_alerts, "server_time": self.now(), "interval": self.s["interval"], "size": self.s["size"], "auto_logo": self.director.auto_logo, "film_code": self.s.get("film_code") or "", "guests_open": bool(self.s.get("guests_open", True)), "film_no_code": bool(self.s.get("film_no_code")), "public_open": self.public_open(), "turn": self.turn_view(), "code_locked": self.code_locked(), "rig": self.rig_health(), "test_tvs": bool(self._test_until), "ready": self.readiness(), "report": self.show_report(),
-                    "airtime": {k: round(v, 1) for k, v in self._airtime.items()}, "keep_recordings": self.s["keep_recordings"], "pin_set": self.pin_is_set(), "pi_record": self._pi_record_state(), "drives": self.drives_view(), "needs": self.needs_view(), "sending": self.send_view(), "storage": self._storage_badge(), "mac": (self.mac.public() if self.mac and hasattr(self.mac, "public") else None), "targets": self.targets_view(), "target": self.s.get("target") if self.s.get("target") in self.targets else next((k for k, v in self.targets.items() if v is self.mac), ""), "webrtc": "webrtc" in (getattr(self.engine, "sinks", None) or {}),
+                    "airtime": {k: round(v, 1) for k, v in self._airtime.items()}, "keep_recordings": self.s["keep_recordings"], "copy_paused": bool(self.s.get("copy_paused")), "pin_set": self.pin_is_set(), "pi_record": self._pi_record_state(), "drives": self.drives_view(), "needs": self.needs_view(), "sending": self.send_view(), "storage": self._storage_badge(), "mac": (self.mac.public() if self.mac and hasattr(self.mac, "public") else None), "targets": self.targets_view(), "target": self.s.get("target") if self.s.get("target") in self.targets else next((k for k, v in self.targets.items() if v is self.mac), ""), "webrtc": "webrtc" in (getattr(self.engine, "sinks", None) or {}),
                     "director": self.director.status(), "why": list(getattr(self, "_why_recent", [])), "photo_every": self._photo_every({}), "smart_ok": self.picker is not None and bool(levels)}
 
     def _tcp_probe_relay(self) -> bool:

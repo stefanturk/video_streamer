@@ -585,6 +585,8 @@ def make_handler(app):
                     app.snooze_need(str(body["id"]), str(body["kind"]))
                 elif path == "/api/stop_collect":
                     app.stop_collect()
+                elif path == "/api/copy/pause":                        # Pause / Resume all copying (it runs by itself otherwise)
+                    app.pause_copy(body.get("on") is True)
                 elif path == "/api/mac":
                     app.set_mac(str(body.get("url", "")), str(body.get("key", "")))
                 elif path == "/api/target":

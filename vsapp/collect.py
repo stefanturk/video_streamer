@@ -1,6 +1,11 @@
 """Collecting 4K files off phones (storage step 3). The Pi is the brain: it picks which file each phone uploads next (one per phone,
-one phone at a time: the phone running down fastest goes first), hands the phone its url + single-use token as reply STATE (so a lost reply costs nothing), remembers
-which files the Mac verified (SHA-256), and is the only judge of what a phone may delete. The phone just obeys."""
+one phone at a time), hands the phone its url + single-use token as reply STATE (so a lost reply costs nothing), remembers
+which files the Mac verified (SHA-256), and is the only judge of what a phone may delete. The phone just obeys.
+
+2026-11-24 (the owner): with `auto` on it runs by itself. Every finished, uncopied file is queued as soon as its phone reports it; nothing
+moves during a show or while `paused`; the slot goes to the oldest show's next file, whichever phone has it (a phone low on battery or
+room first); the phone on air or next (`busy`) neither takes nor holds the slot; `on_copied` tells the app a file is safe, so the
+phone can clear it."""
 import base64
 import hashlib
 import hmac
@@ -13,6 +18,8 @@ from typing import Callable, Dict, List, Optional
 from vsswitch.durable import write_atomic
 
 MAX_ACTIVE = 1          # the Wi-Fi and the Pi's card are shared, so two phones at once finish no sooner in total; one at a time gets the neediest safe first
+LOW_BATTERY = 20        # % (not charging): this phone copies before the oldest show
+LOW_ROOM_MIN = 30       # minutes of recording left on the phone: likewise
 FRESH_S = 30            # a phone that has not reported for this long cannot take the slot (it may be gone) and does not hold it from one that is there
 
 
@@ -21,9 +28,14 @@ def _key(pid: str, f: dict) -> str:
 
 
 class Collector:
-    def __init__(self, registry, now: Callable[[], float], log: Callable, mac: Callable, path: Optional[str] = None):
-        """`mac()` returns the link to the Mac helper (ready(), base, announce(pid, file, token)) or None."""
+    def __init__(self, registry, now: Callable[[], float], log: Callable, mac: Callable, path: Optional[str] = None,
+                 busy: Callable[[str], bool] = lambda pid: False, on_copied: Optional[Callable[[str, dict], None]] = None):
+        """`mac()` returns the link to the Mac helper (ready(), base, announce(pid, file, token)) or None. `busy(pid)`: that phone streams
+        now (on air or next), so it does not upload. `on_copied(pid, file)`: called once a file is verified."""
         self.registry, self.now, self.log, self.mac, self.path = registry, now, log, mac, path
+        self.busy, self.on_copied = busy, on_copied
+        self.auto = False                              # queue every finished file by itself (the app turns it on)
+        self.paused = False                            # the Pause button: nothing is handed out
         self._lock = threading.RLock()
         self._queue: Dict[str, List[int]] = {}        # pid -> file ids still to copy, in order
         self._active: Dict[str, dict] = {}            # pid -> the entry its reply carries now
@@ -86,6 +98,11 @@ class Collector:
                 q.remove(fid)
             self._rate.pop(pid, None)
             self.log("copied", angle=pid, file=name)
+        if self.on_copied is not None:
+            try:
+                self.on_copied(pid, {"id": fid, "name": name, "size": size, "sha": sha})
+            except Exception as e:                       # the copy record is saved already; a failing hook must not undo it
+                self.log("on_copied_error", angle=pid, error=str(e))
 
     # --- asking for files ----------------------------------------------------------------------
     def request(self, pid: str, ids: Optional[List[int]] = None) -> dict:
@@ -98,7 +115,7 @@ class Collector:
             if not q and pid not in self._active:
                 self._seq += 1; self._asked[pid] = self._seq
             queued, skipped = [], {}
-            for fid in (ids if ids is not None else sorted(files)):
+            for fid in (ids if ids is not None else sorted(files, key=lambda i: (files[i].get("t") or 0, i))):
                 x = files.get(fid)
                 if x is None:
                     skipped[fid] = "not on the phone"
@@ -145,11 +162,24 @@ class Collector:
 
     # --- who goes first, and how long it takes --------------------------------------------------
     def _rank(self, pid: str):
-        """Lower goes first: a phone running down (not charging) before a plugged-in one, the lowest battery first, then the least room
-        left on the phone, then whoever asked first."""
+        """Lower goes first. A phone running out (battery under LOW_BATTERY and not charging, or under LOW_ROOM_MIN minutes of room) before
+        everyone; then the oldest show: the phone whose next file is the oldest; then (same show) one running down before one charging, the
+        lowest battery, the least room; then whoever asked first."""
         last = self.registry.last_of(pid) or {}
         pct, sm = last.get("battery_pct"), last.get("storage_minutes_left")
-        return (1 if last.get("charging") else 0, 101 if pct is None else pct, 1e9 if sm is None else sm, self._asked.get(pid, 0))
+        low = (pct is not None and pct < LOW_BATTERY and not last.get("charging")) or (sm is not None and sm < LOW_ROOM_MIN)
+        files = {x["id"]: x for x in self.registry.files_of(pid)}
+        head = next((files[i] for i in self._queue.get(pid, []) if i in files), None)
+        return (0 if low else 1, (head or {}).get("t") or 1e18, 1 if last.get("charging") else 0, 101 if pct is None else pct,
+                1e9 if sm is None else sm, self._asked.get(pid, 0))
+
+    def _auto_queue(self, pid: str):
+        """`auto`: every finished, uncopied file this phone reports is queued (request() skips what is queued or copied already)."""
+        if not self.auto or self.registry.age(pid) is None:
+            return
+        files = self.registry.files_of(pid)
+        if any(not x.get("pending") and not self.is_verified(pid, x) for x in files):
+            self.request(pid)
 
     def _fresh(self, p: str) -> bool:
         a = self.registry.age(p)
@@ -158,7 +188,7 @@ class Collector:
     def _first_in_line(self, pid: str) -> bool:
         """Is this phone the one that should take a free slot, among the phones that are here and waiting?"""
         fresh = self._fresh
-        here = [p for p, q in self._queue.items() if q and p not in self._active and fresh(p)]
+        here = [p for p, q in self._queue.items() if q and p not in self._active and fresh(p) and not self.busy(p)]
         if fresh(pid) and pid not in here:
             here.append(pid)
         return not here or min(here, key=self._rank) == pid
@@ -202,11 +232,18 @@ class Collector:
         address the phone reached the Pi on, used when the helper runs on the Pi itself."""
         with self._lock:
             self._sample(pid)
+            if self.auto and not in_show:
+                for p in self.registry.ids():
+                    self._auto_queue(p)                                      # every phone: "who is first" must see all that wait
             link = self.mac()
             if not (self._queue.get(pid) or pid in self._active) or link is None or not link.ready():
                 return []
-            if in_show:
+            if in_show or self.paused:
                 return []                                                    # nothing uploads during a show (the Wi-Fi is for the streams); it resumes after
+            if self.busy(pid):
+                if self._active.pop(pid, None) is not None:                  # on air (or next): it streams, so it gives the slot up; same token later
+                    self._rate.pop(pid, None)
+                return []
             if pid in self._active:
                 have = {x["id"]: x for x in self.registry.files_of(pid)}
                 cur = self._active[pid]
@@ -218,12 +255,12 @@ class Collector:
                     if not q:
                         return []
             if pid not in self._active:
-                for other in [p for p in self._active if p != pid and not self._fresh(p)]:
+                for other in [p for p in self._active if p != pid and (not self._fresh(p) or self.busy(p))]:
                     # A phone that stopped reporting mid-file (battery died, app closed, walked off) frees the slot for the next one.
                     # Its file stays first in its own queue and the token is the same, so when it is back it carries on from the bytes
                     # the helper already has (2026-11-24: the 8a died at 88% and held up the 7a and the Moto).
                     self._active.pop(other, None); self._rate.pop(other, None)
-                    self.log("collect_slot_freed", angle=other, why="not heard from")
+                    self.log("collect_slot_freed", angle=other, why="streaming" if self.busy(other) else "not heard from")
                 if len(self._active) >= MAX_ACTIVE or not self._first_in_line(pid):
                     return []
                 files = {x["id"]: x for x in self.registry.files_of(pid)}

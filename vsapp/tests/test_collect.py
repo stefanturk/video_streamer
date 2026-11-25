@@ -245,3 +245,68 @@ class CollectorTests(unittest.TestCase):
         self.assertEqual([], self.state("a")); self.assertEqual([], self.state("b"))
         self.assertEqual(0, self.c.waiting("a") + self.c.waiting("b"))
         self.assertEqual("todo", self.c.file_state("a", f(1)))             # nothing is lost: it can be asked for again
+
+
+class AutoCollectTests(unittest.TestCase):
+    """2026-11-24 (the owner): copying runs by itself whenever nothing records, show by show (oldest first, every phone's file of that show),
+    a phone low on battery or room jumps the line, and the phone on air (or next) never takes the slot while it streams."""
+    def setUp(self):
+        self.t = [1000.0]
+        self.reg = Registry(now=lambda: self.t[0]); self.mac = FakeMac()
+        self.busy = set(); self.copied = []
+        self.c = Collector(self.reg, lambda: self.t[0], lambda *a, **k: None, lambda: self.mac, None,
+                           busy=lambda p: p in self.busy, on_copied=lambda pid, f: self.copied.append((pid, f["id"])))
+        self.c.auto = True
+
+    def phone(self, pid, files, **kw):
+        self.reg.report({"id": pid, "model": "Pixel", "files": files, "streaming": False, **kw})
+
+    def test_a_phone_with_uncopied_files_is_handed_one_without_anyone_pressing_collect(self):
+        self.phone("a", [f(1), f(2, pending=True)])
+        st = self.c.state_for("a", False)
+        self.assertEqual([1], [x["id"] for x in st])
+
+    def test_nothing_moves_while_paused_or_during_a_show(self):
+        self.phone("a", [f(1)])
+        self.assertEqual([], self.c.state_for("a", True))
+        self.c.paused = True
+        self.assertEqual([], self.c.state_for("a", False))
+        self.c.paused = False
+        self.assertTrue(self.c.state_for("a", False))
+
+    def test_the_oldest_show_goes_first_whichever_phone_has_it(self):
+        self.phone("late", [f(1, t=5000)], battery_pct=60)               # reports first, lower battery, but its file is from a later show
+        self.phone("early", [f(1, t=1000)], battery_pct=90)
+        self.assertEqual([], self.c.state_for("late", False))
+        self.assertTrue(self.c.state_for("early", False))
+
+    def test_within_a_phone_its_files_go_oldest_first(self):
+        self.phone("a", [f(2, t=9000), f(1, t=1000), f(3, t=5000)])
+        self.assertEqual(1, self.c.state_for("a", False)[0]["id"])
+
+    def test_a_phone_running_low_jumps_the_line(self):
+        self.phone("ok", [f(1, t=1000)], battery_pct=80)
+        self.phone("low", [f(1, t=5000)], battery_pct=15, charging=False)
+        self.assertEqual([], self.c.state_for("ok", False))
+        self.assertTrue(self.c.state_for("low", False))
+
+    def test_a_phone_almost_out_of_room_jumps_the_line(self):
+        self.phone("ok", [f(1, t=1000)], battery_pct=80)
+        self.phone("full", [f(1, t=5000)], battery_pct=80, storage_minutes_left=12)
+        self.assertTrue(self.c.state_for("full", False))
+
+    def test_the_phone_on_air_does_not_take_or_hold_the_slot(self):
+        self.phone("air", [f(1, t=1000)]); self.phone("idle", [f(1, t=5000)])
+        self.assertTrue(self.c.state_for("air", False))                    # it had the slot
+        self.busy.add("air")                                               # then went on air (Stream mode)
+        self.assertEqual([], self.c.state_for("air", False))
+        self.assertTrue(self.c.state_for("idle", False))                   # the idle phone copies meanwhile
+        self.busy.discard("air")
+        self.c.verified("idle", 1, f(1)["name"], f(1)["size"], "d" * 64)
+        self.assertEqual(1, self.c.state_for("air", False)[0]["id"])       # back off air: it carries on
+
+    def test_a_verified_file_is_reported_so_the_phone_can_clear_it(self):
+        self.phone("a", [f(1)])
+        self.c.state_for("a", False)
+        self.c.verified("a", 1, f(1)["name"], f(1)["size"], "e" * 64)
+        self.assertEqual([("a", 1)], self.copied)

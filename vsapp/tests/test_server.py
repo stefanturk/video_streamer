@@ -159,7 +159,10 @@ class ServerTests(unittest.TestCase):
 
     def test_collect_and_delete_routes(self):
         self.js("/api/phone/report", {"id": "a", "model": "Pixel", "files": [{"id": 1, "name": "VS_1.mp4", "size": 9, "t": 1}]})
-        code, r = self.js("/api/collect", {"id": "a"}); self.assertEqual((200, [1]), (code, r["result"]["queued"]))
+        code, r = self.js("/api/collect", {"id": "a"})                       # it queued itself on the report already (automatic copying)
+        self.assertEqual((200, [], {"1": "already queued"}), (code, r["result"]["queued"], r["result"]["skipped"]))
+        self.assertEqual(200, self.js("/api/copy/pause", {"on": True})[0]); self.assertTrue(self.app.collector.paused)
+        self.assertEqual(200, self.js("/api/copy/pause", {"on": False})[0]); self.assertFalse(self.app.collector.paused)
         self.assertEqual(400, self.js("/api/collect", {"id": "a", "ids": "all"})[0])
         self.assertEqual(400, self.js("/api/collect", {"id": "nobody"})[0])
         self.assertEqual("pin_needed", self.js("/api/delete", {"id": "a", "ids": [1]})[1]["error"])    # deleting needs the PIN

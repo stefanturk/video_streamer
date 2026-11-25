@@ -161,14 +161,12 @@ class AppTests(unittest.TestCase):
         self.app.pick("a")
         self.assertEqual(self.app.state()["on_air"], "a")
 
-    def test_nothing_is_collected_from_a_phone_while_streaming(self):
+    def test_while_streaming_only_a_phone_that_is_not_streaming_copies(self):
+        """2026-11-24 (the owner): in Stream mode the idle phones copy; the one sending its picture waits."""
         self.app.mac = self._Mac()
         self.app.set_mode("stream")
         self.assertEqual([], self.app.report(rep("a", recording=False, streaming=True, files=self._files(1)), "1.2.3.4")["collect"])
-        self.app.set_mode("logo")
-        self.assertEqual([], self.app.report(rep("a", recording=False, streaming=False, files=self._files(1)), "1.2.3.4")["collect"])   # idle is not a go
-        self.app.collect("a")
-        got = self.app.report(rep("a", recording=False, streaming=False, files=self._files(1)), "1.2.3.4")["collect"]
+        got = self.app.report(rep("b", recording=False, streaming=False, files=self._files(1)), "1.2.3.4")["collect"]
         self.assertEqual(1, len(got))
 
     def _cmds(self, pid, **kw):
@@ -193,21 +191,20 @@ class AppTests(unittest.TestCase):
     def test_collect_rides_the_reply_as_state_until_the_mac_confirms(self):
         self.app.mac = self._Mac()
         self.app.report(rep("a", recording=False, files=self._files(1, 2)), "1.2.3.4")
-        self.assertEqual([], self.app.report(rep("a", recording=False), "1.2.3.4")["collect"])
-        self.app.collect("a")
         r1 = self.app.report(rep("a", recording=False, files=self._files(1, 2)), "1.2.3.4")
         r2 = self.app.report(rep("a", recording=False, files=self._files(1, 2)), "1.2.3.4")
         self.assertEqual(1, len(r1["collect"])); self.assertEqual(r1["collect"], r2["collect"])      # a lost reply loses nothing
         self.app.collector.verified("a", 1, "VS_1.mp4", 5_000_000_000, "f" * 64)
         self.assertEqual(2, self.app.report(rep("a", recording=False, files=self._files(1, 2)), "1.2.3.4")["collect"][0]["id"])
 
-    def test_a_new_collect_request_wakes_the_long_poll(self):
+    def test_resuming_wakes_the_long_poll(self):
         import threading
         self.app.mac = self._Mac()
+        self.app.pause_copy(True)
         self.app.report(rep("a", recording=False, files=self._files(1)), "1.2.3.4")
         out = []
         t = threading.Thread(target=lambda: out.append(self.app.poll(rep("a", recording=False, streaming=False, files=self._files(1)), "1.2.3.4", wait=5)))
-        t.start(); time.sleep(0.3); self.app.collect("a"); t.join(3)
+        t.start(); time.sleep(0.3); self.app.pause_copy(False); t.join(3)
         self.assertEqual(1, len(out[0]["collect"]))
 
     def test_delete_is_a_one_shot_command_with_string_fields_for_a_verified_file(self):
@@ -225,7 +222,8 @@ class AppTests(unittest.TestCase):
         self.app.report(rep("a", recording=False, files=self._files(1, 2)), "1.2.3.4")
         self.app.collector.verified("a", 1, "VS_1.mp4", 5_000_000_000, "f" * 64)
         with self.assertRaises(ValueError): self.app.delete_files("a", [1, 2])
-        self.assertEqual([], [c for c in self.app.report(rep("a", recording=False), "1.2.3.4")["commands"] if c["cmd"] == "delete"])
+        cmds = self.app.report(rep("a", recording=False, files=self._files(1, 2)), "1.2.3.4")["commands"]
+        self.assertEqual(["1"], [c["id"] for c in cmds if c["cmd"] == "delete"])         # only the copied one (cleared by itself), never 2
 
     # --- storage step 7: the Pi records what it receives; phones that are not recording stream so the Pi can ------------------------
     def test_the_show_starts_and_stops_the_pi_recording_and_the_state_says_why_not(self):
@@ -319,10 +317,9 @@ class AppTests(unittest.TestCase):
     def test_files_view_says_where_each_file_is_and_why_a_phone_is_stuck(self):
         self.app.report(rep("a", recording=False, streaming=False, files=self._files(1, 2, 3)), "1.2.3.4")
         v = self._view()
-        self.assertEqual(["todo"] * 3, [f["state"] for f in v["files"]])
+        self.assertEqual(["queued"] * 3, [f["state"] for f in v["files"]])                  # queued by themselves
         self.assertIn("Mac", v["blocked"])                                                   # no helper known
         self.app.mac = self._Mac()
-        self.app.collect("a")
         v = self._view(); self.assertEqual("", v["blocked"])
         self.assertEqual(["queued"] * 3, [f["state"] for f in v["files"]])
         self.app.report(rep("a", recording=False, streaming=False, files=self._files(1, 2, 3)), "1.2.3.4")
@@ -364,14 +361,13 @@ class AppTests(unittest.TestCase):
         self.app.report(rep("a", recording=True, files=[{"id": 1, "name": "VS_1.mp4", "size": 9, "t": 1, "pending": True}]), "1.2.3.4")
         self.assertEqual("pending", self._view()["files"][0]["state"])
 
-    def test_after_the_show_a_phone_is_collected_only_when_the_operator_asks(self):
+    def test_after_the_show_a_phone_copies_by_itself_once_its_file_is_closed(self):
         self.app.mac = self._Mac()
         self.app.start_show(); self.app.report(rep("a", recording=True, files=self._files(1)), "1.2.3.4")
         self.assertEqual([], self.app.report(rep("a", recording=True, files=self._files(1)), "1.2.3.4")["collect"])    # never mid-show
         self.app.stop_show()
-        self.assertEqual([], self.app.report(rep("a", recording=True, files=self._files(1)), "1.2.3.4")["collect"])    # still closing its file
-        self.assertEqual([], self.app.report(rep("a", recording=False, streaming=False, files=self._files(1)), "1.2.3.4")["collect"])  # idle is not a go
-        self.app.collect("a")
+        pending = [dict(x, pending=True) for x in self._files(1)]
+        self.assertEqual([], self.app.report(rep("a", recording=True, files=pending), "1.2.3.4")["collect"])         # still closing its file
         got = self.app.report(rep("a", recording=False, streaming=False, files=self._files(1)), "1.2.3.4")["collect"]
         self.assertEqual(1, len(got))
 
@@ -383,21 +379,36 @@ class AppTests(unittest.TestCase):
         self.assertGreaterEqual(fs.call_count, 2)                         # the file, then its folder
         self.assertTrue(json.load(open(self.path))["keep_recordings"])
 
-    def test_collecting_is_never_automatic(self):
+    def test_collecting_runs_by_itself(self):
+        """2026-11-24 (the owner): turn the rig on and everything moves; this replaces the 21 Nov 'never automatic' rule."""
         self.app.mac = self._Mac()
-        for _ in range(3):                                           # an idle phone with files, a ready destination, any number of reports
-            self.assertEqual([], self.app.report(rep("a", recording=False, streaming=False, files=self._files(1)), "1.2.3.4")["collect"])
-        self.assertNotIn("auto_collect", self.app.state())
-        self.assertFalse(hasattr(self.app, "set_auto_collect"))     # no setting can bring it back
+        got = self.app.report(rep("a", recording=False, streaming=False, files=self._files(1)), "1.2.3.4")["collect"]
+        self.assertEqual(1, len(got))
 
-    def test_stop_copying_cancels_every_running_and_queued_copy(self):
+    def test_a_copied_file_is_cleared_off_the_phone_by_itself_but_never_during_a_show(self):
         self.app.mac = self._Mac()
         self.app.report(rep("a", recording=False, files=self._files(1, 2)), "1.2.3.4")
-        self.app.collect("a")
+        self.app.collector.verified("a", 1, "VS_1.mp4", 5_000_000_000, "f" * 64)
+        self.app.start_show()
+        self.assertNotIn("delete", self._cmds("a", recording=True, files=self._files(1, 2)))
+        self.app.stop_show()
+        cmds = self.app.report(rep("a", recording=False, files=self._files(1, 2)), "1.2.3.4")["commands"]
+        dels = [c for c in cmds if c["cmd"] == "delete"]
+        self.assertEqual([("1", "0")], [(c["id"], c["force"]) for c in dels])        # only the verified one, never forced
+        again = self.app.report(rep("a", recording=False, files=self._files(1, 2)), "1.2.3.4")["commands"]
+        self.assertEqual([], [c for c in again if c["cmd"] == "delete"])            # asked once, not on every report
+
+    def test_pause_stops_every_copy_until_resume_and_survives_a_restart(self):
+        self.app.mac = self._Mac()
         self.assertEqual(1, len(self.app.report(rep("a", recording=False, files=self._files(1, 2)), "1.2.3.4")["collect"]))
-        self.app.stop_collect()
+        self.app.pause_copy(True)
         self.assertEqual([], self.app.report(rep("a", recording=False, files=self._files(1, 2)), "1.2.3.4")["collect"])
-        self.assertEqual([], self.app.report(rep("a", recording=False, files=self._files(1, 2)), "1.2.3.4")["collect"])    # and nothing queues them again
+        self.assertTrue(self.app.state()["copy_paused"])
+        again = App(self.path, FakeEngine(), Registry(now=lambda: self.t[0]), FakeAudio(), assets_dir=os.path.join(self.dir, "assets"),
+                    now=lambda: self.t[0], srt_base=9000)
+        self.assertTrue(again.collector.paused)
+        self.app.pause_copy(False)
+        self.assertEqual(1, len(self.app.report(rep("a", recording=False, files=self._files(1, 2)), "1.2.3.4")["collect"]))
 
     # --- the 32-channel multitrack follows the show -------------------------------------------------------------------------------
     class _MT:
@@ -505,7 +516,7 @@ class AppTests(unittest.TestCase):
         self.app.report(rep("a", recording=False, streaming=False, free_gb=1.0, files=self._files(1, 2)), "1.2.3.4")
         n = self._need("storage")
         self.assertEqual("collect", n["action"]); self.assertTrue(n["name"])
-        self.assertEqual([], self.app.report(rep("a", recording=False, streaming=False, free_gb=1.0, files=self._files(1, 2)), "1.2.3.4")["collect"])   # asking is not copying
+        self.assertEqual(1, len(self.app.report(rep("a", recording=False, streaming=False, free_gb=1.0, files=self._files(1, 2)), "1.2.3.4")["collect"]))   # it copies by itself
 
     def test_answering_yes_to_the_prompt_is_the_ordinary_collect_button(self):
         self.app.mac = self._Mac()
@@ -2355,10 +2366,10 @@ class OnAirMeansStreamingTests(unittest.TestCase):
         self.app.set_mode("stream")
         self.assertEqual("stream", self.app.report(guest(), "1.2.3.4")["mode"])
 
-    def test_collecting_is_refused_while_streaming_or_recording(self):
+    def test_collecting_is_refused_only_while_recording(self):
+        self.app.report(rep("a", files=[{"id": 1, "name": "VS_1.mp4", "size": 9, "t": 1}]), "1.2.3.4")
         self.app.set_mode("stream")
-        with self.assertRaises(ValueError):
-            self.app.collect("a")
+        self.app.collect("a")                                              # Stream mode: the idle phones copy
         self.app.set_mode("record")
         with self.assertRaises(ValueError):
             self.app.collect("a")

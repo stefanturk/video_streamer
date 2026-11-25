@@ -590,6 +590,16 @@ class AppTests(unittest.TestCase):
         self.assertEqual("Audio/25 Kick.wav", f["x Audio/Ch25.wav"]["to"]); self.assertEqual("Audio/19 Keys.wav", f["x Audio/Ch19.wav"]["to"])
         self.assertEqual("Audio/32 PHONE.wav", f["x Audio/Ch32.wav"]["to"])
 
+    def test_phone_files_that_went_straight_to_the_mac_before_kinds_were_kept_are_named_too(self):
+        # 2026-11-25: the Moto's Venue A videos (2026-11-24) were recorded with no kind; their dest is on the Mac, not the Pi
+        from vsapp import showfile
+        show = self._auto_setup()
+        self.app.collector.verified("moto", 7, "VS_20261124_212150.mp4", 100, "a" * 64, dest="/Volumes/2TB Storage/video_streamer/inbox/moto/VS_20261124_212150.mp4")
+        self.app.collector.verified("moto", 8, "VS_20261124_212151.mp4", 100, "b" * 64, dest="/mnt/vs/pirecord/video_streamer/phones/moto/VS_20261124_212151.mp4")
+        self.app.name_sets(["20261124-212149"], band="Rourke")
+        d = showfile.read(show)["direct"]
+        self.assertIn("moto/VS_20261124_212150.mp4", d); self.assertNotIn("moto/VS_20261124_212151.mp4", d)     # that one is on PI RECORD
+
     def test_a_set_from_before_names_were_given_is_an_unnamed_set(self):
         from vsapp import showfile
         show = self._auto_setup()

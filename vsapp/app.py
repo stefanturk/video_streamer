@@ -1799,7 +1799,9 @@ class App:
         """{set: [(phone, file, time)]} for phone files that went straight to the Mac, placed in their set by time like those on PI RECORD."""
         files = []
         for it in self.collector.copied_items():
-            if it.get("kind") == "mac":
+            on_mac = it.get("kind") == "mac" or (not it.get("kind") and str(it.get("dest") or "").startswith("/")
+                                                 and not str(it.get("dest")).startswith(("/mnt/", "/home/")))   # recorded before kinds were kept
+            if on_mac:
                 t = autosend_mod.name_time(it.get("name") or "")
                 if t is not None:
                     files.append((it["pid"], it["name"], "", t))

@@ -51,7 +51,7 @@ case "$1" in
     [ -d "$APP" ] || { echo "Build the app first (./make_app.sh, or from Steezy Studio): $APP is missing"; exit 1; }
     alive && "$0" stop >/dev/null
     launchctl unload "$AGENT" 2>/dev/null; rm -f "$AGENT"                       # the old agent of 2026-11-24, if any
-    "$APP/Contents/MacOS/Video Streamer" --login on && open -n -g -j -a "$APP" --args --background
+    "$APP/Contents/MacOS/Video Streamer" --login on      # loading the agent starts it now too (only one copy ever runs)
     echo "Video Streamer receives and files every set from now on, from login. macOS asks once about the 2TB: click Allow.";;
   uninstall)
     [ -d "$APP" ] && "$APP/Contents/MacOS/Video Streamer" --login off; launchctl unload -w "$AGENT" 2>/dev/null; rm -f "$AGENT"

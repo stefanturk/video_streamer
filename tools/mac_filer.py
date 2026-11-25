@@ -27,6 +27,8 @@ import wave
 from typing import Callable, Dict, Optional, Tuple
 
 SHOW_JSON = "show.json"
+_SHOW_JSON = re.compile(r"show(_\d+)?\.json")    # a second copy saved by a receiver that never overwrites (2026-11-25)
+RETIME_FPS = 30                                    # the Pi's USB camera runs at 30 fps
 HIDDEN = ".video_streamer/"
 APP_WORK = re.compile(r"( Data| Project)$|\.(als|fcpbundle)$", re.I)
 _SAFE = re.compile(r"[^A-Za-z0-9._-]")
@@ -95,12 +97,19 @@ def _frames(path: str, ffprobe: str) -> Tuple[Optional[int], Optional[float]]:
         return None, None
 
 
-def remux(src: str, dst: str, ffmpeg: str = "ffmpeg", ffprobe: str = "ffprobe") -> str:
-    """The .ts repackaged as .mp4 at `dst` (same pictures and sound, no re-encode). '' when done and checked, else why not."""
+def remux(src: str, dst: str, ffmpeg: str = "ffmpeg", ffprobe: str = "ffprobe", retime: bool = False) -> str:
+    """The .ts repackaged as .mp4 at `dst` (same pictures and sound, no re-encode). '' when done and checked, else why not.
+    `retime`: for a .ts whose times are broken (2026-11-25: the USB camera's claimed 26 hours and ffmpeg refused it), the picture
+    only, each frame stamped at a steady 30 fps keeping its own small display offset (B-frames), the corrupt ones clamped."""
     part = dst + ".part.mp4"
+    if retime:
+        f = f"(1/({RETIME_FPS}*TB))"
+        how = ["-fflags", "+genpts+igndts", "-i", src, "-map", "0:v", "-c", "copy",
+               "-bsf:v", f"setts=dts=N*{f}:pts=N*{f}+clip(PTS-DTS\\,0\\,5*{f})"]
+    else:
+        how = ["-fflags", "+genpts", "-i", src, "-map", "0", "-c", "copy", "-dn", "-sn"]
     try:
-        r = subprocess.run([ffmpeg, "-v", "error", "-y", "-fflags", "+genpts", "-i", src, "-map", "0", "-c", "copy", "-dn", "-sn",
-                            "-movflags", "+faststart", part], capture_output=True, timeout=3600)
+        r = subprocess.run([ffmpeg, "-v", "error", "-y"] + how + ["-movflags", "+faststart", part], capture_output=True, timeout=3600)
     except (OSError, subprocess.SubprocessError) as e:
         return f"ffmpeg did not run: {e}"
     if r.returncode != 0 or not os.path.isfile(part):
@@ -110,7 +119,7 @@ def remux(src: str, dst: str, ffmpeg: str = "ffmpeg", ffprobe: str = "ffprobe") 
             pass
         return "ffmpeg refused: " + (r.stderr or b"").decode("utf-8", "replace").strip()[-200:]
     (n0, d0), (n1, d1) = _frames(src, ffprobe), _frames(part, ffprobe)
-    if not n0 or not n1 or abs(n0 - n1) > 1 or (d0 and d1 and abs(d0 - d1) > 0.5):
+    if not n0 or not n1 or abs(n0 - n1) > 2 or (not retime and d0 and d1 and abs(d0 - d1) > 2.0):
         os.remove(part)
         return f"the .mp4 does not match the .ts ({n0} vs {n1} frames)"
     with open(part, "rb+") as fh:
@@ -235,7 +244,7 @@ class Filer:
         """{pid the Pi sent the set under: its show.json} from the received records (the newest copy of each)."""
         out = {}
         for r in sorted(recs.values(), key=lambda r: r.get("t") or 0):
-            if r.get("name") == SHOW_JSON:
+            if _SHOW_JSON.fullmatch(r.get("name") or ""):
                 p = r.get("src") or r.get("dest")
                 try:
                     with open(p) as fh:
@@ -252,7 +261,7 @@ class Filer:
         pid, name = rec.get("pid"), rec.get("name")
         j = shows.get(pid)
         if j is not None:
-            if name == SHOW_JSON:
+            if _SHOW_JSON.fullmatch(name or ""):
                 return j, {"to": SHOW_JSON, "kind": "note"}
             names: Dict[str, str] = {}
             for rel in sorted(list((j.get("files") or {}).keys())):
@@ -352,6 +361,15 @@ class Filer:
                         os.remove(src)
                         r.update(dest=final, filed=True, filed_size=os.path.getsize(final)); n += 1
                         self.problems.pop(final, None)
+                        continue
+                    first = why
+                    why = remux(src, final, self.ffmpeg, self.ffprobe, retime=True)
+                    if not why:                     # steady times made: the original stays beside it, untouched
+                        self.log("broken times in", src, "(", first, "): made the .mp4 with steady 30 fps times, kept the .ts")
+                        self.problems[final] = "times rebuilt at 30 fps; the original .ts is kept beside it"
+                        dst = os.path.splitext(dst)[0] + ".ts"
+                        kept = move_in(src, dst)
+                        r.update(dest=kept, filed=True, filed_size=os.path.getsize(kept)); n += 1
                         continue
                     self.log("remux failed, keeping the .ts", src, why)
                     dst = os.path.splitext(dst)[0] + ".ts"

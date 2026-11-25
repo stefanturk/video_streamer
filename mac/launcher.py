@@ -250,9 +250,26 @@ def login_wanted(data: str) -> bool:
         return True
 
 
+def single_instance(path: str):
+    """An open, locked file while this is the only background copy; None when another already holds it (that copy exits)."""
+    import fcntl
+    os.makedirs(os.path.dirname(path), exist_ok=True)
+    fh = open(path, "a")
+    try:
+        fcntl.flock(fh, fcntl.LOCK_EX | fcntl.LOCK_NB)
+    except OSError:
+        fh.close()
+        return None
+    return fh
+
+
 def background(poll_s: float = 5.0) -> None:
     """The receiver (with the filer) on the 2TB or this Mac's disk, switching within seconds when the 2TB comes or goes; the Mac
     kept awake only while files arrive; sets that waited on the Mac's disk moved to the 2TB once it is back."""
+    lock = single_instance(os.path.join(HELPER_STATE, "background.lock"))
+    if lock is None:
+        print("another Video Streamer is already receiving in the background", flush=True)
+        return
     os.environ.update(with_engine_path(os.environ))
     share_key()
     script = helper_script()

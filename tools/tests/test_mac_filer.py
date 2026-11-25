@@ -98,6 +98,32 @@ class FilerTests(unittest.TestCase):
         out = self.at("2026-11-24 Venue A Video", "USB camera.mp4")
         self.assertTrue(os.path.isfile(out)); self.assertFalse(os.path.exists(src)); self.assertEqual(out, self.recs[t]["dest"])
 
+    @unittest.skipUnless(FFMPEG, "needs ffmpeg")
+    def test_a_ts_with_broken_times_gets_steady_ones_and_keeps_its_original_beside_it(self):
+        """2026-11-25: the USB camera's .ts from the Venue A sets claimed 26 hours; ffmpeg refused to copy it into an .mp4."""
+        self.show_json()
+        src = os.path.join(self.inbox, "20261124-214024", "usb.ts"); os.makedirs(os.path.dirname(src), exist_ok=True)
+        subprocess.run([FFMPEG, "-v", "error", "-y", "-f", "lavfi", "-i", "testsrc=s=320x240:r=30", "-t", "2", "-c:v", "libx264",
+                        "-f", "mpegts", src], check=True)
+        real = mf.remux
+        calls = []
+        def first_fails(s, d, ffmpeg="ffmpeg", ffprobe="ffprobe", retime=False):
+            calls.append(retime)
+            return "ffmpeg refused: Not yet implemented" if not retime else real(s, d, ffmpeg, ffprobe, retime=True)
+        mf.remux = first_fails; self.addCleanup(setattr, mf, "remux", real)
+        t = self.receive("20261124-214024", "usb.ts", path=src)
+        self.f.file_all(self.recs)
+        v = self.at("2026-11-24 Venue A Video")
+        self.assertEqual([False, True], calls)
+        self.assertTrue(os.path.isfile(os.path.join(v, "USB camera.mp4"))); self.assertTrue(os.path.isfile(os.path.join(v, "USB camera.ts")))
+        self.assertTrue(self.recs[t]["filed"])
+
+    def test_a_show_json_saved_under_a_second_name_still_counts(self):
+        self.receive("20261124-214024", "show_2.json", json.dumps(SHOW).encode())       # the old receiver named a second copy so
+        t = self.receive("20261124-214024", "Phones__pixel-8a__VS_1.mp4")
+        self.f.file_all(self.recs)
+        self.assertTrue(self.recs[t]["filed"])
+
     def test_a_ts_that_cannot_be_repackaged_keeps_its_ts_at_the_final_name(self):
         self.f.ffmpeg = "/nonexistent/ffmpeg"
         self.show_json(); t = self.receive("20261124-214024", "usb.ts")

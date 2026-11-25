@@ -174,3 +174,13 @@ class BackgroundTests(unittest.TestCase):
                               helper_script="/x/mac_helper.py", state=tempfile.mkdtemp(), helper_busy=lambda: True)
         s.start()
         self.assertFalse(any("/x/mac_helper.py" in c for c in started))
+
+
+class OneBackgroundTests(unittest.TestCase):
+    def test_only_one_background_copy_runs(self):
+        d = tempfile.mkdtemp()
+        a = launcher.single_instance(os.path.join(d, "background.lock"))
+        self.assertIsNotNone(a)
+        self.assertIsNone(launcher.single_instance(os.path.join(d, "background.lock")))     # a second copy gets nothing: it exits
+        a.close()
+        self.assertIsNotNone(launcher.single_instance(os.path.join(d, "background.lock")))  # free again once the first is gone

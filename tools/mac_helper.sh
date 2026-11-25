@@ -45,13 +45,16 @@ case "$1" in
     done;;
   install)
     key >/dev/null
+    # macOS does not let a login agent read the Desktop (where this code lives): it runs a copy kept in Application Support.
+    RUN_DIR="$HOME/Library/Application Support/VideoStreamer/helper"
+    mkdir -p "$RUN_DIR"; cp "$HERE/mac_helper.py" "$HERE/mac_helper.sh" "$RUN_DIR/"; chmod +x "$RUN_DIR/mac_helper.sh"
     mkdir -p "$(dirname "$AGENT")"
     cat > "$AGENT" <<PLIST
 <?xml version="1.0" encoding="UTF-8"?>
 <!DOCTYPE plist PUBLIC "-//Apple//DTD PLIST 1.0//EN" "http://www.apple.com/DTDs/PropertyList-1.0.dtd">
 <plist version="1.0"><dict>
   <key>Label</key><string>lan.video.helper</string>
-  <key>ProgramArguments</key><array><string>/usr/bin/caffeinate</string><string>-i</string><string>/bin/bash</string><string>$HERE/mac_helper.sh</string><string>run</string></array>
+  <key>ProgramArguments</key><array><string>/usr/bin/caffeinate</string><string>-i</string><string>/bin/bash</string><string>$RUN_DIR/mac_helper.sh</string><string>run</string></array>
   <key>RunAtLoad</key><true/>
   <key>KeepAlive</key><true/>
   <key>StandardOutPath</key><string>$STATE/agent.out</string>
@@ -60,7 +63,7 @@ case "$1" in
 PLIST
     alive && "$0" stop >/dev/null
     launchctl unload "$AGENT" 2>/dev/null; launchctl load -w "$AGENT"
-    echo "Mac helper starts at every login now (this Mac: $(scutil --get LocalHostName).local:$PORT)."
+    echo "Mac helper starts at every login now (this Mac: $(scutil --get LocalHostName).local:$PORT). Run install again after updating the code."
     echo "Run tools/pi_install.sh once so the Pi knows this Mac and the key.";;
   uninstall)
     launchctl unload -w "$AGENT" 2>/dev/null; rm -f "$AGENT"; echo "no longer started at login";;

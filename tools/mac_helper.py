@@ -127,12 +127,21 @@ class Helper:
 
     def file_now(self) -> int:
         with self.lock:
-            recs = {t: dict(r) for t, r in self.done.items() if r.get("pid") and r.get("name")}
+            recs = {}
+            for t, r in self.done.items():
+                r = dict(r)
+                if not (r.get("pid") and r.get("name")):        # received before the filer (2026-11-24): <dest>/<pid>/<name> says it
+                    d = os.path.relpath(r.get("dest") or "", self.dest)
+                    parts = d.split(os.sep)
+                    if len(parts) != 2 or parts[0] in ("", ".", ".."):
+                        continue
+                    r["pid"], r["name"] = parts
+                recs[t] = r
         n = self.filer.file_all(recs)
         with self.lock:
             for t, r in recs.items():
                 if t in self.done:
-                    for k in ("dest", "filed", "filed_size", "src"):
+                    for k in ("dest", "filed", "filed_size", "src", "pid", "name"):
                         if k in r:
                             self.done[t][k] = r[k]
                     if t in self.verified:

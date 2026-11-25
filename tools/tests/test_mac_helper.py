@@ -91,6 +91,20 @@ class HelperTests(unittest.TestCase):
         self.assertTrue(os.path.isfile(os.path.join(root, "Rourke Shows", "2026-11-24 Venue A", "2026-11-24 Venue A Video", "Front.mp4")))
         self.assertEqual({"Rourke Shows/2026-11-24 Venue A"}, {os.path.relpath(v, root) for v in self.h.status()["filer"]["sets"].values()})
 
+    def test_files_received_before_the_filer_existed_are_filed_too(self):
+        """2026-11-25: last night's sets were received before the filer: their records knew only where each file is."""
+        import mac_filer
+        root = os.path.join(self.root, "2TB"); os.makedirs(root)
+        old = os.path.join(self.h.dest, "S1", "Phones__pixel-7a__VS_1.mp4"); os.makedirs(os.path.dirname(old)); open(old, "wb").write(b"v" * 10)
+        sj = os.path.join(self.h.dest, "S1", "show.json")
+        open(sj, "w").write(json.dumps({"v": 1, "id": "S1", "set": "2026-11-24 Venue A", "shows_folder": "Rourke Shows",
+                                        "files": {"Phones/pixel-7a/VS_1.mp4": {"to": "Video/Front.mp4", "kind": "phone"}}, "direct": {}}))
+        self.h.done = {"o" * 24: {"size": 10, "sha": "x", "t": 1, "dest": old}, "j" * 24: {"size": os.path.getsize(sj), "sha": "y", "t": 2, "dest": sj}}
+        self.h.archive = True; self.h.filer = mac_filer.Filer(root, os.path.join(self.root, "state"))
+        self.h.file_now()
+        self.assertTrue(os.path.isfile(os.path.join(root, "Rourke Shows", "2026-11-24 Venue A", "2026-11-24 Venue A Video", "Front.mp4")))
+        self.assertTrue(self.h.done["o" * 24]["filed"])
+
     def test_a_file_that_arrived_under_one_token_ends_its_stale_twins(self):
         """2026-11-24: the Moto's first try of a file (another token) sat in "active" at 0% after the same file arrived whole."""
         self.announce(token="old" + "x" * 21); self.put(DATA[:1000], 0, token="old" + "x" * 21)

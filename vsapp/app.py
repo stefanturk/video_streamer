@@ -1827,6 +1827,7 @@ class App:
             info[show] = st
         names = showfile_mod.set_names({k: v for k, v in info.items() if v.get("start")}, self._shows_folder_of)
         direct = self._direct_by_set(shows)
+        sent = self._sent_record()
         written = []
         for show in shows:
             folder = os.path.join(root, show)
@@ -1840,7 +1841,7 @@ class App:
             cams = dict(angles, **(st.get("cameras") or {}))
             data = showfile_mod.build(show, folder, band=band, where=where, shows_folder=shows_folder, set_name=set_name,
                                       cameras=cams, desk=st.get("desk") or desk_now, start=st.get("start"), stop=st.get("stop"),
-                                      extras=extras_by_show.get(show, {}), direct=direct.get(show, []))
+                                      extras=extras_by_show.get(show, {}), direct=direct.get(show, []), gone=list(sent.get(show, {})))
             old = showfile_mod.read(folder)
             data = showfile_mod.keep_sent(old, data)
             if old != data:

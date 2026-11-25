@@ -71,6 +71,22 @@ class BuildTests(unittest.TestCase):
         self.assertTrue(self.build(desk={})["desk_names_missing"])
         self.assertFalse(self.build()["desk_names_missing"])
 
+    def test_files_already_sent_and_cleared_from_the_pi_are_still_named(self):
+        """2026-11-25: last night's videos left the Pi before show.json existed; the Mac still needs their names."""
+        os.remove(os.path.join(self.show, "usb.ts"))
+        f = self.build(gone=["usb.ts", "Phones/pixel-7a-e071/VS_20261124_214031.mp4", "20261124-214024 Audio/Ch13.wav"])["files"]
+        self.assertEqual("Video/USB camera.mp4", f["usb.ts"]["to"])
+        self.assertEqual("Video/pixel-7a-e071.mp4", f["Phones/pixel-7a-e071/VS_20261124_214031.mp4"]["to"])
+        self.assertEqual("Audio/13 CH 3.wav", f["20261124-214024 Audio/Ch13.wav"]["to"])
+
+    def test_other_usb_channels_are_kept_out_of_the_multitrack(self):
+        # 2026-11-25: one test set also recorded USB 1-6 and 9-10 (main mix, the lights' beat feed): kept, but not where
+        # movie_maker and the Ableton loader look (one level of the Audio folder)
+        put(self.show, "20261124-214024 Audio/Ch01.wav"); put(self.show, "20261124-214024 Audio/Ch09.wav")
+        f = self.build()["files"]
+        self.assertEqual("Audio/More channels/01 USB 1.wav", f["20261124-214024 Audio/Ch01.wav"]["to"])
+        self.assertEqual("Audio/More channels/09 USB 9.wav", f["20261124-214024 Audio/Ch09.wav"]["to"])
+
     def test_write_is_atomic_and_read_back(self):
         j = self.build()
         showfile.write(self.show, j)

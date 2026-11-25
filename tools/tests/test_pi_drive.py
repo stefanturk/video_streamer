@@ -56,6 +56,14 @@ class PiDriveTests(unittest.TestCase):
         self.assertEqual(3, code, out); self.assertFalse(j["ok"]); self.assertIn(why, j["error"], out)
         self.assertNotIn("mkfs", out)
 
+    def test_the_pis_system_tools_are_found_without_sudo(self):
+        """2026-11-24 on the Pi: `pi_drive.sh setup` (the look-first dry run, as stefan) said no PI RECORD was plugged in, because blkid
+        lives in /sbin and a normal user's PATH has no sbin."""
+        src = open(SCRIPT).read()
+        line = next((l for l in src.splitlines() if l.startswith("export PATH=")), "")
+        self.assertIn("/usr/sbin", line); self.assertIn("/sbin:", line)
+        self.assertLess(src.index(line), src.index("q() {"))
+
     def test_the_script_parses(self):
         self.assertEqual(0, subprocess.run(["bash", "-n", SCRIPT]).returncode)
 

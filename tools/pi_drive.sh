@@ -18,6 +18,7 @@
 # Tests: VS_FIXTURE_DIR=<dir> answers every question about the Pi from files in <dir> and always means --dry-run
 # (sudo drops the environment, so this cannot be used to fool a real run).
 set -euo pipefail
+export PATH="/usr/local/sbin:/usr/sbin:/sbin:$PATH"   # blkid, mkfs.exfat, fsck.exfat live in sbin: a plain `setup` look as stefan must find them too
 
 MNT_ROOT=/mnt/vs
 PI_MNT=$MNT_ROOT/pirecord

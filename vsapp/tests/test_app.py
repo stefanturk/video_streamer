@@ -598,6 +598,16 @@ class AppTests(unittest.TestCase):
         self.assertTrue(all(v["mac"] == "2tb" and not v["pi"] for v in card["video"]))   # moved: listed from the record
         self.assertEqual("2tb", card["audio"]["mac"]); self.assertEqual("safe", card["status"])
 
+    def test_a_phone_file_that_went_straight_to_the_mac_shows_in_its_show_card(self):
+        """2026-11-24: the Moto sent five files straight to the 2TB; the cards only knew the Pi's drive."""
+        show = self._auto_setup(archive=True)
+        self.app.collector.verified("moto", 5, "VS_20261124_212150.mp4", 1_050_000_000, "a" * 64,
+                                    "/Volumes/2TB Storage/video_streamer/inbox/moto/VS_20261124_212150.mp4", kind="mac", archive=True)
+        self.app.s["angles"]["moto"] = {"name": "Moto G", "port": 9105}
+        card = self.app.shows_view()[0]
+        moto = [v for v in card["video"] if v["name"] == "VS_20261124_212150.mp4"]
+        self.assertEqual([("Moto G", "2tb", False)], [(v["source"], v["mac"], v["pi"]) for v in moto])
+
     def test_a_snooze_for_an_unknown_phone_or_prompt_is_ignored(self):
         self.app.snooze_need("nobody", "storage"); self.app.snooze_need("a", "bogus")
         self.assertEqual(set(), self.app._snoozed)

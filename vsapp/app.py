@@ -1544,6 +1544,21 @@ class App:
                     home = sh
             if home:
                 on_phone.setdefault(home, []).append(x)
+        direct: Dict[str, list] = {}
+        all_shows = sorted(set(self._shows_on_drive() if root else []) | set(rec), key=lambda n: autosend_mod.show_start(n) or 0)
+        for c in self.collector.copied_items():
+            if c["kind"] in ("pi-record", "pi-sd", "pi-guest", "pi-drive") or str(c["dest"]).startswith(("/mnt/", "/home/")):
+                continue                                   # on the Pi's own drive: the folder listing covers it
+            t = autosend_mod.name_time(c["name"])
+            home = None
+            for sh in all_shows:
+                st = autosend_mod.show_start(sh)
+                if t is not None and st is not None and st - autosend_mod.EARLY_S <= t <= st + autosend_mod.LONGEST_S:
+                    home = sh
+            if home:
+                direct.setdefault(home, []).append({"source": (self.s["angles"].get(c["pid"]) or {}).get("name") or c["pid"], "name": c["name"],
+                                                    "size_gb": round(c["size"] / 1e9, 2), "phone": False, "pi": False,
+                                                    "mac": "2tb" if c["archive"] else "mac"})
         names = set(self._shows_on_drive() if root else []) | set(rec) | set(on_phone)
         cards = []
         for show in sorted(names, key=lambda n: (autosend_mod.show_start(n) or 0, n), reverse=True)[:limit]:
@@ -1575,6 +1590,9 @@ class App:
                     src = (self.s["angles"].get(src) or {}).get("name") or ("USB camera" if src.startswith("usb") else src)
                     video.append({"source": src, "name": os.path.basename(rel), "size_gb": round(size / 1e9, 2), "phone": False,
                                   "pi": here, "mac": place(rel) if (not here or rel in r) else None})
+            for x in direct.get(show, []):                 # went straight from the phone to a Mac (not through the Pi's drive)
+                if not any(v["name"] == x["name"] for v in video):
+                    video.append(x)
             for x in on_phone.get(show, []):
                 if not any(v["name"] == x["name"] for v in video):
                     video.append({"source": x["source"], "name": x["name"], "size_gb": round(x["size"] / 1e9, 2), "phone": True,

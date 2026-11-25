@@ -87,6 +87,17 @@ class Collector:
             return
         write_atomic(self.path, json.dumps(self._copied))               # synced: the list of what is safe must survive a power cut
 
+    def copied_items(self) -> List[dict]:
+        """Every file a helper verified: {pid, name, size, dest, kind, archive} (for the show cards: files that went straight to a Mac)."""
+        out = []
+        with self._lock:
+            for k, r in self._copied.items():
+                parts = k.split("|")
+                if len(parts) >= 4:
+                    out.append({"pid": parts[0], "name": "|".join(parts[2:-1]), "size": int(parts[-1]) if parts[-1].isdigit() else 0,
+                                "dest": r.get("dest", ""), "kind": r.get("kind", ""), "archive": bool(r.get("archive"))})
+        return out
+
     def may_clear(self, pid: str, f: dict) -> bool:
         """The phone may delete its own copy by itself: verified on PI RECORD or on the archive (2026-11-24, the owner); a copy on the SD card,
         a lent drive or a Mac's own disk is not enough. Records from before kinds were kept count when they are on PI RECORD's mount."""

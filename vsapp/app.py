@@ -3,6 +3,7 @@ into 'show the logo' / 'show the loud angle'. HTTP lives in server.py; this file
 import hashlib
 import hmac
 import json
+import math
 import os
 import random
 import re
@@ -1385,6 +1386,170 @@ class App:
             return {}, {}
         return autosend_mod.assign(self._shows_on_drive(), autosend_mod.phone_files(os.path.join(os.path.dirname(root), "phones")))
 
+    # --- one glance: the activity bar and the show cards (2026-11-24, like movie_maker's) -------------------------------------
+    PHONE_BPS = 3e6             # until measured: a phone over the Wi-Fi (the 7a on 2.4 GHz did 1.4 MB/s, the 8a 6)
+    MAC_BPS = 12e6              # until measured: the Pi to the Mac over the wired network
+
+    def _phone_rate(self) -> float:
+        for pid in list(self.collector._active):
+            b = self.collector.speed(pid)
+            if b:
+                self._phone_bps = 0.7 * getattr(self, "_phone_bps", b) + 0.3 * b
+        return getattr(self, "_phone_bps", self.PHONE_BPS)
+
+    def _piece_sent(self, path: str, got: int):
+        """Called by the sender before each piece: measures the Pi -> Mac speed for the time left."""
+        now = time.monotonic()
+        last = getattr(self, "_piece_last", None)
+        self._piece_last = (now, path, got)
+        if last and last[1] == path and now > last[0] and got > last[2]:
+            b = (got - last[2]) / (now - last[0])
+            self._mac_bps = 0.7 * getattr(self, "_mac_bps", b) + 0.3 * b
+        with self.lock:
+            self._send["bytes_done"] = got
+
+    def _phone_items(self) -> List[dict]:
+        out = []
+        for pid in self.registry.ids():
+            last = self.registry.last_of(pid) or {}
+            ups = {u.get("id"): u for u in last.get("uploads") or []}
+            name = (self.s["angles"].get(pid) or {}).get("name") or pid
+            for f in self.registry.files_of(pid):
+                if f.get("pending") or self.collector.is_verified(pid, f):
+                    continue
+                st = self.collector.file_state(pid, f)
+                sent = int((ups.get(f["id"]) or {}).get("sent") or 0) if st == "copying" else 0
+                out.append({"from": "phone", "to": "PI RECORD", "source": name, "name": f["name"], "size": int(f["size"]),
+                            "left": max(0, int(f["size"]) - sent), "t": autosend_mod.name_time(f["name"]) or f.get("t") or 0,
+                            "state": st, "away": self.registry.age(pid) is None or self.registry.age(pid) > OFFLINE_S})
+        return sorted(out, key=lambda x: (x["state"] != "copying", x["t"]))
+
+    def _pi_items(self) -> List[dict]:
+        link = self.targets.get("mac")
+        root = self._rec_root()
+        if link is None or not root:
+            return []
+        archive = bool((getattr(link, "info", None) or {}).get("archive"))
+        got, other = self._phone_extras()
+        got.update(other)
+        rec = self._sent_record()
+        out = []
+        for show in sorted(set(self._shows_on_drive()) | set(other), key=lambda n: (autosend_mod.show_start(n) or 0, n)):
+            for rel, size in autosend_mod.pending_files(os.path.join(root, show), got.get(show, {}), rec.get(show, {}), archive):
+                out.append({"from": "pi", "to": "2TB" if archive else (getattr(link, "label", "") or "Mac"), "show": show, "rel": rel,
+                            "source": autosend_mod.show_title(show), "name": os.path.basename(rel), "size": size, "left": size})
+        return out
+
+    def activity_view(self) -> dict:
+        """The one line on top of the iPad: what is moving, how much is left, about how long, and what is next. Cached 2 s: every poll of
+        /state reads it, and it looks at the drive."""
+        c = getattr(self, "_activity_cache", None)
+        key = (bool(self.s["show"]), bool(self.collector.paused), bool(self._send.get("running")), self._send.get("n"))
+        if c and c[1] == key and time.monotonic() - c[0] < 2.0:
+            return c[2]
+        v = self._activity_view()
+        self._activity_cache = (time.monotonic(), key, v)
+        return v
+
+    def _activity_view(self) -> dict:
+        link = self.targets.get("mac")
+        ready = link is not None and bool(link.ready())
+        archive = ready and bool((getattr(link, "info", None) or {}).get("archive"))
+        ph, pi = self._phone_items(), self._pi_items()
+        sd = self._send
+        if sd.get("running") and sd.get("file"):
+            for x in pi:
+                if x.get("show") == sd.get("show") and sender_mod.sent_name(x["rel"]) == sd.get("file"):
+                    x["left"] = max(0, x["size"] - int(sd.get("bytes_done") or 0))
+        ph_left = sum(x["left"] for x in ph)
+        pi_left = sum(x["left"] for x in pi)
+        phone_t = ph_left / self._phone_rate() if ph_left else 0
+        mac_t = (ph_left + pi_left) / getattr(self, "_mac_bps", self.MAC_BPS) if ready else 0
+        eta = max(phone_t, mac_t)
+        n = len(ph) + len(pi)
+        gb = round((ph_left + pi_left) / 1e9, 1)
+        mins = max(1, round(eta / 60)) if eta else 0
+        if self.s["show"]:
+            state, line = "recording", "Recording · copying waits until Stop show" + (f" ({n} files, {gb} GB)" if n else "")
+        elif self.collector.paused:
+            state, line = "paused", f"Copying paused · {n} files, {gb} GB waiting" if n else "Copying paused"
+        elif not n:
+            state = "done"
+            line = "Everything is safe on the 2TB ✓" if archive else ("Everything is copied ✓" if ready else "All copied to PI RECORD ✓")
+        elif not ph and not ready:
+            state, line = "waiting", f"On PI RECORD · {n} files, {gb} GB go to the 2TB once the Mac is here"
+        else:
+            moving = any(x["state"] == "copying" for x in ph) or bool(sd.get("running"))
+            state = "copying" if moving else "waiting"
+            line = f"Copying · {n} files · {gb} GB left · about {mins} min" if moving else f"Waiting to copy · {n} files, {gb} GB"
+        return {"state": state, "line": line, "files_left": n, "left_gb": gb, "eta_s": round(eta) if eta else 0,
+                "next": [{k: x[k] for k in ("from", "to", "source", "name") if k in x} | {"size_gb": round(x["size"] / 1e9, 2),
+                          "note": "phone not connected" if x.get("away") else ""} for x in (ph + pi)[:10]],
+                "paused": bool(self.collector.paused)}
+
+    VIDEO_EXT = (".ts", ".mp4", ".mov", ".m4v", ".mkv")
+
+    def shows_view(self, limit: int = 8) -> List[dict]:
+        """The Files menu: one card per show, newest first: its video (each camera, each phone) and its desk audio, and where each copy is
+        (phone, PI RECORD, the 2TB or a Mac's own disk), from the recording drive, the phones' reports and the record of what was sent."""
+        root = self._rec_root()
+        rec = self._sent_record()
+        got, other = self._phone_extras() if root else ({}, {})
+        got.update(other)
+        on_phone: Dict[str, list] = {}
+        for x in self._phone_items():
+            shows = sorted(set(self._shows_on_drive()) | set(rec), key=lambda n: autosend_mod.show_start(n) or 0)
+            home = None
+            for sh in shows:
+                st = autosend_mod.show_start(sh)
+                if st is not None and st - autosend_mod.EARLY_S <= x["t"] <= st + autosend_mod.LONGEST_S:
+                    home = sh
+            if home:
+                on_phone.setdefault(home, []).append(x)
+        names = set(self._shows_on_drive() if root else []) | set(rec) | set(on_phone)
+        cards = []
+        for show in sorted(names, key=lambda n: (autosend_mod.show_start(n) or 0, n), reverse=True)[:limit]:
+            folder = os.path.join(root, show) if root else ""
+            r = rec.get(show, {})
+            place = lambda rel: (None if rel not in r else ("2tb" if len(r[rel]) > 2 and r[rel][2] else "mac"))
+            rels = {rel: os.path.join(folder, rel) for rel in (sender_mod.files_of(folder) if folder and os.path.isdir(folder) else [])}
+            rels.update(got.get(show, {}))
+            for rel in r:
+                rels.setdefault(rel, None)
+            video, wavs, gaps, a_size = [], [], 0, 0
+            for rel, path in sorted(rels.items()):
+                if rel in autosend_mod.NOT_WORK:
+                    continue
+                here = bool(path) and os.path.exists(path)
+                size = os.path.getsize(path) if here else int((r.get(rel) or [0])[0])
+                if " Audio/" in rel:
+                    if rel.endswith(".wav"):
+                        wavs.append(place(rel) if not here or rel in r else None); a_size += size
+                    elif rel.endswith("gaps.log") and here:
+                        try:
+                            gaps = sum(1 for _ in open(path))
+                        except OSError:
+                            pass
+                    continue
+                if rel.lower().endswith(self.VIDEO_EXT):
+                    src = rel.split("/")[1] if rel.startswith("Phones/") else os.path.splitext(os.path.basename(rel))[0]
+                    src = (self.s["angles"].get(src) or {}).get("name") or ("USB camera" if src.startswith("usb") else src)
+                    video.append({"source": src, "name": os.path.basename(rel), "size_gb": round(size / 1e9, 2), "phone": False,
+                                  "pi": here, "mac": place(rel) if (not here or rel in r) else None})
+            for x in on_phone.get(show, []):
+                if not any(v["name"] == x["name"] for v in video):
+                    video.append({"source": x["source"], "name": x["name"], "size_gb": round(x["size"] / 1e9, 2), "phone": True,
+                                  "pi": False, "mac": None, "state": x["state"]})
+            audio = None
+            if wavs:
+                audio = {"channels": len(wavs), "size_gb": round(a_size / 1e9, 2), "gaps": gaps,
+                         "mac": "2tb" if all(w == "2tb" for w in wavs) else (None if any(w is None for w in wavs) else "mac")}
+            places = [v["mac"] for v in video] + ([audio["mac"]] if audio else [])
+            status = ("safe" if places and all(p == "2tb" for p in places) else "on_mac" if places and all(places) else
+                      "on_phones" if any(v["phone"] for v in video) else "on_pi")
+            cards.append({"id": show, "title": autosend_mod.show_title(show), "video": video, "audio": audio, "status": status})
+        return cards
+
     def auto_send_tick(self) -> bool:
         """2026-11-24 (the owner): whenever nothing records, the Mac helper is ready and copying is not paused, send the oldest show with
         anything not yet on the Mac (its folder plus its phones' 4K). The Pi's copy is cleared only when the helper is the archive (the 2TB).
@@ -1440,7 +1605,7 @@ class App:
         def run():
             try:
                 r = sender_mod.send_show(folder, base, key, secret, delete_after=bool(delete_after), progress=progress, cancelled=stop_when,
-                                         extras=extras, skip=skip)
+                                         extras=extras, skip=skip, _before_piece=self._piece_sent)
                 out = {"verified": r.verified, "failed": [list(f) for f in r.failed], "deleted": r.deleted, "cancelled": r.cancelled}
                 if r.sent:
                     with self.lock:
@@ -1553,6 +1718,10 @@ class App:
     def files_view(self) -> dict:
         """Everything the Files sheet and the Show over checklist need: per phone, each file with where it is, and what blocks it."""
         guest_videos = self._guest_videos()                   # a directory listing on the USB drive: never while holding the lock
+        try:
+            shows = self.shows_view()
+        except Exception as e:                                # the cards must never break the Files sheet
+            print("shows_view error:", e, flush=True); shows = []
         with self.lock:
             phones, n_unsafe, b_unsafe = [], 0, 0
             for aid, a in sorted(self.s["angles"].items(), key=lambda kv: kv[1].get("order", 0)):
@@ -1573,7 +1742,7 @@ class App:
                     "show": bool(self.s["show"]),
                     "guest_videos": guest_videos, "sending": self.send_view(),
                     "drives": self.drives_view(),
-                    "pi_record": self._pi_record_state()}
+                    "pi_record": self._pi_record_state(), "shows": shows, "activity": self.activity_view()}
 
     def _pi_record_state(self) -> dict:
         rs = getattr(self.engine, "record_status", None)
@@ -2034,6 +2203,50 @@ class App:
         base["level"] = int(st.get("level_raw") or 0)
         return base
 
+    DESK_QUIET_S = 5.0          # no desk packets this long during a show: the mixer's USB is out (or the lights' audio stopped)
+    LOW_WINDOW_S = 10.0         # the show sound's loudest peak over this long...
+    LOW_MARGIN = 2.0            # ...under this many times the quiet line (+6 dB) = too low: it keeps going "quiet"
+
+    def audio_check(self) -> Optional[dict]:
+        """During a show: are the desk's channels arriving, and is the show sound loud enough? Plain words for the main screen
+        (2026-11-24: two shows went by with the mixer unplugged and nothing said so). None when no show is on."""
+        if not self.s["show"]:
+            self._ac = None
+            return None
+        now = self.now()
+        ac = getattr(self, "_ac", None) or {"rx": None, "rx_at": now, "peaks": []}
+        self._ac = ac
+        out = {}
+        mt = self.multitrack
+        if mt is not None:
+            st = mt.status()
+            if st.get("received") != ac["rx"]:
+                ac["rx"], ac["rx_at"] = st.get("received"), now
+            ch = st.get("channels") or []
+            n = ch if isinstance(ch, int) else len(ch)
+            if st.get("stopped"):
+                out["desk"] = {"ok": False, "text": f"Desk channels stopped: {st['stopped']}"}
+            elif now - ac["rx_at"] >= self.DESK_QUIET_S or not st.get("received"):
+                out["desk"] = {"ok": False, "text": "No desk audio arriving: is the mixer's USB plugged into the Pi?"}
+            else:
+                gaps = st.get("gaps") or 0
+                out["desk"] = {"ok": True, "text": f"Desk: {n} channels recording" + (f" ({gaps} tiny gaps)" if gaps else "")}
+        relay = getattr(self.engine, "show_audio", None)
+        if relay is not None:
+            rs = relay.status()
+            floor = float(getattr(relay, "floor", 0) or 0)
+            ac["peaks"] = [(t, v) for t, v in ac["peaks"] if now - t <= self.LOW_WINDOW_S] + [(now, int(rs.get("level_raw") or 0))]
+            pk = max(v for _, v in ac["peaks"])
+            db = round(20 * math.log10(pk / 32767.0), 1) if pk > 0 else None
+            full = now - ac["peaks"][0][0] >= self.LOW_WINDOW_S - 1
+            if not rs.get("source"):
+                out["sound"] = {"ok": False, "db": db, "text": "No show sound in the video (the desk's sound is not reaching it)"}
+            elif full and floor and pk < floor * self.LOW_MARGIN:
+                out["sound"] = {"ok": False, "db": db, "text": f"Show sound very low ({db} dB): turn up what the desk sends to USB 7-8"}
+            else:
+                out["sound"] = {"ok": True, "db": db, "text": "Show sound OK" + (f" ({db} dB)" if db is not None else "")}
+        return out
+
     def _sound_state(self) -> dict:
         relay = getattr(self.engine, "show_audio", None)
         if relay is None:
@@ -2193,7 +2406,7 @@ class App:
                     "backdrop": {"set": self._backdrop_set(), "current": (q or {}).get("id"), "on": bool(self._bd_on)},
                     "auto_backdrop": bool(self.s.get("auto_backdrop", True)),
                     "corner_logo": {"available": self.corner_logo() is not None, "on": self.logo_on()},
-                    "watch_access": self.s.get("watch_access", "off"), "internet": self.internet(), "watchers": self.watchers(), "sound": self._sound_state(),
+                    "watch_access": self.s.get("watch_access", "off"), "internet": self.internet(), "watchers": self.watchers(), "sound": self._sound_state(), "audio_check": self.audio_check(), "activity": self.activity_view(),
                     "engine": st, "on_air": st.get("current"), "on_air_name": self._name_of(st.get("current")),
                     "audio": {"online": bool(getattr(self.audio, "online", True)), "levels": levels, "no_signal": no_signal,
                               "silent": self.silence.silent, "meter": self._meter_state()},

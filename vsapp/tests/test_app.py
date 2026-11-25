@@ -537,6 +537,42 @@ class AppTests(unittest.TestCase):
         self.app.pause_copy(False)
         self.assertTrue(self.app.auto_send_tick()); self._wait_send()
 
+    # --- 2026-11-24: one glance (the activity bar) and the show cards ---------------------------------------------------------
+    def test_the_activity_bar_says_what_is_left_how_long_and_what_is_next(self):
+        self._auto_setup(archive=True)
+        self.app.targets["mac"].info = {"archive": True, "label": "2TB"}
+        self.app.mac = self._Mac()
+        self.app.report(rep("a", recording=False, files=[{"id": 9, "name": "VS_20261124_212151.mp4", "size": 30_000_000, "t": 1}]), "1.2.3.4")
+        a = self.app.state()["activity"]
+        self.assertEqual("copying", a["state"])
+        self.assertEqual(3, a["files_left"])                                       # the phone's file, the Pi's Front.ts and its phone video
+        self.assertGreater(a["eta_s"], 0); self.assertIn("min", a["line"] + " min")
+        self.assertEqual(["phone", "pi", "pi"], [x["from"] for x in a["next"]][:3])
+        self.app.start_show()
+        self.assertEqual("recording", self.app.state()["activity"]["state"])
+
+    def test_when_everything_is_on_the_2tb_the_bar_says_so(self):
+        self._auto_setup(archive=True)
+        self.app.auto_send_tick(); self._wait_send()
+        a = self.app.state()["activity"]
+        self.assertEqual(("done", 0), (a["state"], a["files_left"])); self.assertIn("2TB", a["line"])
+
+    def test_a_show_card_groups_its_video_and_audio_and_says_where_each_copy_is(self):
+        show = self._auto_setup(archive=True)
+        os.makedirs(os.path.join(show, "20261124-212149 Audio"))
+        for ch in (1, 2):
+            open(os.path.join(show, "20261124-212149 Audio", f"Ch{ch:02d}.wav"), "wb").write(b"w" * 1000)
+        open(os.path.join(show, "20261124-212149 Audio", "gaps.log"), "w").write("a\nb\n")
+        card = self.app.shows_view()[0]
+        self.assertEqual("20261124-212149", card["id"])
+        self.assertEqual({"Front.ts", "VS_20261124_212152.mp4"}, {v["name"] for v in card["video"]})
+        self.assertEqual((2, 2), (card["audio"]["channels"], card["audio"]["gaps"]))
+        self.assertTrue(all(v["pi"] and v["mac"] is None for v in card["video"]))
+        self.app.auto_send_tick(); self._wait_send()
+        card = self.app.shows_view()[0]
+        self.assertTrue(all(v["mac"] == "2tb" and not v["pi"] for v in card["video"]))   # moved: listed from the record
+        self.assertEqual("2tb", card["audio"]["mac"]); self.assertEqual("safe", card["status"])
+
     def test_a_snooze_for_an_unknown_phone_or_prompt_is_ignored(self):
         self.app.snooze_need("nobody", "storage"); self.app.snooze_need("a", "bogus")
         self.assertEqual(set(), self.app._snoozed)
@@ -1552,6 +1588,59 @@ class AppTests(unittest.TestCase):
         open(self.path, "w").write("{not json")
         app = App(self.path, FakeEngine(), Registry(), FakeAudio(), assets_dir=self.dir, now=lambda: 0)
         self.assertEqual(app.state()["angles"], [])
+
+
+class AudioCheckTests(unittest.TestCase):
+    """2026-11-24: the mixer's USB was out for two shows and nothing said so; the show sound sat at -24 dBFS and kept going 'quiet'."""
+    class MT:
+        def __init__(self): self.received = 0; self.running = False
+        def start(self, folder): self.running = True; return ""
+        def stop(self): self.running = False
+        def status(self): return {"running": self.running, "received": self.received, "channels": list(range(1, 33)) if self.received else [],
+                                  "gaps": 0, "drops": 0, "stopped": None}
+
+    class Relay:
+        floor = 1525.0
+        def __init__(self): self.level_raw = 0; self.src = "desk"
+        def __getattr__(self, name): return lambda *a, **k: None              # set_delay, set_quiet, ...: not what is tested here
+        def status(self): return {"source": self.src, "level_raw": self.level_raw, "out_db": -120.0, "muted": False}
+
+    def setUp(self):
+        self.t = [1000.0]; self.dir = tempfile.mkdtemp()
+        self.eng = FakeEngine(); self.eng.show_audio = self.Relay()
+        self.eng.recorder = type("R", (), {"dir": self.dir, "show": "x", "root": self.dir})()
+        self.app = App(os.path.join(self.dir, "s.json"), self.eng, Registry(now=lambda: self.t[0]), FakeAudio(), assets_dir=self.dir,
+                       now=lambda: self.t[0], srt_base=9000)
+        self.app.multitrack = self.MT()
+
+    def check(self):
+        return self.app.state()["audio_check"]
+
+    def test_nothing_is_said_when_no_show_is_on(self):
+        self.assertIsNone(self.check())
+
+    def test_desk_channels_arriving_is_one_green_line(self):
+        self.app.start_show()
+        self.app.multitrack.received = 500; self.t[0] += 1; self.check()
+        self.app.multitrack.received = 900; self.t[0] += 1
+        c = self.check()
+        self.assertTrue(c["desk"]["ok"]); self.assertIn("32", c["desk"]["text"])
+
+    def test_no_desk_audio_for_5_s_is_red_and_says_what_to_check(self):
+        self.app.start_show()
+        self.check(); self.t[0] += 6
+        c = self.check()
+        self.assertFalse(c["desk"]["ok"]); self.assertIn("mixer", c["desk"]["text"])
+
+    def test_a_show_sound_that_never_gets_well_over_the_quiet_line_says_turn_it_up(self):
+        self.app.start_show()
+        self.eng.show_audio.level_raw = 2000                       # -24 dBFS peaks: just over the 1525 line
+        for _ in range(12):
+            self.t[0] += 1; c = self.check()
+        self.assertFalse(c["sound"]["ok"]); self.assertIn("turn up", c["sound"]["text"])
+        self.eng.show_audio.level_raw = 12000
+        self.t[0] += 1
+        self.assertTrue(self.check()["sound"]["ok"])
 
 
 if __name__ == "__main__":

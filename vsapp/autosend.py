@@ -81,20 +81,42 @@ def done_record(record: Dict[str, list], archive: bool) -> Dict[str, list]:
     return {k: v for k, v in record.items() if not archive or len(v) < 3 or v[2]}
 
 
-def work_left(show_dir: str, extras: Dict[str, str], record: Dict[str, list], archive: bool = False) -> bool:
-    """Anything in this show not yet sent as it is now (size and modification time as recorded when the helper verified it)?
-    The show's own notes (manifest.json, vs-manifest.json) are not work by themselves."""
+def pending_files(show_dir: str, extras: Dict[str, str], record: Dict[str, list], archive: bool = False) -> List[Tuple[str, int]]:
+    """(rel, size) of everything in this show not yet sent as it is now (size and modification time as recorded when the helper
+    verified it). The show's own notes (manifest.json, vs-manifest.json) are not work by themselves."""
     record = done_record(record, archive)
-    def changed(rel, path):
+    out = []
+    def add(rel, path):
         try:
             st = os.stat(path)
         except OSError:
-            return False
+            return
         r = record.get(rel)
-        return not r or r[0] != st.st_size or abs(r[1] - st.st_mtime) > 1e-3
+        if not r or r[0] != st.st_size or abs(r[1] - st.st_mtime) > 1e-3:
+            out.append((rel, st.st_size))
     for rel in files_of(show_dir) if os.path.isdir(show_dir) else []:
-        if rel in NOT_WORK:
-            continue
-        if changed(rel, os.path.join(show_dir, rel)):
-            return True
-    return any(changed(rel, p) for rel, p in extras.items())
+        if rel not in NOT_WORK:
+            add(rel, os.path.join(show_dir, rel))
+    for rel, p in sorted(extras.items()):
+        add(rel, p)
+    return out
+
+
+def work_left(show_dir: str, extras: Dict[str, str], record: Dict[str, list], archive: bool = False) -> bool:
+    return bool(pending_files(show_dir, extras, record, archive))
+
+
+def name_time(name: str) -> Optional[float]:
+    m = NAME_TIME.search(name or "")
+    if not m:
+        return None
+    try:
+        return time.mktime(time.strptime(m.group(1) + m.group(2), "%Y%m%d%H%M%S"))
+    except ValueError:
+        return None
+
+
+def show_title(show: str) -> str:
+    """'20261124-220315' -> 'Tue 24 Nov, 22:03'; anything else as it is."""
+    t = show_start(show)
+    return time.strftime("%a %d %b, %H:%M", time.localtime(t)) if t is not None else show

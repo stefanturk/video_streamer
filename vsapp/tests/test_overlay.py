@@ -98,6 +98,19 @@ class StageTests(unittest.TestCase):
         on = [x > 200 for x in v]
         self.assertFalse(any(on[:55])); self.assertTrue(all(on[65:115])); self.assertFalse(any(on[125:]))      # exact to a few frames at each cut
 
+    def test_the_stages_ffmpeg_errors_are_kept_not_thrown_away(self):
+        st = LogoStage(FFMPEG, os.path.join(self.d, "missing.png"), lambda b: None, encoder="libx264"); st.start(); self.addCleanup(st.close)
+        for f in self.frames()[:90]:
+            st.write(b"".join(f.psi + f.packets), f.pts, f.key)
+            if st.last_error():
+                break
+            time.sleep(1 / 30)
+        end = time.time() + 5
+        while time.time() < end and not st.last_error():
+            time.sleep(0.1)
+        self.assertIn("No such file", st.last_error() or "")
+        self.assertEqual(st.last_error(), st.status()["last_error"])
+
     def test_a_fresh_stage_waits_for_a_keyframe(self):
         st = LogoStage("/no/such/ffmpeg", self.logo, lambda b: None)
         st.write(b"x" * 10, 1000, False)
@@ -113,3 +126,4 @@ class StageTests(unittest.TestCase):
 
 if __name__ == "__main__":
     unittest.main()
+

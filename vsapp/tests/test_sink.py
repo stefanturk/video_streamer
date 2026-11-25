@@ -69,3 +69,52 @@ class WebrtcTests(unittest.TestCase):
 
 if __name__ == "__main__":
     unittest.main()
+
+
+class HealthCountingTests(unittest.TestCase):
+    """2026-11-24: how much picture each player holds is counted (frames given minus the frames it reports written)."""
+
+    def frames(self, n):
+        from vsapp.tests.test_lagprobe import cont, video_start
+        return [video_start() + cont() for _ in range(n)]
+
+    def wait(self, cond, t=5.0):
+        end = time.time() + t
+        while time.time() < end and not cond():
+            time.sleep(0.05)
+        return cond()
+
+    def test_the_hls_and_webrtc_players_report_their_progress(self):
+        from vsapp.engine import hls_cmd
+        self.assertIn("-progress pipe:1", hls_cmd("/tmp/x")); self.assertIn("-progress pipe:1", webrtc_cmd("srt://127.0.0.1:8890"))
+
+    def test_frames_given_minus_frames_written_is_the_players_delay(self):
+        import sys
+        script = "import sys; sys.stdin.buffer.read(1); print('frame=3', flush=True); sys.stdin.buffer.read()"
+        s = Sink("webrtc", f"{sys.executable} -c \"{script}\" -progress pipe:1"); s.start(); self.addCleanup(s.close)
+        for f in self.frames(33):
+            s.write(f)
+        self.assertTrue(self.wait(lambda: s.lag_s() is not None and s.frames.frames == 33))
+        self.assertAlmostEqual(1.0, s.lag_s())                                # 30 frames held = 1 s at 30 fps
+
+    def test_a_player_that_keeps_dying_is_counted(self):
+        import sys
+        s = Sink("hls", f"{sys.executable} -c pass"); s.start(); self.addCleanup(s.close)
+        seen = []; s.on_respawn = seen.append
+        for f in self.frames(40):
+            s.write(f); time.sleep(0.03)
+        self.assertTrue(self.wait(lambda: s.respawns >= 1, 6))
+        self.assertIn("hls", seen)
+
+    def test_queued_bytes_go_up_and_come_down(self):
+        s = Sink("x", None)
+        s.write(b"a" * 100); s.write(b"b" * 50)
+        self.assertEqual(150, s.q_bytes)
+        s.start(); self.addCleanup(s.close)
+        self.assertTrue(self.wait(lambda: s.q_bytes == 0))
+
+    def test_engine_health_names_each_stage(self):
+        e = Engine()
+        h = e.health()
+        for k in ("engine_q_frames", "in_backlog_s", "prog_bytes", "logo", "mux", "sinks"):
+            self.assertIn(k, h)

@@ -14,7 +14,10 @@ import subprocess
 import sys
 import threading
 import time
+from collections import deque
 from typing import Callable, List, Optional
+
+from .lagprobe import FrameCounter, stage_lag_s
 
 CORNER_LOGO = "corner-logo.png"
 LOGO_WIDTH = {"1080p": 330, "720p": 220}          # the logo's width in pixels at each stream size (margin = 30% of it)
@@ -87,6 +90,10 @@ class LogoStage:
         self.restarts = 0
         self.dropped = 0
         self.bypassed = False
+        self.q_bytes = 0
+        self.frames_in, self.frames_out = FrameCounter(), FrameCounter()     # health: picture held inside the stage
+        self._base_in = self._base_out = 0
+        self.errors: "deque" = deque(maxlen=20)    # ffmpeg's last error lines (they used to go nowhere: the Pi's encoder refusals were invisible)
         self._in = self._out = 0
         self._w0 = time.monotonic()
         self._lock = threading.Lock()
@@ -156,8 +163,23 @@ class LogoStage:
             self._judge()
         try:
             self.q.put_nowait(data)
+            self.q_bytes += len(data)
         except queue.Full:
             self.dropped += 1
+
+    def lag_s(self) -> Optional[float]:
+        if self.proc is None or self.proc.poll() is not None:
+            return None
+        return stage_lag_s(self.frames_in.frames - self._base_in, self.frames_out.frames - self._base_out)
+
+    def last_error(self) -> Optional[str]:
+        return self.errors[-1] if self.errors else None
+
+    def _errors(self, proc):
+        for line in proc.stderr:
+            t = line.decode("utf-8", "replace").strip()
+            if t:
+                self.errors.append(t[:300])
 
     def _judge(self):
         got_in, got_out = self._in, self._out
@@ -185,11 +207,13 @@ class LogoStage:
                         break
             try:
                 self.proc = subprocess.Popen(logo_cmd(self.ffmpeg, r, self.logo, self.width, self.encoder), stdin=subprocess.PIPE,
-                                             stdout=subprocess.PIPE, stderr=subprocess.DEVNULL, pass_fds=(r,))
+                                             stdout=subprocess.PIPE, stderr=subprocess.PIPE, pass_fds=(r,))
             except OSError:
                 os.close(r); os.close(w); time.sleep(1.0); continue
             os.close(r)
+            self._base_in, self._base_out = self.frames_in.frames, self.frames_out.frames
             done = threading.Event()
+            threading.Thread(target=self._errors, args=(self.proc,), daemon=True).start()
             threading.Thread(target=self._read, args=(self.proc, done), daemon=True).start()
             try:
                 with os.fdopen(w, "wb", buffering=0) as video:
@@ -198,7 +222,9 @@ class LogoStage:
                             data = self.q.get(timeout=0.5)
                         except queue.Empty:
                             continue
+                        self.q_bytes = max(0, self.q_bytes - len(data))
                         video.write(data)
+                        self.frames_in.feed(data)
             except (BrokenPipeError, OSError, ValueError):
                 pass
             done.set()
@@ -211,6 +237,7 @@ class LogoStage:
             if self.stop.is_set():
                 return
             self.restarts += 1
+            self.log(f"logo: ffmpeg stopped (restart {self.restarts}): {self.last_error() or 'no error given'}")
             time.sleep(1.0)
 
     def _read(self, proc, done: threading.Event):
@@ -223,9 +250,11 @@ class LogoStage:
                     self.cmds.put(enable_command(True))             # a fresh ffmpeg starts with the logo hidden
                 self._ready.set()
             self._out += len(chunk)
+            self.frames_out.feed(chunk)
             if not self.bypassed:
                 self.out(chunk)
         done.set()
 
     def status(self) -> dict:
-        return {"on": True, "visible": self.visible, "bypassed": self.bypassed, "restarts": self.restarts, "dropped": self.dropped}
+        return {"on": True, "visible": self.visible, "bypassed": self.bypassed, "restarts": self.restarts, "dropped": self.dropped,
+                "last_error": self.last_error()}

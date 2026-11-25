@@ -12,6 +12,7 @@ import time
 from typing import Callable, Dict, Iterable, List, Optional, Set
 
 from vsswitch.core import Switcher
+from .lagprobe import ArrivalBacklog, FrameCounter, parse_progress, stage_lag_s
 from vsswitch.run import file_reader, listener_cmd, pull_reader, srt_reader, webcam_reader
 
 OUTPUTS = ("hdmi", "stream", "both", "neither")
@@ -27,6 +28,13 @@ class Sink:
         self.q: "queue.Queue" = queue.Queue(maxsize=400)
         self.dropped = 0
         self.bytes = 0
+        self.q_bytes = 0                       # bytes waiting in q (health: how far behind the player's queue is)
+        self.respawns = 0                      # the player died and was started again (not its first start)
+        self.on_respawn: Callable[[str], None] = lambda name: None
+        self.frames = FrameCounter()           # video frames handed to the player (health)
+        self.frames_out: Optional[int] = None  # frames the player says it has written (-progress), this process
+        self._frames_base = 0                  # self.frames.frames when this process started
+        self._spawned = 0
         self.proc: Optional[subprocess.Popen] = None
         self.stop = threading.Event()
         self.thread: Optional[threading.Thread] = None
@@ -43,11 +51,37 @@ class Sink:
     def write(self, data: bytes):
         try:
             self.q.put_nowait(data)
+            self.q_bytes += len(data)
         except queue.Full:
             self.dropped += 1
 
+    @property
+    def reports_progress(self) -> bool:
+        return bool(self.cmd) and "-progress pipe:1" in self.cmd
+
+    def lag_s(self) -> Optional[float]:
+        """Seconds of picture inside the player process (given to it, not yet written out). None if it does not report."""
+        if self.frames_out is None or self.proc is None:
+            return None
+        return stage_lag_s(self.frames.frames - self._frames_base, self.frames_out)
+
     def _spawn(self):
-        self.proc = subprocess.Popen(shlex.split(self.cmd), stdin=subprocess.PIPE, stdout=subprocess.DEVNULL, stderr=subprocess.DEVNULL)
+        prog = self.reports_progress
+        self._frames_base, self.frames_out = self.frames.frames, None
+        self.proc = subprocess.Popen(shlex.split(self.cmd), stdin=subprocess.PIPE, stdout=subprocess.PIPE if prog else subprocess.DEVNULL,
+                                     stderr=subprocess.DEVNULL)
+        self._spawned += 1
+        if self._spawned > 1:
+            self.respawns += 1
+            self.on_respawn(self.name)
+        if prog:
+            threading.Thread(target=self._progress, args=(self.proc,), daemon=True).start()
+
+    def _progress(self, proc):
+        for line in proc.stdout:
+            n = parse_progress(line)
+            if n is not None and proc is self.proc:
+                self.frames_out = n
 
     def _run(self):
         while not self.stop.is_set():
@@ -55,6 +89,7 @@ class Sink:
                 data = self.q.get(timeout=0.5)
             except queue.Empty:
                 continue
+            self.q_bytes = max(0, self.q_bytes - len(data))
             self.bytes += len(data)
             if not self.cmd or not self._is_ready():
                 continue
@@ -62,6 +97,7 @@ class Sink:
                 if self.proc is None or self.proc.poll() is not None:
                     self._spawn()
                 self.proc.stdin.write(data); self.proc.stdin.flush()
+                self.frames.feed(data)
             except (BrokenPipeError, OSError, ValueError):
                 self.proc = None
                 time.sleep(1.0)          # player died (or was closed): restart it a second later
@@ -99,11 +135,16 @@ def hdmi_connected(drm_dir: str = "/sys/class/drm") -> bool:
     return False
 
 
+# health: the player reports how many frames it has written, twice a second, on stdout (Sink reads it); frames given minus frames
+# written = the picture it is holding
+PROGRESS = "-stats_period 0.5 -progress pipe:1"
+
+
 def hls_cmd(hls_dir: str, ffmpeg: str = "ffmpeg") -> str:
     """Program TS on stdin -> live HLS (1 s segments, no re-encode) for /watch and the iPad program view."""
     d = shlex.quote(hls_dir.rstrip("/"))
-    return (f"{ffmpeg} -hide_banner -nostdin -loglevel error -fflags +genpts -f mpegts -i - -c copy -f hls -hls_time 1 "
-            f"-hls_list_size 6 -hls_flags delete_segments+omit_endlist+independent_segments+temp_file "
+    return (f"{ffmpeg} -hide_banner -nostdin -loglevel error {PROGRESS} -fflags +genpts -f mpegts -i - -c copy -f hls -hls_time 1 "
+            f"-hls_list_size 6 -hls_flags delete_segments+omit_endlist+independent_segments+temp_file+program_date_time "
             f"-hls_segment_filename {d}/seg%06d.ts {d}/index.m3u8")
 
 
@@ -115,7 +156,7 @@ def webrtc_cmd(srt_base: str, path: str = "program", ffmpeg: str = "ffmpeg") -> 
     else:
         url = shlex.quote(f"{srt_base.rstrip('/')}?streamid=publish:{path}&pkt_size=1316&latency=20000")
     # WebRTC has no AAC: the show's sound goes on as Opus (a program without sound just has nothing to convert)
-    return f"{ffmpeg} -hide_banner -nostdin -loglevel error -fflags +genpts -f mpegts -i - -c:v copy -c:a libopus -b:a 128k -ar 48000 -f mpegts {url}"
+    return f"{ffmpeg} -hide_banner -nostdin -loglevel error {PROGRESS} -fflags +genpts -f mpegts -i - -c:v copy -c:a libopus -b:a 128k -ar 48000 -f mpegts {url}"
 
 
 def mux_cmd(ffmpeg: str, audio_fd: int) -> str:
@@ -143,6 +184,9 @@ class AudioMux:
         self.proc: Optional[subprocess.Popen] = None
         self.restarts = 0
         self.dropped = 0
+        self.q_bytes = 0
+        self.frames_in, self.frames_out = FrameCounter(), FrameCounter()     # health: picture held inside the mux
+        self._base_in = self._base_out = 0
         # The picture must never depend on the sound. Every window_s we compare what went in with what came out: video in (at least
         # min_in_bytes of it) but little out means the mux is swallowing the picture, so `bypassed` is set and the engine sends the
         # video straight to the sinks. The mux keeps running (its output is dropped) and takes over again once it is healthy.
@@ -174,8 +218,14 @@ class AudioMux:
             self._judge()
         try:
             self.q.put_nowait(data)
+            self.q_bytes += len(data)
         except queue.Full:
             self.dropped += 1
+
+    def lag_s(self) -> Optional[float]:
+        if self.proc is None:
+            return None
+        return stage_lag_s(self.frames_in.frames - self._base_in, self.frames_out.frames - self._base_out)
 
     def _judge(self):
         """End of a window: is the mux giving out about as much as it was given? (Video is ~all of the input; the sound is a few %.)"""
@@ -200,6 +250,7 @@ class AudioMux:
             except OSError:
                 os.close(r); os.close(w); time.sleep(1.0); continue
             os.close(r)
+            self._base_in, self._base_out = self.frames_in.frames, self.frames_out.frames
             done = threading.Event()
             threading.Thread(target=self._read, args=(self.proc, done), daemon=True).start()
             threading.Thread(target=self._sound, args=(w, done), daemon=True).start()
@@ -209,7 +260,9 @@ class AudioMux:
                         data = self.q.get(timeout=0.5)
                     except queue.Empty:
                         continue
+                    self.q_bytes = max(0, self.q_bytes - len(data))
                     self.proc.stdin.write(data); self.proc.stdin.flush()
+                    self.frames_in.feed(data)
             except (BrokenPipeError, OSError, ValueError):
                 pass
             done.set()
@@ -234,6 +287,7 @@ class AudioMux:
             if not chunk:
                 break
             self._out += len(chunk)
+            self.frames_out.feed(chunk)
             if not self.bypassed:
                 self.out(chunk)
         done.set()
@@ -304,6 +358,8 @@ class Engine:
         self._running = threading.Event()
         self._main: Optional[threading.Thread] = None
         self.frames_in = 0
+        self.arrival: Dict[str, ArrivalBacklog] = {}   # health: each source's frames arriving late against their own picture clock
+        self.prog_bytes = 0                          # health: program bytes out of the switcher (its rate turns queued bytes into seconds)
         self.last_key: Dict[str, bytes] = {}        # usb / screen angle -> its latest keyframe (PAT/PMT + packets): the tile photo is decoded from it
         self.show_audio = show_audio                # showaudio.Relay or None: the show's sound, muxed into the program
         self.mux = AudioMux(show_audio, hls_ffmpeg, self._fan, log=log) if show_audio is not None else None
@@ -507,6 +563,10 @@ class Engine:
             if name not in self._stops:        # a source we have since stopped
                 continue
             self.frames_in += 1
+            ab = self.arrival.get(name)
+            if ab is None:
+                ab = self.arrival[name] = ArrivalBacklog()
+            ab.add(time.monotonic(), f.pts)
             if f.key and (self.sources.get(name) or {}).get("kind") in ("usb", "screen"):     # their tile photo is made here
                 self.last_key[name] = b"".join(f.psi + f.packets)
             with self.lock:
@@ -526,9 +586,26 @@ class Engine:
                 return
         self._emit_mux(data)
 
+    def health(self) -> dict:
+        """Numbers for the health history: per stage the picture it holds (s) and the bytes queued in front of it."""
+        cur = self.sw.current
+        ab = self.arrival.get(cur) if cur else None
+        h = {"engine_q_frames": self.q.qsize(), "in_backlog_s": ab.backlog_s() if ab else None, "prog_bytes": self.prog_bytes,
+             "current": cur}
+        lg = self.logo
+        h["logo"] = None if lg is None else {"lag_s": lg.lag_s(), "q_bytes": lg.q_bytes, "restarts": lg.restarts,
+                                              "bypassed": lg.bypassed, "last_error": lg.last_error()}
+        m = self.mux
+        h["mux"] = None if m is None else {"lag_s": m.lag_s(), "q_bytes": m.q_bytes, "restarts": m.restarts, "bypassed": m.bypassed}
+        h["sinks"] = {k: {"lag_s": s.lag_s(), "q_bytes": s.q_bytes, "respawns": s.respawns, "dropped": s.dropped,
+                          "pid": s.proc.pid if s.proc and s.proc.poll() is None else None}
+                      for k, s in self.sinks.items() if s.thread is not None}
+        return h
+
     def _emit_mux(self, data: bytes):
         """With show sound the picture goes through the mux (which feeds the sinks itself); if the
         mux is failing to pass the picture, the video goes straight out instead and the mux just keeps being measured."""
+        self.prog_bytes += len(data)
         if self.mux:
             self.mux.write(data)                      # the sound joins in the mux, which then feeds the sinks
             if self.mux.bypassed:

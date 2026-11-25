@@ -205,6 +205,7 @@ class App:
         self._guest_names: Dict[str, str] = {}    # guests seen this show by id -> name (they leave; the report keeps them)
         self._bat_min: Dict[str, int] = {}
         self.read_rig = _read_rig
+        self.health = None                        # health.HealthMonitor (set by __main__): the 48 h history behind /api/health
         self._prev_cam: Optional[str] = None      # the camera on air before the current one (for Back)
         self._test_was_on = False
         self._test_until = 0.0                    # test pattern on the TVs until then (0 = off)
@@ -246,8 +247,17 @@ class App:
             s["watch_access"] = "code"
         return s
 
+    HEALTH_EVENTS = {"show": "SHOW", "corner_logo": "LOGO", "cut": "CUT", "mode": "MODE", "usb": "USB", "guest": "GUEST", "backdrop": "BACKDROP"}
+
     def log(self, ev: str, **kw):
-        """Show log: one JSON line per event (cuts, holds, show start/stop). Debugging now, an edit list later."""
+        """Show log: one JSON line per event (cuts, holds, show start/stop). Debugging now, an edit list later. The ones that explain a
+        change in the health numbers also go on the health history."""
+        kind = self.HEALTH_EVENTS.get(ev)
+        if kind and self.health is not None:
+            try:
+                self.health.event(kind, 1, ev + " " + " ".join(f"{k}={v}" for k, v in kw.items())[:200])
+            except Exception:
+                pass
         try:
             with open(self.log_path, "a") as fh:
                 fh.write(json.dumps(dict({"t": round(self.now(), 3), "ev": ev}, **kw)) + "\n")

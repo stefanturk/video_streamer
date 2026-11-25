@@ -144,6 +144,18 @@ def main(argv=None):
     if a.multitrack_port and a.record_dir:
         from vsswitch.multitrack import MultitrackRecorder
         app.multitrack = MultitrackRecorder(port=a.multitrack_port, floor_bytes=int(a.record_floor_gb * 1e9), allow_root=a.record_allow_root, log=print)
+    from .health import HealthMonitor
+    tele_dir = os.path.join(os.path.dirname(os.path.abspath(settings)), "telemetry")
+    app.health = HealthMonitor(engine, None if a.sim else tele_dir, app.read_rig, mtx_api=a.mtx_api)
+    _elog = engine.log
+    def _engine_log(*x, _hm=app.health):         # the logo stage and the mux say why they gave up: that belongs on the history too
+        msg = " ".join(str(i) for i in x); print(msg, flush=True); _elog(*x)
+        _hm.event("LOGO" if msg.startswith("logo") else "SOUND" if msg.startswith("show sound") else "ENGINE", 2, msg[:300])
+    engine.log = _engine_log
+    if engine.mux is not None:
+        engine.mux.log = _engine_log
+    health_stop = threading.Event()
+    threading.Thread(target=app.health.run, args=(health_stop,), daemon=True, name="health").start()
     app.http_port = a.port
     app.public_port = a.public_port or (80 if 80 in a.also_port else None)
     app.guest_read, app.whip_base, app.mtx_api = a.guest_read, a.whip, a.mtx_api
@@ -179,7 +191,7 @@ def main(argv=None):
         app.run_forever(stop)
     except KeyboardInterrupt:
         pass
-    stop.set(); engine.stop(); srv.shutdown()
+    stop.set(); health_stop.set(); app.health.tm.close(); engine.stop(); srv.shutdown()
     for x in extra:
         x.shutdown()
 

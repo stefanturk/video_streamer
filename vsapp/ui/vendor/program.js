@@ -6,11 +6,31 @@
 // status(text) says what to show over the picture ("waiting for the show…", "connecting…"); status(null) = it's playing.
 (function () {
   const HLS_SRC = "/program/index.m3u8";
+  const NTP_UNIX_MS = 2208988800000;          // NTP counts from 1900, Date from 1970
+
+  // The viewer's own numbers for the Pi's health history (2026-11-24). buffer_s is what the player holds RIGHT NOW: the change in
+  // jitterBufferDelay over the last few seconds, not its average since the start (that average said 0.6 s while the rig was 4 s late).
+  // lag_s is how far behind the Pi's clock the picture being shown is: WebRTC from estimatedPlayoutTimestamp (MediaMTX's sender
+  // reports say when it got each frame), HLS from the segment's program date. offMs = Pi clock minus this device's clock.
+  function webrtcNumbers(prev, r, nowMs, offMs) {
+    const n = r.jitterBufferEmittedCount || 0, d = r.jitterBufferDelay || 0;
+    const buffer_s = prev && n > prev.n ? (d - prev.d) / (n - prev.n) : null;
+    let lag_s = null;
+    if (r.estimatedPlayoutTimestamp) { const x = (nowMs + offMs - (r.estimatedPlayoutTimestamp - NTP_UNIX_MS)) / 1000; if (x > -1 && x < 120) lag_s = Math.max(0, x); }
+    return {buffer_s, lag_s, fps: r.framesPerSecond != null ? r.framesPerSecond : null, dropped: r.framesDropped != null ? r.framesDropped : null,
+            freezes: r.freezeCount != null ? r.freezeCount : null, next: {n, d}};
+  }
+  function hlsLag(playingDate, nowMs, offMs) {
+    if (!playingDate || isNaN(+playingDate)) return null;
+    const x = (nowMs + offMs - (+playingDate)) / 1000;
+    return x > -1 && x < 600 ? Math.max(0, x) : null;
+  }
+  window.ProgramPlayerMath = {webrtcNumbers, hlsLag};
 
   window.ProgramPlayer = function (v, opts) {
     const status = opts.status || (() => {});
     let hls = null, pc = null, retry = null, wanted = false, fails = 0, gen = 0;
-    const self = {mode: null, delay: null};
+    const self = {mode: null, delay: null, lag: null};
     // Sound is on at full volume by default (the device's volume is the control). Browsers refuse unmuted autoplay until the page
     // has been touched (iPhone/iPad always), so a refused play() falls back to muted, says so (sound().blocked, for a "Tap for
     // sound" button), and the first tap, click or key anywhere un-mutes it. The viewer's own Mute (setMuted) is never undone by that.
@@ -99,18 +119,32 @@
       if (v.currentTime === last) { if (++still >= 6) { still = 0; start(); } } else { still = 0; last = v.currentTime; }
     }, 1000);
 
-    // How much picture the PLAYER itself holds back, in seconds (null = unknown). It cannot see the camera, the Pi's ffmpeg or MediaMTX,
-    // so it is NOT how far behind live the picture is (2026-11-24: it said 0.6 s while the rig was 4 s late).
+    // self.delay: how much picture the PLAYER holds back right now (s, null = unknown). self.lag: how far behind the Pi's clock the
+    // picture on screen is (s), which includes MediaMTX and the network but not the camera or the Pi's own stages. Both go to the
+    // Pi's health history every 4 s (/api/viewer_stats; the answer carries the Pi's clock, so this device's clock may be wrong).
+    const vid = "v" + Math.random().toString(36).slice(2, 10);
+    let prevJb = null, offMs = 0, nums = {}, tick = 0;
     setInterval(async () => {
+      nums = {};
       try {
-        if (self.mode === "hls" && hls && hls.latency != null) self.delay = hls.latency;
-        else if (self.mode === "hls" && v.buffered.length) self.delay = Math.max(0, v.buffered.end(v.buffered.length - 1) - v.currentTime);
-        else if (self.mode === "webrtc" && pc) {
+        if (self.mode === "hls" && hls) {
+          self.delay = hls.latency != null ? hls.latency : (v.buffered.length ? Math.max(0, v.buffered.end(v.buffered.length - 1) - v.currentTime) : null);
+          self.lag = hlsLag(hls.playingDate, Date.now(), offMs);
+        } else if (self.mode === "webrtc" && pc) {
           const st = await pc.getStats();
-          st.forEach(r => { if (r.type === "inbound-rtp" && r.kind === "video" && r.jitterBufferEmittedCount) self.delay = r.jitterBufferDelay / r.jitterBufferEmittedCount; });
-        } else self.delay = null;
-      } catch (e) { self.delay = null; }
-      if (opts.readout) opts.readout((self.mode || "-").toUpperCase() + (self.delay != null ? " · player buffer " + self.delay.toFixed(1) + " s" : ""));
+          st.forEach(r => { if (r.type === "inbound-rtp" && r.kind === "video") { nums = webrtcNumbers(prevJb, r, Date.now(), offMs); prevJb = nums.next; } });
+          self.delay = nums.buffer_s != null ? nums.buffer_s : null; self.lag = nums.lag_s != null ? nums.lag_s : null;
+        } else { self.delay = null; self.lag = null; prevJb = null; }
+      } catch (e) { self.delay = null; self.lag = null; }
+      if (opts.readout) opts.readout((self.mode || "-").toUpperCase() + (self.lag != null ? " · " + self.lag.toFixed(1) + " s behind the Pi" : "")
+                                     + (self.delay != null ? " · player buffer " + self.delay.toFixed(1) + " s" : ""));
+      if (self.mode && ++tick % 2 === 0) {
+        const t0 = Date.now();
+        fetch("/api/viewer_stats", {method: "POST", headers: {"Content-Type": "application/json"}, cache: "no-store",
+          body: JSON.stringify({id: vid, page: opts.page || location.pathname, mode: self.mode, lag_s: self.lag, buffer_s: self.delay,
+                                fps: nums.fps, dropped: nums.dropped, freezes: nums.freezes})})
+          .then(r => r.json()).then(j => { if (j && j.t) offMs = j.t * 1000 - (t0 + Date.now()) / 2; }).catch(() => {});
+      }
     }, 2000);
 
     self.start = () => { wanted = true; return start(); };

@@ -489,3 +489,30 @@ class CornerLogoSwitchTests(unittest.TestCase):
 
     def test_it_posts_to_the_logo_route(self):
         self.assertIn('api("/api/logo_on"', self.menu)
+
+
+class ViewerNumbersTests(unittest.TestCase):
+    """2026-11-24: the viewer's buffer is the CHANGE over the last seconds (the lifetime average hid a 4 s lag), and its lag is measured
+    against the Pi's clock."""
+
+    def check(self, js):
+        rc, err = run_sound("const M = window.ProgramPlayerMath;\n" + js)
+        self.assertEqual(0, rc, err)
+
+    def test_the_buffer_is_what_the_player_holds_now_not_its_average(self):
+        self.check(r"""
+            const a = M.webrtcNumbers(null, {jitterBufferDelay: 600, jitterBufferEmittedCount: 1000}, 0, 0);   // long ago: 0.6 s average
+            must(a.buffer_s === null, "nothing to compare with the first time");
+            const b = M.webrtcNumbers(a.next, {jitterBufferDelay: 600 + 60 * 4, jitterBufferEmittedCount: 1060}, 0, 0);
+            must(Math.abs(b.buffer_s - 4) < 1e-9, "the last 60 frames waited 4 s each: " + b.buffer_s);
+        """)
+
+    def test_the_lag_is_against_the_pis_clock_even_when_this_devices_clock_is_off(self):
+        self.check(r"""
+            const pi = 1800000000000, ntp = pi - 5000 + 2208988800000;                 // the frame on screen came into MediaMTX 5 s ago
+            const r = M.webrtcNumbers(null, {estimatedPlayoutTimestamp: ntp, framesPerSecond: 30}, pi - 60000, 60000);   // device 1 min slow
+            must(Math.abs(r.lag_s - 5) < 1e-9 && r.fps === 30, "5 s behind: " + r.lag_s);
+            must(M.webrtcNumbers(null, {estimatedPlayoutTimestamp: 12345}, pi, 0).lag_s === null, "a nonsense timestamp is no number");
+            must(Math.abs(M.hlsLag(new Date(pi - 3000), pi, 0) - 3) < 1e-9, "HLS: 3 s behind its program date");
+            must(M.hlsLag(null, pi, 0) === null, "no program date: unknown");
+        """)

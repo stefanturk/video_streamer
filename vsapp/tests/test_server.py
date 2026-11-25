@@ -1,6 +1,7 @@
 import json
 import os
 import tempfile
+import time
 import unittest
 import urllib.error
 import urllib.request
@@ -34,6 +35,31 @@ class ServerTests(unittest.TestCase):
     def js(self, *a, **k):
         code, body, _ = self.call(*a, **k)
         return code, json.loads(body)
+
+    # --- health (2026-11-24) ------------------------------------------------------------------------------------------------------
+    def with_health(self):
+        from vsapp.health import HealthMonitor
+        self.eng.health = lambda: {"engine_q_frames": 0, "in_backlog_s": 0.0, "prog_bytes": 0, "logo": None, "mux": None, "sinks": {}}
+        self.eng.sinks = {}
+        self.app.health = HealthMonitor(self.eng, os.path.join(self.dir, "tele"), lambda: {"load": 1.0}, mtx_api=None)
+        self.addCleanup(self.app.health.tm.close)
+
+    def test_the_health_history_is_read_live_and_past(self):
+        self.assertEqual(503, self.js("/api/health")[0])                                # no monitor: says so
+        self.with_health(); self.app.health.sample()
+        code, r = self.js("/api/health?since=0")
+        self.assertEqual(200, code); self.assertIn("lag_webrtc_s", r["columns"]); self.assertEqual(1, len(r["rows"]))
+        self.assertEqual([], self.js("/api/health?past=1")[1]["past"])
+
+    def test_a_viewer_reports_its_own_lag_and_gets_the_pis_time(self):
+        self.with_health()
+        code, r = self.js("/api/viewer_stats", {"id": "ipad", "page": "control", "mode": "webrtc", "lag_s": 4.5, "buffer_s": 4.0})
+        self.assertEqual(200, code); self.assertAlmostEqual(time.time(), r["t"], delta=5)
+        self.assertEqual(4.5, self.app.health.sample()["viewer_lag_s"])
+
+    def test_viewer_stats_must_be_json_like_every_control_post(self):
+        self.with_health()
+        self.assertEqual(415, self.call("/api/viewer_stats", raw=b"lag_s=4", headers={"Content-Type": "text/plain"})[0])
 
     # --- storage 1: deleting needs the operator PIN ------------------------------------------------------------------------------
     def test_purge_and_keep_off_need_a_pin_and_say_so(self):

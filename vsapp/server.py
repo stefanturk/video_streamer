@@ -400,6 +400,18 @@ def make_handler(app):
                 return self._send(200, data, "image/jpeg", {"ETag": tag})
             if path == "/health":
                 return self._send(200, {"ok": True})
+            if path == "/api/health":                 # the 48 h health history (2026-11-24): mostly read by Claude; the Health sheet draws it
+                hm = getattr(app, "health", None)
+                if hm is None:
+                    return self._send(503, {"error": "no health monitor"})
+                q = urllib.parse.parse_qs(self.path.partition("?")[2])
+                if q.get("past"):
+                    return self._send(200, {"past": hm.past()})
+                try:
+                    since = float((q.get("since") or ["0"])[0])
+                except ValueError:
+                    since = 0.0
+                return self._send(200, hm.live(since))
             self._send(404, {"error": "not found"})
 
         def _kick_old_publisher(self, gid):
@@ -461,6 +473,12 @@ def make_handler(app):
                     app.note_client(str(r["id"]), self._ip())
                     m = re.search(r"(?:^|&)wait=([\d.]+)", query)
                     return self._send(200, app.poll(r, self.connection.getsockname()[0], float(m.group(1)) if m else 4.0))
+                if path == "/api/viewer_stats":        # a program viewer's own numbers (program.js, every 5 s): Wi-Fi pages only
+                    b = self._json()
+                    hm = getattr(app, "health", None)
+                    if hm is not None:
+                        hm.viewer(b, self._ip())
+                    return self._send(200, {"ok": True, "t": time.time()})
                 if path == "/api/watch/hello":         # a watch page is open (every 5 s): the control room counts watchers
                     remote = self._via_tunnel()
                     if remote and app.access(remote=True)["watch"] == "off":

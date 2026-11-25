@@ -1,0 +1,85 @@
+import unittest
+
+from vsapp.lagprobe import ArrivalBacklog, FrameCounter, parse_progress, stage_lag_s
+
+PKT = 188
+
+
+def video_start(pid=0x100):
+    """A TS packet that starts a video PES (PUSI, payload 00 00 01 E0)."""
+    p = bytearray(PKT); p[0] = 0x47; p[1] = 0x40 | (pid >> 8); p[2] = pid & 0xFF; p[3] = 0x10
+    p[4:8] = b"\x00\x00\x01\xe0"
+    return bytes(p)
+
+
+def cont(pid=0x100):
+    p = bytearray(PKT); p[0] = 0x47; p[1] = pid >> 8; p[2] = pid & 0xFF; p[3] = 0x10
+    return bytes(p)
+
+
+def audio_start(pid=0x101):
+    p = bytearray(PKT); p[0] = 0x47; p[1] = 0x40 | (pid >> 8); p[2] = pid & 0xFF; p[3] = 0x10
+    p[4:8] = b"\x00\x00\x01\xc0"
+    return bytes(p)
+
+
+class FrameCounterTests(unittest.TestCase):
+    def test_counts_video_frames_not_audio_or_continuation_packets(self):
+        c = FrameCounter()
+        c.feed((video_start() + cont() + cont() + audio_start()) * 5)
+        self.assertEqual(5, c.frames)
+
+    def test_chunks_cut_anywhere_count_the_same(self):
+        data = (video_start() + cont() + audio_start()) * 7
+        c = FrameCounter()
+        for i in range(0, len(data), 1000):           # 1000 is not a multiple of 188
+            c.feed(data[i:i + 1000])
+        self.assertEqual(7, c.frames)
+
+    def test_finds_its_place_again_after_junk(self):
+        c = FrameCounter()
+        c.feed(b"\x00\x12\x34" + video_start() + video_start())
+        self.assertEqual(2, c.frames)
+
+
+class StageLagTests(unittest.TestCase):
+    def test_frames_held_inside_a_stage_are_its_delay(self):
+        self.assertAlmostEqual(2.0, stage_lag_s(frames_in=160, frames_out=100, fps=30))
+
+    def test_never_negative_and_none_without_numbers(self):
+        self.assertEqual(0.0, stage_lag_s(10, 12, 30))
+        self.assertIsNone(stage_lag_s(None, 3, 30))
+
+
+class ProgressTests(unittest.TestCase):
+    def test_reads_the_frame_count_from_ffmpeg_progress_lines(self):
+        self.assertEqual(1234, parse_progress(b"frame=1234\n"))
+        self.assertIsNone(parse_progress(b"fps=30.0\n"))
+        self.assertIsNone(parse_progress(b"frame=N/A\n"))
+
+
+class ArrivalBacklogTests(unittest.TestCase):
+    def test_a_steady_source_has_no_backlog(self):
+        b = ArrivalBacklog()
+        for i in range(90):
+            b.add(wall=100 + i / 30, pts=i * 3000)
+        self.assertAlmostEqual(0.0, b.backlog_s(), places=3)
+
+    def test_frames_arriving_late_against_their_own_clock_show_the_delay(self):
+        b = ArrivalBacklog()
+        for i in range(90):
+            b.add(wall=100 + i / 30, pts=i * 3000)
+        for i in range(90, 120):                       # the same picture times, each arriving 1.5 s later than its pace
+            b.add(wall=100 + i / 30 + 1.5, pts=i * 3000)
+        self.assertAlmostEqual(1.5, b.backlog_s(), places=3)
+
+    def test_a_jump_in_the_source_clock_starts_over(self):
+        b = ArrivalBacklog()
+        for i in range(30):
+            b.add(wall=100 + i / 30, pts=i * 3000)
+        b.add(wall=101.1, pts=50 * 90000)              # reconnect: a new clock
+        self.assertAlmostEqual(0.0, b.backlog_s(), places=3)
+
+
+if __name__ == "__main__":
+    unittest.main()

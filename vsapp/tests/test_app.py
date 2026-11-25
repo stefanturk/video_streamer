@@ -2612,6 +2612,13 @@ class ShowSoundSettingTests(unittest.TestCase):
         App(self.path, eng2, Registry(), FakeAudio(), assets_dir=self.dir)
         self.assertEqual(800, eng2.show_audio.delay_ms)
 
+    def test_the_sound_is_not_held_back_unless_someone_sets_it(self):
+        """the owner, 2026-11-24: 0 by default and not in the iPad's menus; the mux held the picture 0.6 s to wait for the delayed sound."""
+        self.assertEqual(0, self.eng.show_audio.delay_ms)
+        self.assertEqual(0, self.app.state()["sound"]["delay_ms"])
+        from vsapp.showaudio import Relay
+        self.assertEqual(0, Relay().delay_ms)
+
     def test_a_silly_delay_is_refused(self):
         for bad in (-1, 5000, "x", None, True):
             with self.assertRaises(ValueError):

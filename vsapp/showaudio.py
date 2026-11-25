@@ -77,7 +77,7 @@ class Relay:
     STEPS = 8                   # the fade moves in 8 small steps a block, not one jump (no zipper noise)
     METER_FALL_DB_S = 30.0      # the out meter's peak falls this fast
 
-    def __init__(self, delay_ms: int = 500, agc: bool = True, clock: Callable[[], float] = time.monotonic):
+    def __init__(self, delay_ms: int = 0, agc: bool = True, clock: Callable[[], float] = time.monotonic):
         self.clock = clock
         self.floor = 5000.0     # the quiet line (raw int16 peak), pushed in by the app from the lights' sound_floor
         self.level_raw = 0      # the last incoming block's peak, before the AGC and the gate

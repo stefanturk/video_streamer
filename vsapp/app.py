@@ -67,7 +67,7 @@ WATCHER_ID = re.compile(r"w-[a-z0-9]{6,16}")
 AWAY_HIDE_S = 120.0       # a phone from last time that has not come this long after power-up leaves the strip, without a word
 MISSED_SHOWS_FORGET = 3   # shows in a row without a phone, then it is forgotten
 DEFAULTS = {"show": False, "live": False, "show_started": None, "output": "hdmi", "control": "auto", "band": None, "interval": 6.0, "silence_s": 4.0, "snapshot_every": 30,
-            "size": "1080p", "angles": {}, "backdrop_set": {}, "auto_backdrop": True, "logo_on": {}, "watch_access": "off", "audio_delay_ms": 500, "quiet_mute": True, "film_code": "", "film_no_code": False, "guests_open": True, "public_open": False, "film_open": False,
+            "size": "1080p", "angles": {}, "backdrop_set": {}, "auto_backdrop": True, "logo_on": {}, "watch_access": "off", "audio_delay_ms": 0, "quiet_mute": True, "film_code": "", "film_no_code": False, "guests_open": True, "public_open": False, "film_open": False,
             "keep_recordings": True,    # kept for old settings files: Stop show never deletes anything any more
             "drives_approved": [], "drives_ignored": [],   # lent drives the owner said yes / no to, by UUID
             "pin_hash": "", "pin_salt": "", "mac_url": "", "mac_key": "", "target": "",
@@ -134,7 +134,7 @@ class App:
         self.director.set_auto_backdrop(self.s.get("auto_backdrop", True))
         relay = getattr(engine, "show_audio", None)
         if relay is not None:
-            relay.set_delay(self.s.get("audio_delay_ms", 500))
+            relay.set_delay(self.s.get("audio_delay_ms", 0))
         self._decision = None
         self._picked: Optional[str] = None
         self._silent = False
@@ -1893,7 +1893,8 @@ class App:
             self.changed.notify_all()
 
     def set_audio_delay(self, ms) -> int:
-        """How late the show's sound plays, to line it up with the cameras (which arrive about half a second behind the room)."""
+        """How late the show's sound plays, to line it up with the cameras. 0 by default and not on the iPad (the owner, 2026-11-24: the mux
+        held the picture back as long as the sound, 0.6 s); POST /api/audio_delay {"ms": N} if a show needs it."""
         if isinstance(ms, bool) or not isinstance(ms, (int, float)) or not (0 <= ms <= 3000):
             raise ValueError("delay must be 0-3000 ms")
         with self.lock:
@@ -1945,7 +1946,7 @@ class App:
     def _sound_state(self) -> dict:
         relay = getattr(self.engine, "show_audio", None)
         if relay is None:
-            return {"on": False, "delay_ms": self.s.get("audio_delay_ms", 500), "quiet_mute": bool(self.s.get("quiet_mute", True))}
+            return {"on": False, "delay_ms": self.s.get("audio_delay_ms", 0), "quiet_mute": bool(self.s.get("quiet_mute", True))}
         return dict(relay.status(), on=True, quiet_mute=bool(self.s.get("quiet_mute", True)))
 
     def set_threshold(self, value) -> float:

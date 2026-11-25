@@ -761,18 +761,15 @@ function openSound(){
     <div id="qbig" style="margin-top:14px"><div class="qrow"><b>Sound</b><div class="qbar"><i id="qbk"></i><em id="qbline"></em></div></div>
       <div class="hint" id="qbnow"></div></div>
     <label style="margin-top:12px">Quiet below</label><input type="range" id="qslider" min="1" max="1000" value="${thToSlider(m.floor)}" style="width:100%">
-    ${x.on ? `<div class="row" style="align-items:center;gap:10px;margin-top:14px"><span style="width:110px">Sound later by</span><input type="range" id="snddelay" min="0" max="1500" step="20" value="${x.delay_ms}" style="flex:1"><b id="snddelayv" style="width:70px;text-align:right">${x.delay_ms} ms</b></div>
-    <div class="hint">The cameras reach the TVs about half a second after the room. Clap in front of a camera and move this until the clap and the picture land together.</div>
-    <div class="row" style="align-items:center;gap:10px;margin-top:8px"><span style="width:110px">In the quiet</span><div class="seg" id="qmute" style="display:flex;flex:1"><button data-v="1" class="${x.quiet_mute ? "on" : ""}">Mute</button><button data-v="0" class="${x.quiet_mute ? "" : "on"}">Keep playing</button></div></div>
+    ${x.on ? `<div class="row" style="align-items:center;gap:10px;margin-top:14px"><span style="width:110px">In the quiet</span><div class="seg" id="qmute" style="display:flex;flex:1"><button data-v="1" class="${x.quiet_mute ? "on" : ""}">Mute</button><button data-v="0" class="${x.quiet_mute ? "" : "on"}">Keep playing</button></div></div>
     <div class="hint">Mute: the sound fades out when the band goes quiet (the same moment as the backdrop), so viewers don't hear the room turned up between songs, and comes back the moment they play. Keep playing: for a band that talks between songs.</div>` : ""}
     <div class="row" style="margin-top:14px"><button class="btn" style="margin-left:auto" onclick="closeSheet()">Done</button></div>`);
   $("#abseg").onclick = e => { const b = e.target.closest("button"); if (b) api("/api/auto_backdrop", {on: b.dataset.v === "1"}).then(() => $("#abseg").querySelectorAll("button").forEach(x => x.classList.toggle("on", x === b))); };
   let t = 0;
   $("#qslider").oninput = e => { const v = sliderToTh(+e.target.value); if (S.audio && S.audio.meter) S.audio.meter.floor = v; renderMeter(); renderOut();
     clearTimeout(t); t = setTimeout(() => api("/api/threshold", {value: v}).catch(() => toast("The lights did not take it")), 150); };
-  const qm = $("#qmute"), sd = $("#snddelay");
+  const qm = $("#qmute");
   if (qm) qm.onclick = e => { const b = e.target.closest("button"); if (b) api("/api/quiet_mute", {on: b.dataset.v === "1"}).then(() => qm.querySelectorAll("button").forEach(x => x.classList.toggle("on", x === b))).catch(() => toast("Couldn't change it")); };
-  if (sd) { let t2 = 0; sd.oninput = () => { $("#snddelayv").textContent = sd.value + " ms"; clearTimeout(t2); t2 = setTimeout(() => api("/api/audio_delay", {ms: +sd.value}).catch(() => {}), 200); }; }
   renderMeter();
 }
 

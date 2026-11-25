@@ -14,7 +14,7 @@ import re
 import time
 import urllib.parse
 from dataclasses import dataclass, field
-from typing import Callable, List, Optional, Tuple
+from typing import Callable, Dict, List, Optional, Tuple
 
 PIECE = 8 << 20                 # bytes per PUT, like the phones (the helper takes at most 256 MB)
 MANIFEST = "vs-manifest.json"
@@ -32,6 +32,7 @@ class Result:
     failed: List[Tuple[str, str]] = field(default_factory=list)    # (name, why)
     deleted: List[str] = field(default_factory=list)        # names removed from this drive (only ever verified ones)
     cancelled: bool = False
+    sent: Dict[str, list] = field(default_factory=dict)     # rel -> [size, mtime] of each verified file as it was sent (to skip it next time)
 
 
 def token_for(secret: str, show: str, rel: str, size: int, sha: str) -> str:
@@ -161,12 +162,16 @@ def send_file(link: _Link, token: str, pid: str, fid: int, name: str, path: str,
 
 def send_show(show_dir: str, base: str, key: str, secret: str, delete_after: bool = False, piece: int = PIECE,
               progress: Optional[Callable[[str, int, int], None]] = None, cancelled: Callable[[], bool] = lambda: False,
-              retries: int = 5, wait: float = 2.0, _before_piece: Optional[Callable] = None) -> Result:
-    """Send every finished file of a show folder (manual, one file at a time). Files go to the helper under the show's folder name."""
+              retries: int = 5, wait: float = 2.0, _before_piece: Optional[Callable] = None,
+              extras: Optional[Dict[str, str]] = None, skip: Optional[Dict[str, list]] = None) -> Result:
+    """Send every finished file of a show folder, one file at a time. Files go to the helper under the show's folder name.
+    `extras` {rel: path}: files that live elsewhere but belong to this show (its phones' 4K as "Phones/<phone>/<name>").
+    `skip` {rel: [size, mtime]}: files already sent as they are now (a Result.sent from before) are not sent again."""
     res = Result()
     show = os.path.basename(os.path.normpath(show_dir))
     link = _Link(base, key)
-    rels = files_of(show_dir)
+    extras = dict(extras or {})
+    rels = files_of(show_dir) + sorted(r for r in extras if r not in ("", MANIFEST))
     used, files = set(), {}
     for rel in rels:
         n = sent_name(rel)
@@ -183,8 +188,11 @@ def send_show(show_dir: str, base: str, key: str, secret: str, delete_after: boo
         if cancelled():
             res.cancelled = True
             break
-        path = os.path.join(show_dir, rel)
+        path = extras.get(rel) or os.path.join(show_dir, rel)
         try:
+            st0 = os.stat(path)
+            if rel != MANIFEST and skip and (skip.get(rel) or [None])[0] == st0.st_size and abs(skip[rel][1] - st0.st_mtime) < 1e-3:
+                res.sent[rel] = list(skip[rel]); continue                       # sent before, unchanged
             size = os.path.getsize(path)
             if size <= 0:
                 res.failed.append((name, "empty file: nothing to send")); continue
@@ -201,6 +209,10 @@ def send_show(show_dir: str, base: str, key: str, secret: str, delete_after: boo
             res.cancelled = True
             break
         res.verified.append(name)
+        try:
+            res.sent[rel] = [size, os.stat(path).st_mtime]
+        except OSError:
+            pass
         try:
             link.call("POST", "/ack", json.dumps({"tokens": [token]}).encode(), {"Content-Type": "application/json"})
         except (OSError, http.client.HTTPException):

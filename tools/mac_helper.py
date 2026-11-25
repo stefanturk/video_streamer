@@ -87,11 +87,12 @@ def _write_atomic(path, text):
 
 class Helper:
     def __init__(self, dest: str, state_dir: str, floor_gb: float = 20.0, key: str = "", require_mount: bool = False,
-                 allow_root: bool = False, mount_ok=None, now=time.time, label: str = "", kind: str = ""):
+                 allow_root: bool = False, mount_ok=None, now=time.time, label: str = "", kind: str = "", archive: bool = False):
         """`require_mount`: the destination must be a real disk of its own (a USB drive), checked on every call, and nothing is ever
         created under a mount point that is not there (an unmounted drive must not fill the SD card)."""
         self.dest, self.state_dir, self.floor = dest, state_dir, floor_gb * 1e9
         self.require_mount, self.now, self.label, self.kind = require_mount, now, label, kind
+        self.archive = archive          # dest is the long-term drive (the 2TB): a file verified here may be cleared from the Pi
         self._mount_ok = mount_ok or (lambda p: globals()["mount_ok"](p, allow_root))
         os.makedirs(state_dir, exist_ok=True)
         if not require_mount:
@@ -195,7 +196,7 @@ class Helper:
         with self.lock:
             self.reap()
             ok = self.ready()
-            return {"ok": True, "ready": ok, "mounted": ok, "label": self.label, "kind": self.kind,
+            return {"ok": True, "ready": ok, "mounted": ok, "label": self.label, "kind": self.kind, "archive": bool(self.archive),
                     "free_gb": round(self.free() / 1e9, 1) if ok else 0, "floor_gb": round(self.floor / 1e9, 1), "dest": self.dest,
                     "busy": time.time() < self.busy_until,
                     "active": [{"pid": a["pid"], "name": a["name"], "got": self.part_size(t), "size": a["size"]} for t, a in self.announced.items()],
@@ -485,9 +486,10 @@ def main(argv=None):
     ap.add_argument("--require-mount", action="store_true", help="--dest must be a real mounted disk (a USB drive); nothing is written while it is away")
     ap.add_argument("--allow-root", action="store_true", help="with --require-mount: allow the root filesystem (the SD card: short tests only)")
     ap.add_argument("--label", default="", help="the name the iPad shows, e.g. 'Pi 2TB drive'")
+    ap.add_argument("--archive", action="store_true", help="--dest is the long-term drive (the 2TB): the Pi may clear its copy of a file verified here")
     ap.add_argument("--kind", default="", help="pi-drive | pi-sd | mac | other (the iPad adds a warning for pi-sd)")
     a = ap.parse_args(argv)
-    h = Helper(a.dest, a.state, a.floor_gb, require_mount=a.require_mount, allow_root=a.allow_root, label=a.label, kind=a.kind)
+    h = Helper(a.dest, a.state, a.floor_gb, require_mount=a.require_mount, allow_root=a.allow_root, label=a.label, kind=a.kind, archive=a.archive)
     srv = serve(h, a.port)
     print(f"mac_helper on port {srv.server_address[1]}  dest={a.dest}\n  key: {h.key}", flush=True)
     try:

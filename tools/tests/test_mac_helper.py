@@ -158,6 +158,14 @@ class HelperTests(unittest.TestCase):
         self.assertEqual(DATA, open(os.path.join(self.root, "dest", "pixel-7a", "VS_1.mp4"), "rb").read())
 
 
+class ArchiveFlagTests(unittest.TestCase):
+    def test_a_helper_on_the_long_term_drive_says_so_and_others_do_not(self):
+        """2026-11-24: the Pi clears its own copy only once a file is verified on the 2TB (the archive), not on a Mac's own disk."""
+        d = tempfile.mkdtemp()
+        self.assertTrue(mh.Helper(os.path.join(d, "a"), os.path.join(d, "sa"), floor_gb=0, archive=True).status()["archive"])
+        self.assertFalse(mh.Helper(os.path.join(d, "b"), os.path.join(d, "sb"), floor_gb=0).status()["archive"])
+
+
 class HardeningTests(unittest.TestCase):
     """The helper now runs on the Pi next to a USB drive that may be missing: it must never write on the SD card instead, never lose a
     verified file's receipt, and never be fooled by junk."""

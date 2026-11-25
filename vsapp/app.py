@@ -16,6 +16,7 @@ from typing import Callable, Dict, List, Optional
 
 from . import assets as assets_mod
 from . import net
+from . import autosend as autosend_mod
 from . import sender as sender_mod
 from .collect import Collector
 from vsswitch.durable import write_atomic
@@ -1366,8 +1367,52 @@ class App:
         v["last_show"] = shows[0] if shows else ""
         return v
 
-    def send_show(self, show: str = "", delete_after: bool = False) -> dict:
-        """Send a recorded show to the Mac helper, one file at a time. Never automatic; the Pi's own copy goes only when asked, and only per verified file."""
+    def _sent_path(self) -> str:
+        return os.path.join(os.path.dirname(os.path.abspath(self.path)), "sent.json")
+
+    def _sent_record(self) -> dict:
+        try:
+            with open(self._sent_path()) as fh:
+                d = json.load(fh)
+            return d if isinstance(d, dict) else {}
+        except (OSError, ValueError):
+            return {}
+
+    def _phone_extras(self) -> tuple:
+        """({show: {"Phones/<phone>/<name>": path}}, {"Other <day>": {...}}) for the phones' 4K on the recording drive."""
+        root = self._rec_root()
+        if not root:
+            return {}, {}
+        return autosend_mod.assign(self._shows_on_drive(), autosend_mod.phone_files(os.path.join(os.path.dirname(root), "phones")))
+
+    def auto_send_tick(self) -> bool:
+        """2026-11-24 (the owner): whenever nothing records, the Mac helper is ready and copying is not paused, send the oldest show with
+        anything not yet on the Mac (its folder plus its phones' 4K). The Pi's copy is cleared only when the helper is the archive (the 2TB).
+        True when a send started."""
+        with self.lock:
+            link = self.targets.get("mac")
+            if self.s["show"] or self.collector.paused or self._send.get("running") or link is None or not link.ready():
+                return False
+            root = self._rec_root()
+            if not root:
+                return False
+            got, other = self._phone_extras()
+            rec = self._sent_record()
+            for name, extras in other.items():
+                os.makedirs(os.path.join(root, name), exist_ok=True)       # a home for phone files from no show
+                got[name] = extras
+            for show in sorted(self._shows_on_drive(), key=lambda n: (autosend_mod.show_start(n) or 0, n)):
+                extras = got.get(show, {})
+                if autosend_mod.work_left(os.path.join(root, show), extras, rec.get(show, {})):
+                    archive = bool((getattr(link, "info", None) or {}).get("archive"))
+                    self.send_show(show, delete_after=archive, extras=extras, skip=rec.get(show, {}), auto=True)
+                    return True
+            return False
+
+    def send_show(self, show: str = "", delete_after: bool = False, extras: Optional[dict] = None, skip: Optional[dict] = None,
+                  auto: bool = False) -> dict:
+        """Send a recorded show to the Mac helper, one file at a time (by hand, or by auto_send_tick). The Pi's own copy goes only per
+        verified file, and only with delete_after."""
         with self.lock:
             if self.s["show"]:
                 raise ValueError("a show is on: send it after Stop show")
@@ -1390,10 +1435,16 @@ class App:
         def progress(name, n, of):
             with self.lock:
                 self._send.update(file=name, n=n, of=of); self.changed.notify_all()
+        stop_when = (lambda: self._send_stop.is_set() or bool(self.s["show"]) or self.collector.paused) if auto else self._send_stop.is_set
         def run():
             try:
-                r = sender_mod.send_show(folder, base, key, secret, delete_after=bool(delete_after), progress=progress, cancelled=self._send_stop.is_set)
+                r = sender_mod.send_show(folder, base, key, secret, delete_after=bool(delete_after), progress=progress, cancelled=stop_when,
+                                         extras=extras, skip=skip)
                 out = {"verified": r.verified, "failed": [list(f) for f in r.failed], "deleted": r.deleted, "cancelled": r.cancelled}
+                if r.sent:
+                    with self.lock:
+                        rec = self._sent_record(); rec.setdefault(show, {}).update(r.sent)
+                        write_atomic(self._sent_path(), json.dumps(rec))
             except Exception as e:                     # never let a thread die silently: say what went wrong
                 out = {"failed": [["", str(e)]]}
             with self.lock:
@@ -2093,11 +2144,18 @@ class App:
         self._serving = True
         for link in list(self.targets.values()):
             self._start_link_thread(link)
+        next_send = 0.0
         while not stop.is_set():
             try:
                 self.tick()
             except Exception as e:      # the brain must never take the server down
                 print("tick error:", e, flush=True)
+            if time.monotonic() >= next_send:          # the Pi sends to the Mac by itself (2026-11-24)
+                next_send = time.monotonic() + 10.0
+                try:
+                    self.auto_send_tick()
+                except Exception as e:
+                    print("auto send error:", e, flush=True)
             stop.wait(0.25)
 
     # --- view -------------------------------------------------------------------------------

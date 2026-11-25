@@ -1,0 +1,93 @@
+"""The Pi sends shows to the Mac by itself (2026-11-24, the owner: "turn the rig on and everything moves").
+
+A show on the recording drive is the folder `guests/<show>/` (the USB camera, guests, `<show> Audio`), PLUS the phones' 4K that arrived
+in `phones/<phone>/` while nothing recorded. Each phone file joins the show it was filmed in, by the time in its name (VS_YYYYMMDD_HHMMSS,
+the phone's clock), so on the Mac a show is one folder: `<show>/Phones/<phone>/VS_….mp4`. A file from no show goes to "Other <day>".
+Pure functions here; the app runs them."""
+import os
+import re
+import time
+from typing import Dict, List, Optional, Tuple
+
+from .sender import MANIFEST, files_of
+
+SHOW_RE = re.compile(r"(\d{8})-(\d{6})")
+NAME_TIME = re.compile(r"(\d{8})_(\d{6})")
+EARLY_S = 120          # a phone may start this much before the show's own start (clocks drift, the phone starts first)
+LONGEST_S = 3 * 3600   # a phone file starting later than this after a show's start is not that show's
+VIDEO_EXT = (".mp4", ".mov", ".m4v", ".ts", ".mkv")
+NOT_WORK = {"manifest.json", MANIFEST}
+
+
+def show_start(name: str) -> Optional[float]:
+    m = SHOW_RE.fullmatch(name)
+    if not m:
+        return None
+    try:
+        return time.mktime(time.strptime(m.group(1) + m.group(2), "%Y%m%d%H%M%S"))
+    except ValueError:
+        return None
+
+
+def phone_files(phones_dir: str) -> List[Tuple[str, str, str, float]]:
+    """(phone, file name, path, start time) for every finished video under phones/<phone>/ (dot folders such as .parts skipped)."""
+    out = []
+    try:
+        pids = sorted(os.listdir(phones_dir))
+    except OSError:
+        return out
+    for pid in pids:
+        d = os.path.join(phones_dir, pid)
+        if pid.startswith(".") or not os.path.isdir(d):
+            continue
+        for n in sorted(os.listdir(d)):
+            p = os.path.join(d, n)
+            if n.startswith(".") or not n.lower().endswith(VIDEO_EXT) or not os.path.isfile(p):
+                continue
+            m = NAME_TIME.search(n)
+            t = None
+            if m:
+                try:
+                    t = time.mktime(time.strptime(m.group(1) + m.group(2), "%Y%m%d%H%M%S"))
+                except ValueError:
+                    t = None
+            out.append((pid, n, p, t if t is not None else os.path.getmtime(p)))
+    return out
+
+
+def assign(shows: List[str], files) -> Tuple[Dict[str, Dict[str, str]], Dict[str, Dict[str, str]]]:
+    """Phone files -> ({show: {"Phones/<phone>/<name>": path}}, {"Other <day>": {...}}). A file belongs to the latest show that started
+    no more than EARLY_S after it, if it began within LONGEST_S of that start and before the next show."""
+    starts = sorted((t, s) for s in shows for t in [show_start(s)] if t is not None)
+    got: Dict[str, Dict[str, str]] = {s: {} for _, s in starts}
+    other: Dict[str, Dict[str, str]] = {}
+    for pid, name, path, t in files:
+        rel = f"Phones/{pid}/{name}"
+        home = None
+        for i, (st, s) in enumerate(starts):
+            nxt = starts[i + 1][0] if i + 1 < len(starts) else None
+            if st - EARLY_S <= t <= st + LONGEST_S and (nxt is None or t < nxt - EARLY_S):
+                home = s
+        if home is not None:
+            got[home][rel] = path
+        else:
+            other.setdefault("Other " + time.strftime("%Y-%m-%d", time.localtime(t)), {})[rel] = path
+    return got, other
+
+
+def work_left(show_dir: str, extras: Dict[str, str], record: Dict[str, list]) -> bool:
+    """Anything in this show not yet sent as it is now (size and modification time as recorded when the helper verified it)?
+    The show's own notes (manifest.json, vs-manifest.json) are not work by themselves."""
+    def changed(rel, path):
+        try:
+            st = os.stat(path)
+        except OSError:
+            return False
+        r = record.get(rel)
+        return not r or r[0] != st.st_size or abs(r[1] - st.st_mtime) > 1e-3
+    for rel in files_of(show_dir) if os.path.isdir(show_dir) else []:
+        if rel in NOT_WORK:
+            continue
+        if changed(rel, os.path.join(show_dir, rel)):
+            return True
+    return any(changed(rel, p) for rel, p in extras.items())

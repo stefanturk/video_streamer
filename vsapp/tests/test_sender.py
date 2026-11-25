@@ -61,6 +61,27 @@ class SenderTests(unittest.TestCase):
         self.assertFalse(os.path.exists(os.path.join(self.show, "Band A Video", "Front.ts")))
         self.assertTrue(os.path.exists(os.path.join(self.show, "vs-manifest.json")))   # the record of what went where stays
 
+    def test_a_shows_phone_files_travel_with_it_and_the_manifest_says_where_they_belong(self):
+        """2026-11-24: the phones' 4K arrived in phones/<phone>/ on PI RECORD; on the Mac they belong in the show's folder."""
+        ph = os.path.join(self.root, "pirecord", "phones", "pixel-8a"); os.makedirs(ph)
+        vid = os.path.join(ph, "VS_20261121_210000.mp4")
+        with open(vid, "wb") as fh:
+            fh.write(DATA)
+        r = self._send(extras={"Phones/pixel-8a/VS_20261121_210000.mp4": vid}, delete_after=True)
+        self.assertEqual([], r.failed)
+        folder = os.path.join(self.dest, "2026-11-21_Band A_D")
+        m = json.load(open(os.path.join(folder, "vs-manifest.json")))
+        self.assertIn("Phones/pixel-8a/VS_20261121_210000.mp4", m["files"].values())
+        self.assertFalse(os.path.exists(vid))                                        # verified on the helper, so cleared here
+        self.assertIn("Phones/pixel-8a/VS_20261121_210000.mp4", r.sent)               # what was sent, as it was (size, mtime)
+
+    def test_files_already_sent_unchanged_are_skipped(self):
+        r1 = self._send()
+        n = len(self.h.done)
+        r2 = self._send(skip=r1.sent)
+        self.assertEqual(n, len(self.h.done))
+        self.assertEqual(["vs-manifest.json"], r2.verified)                           # only the manifest goes again (it may have grown)
+
     def test_a_second_run_sends_nothing_again_and_still_succeeds(self):
         self._send()
         n = len(self.h.done)

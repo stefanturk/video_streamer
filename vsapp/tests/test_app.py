@@ -493,6 +493,42 @@ class AppTests(unittest.TestCase):
         landed = [f for _, _, fs in os.walk(self.helper.dest) for f in fs]
         self.assertTrue(any(f.endswith("Front.ts") for f in landed))               # it really is on the Mac again before the Pi let go
 
+    # --- 2026-11-24: the Pi sends to the Mac by itself ------------------------------------------------------------------------
+    def _auto_setup(self, archive=True):
+        show = self._send_setup()
+        os.rename(show, os.path.join(self.rec_root, "20261124-212149")); show = os.path.join(self.rec_root, "20261124-212149")
+        ph = os.path.join(os.path.dirname(self.rec_root), "phones", "pixel-8a"); os.makedirs(ph)
+        self.vid = os.path.join(ph, "VS_20261124_212152.mp4"); open(self.vid, "wb").write(b"v" * 50000)
+        self.helper.archive = archive
+        self.app.targets["mac"].info = {"archive": archive}
+        return show
+
+    def _landed(self):
+        return {f for _, _, fs in os.walk(self.helper.dest) for f in fs}
+
+    def test_a_finished_show_and_its_phone_files_go_to_the_mac_by_themselves(self):
+        show = self._auto_setup()
+        self.assertTrue(self.app.auto_send_tick()); self._wait_send()
+        landed = self._landed()
+        self.assertTrue(any(f.endswith("Front.ts") for f in landed)); self.assertTrue(any("VS_20261124_212152" in f for f in landed))
+        self.assertFalse(os.path.exists(self.vid)); self.assertFalse(os.path.exists(os.path.join(show, "Front.ts")))   # on the 2TB: cleared here
+        self.assertFalse(self.app.auto_send_tick())                                 # nothing left to do
+
+    def test_on_a_macs_own_disk_the_pi_keeps_its_copy_and_does_not_send_it_twice(self):
+        show = self._auto_setup(archive=False)
+        self.assertTrue(self.app.auto_send_tick()); self._wait_send()
+        self.assertTrue(os.path.exists(self.vid)); self.assertTrue(os.path.exists(os.path.join(show, "Front.ts")))
+        self.assertFalse(self.app.auto_send_tick())                                 # remembered as sent
+
+    def test_nothing_is_sent_during_a_show_or_while_paused(self):
+        self._auto_setup()
+        self.app.start_show()
+        self.assertFalse(self.app.auto_send_tick())
+        self.app.stop_show(); self.app.pause_copy(True)
+        self.assertFalse(self.app.auto_send_tick())
+        self.app.pause_copy(False)
+        self.assertTrue(self.app.auto_send_tick()); self._wait_send()
+
     def test_a_snooze_for_an_unknown_phone_or_prompt_is_ignored(self):
         self.app.snooze_need("nobody", "storage"); self.app.snooze_need("a", "bogus")
         self.assertEqual(set(), self.app._snoozed)

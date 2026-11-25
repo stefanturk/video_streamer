@@ -136,6 +136,9 @@ def list_drives(lsblk: Callable[[], str] = read_lsblk, mounts: Callable[[], str]
         if not p["fstype"] or not p["uuid"] or p["fstype"] == "swap":
             continue
         sibs = by_disk.get(p["disk"], [])
+        if (p["fstype"] == "vfat" and (p["label"] or "").upper() == "EFI" and (p.get("size") or 0) <= 600 * 10 ** 6 and len(sibs) > 1
+                and not p["mountpoint"] and not any(x["fstype"] in MAC_FS for x in sibs)):
+            continue                     # the EFI System Partition macOS adds to every disk it formats (GPT): empty, never ours or a guest's
         m = p["mount"] or {}
         where = m.get("mountpoint") or (p["mountpoint"] if p["mountpoint"] and p["mountpoint"].startswith("/") else None)
         ro = bool(p["ro"] or m.get("ro"))

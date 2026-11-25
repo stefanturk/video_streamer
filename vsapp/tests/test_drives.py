@@ -51,6 +51,17 @@ class ClassifyTests(unittest.TestCase):
         self.assertEqual("mac_format", d["5D1E-0A11"]["role"])              # the 2TB's audio partition: the Pi never writes the 2TB at all
         self.assertEqual("mac_format", d["67E3-17ED"]["role"])
 
+    def test_the_efi_partition_macos_adds_to_a_disk_it_formats_is_not_a_drive(self):
+        """2026-11-24: PI RECORD, formatted by the Mac, came with a 200 MB FAT32 "EFI" partition; it showed as a new drive to approve."""
+        import copy
+        lb = copy.deepcopy(LSBLK)
+        lb["blockdevices"][1]["children"].insert(0, {"name": "sda1", "label": "EFI", "uuid": "67E3-0001", "fstype": "vfat", "size": 209715200,
+                                                     "rm": False, "tran": None, "mountpoint": None, "ro": False})
+        lb["blockdevices"][1]["children"][1]["name"] = "sda2"
+        d = drives(lb, MOUNTS.replace("/dev/sda1", "/dev/sda2"))
+        self.assertNotIn("67E3-0001", d)
+        self.assertEqual("pi_record", d["AAAA-1111"]["role"])
+
     def test_an_approved_guest_drive_is_known_by_its_uuid(self):
         self.assertEqual("guest_approved", drives(approved={"C0FF-EE01"})["C0FF-EE01"]["role"])
         self.assertEqual("readonly", drives(approved={"BEEF-0001"})["BEEF-0001"]["role"])     # approving cannot make a locked card writable

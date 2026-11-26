@@ -536,7 +536,11 @@ class UsbRecordTileTests(unittest.TestCase):
     def test_a_usb_tile_recording_in_4k_says_it_is_not_live(self):
         # the owner, 2026-11-22: the USB cameras record 4K only while recording, and that 4K never goes live: the tile says so.
         h = open(os.path.join(os.path.dirname(os.path.dirname(os.path.abspath(__file__))), "ui", "index.html")).read()
-        self.assertIn('a.rec_only ? `<span class="chip">recording 4K · not live</span>`', h)
+        self.assertIn('function recOnlyChip(a){ return a.rec_only ? `<span class="chip">recording only · not live</span>` : ""; }', h)
+        self.assertIn('$(".warns", el).innerHTML = recOnlyChip(a); return;', h)                     # the USB tile
+        self.assertIn('$(".warns", el).innerHTML = recOnlyChip(a) + tileChips(p.alerts || []);', h)   # and a phone kept out: same chip (2026-11-25)
+        # the "OUT OF STREAM" badge too: a USB camera recording 4K gets it like a camera with the button off
+        self.assertIn('else if (a.rec_only) bad.push(`<span class="b">OUT OF STREAM</span>`);', h)
 
 
 class CornerLogoSwitchTests(unittest.TestCase):

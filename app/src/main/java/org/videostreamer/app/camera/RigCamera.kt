@@ -5,6 +5,7 @@ import android.util.Range
 import android.util.Size
 import androidx.camera.core.Camera
 import androidx.camera.core.CameraSelector
+import androidx.camera.core.ImageAnalysis
 import androidx.camera.core.resolutionselector.AspectRatioStrategy
 import androidx.camera.core.resolutionselector.ResolutionSelector
 import androidx.camera.core.resolutionselector.ResolutionStrategy
@@ -35,13 +36,23 @@ class RigCamera(private val context: Context, private val lifecycleOwner: Lifecy
     @Volatile var camera: Camera? = null
         private set
 
-    fun bind(previewSurfaceProvider: Preview.SurfaceProvider?, onError: (String) -> Unit, onBound: () -> Unit = {}) {
+    /** A very small camera output that feeds the tile photo when there is no live encoder (a phone kept out of the Stream). */
+    fun stillsUseCase(stills: StillMaker): ImageAnalysis = ImageAnalysis.Builder()
+        .setResolutionSelector(ResolutionSelector.Builder()
+            .setAspectRatioStrategy(AspectRatioStrategy.RATIO_16_9_FALLBACK_AUTO_STRATEGY)
+            .setResolutionStrategy(ResolutionStrategy(Size(640, 360), ResolutionStrategy.FALLBACK_RULE_CLOSEST_LOWER_THEN_HIGHER)).build())
+        .setBackpressureStrategy(ImageAnalysis.STRATEGY_KEEP_ONLY_LATEST)
+        .setOutputImageFormat(ImageAnalysis.OUTPUT_IMAGE_FORMAT_YUV_420_888)
+        .build().also { it.setAnalyzer(ContextCompat.getMainExecutor(context), stills) }
+
+    fun bind(previewSurfaceProvider: Preview.SurfaceProvider?, onError: (String) -> Unit, analysis: androidx.camera.core.UseCase? = null, onBound: () -> Unit = {}) {
         val future = ProcessCameraProvider.getInstance(context)
         future.addListener({
             try {
                 val p = future.get()
                 provider = p
                 val cases = mutableListOf<androidx.camera.core.UseCase>(videoCapture)
+                analysis?.let { cases += it }
                 if (previewSurfaceProvider != null) {
                     cases += Preview.Builder()
                         .setResolutionSelector(ResolutionSelector.Builder()

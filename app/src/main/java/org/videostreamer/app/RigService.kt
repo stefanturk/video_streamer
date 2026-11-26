@@ -86,7 +86,7 @@ class RigService : LifecycleService() {
             override fun stopRecording() { main.post { recorder?.stop() } }
             override fun recordWanted(want: Boolean?) { if (want == false) recordLatch.reset() }
             override fun setZoom(z: Float) { main.post { applyZoom(z) } }
-            override fun snapshot() = snapshots.jpeg()
+            override fun snapshot() = if (boundRecOnly) stills.jpeg() else snapshots.jpeg()
             override fun currentRecording(): String? = recorder?.currentName
             override fun purge() { Thread({ RecordingStore.purge(this@RigService, recorder?.currentName) }, "purge").start() }
         }
@@ -148,11 +148,12 @@ class RigService : LifecycleService() {
         boundRecOnly = getSharedPreferences("vs", MODE_PRIVATE).getBoolean("record_only", false)
         val surf = if (boundRecOnly) null else enc.surfaceProvider
         Log.i(TAG, "camera paths: ${if (surf == null) "4K file only" else "4K file + 1080p stream"}")
+        val still = if (surf == null) cam.stillsUseCase(stills) else null      // no live encoder: the tile photo comes from a tiny camera output instead
         cam.bind(surf, { err ->
             Log.e(TAG, err)
-            if (cameraRetry.shouldRetry()) main.postDelayed({ if (camera === cam) cam.bind(surf, { e -> Log.e(TAG, e) }) { onBound() } }, 5000)
+            if (cameraRetry.shouldRetry()) main.postDelayed({ if (camera === cam) cam.bind(surf, { e -> Log.e(TAG, e) }, still) { onBound() } }, 5000)
             else RigHub.notice.value = RigPolicy.CAMERA_ERROR
-        }) { onBound() }
+        }, still) { onBound() }
         acquireWake()       // the Pi must reach the phone with the screen off or another app in front, recording or not
         useWifi()
         startSafetyLoop()
@@ -184,6 +185,7 @@ class RigService : LifecycleService() {
     }
 
     @Volatile private var boundRecOnly = false
+    private val stills = org.videostreamer.app.camera.StillMaker()
 
     /** Switch the camera between "4K file + live stream" and "4K file only". Rebinding ends a recording in progress, so only between
      *  recordings; the Pi repeats its wish on every poll, so a change asked for mid-recording is made right after it. */
@@ -193,7 +195,7 @@ class RigService : LifecycleService() {
         if (!bound || on == boundRecOnly || recorder?.currentName != null) return
         boundRecOnly = on
         Log.i(TAG, "camera paths: ${if (on) "4K file only" else "4K file + 1080p stream"} (asked by the control room)")
-        cam.bind(if (on) null else enc.surfaceProvider, { e -> Log.e(TAG, e) }) { onBound() }
+        cam.bind(if (on) null else enc.surfaceProvider, { e -> Log.e(TAG, e) }, if (on) cam.stillsUseCase(stills) else null) { onBound() }
     }
 
     private fun onBound() {

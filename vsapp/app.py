@@ -829,11 +829,17 @@ class App:
         recording = bool(rs().get("recording")) if rs else False
         return UHD if self.s["show"] and recording else HD
 
-    def _rec_only(self, a: dict) -> bool:
-        if a.get("usb"):
-            return self._usb_4k_able(a) and self._usb_size() == UHD
-        # a phone kept out of the Stream records its 4K file only: its second, live encode is left out (the Moto cannot do both)
+    @staticmethod
+    def _kept_out_cam(a: dict) -> bool:
+        """"Keep out of the Stream" on a camera of ours (not a guest, not a screen share)."""
         return not a.get("guest") and not a.get("screen") and not a.get("enabled", True)
+
+    def _rec_only(self, a: dict) -> bool:
+        """Records, is never live (2026-11-25: one rule for every camera, so a phone and a USB camera look and act alike): kept out of the
+        Stream (a phone also leaves its live encode out, which the Moto cannot run beside 4K), or a USB camera while it records in 4K."""
+        if self._kept_out_cam(a):
+            return True
+        return bool(a.get("usb")) and self._usb_4k_able(a) and self._usb_size() == UHD
 
     def _usb_resize(self):
         """Every camera at the size for now (the engine restarts only the ones whose size changes)."""
@@ -2175,7 +2181,7 @@ class App:
         with self.lock:
             if aid == LOGO and self._quiet() is None:
                 raise ValueError("no logo for this band")
-            if aid != LOGO and aid in self.s["angles"] and not self.s["angles"][aid].get("usb") and self._rec_only(self.s["angles"][aid]):
+            if aid != LOGO and aid in self.s["angles"] and self._kept_out_cam(self.s["angles"][aid]):
                 raise ValueError("that camera is kept out of the stream: it only records")
             self.director.tap(aid)
             self.log("logo" if aid == LOGO else "tap", angle=aid)

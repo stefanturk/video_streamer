@@ -2557,6 +2557,24 @@ class UsbCameraTests(unittest.TestCase):
         self._tick(); self.app.report(rep("p1"), "192.168.8.161"); self._tick()
         self.assertEqual("usb", self.eng.current)
 
+    def test_a_usb_camera_kept_out_of_the_stream_is_record_only_just_like_a_phone(self):
+        """2026-11-25 (the owner): a camera that only records, not in the stream, is treated the same whatever it is: off the air, flagged
+        record-only on its tile (the same chip as a phone), and a tap on it is refused."""
+        self.app.report(rep("p1"), "192.168.8.161"); self.app.usb_seen(self.DEV)
+        self.eng.live = ["usb"]; self._tick(); self.app.set_mode("stream")
+        self._tick(); self.app.report(rep("p1"), "192.168.8.161"); self._tick()
+        self.assertEqual("usb", self.eng.current)
+        tile = lambda: [a for a in self.app.state()["angles"] if a["id"] == "usb"][0]
+        self.assertFalse(tile()["rec_only"])
+        self.app.set_angle("usb", {"enabled": False})
+        self.assertTrue(tile()["rec_only"])
+        self._tick(); self.app.report(rep("p1"), "192.168.8.161"); self._tick()
+        self.assertEqual("p1", self.eng.current)                              # off the air
+        with self.assertRaises(ValueError):
+            self.app.pick("usb")                                              # same refusal as a kept-out phone
+        self.app.set_angle("usb", {"enabled": True})
+        self.assertFalse(tile()["rec_only"])
+
     def test_it_cannot_zoom_and_a_zoom_on_it_does_not_freeze_the_show(self):
         # the owner, 2026-11-22: no USB zoom (the Pi would have to re-encode it). A tap on it must not hold the scene still for nothing.
         self.app.report(rep("p1"), "192.168.8.161"); self.app.usb_seen(self.DEV)

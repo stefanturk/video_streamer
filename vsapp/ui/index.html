@@ -645,6 +645,7 @@ function renderTile(a, d){
   else if (a.guest) bad.push(`<span class="b guest">GUEST</span>`);
   if (a.kind === "usb") bad.push(`<span class="b">🔌 USB</span>`);
   if (!a.enabled) bad.push(`<span class="b">${a.guest ? "BLOCKED" : "OUT OF STREAM"}</span>`);
+  else if (a.rec_only) bad.push(`<span class="b">OUT OF STREAM</span>`);      // a USB camera recording 4K: same badge as one with the button off (2026-11-25)
   $(".badges", el).innerHTML = bad.join("");
   if (p && p.snapshot_age != null && !off) {
     const ts = Math.round(S.server_time - p.snapshot_age);
@@ -654,7 +655,7 @@ function renderTile(a, d){
   if (!p) { b.textContent = ""; $(".warns", el).innerHTML = a.kind === "usb" ? `<span class="chip">waiting for the camera's picture</span>` : ""; return; }   // a phone: the grey "NOT HERE YET" says it
   if (a.kind === "usb") {                       // a camera on a cable: no battery, Wi-Fi or tilt; and unplugging it is not a fault
     b.textContent = off ? "no picture" : "wired camera"; b.className = "bat";
-    $(".warns", el).innerHTML = a.rec_only ? `<span class="chip">recording 4K · not live</span>` : ""; return;   // 4K never goes on the live stream
+    $(".warns", el).innerHTML = recOnlyChip(a); return;   // 4K never goes on the live stream
   }
   if (a.screen) {                                 // a computer's screen: no battery, tilt or storage to tell; its setting instead
     b.textContent = p.streaming ? "screen share" : "screen connecting…"; b.className = "bat";
@@ -667,8 +668,10 @@ function renderTile(a, d){
   if (off) { b.textContent = "—"; b.className = "bat"; $(".warns", el).innerHTML = p.alerts.map(x => `<span class="chip ${x.level}">${esc(x.text)}</span>`).join(""); return; }
   const st = tileStats(p);
   b.textContent = st.text; b.className = "bat " + st.level;
-  $(".warns", el).innerHTML = tileChips(p.alerts || []);
+  $(".warns", el).innerHTML = recOnlyChip(a) + tileChips(p.alerts || []);
 }
+// A camera that only records, never live (kept out of the Stream, or a USB camera recording 4K): the same words on a phone and a USB tile.
+function recOnlyChip(a){ return a.rec_only ? `<span class="chip">recording only · not live</span>` : ""; }
 // Battery and storage under a phone's name (the owner, 2026-11-22): always there in small letters ("91% · 38 GB"); when either would run
 // out within 60 min it becomes an amber warning with the time left, red under 20 min, the worse one first. Charging is never a warning.
 function tileStats(p){

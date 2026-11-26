@@ -75,6 +75,7 @@ class Relay:
     SLACK_MS = 250
     FADE_OUT_S, FADE_IN_S = 1.0, 0.15
     STEPS = 8                   # the fade moves in 8 small steps a block, not one jump (no zipper noise)
+    QUIET_LEARN_PEAK = int(32767 * 10 ** (-40 / 20.0))   # the AGC keeps learning in the quiet from sound louder than this
     METER_FALL_DB_S = 30.0      # the out meter's peak falls this fast
 
     def __init__(self, delay_ms: int = 0, agc: bool = True, clock: Callable[[], float] = time.monotonic):
@@ -146,7 +147,10 @@ class Relay:
         now = self.clock()
         pk = audioop.max(pcm, 2) if pcm else 0
         self.level_raw = pk
-        if pk > self.floor or self._loud_at is None:
+        # the quiet is judged AFTER the AGC's gain: a desk sending -35 dB would otherwise never pass the line, stay "quiet", get muted
+        # and (because the AGC stood still in the quiet) never be turned up: a lock that only "always play" broke (2026-11-26)
+        eff = pk * (10 ** (self.agc.gain_db / 20.0)) if self.agc else pk
+        if eff > self.floor or self._loud_at is None:
             self._loud_at = now
         with self.lock:
             if not self.primed:
@@ -169,7 +173,10 @@ class Relay:
                 self.primed = False                         # ran dry: the next sound waits its delay again
                 out += bytes(need - len(out))
         if self.agc:
-            out = self.agc.process(out, adapt=not self.quiet and self._g >= 1.0)
+            # In the quiet the gain still learns, but only from a real signal (peak over -40 dB): a weak desk (-35 dB) must be able to lift itself
+            # out of the quiet, while room noise between songs (-50 dB) must not be pumped up.
+            shut = self.quiet or self._g < 1.0
+            out = self.agc.process(out, adapt=(not shut) or audioop.max(out, 2) > self.QUIET_LEARN_PEAK)
         out = self._gate(out)
         self._meter(out)
         return out

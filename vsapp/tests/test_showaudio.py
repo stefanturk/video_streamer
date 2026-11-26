@@ -189,6 +189,16 @@ class QuietGateTests(unittest.TestCase):
             r.feed(packet(self.i, 48000, 2, 1, tone(-50, BLOCK))); self.i += 1; r.next_block()
         self.assertAlmostEqual(g, r.agc.gain_db, delta=0.5)                   # not crept up on the noise while muted
 
+    def test_a_weak_desk_lifts_itself_out_of_the_quiet_and_is_heard(self):
+        r = Relay(delay_ms=0); r.floor = 5000.0; self.i = 0           # the desk sends -35 dB: far under the quiet line, as on the owner's rig
+        heard = 0
+        for n in range(int(60 * RATE / BLOCK)):
+            r.feed(packet(self.i, 48000, 2, 1, tone(-35, BLOCK))); self.i += 1
+            r.set_quiet((r.silent_for() or 0) >= 1.7)                 # what the app does: the quiet line decides the gate
+            if peak(r.next_block()) > 0.3 * 32767: heard += 1
+        self.assertGreater(r.agc.gain_db, 20)                         # the gain climbed even while it was "quiet"
+        self.assertGreater(heard, 100)                                # and the sound came through in the end
+
 
 import json
 import os

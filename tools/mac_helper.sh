@@ -13,7 +13,7 @@ STATE="$HOME/.video_streamer_helper"; PIDF="$STATE/pid"; PORT=9300
 ARCHIVE_VOL="${VS_ARCHIVE_VOL:-/Volumes/2TB Storage}"
 ARCHIVE_DEST="$ARCHIVE_VOL/video_streamer/inbox"
 MAC_ROOT="${VS_MAC_ROOT:-$HOME/Movies/VideoStreamer}"
-MAC_DEST="$MAC_ROOT/inbox"
+MAC_DEST="$MAC_ROOT/.incoming"
 APP="/Applications/Video Streamer.app"
 AGENT="$HOME/Library/LaunchAgents/lan.video.helper.plist"
 mkdir -p "$STATE"

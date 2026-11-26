@@ -2,6 +2,7 @@ import hashlib
 import http.client
 import json
 import os
+import shutil
 import sys
 import tempfile
 import unittest
@@ -250,6 +251,23 @@ class HelperTests(unittest.TestCase):
         self.assertEqual(DATA, open(os.path.join(self.root, "dest", "pixel-7a", "VS_1.mp4"), "rb").read())
 
 
+class MissingDestinationTests(unittest.TestCase):
+    """2026-11-25: the owner trashed the receiving folder; the Mac then reported 0 GB free and the Pi said "no room on the helper's drive"."""
+
+    def test_a_receiving_folder_that_is_gone_is_made_again_and_free_space_is_the_disks(self):
+        root = tempfile.mkdtemp(); self.addCleanup(shutil.rmtree, root, True)
+        dest = os.path.join(root, "gone", ".incoming")
+        h = mh.Helper(dest, os.path.join(root, "state"), floor_gb=0)
+        st = h.status()
+        self.assertTrue(os.path.isdir(dest))
+        self.assertGreater(st["free_gb"], 0)
+
+    def test_free_space_of_a_missing_folder_is_read_from_the_disk_it_would_be_on(self):
+        root = tempfile.mkdtemp(); self.addCleanup(shutil.rmtree, root, True)
+        h = mh.Helper(os.path.join(root, "nope", "deeper"), os.path.join(root, "state"), floor_gb=0)
+        self.assertGreater(h.free(), 0)
+
+
 class ArchiveFlagTests(unittest.TestCase):
     def test_a_helper_on_the_long_term_drive_says_so_and_others_do_not(self):
         """2026-11-24: the Pi clears its own copy only once a file is verified on the 2TB (the archive), not on a Mac's own disk."""
@@ -366,7 +384,7 @@ class HardeningTests(unittest.TestCase):
         self.announce(); self.put(DATA[:400000], 0)
         orig = mh.Helper._sha_of
         mh.Helper._sha_of = staticmethod(lambda path: (_ for _ in ()).throw(AssertionError("re-read the whole file")))
-        self.addCleanup(setattr, mh.Helper, "_sha_of", orig)
+        self.addCleanup(setattr, mh.Helper, "_sha_of", staticmethod(orig))
         self.assertEqual(200, self.put(DATA[400000:], 400000, sha=sha)[0])
 
     def test_the_hash_is_still_right_after_a_restart_mid_file_and_a_wrong_one_is_thrown_away(self):

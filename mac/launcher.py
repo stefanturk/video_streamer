@@ -183,7 +183,7 @@ def background_plan(vol_present: bool, vol: str = ARCHIVE_VOL, home: str = os.pa
         extra = ["--require-mount", "--label", "2TB"]
     else:
         root = os.path.join(home, "Movies", "VideoStreamer")
-        dest = os.path.join(root, "inbox")
+        dest = os.path.join(root, ".incoming")          # hidden staging: files are filed into <Band> Shows/<date> <Where>/ as they verify
         st = os.path.join(state, "mac")
         extra = ["--label", "Mac disk"]
     return dest, st, ["--dest", dest, "--state", st, "--port", str(HELPER_PORT), "--kind", "mac", "--archive", "--file-into", root] + extra

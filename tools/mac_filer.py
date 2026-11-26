@@ -184,7 +184,7 @@ def move_in(src: str, dst: str) -> str:
     return dst
 
 
-def migrate(src_root: str, dst_root: str, log: Callable = lambda *a: None, skip=("inbox",)) -> int:
+def migrate(src_root: str, dst_root: str, log: Callable = lambda *a: None, skip=("inbox", ".incoming")) -> int:
     """Every set waiting on this Mac's disk (src_root) moved to the 2TB (dst_root) in the same layout: each file renamed or copied
     and SHA-checked, never overwriting (a different file with a taken name gets " 2"), then emptied folders removed. The receiving
     folder is not a set and stays. Returns how many files moved."""

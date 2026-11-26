@@ -214,6 +214,10 @@ class Helper:
     def ready(self) -> bool:
         """Is the destination there and usable? Creates it (and only it) once the disk it belongs on is mounted."""
         if not self.require_mount:
+            try:
+                os.makedirs(self.dest, exist_ok=True)         # a receiving folder someone threw away is simply made again
+            except OSError:
+                return False
             return True
         probe = self.dest
         while probe and not os.path.isdir(probe) and os.path.dirname(probe) != probe:
@@ -227,8 +231,13 @@ class Helper:
         return True
 
     def free(self) -> int:
+        """Free bytes on the disk the destination is (or would be) on: a missing folder is measured by its nearest existing parent,
+        not as zero (that told the Pi "no room" when the folder had been thrown away)."""
+        p = self.dest
+        while p and not os.path.exists(p) and os.path.dirname(p) != p:
+            p = os.path.dirname(p)
         try:
-            return shutil.disk_usage(self.dest).free
+            return shutil.disk_usage(p).free
         except OSError:
             return 0
 

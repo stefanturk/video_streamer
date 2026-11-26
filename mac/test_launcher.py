@@ -150,7 +150,7 @@ class BackgroundTests(unittest.TestCase):
 
     def test_without_the_2tb_it_uses_the_macs_disk_in_the_same_layout(self):
         dest, state, args = launcher.background_plan(False, vol="/Volumes/2TB Storage", home="/Users/x")
-        self.assertEqual("/Users/x/Movies/VideoStreamer/inbox", dest)
+        self.assertEqual("/Users/x/Movies/VideoStreamer/.incoming", dest)          # hidden: no visible "inbox" beside the shows
         self.assertEqual("/Users/x/Movies/VideoStreamer", args[args.index("--file-into") + 1])
         self.assertIn("--archive", args); self.assertNotIn("--require-mount", args)          # 2026-11-25: safe on the Mac is enough
         self.assertTrue(state.endswith("/mac"))

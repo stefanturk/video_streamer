@@ -25,8 +25,8 @@ MPV_BASE = "mpv --no-terminal --really-quiet --profile=low-latency --untimed --n
 HDMI_PRESETS = {
     "mac": MPV_BASE + " -",
     # the sound goes out of the same HDMI port, named outright: on "auto" mpv could pick the mixer's own USB playback
-    "pi": MPV_BASE + " --vo=gpu --gpu-context=drm --hwdec=no --audio-device=alsa/hdmi:CARD=vc4hdmi0,DEV=0 --audio-buffer=0.15 -",
-    "pi2": MPV_BASE + " --vo=gpu --gpu-context=drm --drm-connector=1 --hwdec=no --audio-device=alsa/hdmi:CARD=vc4hdmi1,DEV=0 --audio-buffer=0.15 -",
+    "pi": MPV_BASE + " --vo=gpu --gpu-context=drm --hwdec=v4l2m2m-copy --audio-device=alsa/hdmi:CARD=vc4hdmi0,DEV=0 --audio-buffer=0.15 -",
+    "pi2": MPV_BASE + " --vo=gpu --gpu-context=drm --drm-connector=1 --hwdec=v4l2m2m-copy --audio-device=alsa/hdmi:CARD=vc4hdmi1,DEV=0 --audio-buffer=0.15 -",
 }
 
 

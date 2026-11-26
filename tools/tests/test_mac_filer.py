@@ -87,6 +87,32 @@ class FilerTests(unittest.TestCase):
         self.assertEqual((1000).to_bytes(3, "little", signed=True) + (-5).to_bytes(3, "little", signed=True), fr)
         self.assertFalse(os.path.exists(l)); self.assertTrue(self.recs[tl]["filed"]); self.assertEqual(out, self.recs[tl]["dest"])
 
+    def _pair(self, l_val=1000, r_val=-5):
+        self.show_json()
+        d = os.path.join(self.inbox, "20261124-214024"); os.makedirs(d, exist_ok=True)
+        for n, v in (("A_Audio__Ch07.wav", l_val), ("A_Audio__Ch08.wav", r_val)):
+            mono(os.path.join(d, n), v)
+        return d
+
+    def test_a_lone_mix_side_says_it_is_waiting_for_its_partner_so_the_pi_does_not_stall_on_it(self):
+        d = self._pair()
+        t = self.receive("20261124-214024", "A_Audio__Ch07.wav", path=os.path.join(d, "A_Audio__Ch07.wav"))
+        self.f.file_all(self.recs)
+        self.assertTrue(self.recs[t].get("waiting")); self.assertFalse(self.recs[t].get("filed"))
+
+    def test_a_mix_side_sent_again_after_the_full_show_exists_is_just_filed(self):
+        """2026-11-25: the Pi re-sent Ch07 after Ch08 was gone; with no partner it was never filed and the Pi retried for ever."""
+        d = self._pair()
+        tl = self.receive("20261124-214024", "A_Audio__Ch07.wav", path=os.path.join(d, "A_Audio__Ch07.wav"))
+        self.receive("20261124-214024", "A_Audio__Ch08.wav", path=os.path.join(d, "A_Audio__Ch08.wav"))
+        self.f.file_all(self.recs)
+        out = self.at("2026-11-24 Venue A Full Show (desk).wav"); self.assertTrue(os.path.isfile(out))
+        again = os.path.join(d, "A_Audio__Ch07.wav"); mono(again, 1000)
+        t2 = self.receive("20261124-214024", "A_Audio__Ch07.wav", path=again)
+        self.f.file_all(self.recs)
+        self.assertTrue(self.recs[t2]["filed"]); self.assertEqual(out, self.recs[t2]["dest"]); self.assertFalse(os.path.exists(again))
+        self.assertEqual([os.path.basename(out)], [n for n in os.listdir(os.path.dirname(out)) if "Full Show" in n])   # no "Full Show 2"
+
     @unittest.skipUnless(FFMPEG, "needs ffmpeg")
     def test_a_cameras_ts_is_repackaged_as_mp4_and_checked(self):
         self.show_json()

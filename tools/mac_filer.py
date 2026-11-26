@@ -380,7 +380,16 @@ class Filer:
                 self.log("could not file", src, ex)
         for (_, dst), sides in mixes.items():
             if "L" not in sides or "R" not in sides:
-                continue                                    # the other side is not here yet
+                for tok, r in sides.values():
+                    if os.path.isfile(dst):                 # sent again after the Full Show was made (the Pi had not heard "filed"): it is in there
+                        try:
+                            os.remove(r["dest"])
+                        except OSError:
+                            pass
+                        r.update(dest=dst, filed=True, filed_size=os.path.getsize(dst)); r.pop("waiting", None); n += 1
+                    else:
+                        r["waiting"] = True                 # the sender must not wait on this: it is filed when the other side arrives
+                continue
             (tl, rl), (tr, rr) = sides["L"], sides["R"]
             os.makedirs(os.path.dirname(dst), exist_ok=True)
             final = free_name(dst)
@@ -389,7 +398,7 @@ class Filer:
                 self.log("full show:", why); self.problems[dst] = why
                 continue
             for r in (rl, rr):
-                os.remove(r["dest"]); r.update(dest=final, filed=True, filed_size=os.path.getsize(final))
+                os.remove(r["dest"]); r.update(dest=final, filed=True, filed_size=os.path.getsize(final)); r.pop("waiting", None)
             n += 2
         return n
 

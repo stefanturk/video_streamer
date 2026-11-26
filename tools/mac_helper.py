@@ -151,9 +151,11 @@ class Helper:
         with self.lock:
             for t, r in recs.items():
                 if t in self.done:
-                    for k in ("dest", "filed", "filed_size", "src", "pid", "name"):
+                    for k in ("dest", "filed", "filed_size", "src", "pid", "name", "waiting"):
                         if k in r:
                             self.done[t][k] = r[k]
+                        elif k == "waiting":
+                            self.done[t].pop(k, None)
                     if t in self.verified:
                         self.verified[t]["dest"] = r.get("dest", self.verified[t].get("dest"))
             self._save()
@@ -486,7 +488,7 @@ def make_handler(helper: Helper):
                 full = helper.done.get(t) or rec
                 hdr = {"X-Received": rec["size"], "X-State": "verified", "X-Archive": "1" if helper.is_safe(full) else "0",
                        "X-Boot": helper.boot, "X-Label": re.sub(r"[^A-Za-z0-9 ._()-]", "", helper.label or "")[:40]}
-                if helper.filer is not None and not full.get("filed"):
+                if helper.filer is not None and not full.get("filed") and not full.get("waiting"):
                     hdr["X-Filing"] = "1"                                      # not at its final place yet: ask again in a moment
                 return self._send(200, None, hdr)
             if not t or t not in helper.announced:

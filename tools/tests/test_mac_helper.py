@@ -69,6 +69,25 @@ class HelperTests(unittest.TestCase):
         self.announce(token="t" * 24, name="VS_2.mp4"); self.put(DATA, 0, token="t" * 24, sha=hashlib.sha256(DATA).hexdigest())
         self.assertEqual("0", self.req("HEAD", "/put/" + "t" * 24)[2].getheader("X-Archive"))
 
+    def test_a_file_waiting_only_for_its_partner_does_not_make_the_sender_wait(self):
+        """The show mix's left side can be filed only when the right one is here: the Pi must send on, not wait 5 minutes."""
+        import mac_filer, time as _t
+        root = os.path.join(self.root, "2TB"); os.makedirs(root)
+        self.h.archive = True; self.h.filer = mac_filer.Filer(root, os.path.join(self.root, "state")); self.h.start_filer()
+        show = {"v": 1, "id": "S1", "set": "2026-11-24 Venue A", "shows_folder": "Rourke Shows", "direct": {},
+                "files": {"A Audio/Ch07.wav": {"to": "Full Show (desk).wav", "kind": "mix", "side": "L"},
+                          "A Audio/Ch08.wav": {"to": "Full Show (desk).wav", "kind": "mix", "side": "R"}}}
+        body = json.dumps(show).encode(); tok2 = "s" * 24
+        self.pi("POST", "/announce", {"token": tok2, "pid": "S1", "id": 1, "name": "show.json", "size": len(body)})
+        self.req("PUT", f"/put/{tok2}?offset=0", body, {"X-Sha256": hashlib.sha256(body).hexdigest()})
+        self.announce(pid="S1", name="A_Audio__Ch07.wav"); self.put(DATA, 0, sha=hashlib.sha256(DATA).hexdigest())
+        for _ in range(100):
+            r = self.req("HEAD", f"/put/{TOKEN}")[2]
+            if r.getheader("X-Filing") is None:
+                break
+            _t.sleep(0.05)
+        self.assertEqual(("0", None), (r.getheader("X-Archive"), r.getheader("X-Filing")))   # not clearable yet, but not "wait"
+
     def test_with_a_filer_a_file_is_safe_only_once_it_is_at_its_final_place(self):
         """2026-11-25: the Pi and phones clear their copy on X-Archive, so with the filer on it waits until the file is filed."""
         import mac_filer, time as _t

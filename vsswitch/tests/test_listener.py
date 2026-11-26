@@ -77,6 +77,25 @@ class WebcamTests(unittest.TestCase):
         self.assertEqual(["-c", "copy"], ff[ff.index("-c"):ff.index("-c") + 2])
         self.assertEqual(["-f", "mpegts", "-"], ff[-3:])
 
+    def test_native_reading_uses_ffmpegs_own_v4l2_input_so_frame_times_come_from_the_driver(self):
+        from vsswitch.run import webcam_cmd
+        argv = webcam_cmd(self.DEV, (3840, 2160), "ffmpeg", native=True)
+        self.assertNotEqual("sh", argv[0]); self.assertNotIn("-use_wallclock_as_timestamps", argv)
+        self.assertEqual("v4l2", argv[argv.index("-f") + 1]); self.assertEqual("h264", argv[argv.index("-input_format") + 1])
+        self.assertEqual("3840x2160", argv[argv.index("-video_size") + 1]); self.assertEqual(self.DEV, argv[argv.index("-i") + 1])
+        self.assertEqual(["-c", "copy"], argv[argv.index("-c"):argv.index("-c") + 2]); self.assertEqual(["-f", "mpegts", "-"], argv[-3:])
+
+    def test_the_first_usb_camera_reads_natively_and_further_ones_use_the_light_pipe(self):
+        from unittest import mock
+        import queue, threading
+        from vsswitch import run
+        seen = []
+        stop = threading.Event(); stop.set()
+        with mock.patch.object(run, "webcam_cmd", lambda *a, **k: seen.append(k.get("native")) or ["true"]):
+            run.webcam_reader("usb", self.DEV, (1920, 1080), "ffmpeg", queue.Queue(), stop)
+            run.webcam_reader("usb2", self.DEV, (1920, 1080), "ffmpeg", queue.Queue(), stop)
+        self.assertEqual([True, False], seen)
+
     def test_the_mac_stand_in_encodes_the_built_in_camera(self):
         from vsswitch.run import webcam_cmd
         argv = webcam_cmd("avfoundation:0", (1920, 1080), "ffmpeg")

@@ -107,7 +107,7 @@ def pull_reader(name, url, ffmpeg_cmd, q, stop, retry_s=1.0, tap=None):
         stop.wait(retry_s)
 
 
-def webcam_cmd(device, size=(1920, 1080), ffmpeg_cmd="ffmpeg", fps=30, v4l2_cmd="v4l2-ctl", buffers=4):
+def webcam_cmd(device, size=(1920, 1080), ffmpeg_cmd="ffmpeg", fps=30, v4l2_cmd="v4l2-ctl", buffers=4, native=False):
     """A USB camera or HDMI capture dongle (v4l2) that makes its own H.264: ask it for that at `size` and copy it, no re-encoding.
     Read by v4l2-ctl with `buffers` buffers (2026-11-22, measured on the Pi: ffmpeg's own v4l2 reader takes every buffer the dongle
     offers, ~600 MB a camera; 4 buffers is ~70 MB), piped to ffmpeg, which stamps the raw H.264 with the wall clock so a long 4K
@@ -118,6 +118,12 @@ def webcam_cmd(device, size=(1920, 1080), ffmpeg_cmd="ffmpeg", fps=30, v4l2_cmd=
     if device.startswith("avfoundation:"):
         return head + ["-f", "avfoundation", "-framerate", str(fps), "-i", device.split(":", 1)[1], "-map", "0:v:0", "-c:v", "libx264",
                        "-preset", "ultrafast", "-tune", "zerolatency", "-g", str(fps), "-pix_fmt", "yuv420p", "-flush_packets", "1", "-f", "mpegts", "-"]
+    if native:
+        # 2026-11-25: ffmpeg's own v4l2 reader gets the camera's real frame times from the driver. Measured on the Pi, 4K, 20 s: 30.11 fps,
+        # longest gap 38 ms. The v4l2-ctl pipe (below) arrives in bursts and got 29.36 fps, 7 gaps over 60 ms, longest 200 ms: the stutter.
+        # Its price is memory (~600 MB a camera), so only the first USB camera reads this way.
+        return head + ["-f", "v4l2", "-input_format", "h264", "-video_size", f"{w}x{h}", "-framerate", str(fps), "-i", device,
+                       "-map", "0:v:0", "-c", "copy", "-flush_packets", "1", "-f", "mpegts", "-"]
     v4l = shlex.split(v4l2_cmd)
     setup = v4l + ["-d", device, f"--set-fmt-video=width={w},height={h},pixelformat=H264", f"--set-parm={fps}"]
     cam = v4l + ["-d", device, f"--stream-mmap={int(buffers)}", "--stream-to=-"]
@@ -135,9 +141,9 @@ def _kill_group(p):
         p.kill()
 
 
-def webcam_reader(name, device, size, ffmpeg_cmd, q, stop, retry_s=1.0, tap=None, v4l2_cmd="v4l2-ctl"):
+def webcam_reader(name, device, size, ffmpeg_cmd, q, stop, retry_s=1.0, tap=None, v4l2_cmd="v4l2-ctl", native=None):
     """Like pull_reader, for a camera on a USB port: the pipeline exits while it is unplugged, so try again every retry_s."""
-    argv = webcam_cmd(device, size, ffmpeg_cmd, v4l2_cmd=v4l2_cmd)
+    argv = webcam_cmd(device, size, ffmpeg_cmd, v4l2_cmd=v4l2_cmd, native=(name == "usb") if native is None else native)
     group = argv[0] == "sh"
     cur = [None]
 

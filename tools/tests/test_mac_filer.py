@@ -125,7 +125,7 @@ class FilerTests(unittest.TestCase):
         self.assertTrue(os.path.isfile(out)); self.assertFalse(os.path.exists(src)); self.assertEqual(out, self.recs[t]["dest"])
 
     @unittest.skipUnless(FFMPEG, "needs ffmpeg")
-    def test_a_ts_with_broken_times_gets_steady_ones_and_keeps_its_original_beside_it(self):
+    def test_a_ts_with_broken_times_gets_steady_ones_and_keeps_its_original_out_of_sight(self):
         """2026-11-25: the USB camera's .ts from the Venue A sets claimed 26 hours; ffmpeg refused to copy it into an .mp4."""
         self.show_json()
         src = os.path.join(self.inbox, "20261124-214024", "usb.ts"); os.makedirs(os.path.dirname(src), exist_ok=True)
@@ -141,8 +141,51 @@ class FilerTests(unittest.TestCase):
         self.f.file_all(self.recs)
         v = self.at("2026-11-24 Venue A Video")
         self.assertEqual([False, True], calls)
-        self.assertTrue(os.path.isfile(os.path.join(v, "USB camera.mp4"))); self.assertTrue(os.path.isfile(os.path.join(v, "USB camera.ts")))
+        self.assertEqual(["USB camera.mp4"], os.listdir(v))                        # one video file, no .ts or " 2" beside it
+        self.assertTrue(os.path.isfile(self.at(".video_streamer", "originals", "USB camera.ts")))
         self.assertTrue(self.recs[t]["filed"])
+        # the Pi sends the same .ts again: still one video file
+        again = os.path.join(self.inbox, "20261124-214024", "usb_again.ts"); shutil.copyfile(os.path.join(self.at(".video_streamer", "originals", "USB camera.ts")), again)
+        self.receive("20261124-214024", "usb.ts", path=again)
+        self.f.file_all(self.recs)
+        self.assertEqual(["USB camera.mp4"], os.listdir(v))
+
+    @unittest.skipUnless(FFMPEG, "needs ffmpeg")
+    def test_a_usb_camera_file_gets_the_desk_sound_once(self):
+        self.show_json()
+        d = os.path.join(self.inbox, "20261124-214024"); os.makedirs(d, exist_ok=True)
+        src = os.path.join(d, "usb.ts")
+        subprocess.run([FFMPEG, "-v", "error", "-y", "-f", "lavfi", "-i", "testsrc=s=320x240:r=30", "-t", "2", "-c:v", "libx264",
+                        "-f", "mpegts", src], check=True)
+        self.receive("20261124-214024", "usb.ts", path=src)
+        for n in ("A_Audio__Ch07.wav", "A_Audio__Ch08.wav"):
+            mono(os.path.join(d, n), 3000, frames=96000)
+            self.receive("20261124-214024", n, path=os.path.join(d, n))
+        self.f.file_all(self.recs)
+        out = self.at("2026-11-24 Venue A Video", "USB camera.mp4")
+        kinds = subprocess.run(["ffprobe", "-v", "error", "-show_entries", "stream=codec_type", "-of", "csv=p=0", out], capture_output=True, text=True).stdout.split()
+        self.assertEqual(["video", "audio"], kinds)
+        self.assertEqual(["USB camera.mp4"], os.listdir(self.at("2026-11-24 Venue A Video")))
+        size = os.path.getsize(out); self.f.file_all(self.recs)
+        self.assertEqual(size, os.path.getsize(out))                                  # not muxed a second time
+
+    @unittest.skipUnless(FFMPEG, "needs ffmpeg")
+    def test_a_ts_whose_first_frame_alone_has_a_wrong_time_keeps_every_real_frame_time(self):
+        """The Pi's USB .ts: frame 1 stamped ~26 h before the rest. The .mp4 keeps the real gaps (a 0.5 s dropout stays 0.5 s)."""
+        d = tempfile.mkdtemp(); self.addCleanup(shutil.rmtree, d)
+        a, b, c = (os.path.join(d, n) for n in ("a.ts", "b.ts", "c.ts"))
+        mk = ["-v", "error", "-y", "-f", "lavfi", "-i", "testsrc=s=320x240:r=30", "-c:v", "libx264", "-g", "30", "-bf", "0"]
+        subprocess.run([FFMPEG] + mk + ["-frames:v", "1", "-f", "mpegts", a], check=True)
+        subprocess.run([FFMPEG] + mk + ["-t", "2", "-output_ts_offset", "95000", "-f", "mpegts", b], check=True)
+        with open(c, "wb") as out:
+            out.write(open(a, "rb").read()); out.write(open(b, "rb").read())
+        self.assertIsNotNone(mf.stale_first_stamp(c))
+        self.assertIsNone(mf.stale_first_stamp(b))
+        dst = os.path.join(d, "o.mp4")
+        self.assertEqual("", mf.remux(c, dst, retime=True))
+        r = subprocess.run(["ffprobe", "-v", "error", "-select_streams", "v:0", "-show_entries", "packet=dts_time", "-of", "csv=p=0", dst], capture_output=True, text=True)
+        t = [float(x.strip(",")) for x in r.stdout.split() if x.strip(",") not in ("", "N/A")]
+        self.assertGreaterEqual(len(t), 60); self.assertLess(t[-1] - t[0], 2.2)                # real time, not 26 hours and not stretched
 
     def test_a_show_json_saved_under_a_second_name_still_counts(self):
         self.receive("20261124-214024", "show_2.json", json.dumps(SHOW).encode())       # the old receiver named a second copy so

@@ -97,6 +97,20 @@ def _frames(path: str, ffprobe: str) -> Tuple[Optional[int], Optional[float]]:
         return None, None
 
 
+def stale_first_stamp(src: str, ffprobe: str = "ffprobe") -> Optional[int]:
+    """2026-11-25: the Pi's USB camera .ts has a wrong time on its FIRST frame only (26 hours before the rest) and real times after it.
+    The second frame's decode time in 90 kHz ticks when that is the case (the first frame is more than an hour from it), else None."""
+    try:
+        r = subprocess.run([ffprobe, "-v", "error", "-select_streams", "v:0", "-read_intervals", "%+#3", "-show_entries", "packet=dts",
+                            "-of", "csv=p=0", src], capture_output=True, timeout=120)
+        v = [int(x.strip(",")) for x in (r.stdout or b"").decode().split() if x.strip(",").lstrip("-").isdigit()]
+    except (OSError, subprocess.SubprocessError, ValueError):
+        return None
+    if len(v) >= 2 and abs(v[1] - v[0]) > 3600 * 90000 and (len(v) < 3 or abs(v[2] - v[1]) < 5 * 90000):
+        return v[1]
+    return None
+
+
 def remux(src: str, dst: str, ffmpeg: str = "ffmpeg", ffprobe: str = "ffprobe", retime: bool = False) -> str:
     """The .ts repackaged as .mp4 at `dst` (same pictures and sound, no re-encode). '' when done and checked, else why not.
     `retime`: for a .ts whose times are broken (2026-11-25: the USB camera's claimed 26 hours and ffmpeg refused it), the picture
@@ -104,8 +118,13 @@ def remux(src: str, dst: str, ffmpeg: str = "ffmpeg", ffprobe: str = "ffprobe", 
     part = dst + ".part.mp4"
     if retime:
         f = f"(1/({RETIME_FPS}*TB))"
-        how = ["-fflags", "+genpts+igndts", "-i", src, "-map", "0:v", "-c", "copy",
-               "-bsf:v", f"setts=dts=N*{f}:pts=N*{f}+clip(PTS-DTS\\,0\\,5*{f})"]
+        d1 = stale_first_stamp(src, ffprobe)
+        if d1 is not None:      # only the first frame's stamp is wrong: keep every other frame's real time (it stays in step with the desk)
+            how = ["-fflags", "+genpts+igndts", "-copyts", "-i", src, "-map", "0:v", "-c", "copy",     # -copyts: ffmpeg must not "repair" the jump itself
+                   "-bsf:v", f"setts=dts=if(eq(N\\,0)\\,-{f}\\,DTS-{d1}):pts=if(eq(N\\,0)\\,0\\,PTS-{d1})"]
+        else:
+            how = ["-fflags", "+genpts+igndts", "-i", src, "-map", "0:v", "-c", "copy",
+                   "-bsf:v", f"setts=dts=N*{f}:pts=N*{f}+clip(PTS-DTS\\,0\\,5*{f})"]
     else:
         how = ["-fflags", "+genpts", "-i", src, "-map", "0", "-c", "copy", "-dn", "-sn"]
     try:
@@ -126,6 +145,38 @@ def remux(src: str, dst: str, ffmpeg: str = "ffmpeg", ffprobe: str = "ffprobe", 
         os.fsync(fh.fileno())
     os.rename(part, dst)
     _fsync_dir(os.path.dirname(dst))
+    return ""
+
+
+def has_audio(path: str, ffprobe: str = "ffprobe") -> bool:
+    try:
+        r = subprocess.run([ffprobe, "-v", "error", "-select_streams", "a", "-show_entries", "stream=index", "-of", "csv=p=0", path],
+                           capture_output=True, timeout=120)
+        return bool((r.stdout or b"").strip())
+    except (OSError, subprocess.SubprocessError):
+        return True                                                      # cannot tell: leave the file alone
+
+
+def add_desk_sound(mp4: str, wav: str, offset: float = 0.0, ffmpeg: str = "ffmpeg") -> str:
+    """The desk's Full Show sound as the audio of a camera file that has none (a USB camera). The picture is copied, not re-encoded.
+    `offset`: seconds the camera's first frame came after the show started (the sound starts with the show). '' when done, else why not."""
+    part = mp4 + ".part.mp4"
+    cmd = [ffmpeg, "-v", "error", "-y", "-i", mp4, "-itsoffset", f"{max(-5.0, min(5.0, offset)):.3f}", "-i", wav,
+           "-map", "0:v", "-map", "1:a", "-c:v", "copy", "-c:a", "aac", "-b:a", "192k", "-movflags", "+faststart", part]
+    try:
+        r = subprocess.run(cmd, capture_output=True, timeout=3600)
+    except (OSError, subprocess.SubprocessError) as e:
+        return f"ffmpeg did not run: {e}"
+    if r.returncode != 0 or not os.path.isfile(part):
+        try:
+            os.remove(part)
+        except OSError:
+            pass
+        return "ffmpeg refused: " + (r.stderr or b"").decode("utf-8", "replace").strip()[-200:]
+    with open(part, "rb+") as fh:
+        os.fsync(fh.fileno())
+    os.replace(part, mp4)
+    _fsync_dir(os.path.dirname(mp4))
     return ""
 
 
@@ -363,13 +414,15 @@ class Filer:
                         self.problems.pop(final, None)
                         continue
                     first = why
-                    why = remux(src, final, self.ffmpeg, self.ffprobe, retime=True)
-                    if not why:                     # steady times made: the original stays beside it, untouched
-                        self.log("broken times in", src, "(", first, "): made the .mp4 with steady 30 fps times, kept the .ts")
-                        self.problems[final] = "times rebuilt at 30 fps; the original .ts is kept beside it"
-                        dst = os.path.splitext(dst)[0] + ".ts"
-                        kept = move_in(src, dst)
-                        r.update(dest=kept, filed=True, filed_size=os.path.getsize(kept)); n += 1
+                    scratch = os.path.join(os.path.dirname(dst), ".retimed.mp4")
+                    why = remux(src, scratch, self.ffmpeg, self.ffprobe, retime=True)
+                    if not why:                     # steady times made: ONE video file in the folder; the original .ts is kept out of sight
+                        mp4 = move_in(scratch, dst)                       # a copy sent again is the same file: not stored twice
+                        self.log("broken times in", src, "(", first, "): made the .mp4 with steady 30 fps times, kept the .ts out of sight")
+                        self.problems[mp4] = "times rebuilt at 30 fps; the original .ts is in .video_streamer/originals"
+                        orig = os.path.join(folder, HIDDEN, "originals", os.path.basename(os.path.splitext(dst)[0]) + ".ts")
+                        move_in(src, orig)
+                        r.update(dest=mp4, filed=True, filed_size=os.path.getsize(mp4)); n += 1
                         continue
                     self.log("remux failed, keeping the .ts", src, why)
                     dst = os.path.splitext(dst)[0] + ".ts"
@@ -400,7 +453,37 @@ class Filer:
             for r in (rl, rr):
                 os.remove(r["dest"]); r.update(dest=final, filed=True, filed_size=os.path.getsize(final)); r.pop("waiting", None)
             n += 2
+        self._desk_sound(recs, shows)
         return n
+
+    def _desk_sound(self, recs: Dict[str, dict], shows: Dict[str, dict]) -> None:
+        """A camera file with no sound of its own (the USB camera) gets its show's Full Show (desk) sound, once."""
+        wavs: Dict[int, str] = {}
+        for r in recs.values():
+            j, e = self._entry(r, shows)
+            if j is not None and e.get("kind") == "mix" and r.get("filed") and os.path.isfile(r.get("dest") or ""):
+                wavs[id(j)] = r["dest"]
+        for r in recs.values():
+            if not r.get("filed") or r.get("desk_sound") or not (r.get("dest") or "").lower().endswith(".mp4") or not os.path.isfile(r["dest"]):
+                continue
+            j, e = self._entry(r, shows)
+            if j is None or not (e.get("kind") == "camera" and e.get("remux")) or id(j) not in wavs:
+                continue
+            if has_audio(r["dest"], self.ffprobe):
+                r["desk_sound"] = True; continue
+            off = 0.0
+            try:
+                cam = re.sub(r"_\d+$", "", os.path.splitext(r.get("name") or "")[0])
+                folder = os.path.dirname(os.path.dirname(r["dest"]))
+                with open(os.path.join(folder, HIDDEN, "manifest.json")) as fh:
+                    off = float(json.load(fh)["sources"][cam]["first"]) - float(j["start"])
+            except (OSError, ValueError, KeyError, TypeError):
+                pass
+            why = add_desk_sound(r["dest"], wavs[id(j)], off, self.ffmpeg)
+            if why:
+                self.log("desk sound not added to", r["dest"], why); self.problems[r["dest"]] = why
+            else:
+                r["desk_sound"] = True
 
     def status(self) -> dict:
         return {"root": self.root, "sets": dict(self.state.get("sets") or {}), "refused": dict(self.refused), "problems": dict(self.problems)}

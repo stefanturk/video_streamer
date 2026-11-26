@@ -654,6 +654,8 @@ def make_handler(app):
                     app.set_audio_delay(body.get("ms"))
                 elif path == "/api/threshold":
                     app.set_threshold(body.get("value"))
+                elif path == "/api/hdmi_force":
+                    app.set_hdmi_force(bool(body["on"]))
                 elif path == "/api/auto_backdrop":
                     app.set_auto_backdrop(bool(body["on"]))
                 elif path == "/api/logo_on":

@@ -960,6 +960,9 @@ function streamHtml(){
         <label style="margin-top:12px">Filming</label>
         ${seg("g_open", [["code", "Open, with the code"], ["nocode", "Open, no code"], ["closed", "Closed"]], fm)}
         <div class="hint">${filmHint}</div>
+        <label style="margin-top:14px">TVs on the Pi's HDMI</label>
+        ${seg("hdmi_f", [["0", "When a TV is detected"], ["1", "Always on"]], S.hdmi_force ? "1" : "0")}
+        <div class="hint">${S.hdmi_force ? "The picture is sent to the HDMI port even if no TV shows up." : "The picture goes to HDMI only when the Pi sees a TV."}</div>
         <label style="margin-top:14px">Internet (steezysound)</label>
         ${seg("inet", INTERNET, S.internet || "off")}
         <div class="hint">${S.code_locked ? "<b>Too many wrong codes: all code checks are paused for a few minutes.</b> " : ""}${INTERNET_HINT[S.internet || "off"]}</div>
@@ -984,6 +987,8 @@ async function openWatch(){
     api("/api/angle", b.dataset.unl != null ? {id: b.dataset.g, unlimited: b.dataset.unl === "1"} : {id: b.dataset.g, enabled: b.dataset.on === "1"}).then(() => setTimeout(openWatch, 300)); };
   $("#g_open").onclick = e => { const x = e.target.closest("button"); if (!x || x.classList.contains("on")) return;
     api("/api/guests_open", {on: x.dataset.v !== "closed", no_code: x.dataset.v === "nocode"}).then(() => setTimeout(openWatch, 300)); };
+  $("#hdmi_f").onclick = e => { const x = e.target.closest("button"); if (!x || x.classList.contains("on")) return;
+    api("/api/hdmi_force", {on: x.dataset.v === "1"}).then(() => setTimeout(openWatch, 300)); };
   $("#inet").onclick = async e => { const x = e.target.closest("button"); if (!x || x.classList.contains("on")) return;
     if (x.dataset.v !== "off") { const r = await pinnedPost("/api/internet", {mode: x.dataset.v}); if (r.ok && r.j.state) { S = r.j.state; render(); } setTimeout(openWatch, 300); }
     else api("/api/internet", {mode: "off"}).then(() => setTimeout(openWatch, 300)); };

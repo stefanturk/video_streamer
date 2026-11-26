@@ -40,6 +40,14 @@ class SinkReadyTests(unittest.TestCase):
         open(os.path.join(d, "card1-HDMI-A-2", "status"), "w").write("connected\n")
         self.assertTrue(hdmi_connected(d))
 
+    def test_hdmi_force_runs_the_player_with_no_tv_detected(self):
+        from unittest import mock
+        with mock.patch("vsapp.engine.hdmi_connected", return_value=False):      # no TV anywhere
+            e = Engine(hdmi_cmd="cat >/dev/null")
+            self.assertFalse(e.sinks["hdmi"].ready())
+            e.hdmi_force = True
+            self.assertTrue(e.sinks["hdmi"].ready())
+
     def test_no_drm_at_all_counts_as_connected(self):
         self.assertTrue(hdmi_connected(os.path.join(tempfile.mkdtemp(), "nope")))   # Mac: let mpv open a window
 

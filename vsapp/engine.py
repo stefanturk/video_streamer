@@ -344,9 +344,10 @@ class Engine:
         self.q: "queue.Queue" = queue.Queue(maxsize=3000)
         self.sources: Dict[str, dict] = {}          # name -> {kind, port|path}
         self.output = "neither"
+        self.hdmi_force = False                    # 2026-11-26: run the HDMI player even when no TV is detected (the owner's setup never reads as a TV)
         self.hls_dir = hls_dir
         self.pull_ffmpeg = hls_ffmpeg               # guests are read with the local ffmpeg (RTSP from MediaMTX), not the SRT one
-        self.sinks: Dict[str, Sink] = {"hdmi": Sink("hdmi", hdmi_cmd, ready=hdmi_connected), "stream": Sink("stream", stream_cmd)}
+        self.sinks: Dict[str, Sink] = {"hdmi": Sink("hdmi", hdmi_cmd, ready=lambda: self.hdmi_force or hdmi_connected()), "stream": Sink("stream", stream_cmd)}
         if hls_dir:
             os.makedirs(hls_dir, exist_ok=True)
             self.sinks["hls"] = Sink("hls", hls_cmd(hls_dir, hls_ffmpeg))

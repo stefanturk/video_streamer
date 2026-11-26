@@ -72,7 +72,7 @@ WATCHER_ID = re.compile(r"w-[a-z0-9]{6,16}")
 AWAY_HIDE_S = 120.0       # a phone from last time that has not come this long after power-up leaves the strip, without a word
 MISSED_SHOWS_FORGET = 3   # shows in a row without a phone, then it is forgotten
 DEFAULTS = {"show": False, "live": False, "show_started": None, "output": "hdmi", "control": "auto", "band": None, "interval": 6.0, "silence_s": 4.0, "snapshot_every": 30,
-            "size": "1080p", "angles": {}, "backdrop_set": {}, "auto_backdrop": True, "logo_on": {}, "watch_access": "off", "audio_delay_ms": 0, "quiet_mute": True, "film_code": "", "film_no_code": False, "guests_open": True, "public_open": False, "film_open": False,
+            "size": "1080p", "angles": {}, "backdrop_set": {}, "auto_backdrop": True, "logo_on": {}, "watch_access": "off", "audio_delay_ms": 0, "hdmi_force": False, "quiet_mute": True, "film_code": "", "film_no_code": False, "guests_open": True, "public_open": False, "film_open": False,
             "copy_paused": False,       # the Pause button for automatic copying (2026-11-24)
             "next_set": {"band": "", "where": ""},      # 2026-11-25: who plays the next set, and where (picked in Files)
             "sets": {},                 # set id -> {start, stop, band, where, cameras, desk}: what show.json names each set
@@ -150,6 +150,7 @@ class App:
         self.director = Director(interval=self.s["interval"], start_timeout=6.0, retry_after=10.0, now=now)  # real phones: SRT handshake + keyframe can take 3-5 s
         self.director.set_mode(self.s["control"])
         self.director.set_auto_backdrop(self.s.get("auto_backdrop", True))
+        self.engine.hdmi_force = bool(self.s.get("hdmi_force", False))
         relay = getattr(engine, "show_audio", None)
         if relay is not None:
             relay.set_delay(self.s.get("audio_delay_ms", 0))
@@ -2616,6 +2617,14 @@ class App:
         self.log("threshold", value=got)
         return got
 
+    def set_hdmi_force(self, on: bool):
+        """The Stream sheet's switch: keep the Pi's HDMI player running even when no TV is detected."""
+        with self.lock:
+            self.s["hdmi_force"] = bool(on); self._save()
+            self.engine.hdmi_force = bool(on)
+            self.log("hdmi_force", on=bool(on))
+            self.changed.notify_all()
+
     def set_auto_backdrop(self, on: bool):
         """The Auto-backdrop switch: the backdrop comes on by itself in the quiet, in every mode (like the lights' Auto Dim)."""
         with self.lock:
@@ -2757,7 +2766,7 @@ class App:
                     "sources": [{"id": x["id"], "kind": x["kind"], "name": x["name"], "quiet": x["id"] == (q or {}).get("id"),
                                  "in_set": x["id"] in self._backdrop_set()} for x in assets_mod.sources(self.assets, self.s["band"])],
                     "backdrop": {"set": self._backdrop_set(), "current": (q or {}).get("id"), "on": bool(self._bd_on)},
-                    "auto_backdrop": bool(self.s.get("auto_backdrop", True)),
+                    "auto_backdrop": bool(self.s.get("auto_backdrop", True)), "hdmi_force": bool(self.s.get("hdmi_force", False)),
                     "corner_logo": {"available": self.corner_logo() is not None, "on": self.logo_on()},
                     "watch_access": self.s.get("watch_access", "off"), "internet": self.internet(), "watchers": self.watchers(), "sound": self._sound_state(), "audio_check": self._safe(self.audio_check), "activity": self._safe(self.activity_view),
                     "engine": st, "on_air": st.get("current"), "on_air_name": self._name_of(st.get("current")),
@@ -2890,7 +2899,7 @@ class App:
             hdmi = (self.engine.status().get("sinks") or {}).get("hdmi") or {}
         except Exception:
             hdmi = {}
-        if hdmi.get("configured") and not hdmi.get("on"):
+        if hdmi.get("configured") and not hdmi.get("on") and not self.s.get("hdmi_force"):
             problems.append("the TVs' HDMI player is not running (cable out, or no TV switched on?)")
         try:
             if (self.engine.status().get("show_sound") or {}).get("bypassed"):

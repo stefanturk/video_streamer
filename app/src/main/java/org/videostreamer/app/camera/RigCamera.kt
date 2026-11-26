@@ -45,25 +45,39 @@ class RigCamera(private val context: Context, private val lifecycleOwner: Lifecy
         .setOutputImageFormat(ImageAnalysis.OUTPUT_IMAGE_FORMAT_YUV_420_888)
         .build().also { it.setAnalyzer(ContextCompat.getMainExecutor(context), stills) }
 
-    fun bind(previewSurfaceProvider: Preview.SurfaceProvider?, onError: (String) -> Unit, analysis: androidx.camera.core.UseCase? = null, onBound: () -> Unit = {}) {
+    /**
+     * Binds the 4K file plus the live 1080p preview, or (no preview) the 4K file alone. Never bind a throw-away preview or the tile-photo
+     * analysis beside the 4K file without checking the file afterwards: on the Moto "4K + analysis" is refused ("No supported surface
+     * combination") and "4K + a preview nobody reads" binds but records nothing ("recording error 8", no valid data).
+     * So the analysis is only tried when [STILLS_BESIDE_4K] is on, and it falls back to the 4K file alone (onNoStills) if refused.
+     */
+    fun bind(previewSurfaceProvider: Preview.SurfaceProvider?, onError: (String) -> Unit, analysis: androidx.camera.core.UseCase? = null,
+             onBound: () -> Unit = {}, onNoStills: () -> Unit = {}) {
         val future = ProcessCameraProvider.getInstance(context)
         future.addListener({
             try {
                 val p = future.get()
                 provider = p
-                val cases = mutableListOf<androidx.camera.core.UseCase>(videoCapture)
-                analysis?.let { cases += it }
-                if (previewSurfaceProvider != null) {
-                    cases += Preview.Builder()
+                fun cases(withAnalysis: Boolean): Array<androidx.camera.core.UseCase> {
+                    val c = mutableListOf<androidx.camera.core.UseCase>(videoCapture)
+                    if (withAnalysis) analysis?.let { c += it }
+                    if (previewSurfaceProvider != null) c += Preview.Builder()
                         .setResolutionSelector(ResolutionSelector.Builder()
                             .setAspectRatioStrategy(AspectRatioStrategy.RATIO_16_9_FALLBACK_AUTO_STRATEGY)
-                            .setResolutionStrategy(
-                            ResolutionStrategy(Size(previewSize.first, previewSize.second), ResolutionStrategy.FALLBACK_RULE_CLOSEST_LOWER_THEN_HIGHER)).build())
+                            .setResolutionStrategy(ResolutionStrategy(Size(previewSize.first, previewSize.second), ResolutionStrategy.FALLBACK_RULE_CLOSEST_LOWER_THEN_HIGHER)).build())
                         .setTargetFrameRate(Range(30, 30))
                         .build().also { it.setSurfaceProvider(previewSurfaceProvider) }
+                    return c.toTypedArray()
                 }
                 p.unbindAll()
-                camera = p.bindToLifecycle(lifecycleOwner, CameraSelector.DEFAULT_BACK_CAMERA, *cases.toTypedArray())
+                val tryAnalysis = analysis != null && STILLS_BESIDE_4K
+                if (analysis != null && !tryAnalysis) onNoStills()
+                camera = try { p.bindToLifecycle(lifecycleOwner, CameraSelector.DEFAULT_BACK_CAMERA, *cases(tryAnalysis)) }
+                catch (e: IllegalArgumentException) {
+                    if (!tryAnalysis) throw e
+                    p.unbindAll(); onNoStills()
+                    p.bindToLifecycle(lifecycleOwner, CameraSelector.DEFAULT_BACK_CAMERA, *cases(false))
+                }
                 onBound()
             } catch (e: Exception) {
                 onError("camera bind failed: ${e.message}")
@@ -85,5 +99,9 @@ class RigCamera(private val context: Context, private val lifecycleOwner: Lifecy
 
     fun unbind() { provider?.unbindAll() }
 
-    companion object { const val TARGET_BITRATE = 50_000_000 }
+    companion object {
+        const val TARGET_BITRATE = 50_000_000
+        /** Off until it has been tried on a phone that accepts it and its 4K file checked (0.29 broke the Moto's camera with it). */
+        const val STILLS_BESIDE_4K = false
+    }
 }

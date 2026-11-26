@@ -111,3 +111,17 @@ class WorkLeftTests(unittest.TestCase):
 
 if __name__ == "__main__":
     unittest.main()
+
+
+class RetryDelayTests(unittest.TestCase):
+    """2026-11-25: show.json is tiny and the Mac files nothing of a set without it, so it must not wait minutes after one failed try."""
+
+    def test_the_show_file_is_tried_again_in_seconds_however_many_times_it_failed(self):
+        from vsapp import autosend
+        for tries in (1, 2, 5, 12):
+            self.assertLessEqual(autosend.retry_delay("show.json", tries), 10)
+
+    def test_a_big_file_still_waits_longer_each_time_up_to_an_hour(self):
+        from vsapp import autosend
+        self.assertEqual([60, 120, 240], [autosend.retry_delay("Phones/x/VS_1.mp4", n) for n in (1, 2, 3)])
+        self.assertEqual(3600, autosend.retry_delay("Phones/x/VS_1.mp4", 20))

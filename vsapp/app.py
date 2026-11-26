@@ -1939,7 +1939,7 @@ class App:
                 self._send_backoff = bo
                 for rel in r.failed_rels:                  # a file that failed waits longer each time, so newer shows go meanwhile
                     n = bo.get((show, rel), (0, 0))[0] + 1
-                    bo[(show, rel)] = (n, time.monotonic() + min(3600, 60 * 2 ** (n - 1)))
+                    bo[(show, rel)] = (n, time.monotonic() + autosend_mod.retry_delay(rel, n))
                     self.log("send_retry_later", show=show, file=rel, tries=n)
                 for rel in r.sent:
                     bo.pop((show, rel), None)

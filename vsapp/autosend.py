@@ -20,6 +20,14 @@ VIDEO_EXT = (".mp4", ".mov", ".m4v", ".ts", ".mkv")
 NOT_WORK = {"manifest.json", MANIFEST}
 
 
+def retry_delay(rel: str, tries: int) -> float:
+    """Seconds before a file that failed `tries` times is tried again. A big file waits longer each time (so newer shows go meanwhile);
+    show.json is tiny and the Mac files nothing of a set without it, so it is tried again almost at once."""
+    if os.path.basename(rel) == "show.json":
+        return 5.0
+    return min(3600, 60 * 2 ** (max(tries, 1) - 1))
+
+
 def show_start(name: str) -> Optional[float]:
     m = SHOW_RE.fullmatch(name)
     if not m:

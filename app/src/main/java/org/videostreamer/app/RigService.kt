@@ -76,6 +76,11 @@ class RigService : LifecycleService() {
             override fun crop(x: Float, y: Float, scale: Float, rampMs: Long) { encoder?.crop(x, y, scale, rampMs) }
             override fun streamSize() = encoder?.configuredSize?.substringBefore(' ')?.takeIf { it.contains('x') }
             override fun wantSize(size: String) { getSharedPreferences("vs", MODE_PRIVATE).edit().putString("stream_size", size).apply() }
+            override fun wantRecordOnly(on: Boolean) {
+                if (getSharedPreferences("vs", MODE_PRIVATE).getBoolean("record_only", false) != on)
+                    getSharedPreferences("vs", MODE_PRIVATE).edit().putBoolean("record_only", on).apply()
+                main.post { applyRecordOnly(on) }
+            }
             override fun stopStream() { main.post { this@RigService.stopStream() } }
             override fun startRecording() { main.post { this@RigService.startRecording() } }
             override fun stopRecording() { main.post { recorder?.stop() } }
@@ -138,9 +143,14 @@ class RigService : LifecycleService() {
                 if (st is RecState.Failed) { Log.e(TAG, "recording failed: ${st.message}"); RigHub.notice.value = "recording failed" }
             }
         }
-        cam.bind(enc.surfaceProvider, { err ->
+        // "Keep out of the Stream" (2026-11-25): the Moto drops 4K frames while the always-on 1080p stream encoder also runs, so a kept-out
+        // phone records its 4K file alone. The wish is saved, so a restart keeps it; wantRecordOnly changes it between recordings.
+        boundRecOnly = getSharedPreferences("vs", MODE_PRIVATE).getBoolean("record_only", false)
+        val surf = if (boundRecOnly) null else enc.surfaceProvider
+        Log.i(TAG, "camera paths: ${if (surf == null) "4K file only" else "4K file + 1080p stream"}")
+        cam.bind(surf, { err ->
             Log.e(TAG, err)
-            if (cameraRetry.shouldRetry()) main.postDelayed({ if (camera === cam) cam.bind(enc.surfaceProvider, { e -> Log.e(TAG, e) }) { onBound() } }, 5000)
+            if (cameraRetry.shouldRetry()) main.postDelayed({ if (camera === cam) cam.bind(surf, { e -> Log.e(TAG, e) }) { onBound() } }, 5000)
             else RigHub.notice.value = RigPolicy.CAMERA_ERROR
         }) { onBound() }
         acquireWake()       // the Pi must reach the phone with the screen off or another app in front, recording or not
@@ -171,6 +181,19 @@ class RigService : LifecycleService() {
         getSharedPreferences("vs", MODE_PRIVATE).edit().putFloat("zoom", z).apply()
         RigHub.camera?.setZoom(z)
         Log.i(TAG, "zoom $z range=${RigHub.camera?.zoomRange()}")
+    }
+
+    @Volatile private var boundRecOnly = false
+
+    /** Switch the camera between "4K file + live stream" and "4K file only". Rebinding ends a recording in progress, so only between
+     *  recordings; the Pi repeats its wish on every poll, so a change asked for mid-recording is made right after it. */
+    private fun applyRecordOnly(on: Boolean) {
+        val cam = camera ?: return
+        val enc = encoder ?: return
+        if (!bound || on == boundRecOnly || recorder?.currentName != null) return
+        boundRecOnly = on
+        Log.i(TAG, "camera paths: ${if (on) "4K file only" else "4K file + 1080p stream"} (asked by the control room)")
+        cam.bind(if (on) null else enc.surfaceProvider, { e -> Log.e(TAG, e) }) { onBound() }
     }
 
     private fun onBound() {

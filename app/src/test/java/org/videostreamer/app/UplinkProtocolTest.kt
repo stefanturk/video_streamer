@@ -317,4 +317,10 @@ class UplinkProtocolTest {
         assertEquals(false, parseReply("""{"ok":true,"stream":false,"snapshot_every":60,"commands":[],"on_air":false}""")!!.onAir)
         assertNull(parseReply("""{"ok":true,"stream":false,"snapshot_every":60,"commands":[]}""")!!.onAir)   // old server
     }
+
+    @Test fun `record_only says to leave the live stream path out, and an old server says nothing`() {
+        assertEquals(true, parseReply("""{"stream":false,"snapshot_every":5,"commands":[],"record_only":true}""")!!.recordOnly)
+        assertEquals(false, parseReply("""{"stream":false,"snapshot_every":5,"commands":[],"record_only":false}""")!!.recordOnly)
+        assertNull(parseReply("""{"stream":true,"snapshot_every":5,"commands":[]}""")!!.recordOnly)
+    }
 }

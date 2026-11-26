@@ -34,6 +34,8 @@ interface UplinkHost {
     fun streamSize(): String?
     /** Remember the size host.local wants; used the next time the camera starts. */
     fun wantSize(size: String)
+    /** The Pi's wish: no live stream path (4K file only). Applied when the camera is not recording; the same wish arrives every poll. */
+    fun wantRecordOnly(on: Boolean) {}
     fun startRecording()
     fun stopRecording()
     /** What the Pi said about recording in its last reply (false = the show is over). */
@@ -173,6 +175,7 @@ class Uplink(private val ctx: Context, private val host: UplinkHost, private val
         reply.onAir?.let { if (it != RigHub.onAir.value) RigHub.onAir.value = it }
         snapEverySec = reply.snapshotEvery
         reply.size?.let { host.wantSize(it) }
+        reply.recordOnly?.let { host.wantRecordOnly(it) }
         val follows = reply.record != null          // a 0.17+ server says record as a state; its rec_* commands are only for old apps
         for (c in reply.commands) when (c.cmd) {
             "rec_start" -> if (!follows) host.startRecording()
@@ -287,4 +290,4 @@ class Uplink(private val ctx: Context, private val host: UplinkHost, private val
     companion object { const val TAG = "VSUplink" }
 }
 
-object BuildConfigVersion { const val NAME = "0.27" }      // keep in step with versionName in app/build.gradle.kts
+object BuildConfigVersion { const val NAME = "0.29" }      // keep in step with versionName in app/build.gradle.kts

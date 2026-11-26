@@ -68,6 +68,8 @@ data class UplinkReply(
     val live: Boolean? = null,
     /** Every address the Pi answers on (one per network it is on, plus its names), as base URLs. null = old server. Kept, so the phone can find the Pi on either network. */
     val addresses: List<String>? = null,
+    /** "Keep out of the Stream": record the 4K file only, leave the live 1080p path out of the camera (some phones drop 4K frames with both). null = old server. */
+    val recordOnly: Boolean? = null,
 )
 
 const val FEATURE_GRACE_MS = 3_000L
@@ -108,6 +110,7 @@ fun parseReply(body: String): UplinkReply? = try {
         onAir = if (j.has("on_air") && !j.isNull("on_air")) j.optBoolean("on_air") else null,
         collect = j.optJSONArray("collect")?.let { arr -> (0 until arr.length()).mapNotNull { parseCollectItem(arr.optJSONObject(it)) } },
         addresses = j.optJSONArray("addresses")?.let { arr -> (0 until arr.length()).map { arr.optString(it).trim() }.filter { it.isNotEmpty() } },
+        recordOnly = if (j.has("record_only") && !j.isNull("record_only")) j.optBoolean("record_only") else null,
     )
 } catch (e: Exception) { null }
 

@@ -932,6 +932,19 @@ class AppTests(unittest.TestCase):
         self.app.set_angle("a", {"enabled": True}); self.app.stop_show()
         self.assertFalse(rec())
 
+    def test_a_phone_kept_out_of_the_stream_is_told_to_record_only_and_not_to_stream(self):
+        """2026-11-25: the Moto drops 4K frames while its always-on 1080p stream encoder runs. "Keep out of the Stream" now also
+        tells the phone to leave that second path out; it keeps recording its 4K file."""
+        reply = lambda **kw: self.app.report(rep("a", **kw), "1.2.3.4")
+        self.app.start_show()
+        r = reply(recording=False)
+        self.assertFalse(r["record_only"])
+        self.app.set_angle("a", {"enabled": False})
+        r = reply(recording=False)
+        self.assertTrue(r["record_only"]); self.assertFalse(r["stream"]); self.assertTrue(r["record"])
+        self.app.set_angle("a", {"enabled": True})
+        self.assertFalse(reply(recording=False)["record_only"])
+
     def test_phones_that_follow_record_get_no_rec_commands(self):
         self.app.report(rep("a"), "1.2.3.4")
         self.app.start_show(); self.app.stop_show()
@@ -1732,9 +1745,9 @@ class AppTests(unittest.TestCase):
             self.t[0] += 1; self.app.report(rep("a"), "1.2.3.4"); self.app.report(rep("b"), "1.2.3.4"); self.app.tick()
         self.assertEqual(self.eng.last("pick"), "a")
 
-    def test_an_angle_kept_out_of_the_stream_leaves_the_air_but_can_still_be_tapped_on(self):
+    def test_an_angle_kept_out_of_the_stream_leaves_the_air_and_a_tap_cannot_put_it_back(self):
         """the owner: "Keep out of the Stream" for a camera that fell over, or a niche angle: it keeps recording, auto never
-        picks it, but a tap shows it."""
+        picks it. 2026-11-25: it also drops the phone's live encode (record only), so there is no picture for a tap to show."""
         self.app.set_output("hdmi"); self.app.start_show()
         for pid in ("a", "b"):
             self.app.report(rep(pid), "1.2.3.4")
@@ -1746,8 +1759,9 @@ class AppTests(unittest.TestCase):
         self.t[0] += 1.5; self.app.report(rep("b"), "1.2.3.4"); self.app.tick()     # after the make-before-break overlap
         r = self.app.report(rep("a"), "1.2.3.4")
         self.assertFalse(r["stream"]); self.assertTrue(r["record"])
-        self.app.pick("a")
-        self.assertTrue(self.app.report(rep("a"), "1.2.3.4")["stream"])
+        with self.assertRaises(ValueError):
+            self.app.pick("a")                                                        # no live picture to show
+        self.assertFalse(self.app.report(rep("a"), "1.2.3.4")["stream"])
 
     def test_state_has_phone_diagnostics_and_alerts(self):
         self.app.report(rep("a", battery_pct=5, tilt_deg=40), "1.2.3.4")

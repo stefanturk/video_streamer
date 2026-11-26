@@ -1,7 +1,10 @@
 package org.videostreamer.app.camera
 
+import android.Manifest
+import android.annotation.SuppressLint
 import android.content.ContentValues
 import android.content.Context
+import android.content.pm.PackageManager
 import android.net.Uri
 import android.provider.MediaStore
 import androidx.camera.video.MediaStoreOutputOptions
@@ -39,7 +42,11 @@ class Recorder4k(private val context: Context, private val videoCapture: VideoCa
         val out = MediaStoreOutputOptions.Builder(context.contentResolver, MediaStore.Video.Media.EXTERNAL_CONTENT_URI)
             .setContentValues(values).build()
         return try {
-            recording = videoCapture.output.prepareRecording(context, out)
+            val prepared = videoCapture.output.prepareRecording(context, out)
+            // The sound is what movie_maker lines the cameras up by (2026-11-25): record the mic when allowed, never fail without it.
+            @SuppressLint("MissingPermission")
+            val withSound = if (hasMic(context)) prepared.withAudioEnabled() else prepared
+            recording = withSound
                 .start(ContextCompat.getMainExecutor(context)) { ev ->
                     when (ev) {
                         is VideoRecordEvent.Start -> _state.value = RecState.Recording(System.currentTimeMillis())
@@ -58,4 +65,8 @@ class Recorder4k(private val context: Context, private val videoCapture: VideoCa
     }
 
     fun stop() { recording?.stop() }
+
+    companion object {
+        fun hasMic(c: Context) = ContextCompat.checkSelfPermission(c, Manifest.permission.RECORD_AUDIO) == PackageManager.PERMISSION_GRANTED
+    }
 }

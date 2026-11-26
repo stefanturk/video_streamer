@@ -247,6 +247,8 @@ class Uplink(private val ctx: Context, private val host: UplinkHost, private val
             host.streamSize(), host.zoomRange()?.start, host.zoomRange()?.endInclusive, RigHub.featured.value,
             if (charging) trend.chargeRatePerHour() else null,
             reportableFiles(files(), cur) { f -> store.get("sha|" + fileKey(f.id, f.name, f.sizeBytes)) }, offload.uploads(),
+            totalGb = StatFs(Environment.getExternalStorageDirectory().path).totalBytes / 1e9,
+            mic = org.videostreamer.app.camera.Recorder4k.hasMic(ctx),
         )
     }
 

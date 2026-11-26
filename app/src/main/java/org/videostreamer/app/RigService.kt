@@ -120,7 +120,9 @@ class RigService : LifecycleService() {
         nm.createNotificationChannel(NotificationChannel(CHANNEL, "video_streamer", NotificationManager.IMPORTANCE_LOW))
         val n = Notification.Builder(this, CHANNEL).setContentTitle("video_streamer camera on")
             .setSmallIcon(android.R.drawable.ic_menu_camera).build()
-        startForeground(1, n, ServiceInfo.FOREGROUND_SERVICE_TYPE_CAMERA)
+        startForeground(1, n, ServiceInfo.FOREGROUND_SERVICE_TYPE_CAMERA or
+            // Android 14 refuses the microphone type without the permission, so only name it when we hold it.
+            (if (org.videostreamer.app.camera.Recorder4k.hasMic(this)) ServiceInfo.FOREGROUND_SERVICE_TYPE_MICROPHONE else 0))
         val enc = StreamEncoder { f -> lastFrameMs = System.currentTimeMillis(); snapshots.offer(f); dump?.write(f.data); RigHub.monitor?.feed(f); streamQueue?.offer(f) }
         encoder = enc; RigHub.encoder = enc
         if (dumpStream) dump = FileOutputStream(java.io.File(getExternalFilesDir(null), "stream_debug.h264"))

@@ -22,11 +22,14 @@ data class StatusReport(
     val chargeRate: Double? = null,
     /** Our 4K files (newest 200) and what is uploading now. */
     val files: List<FileInfo> = emptyList(), val uploads: List<UploadInfo> = emptyList(),
+    /** The phone's whole storage in GB (so the Pi can clear by % free) and whether it records the mic (null = unknown). */
+    val totalGb: Double? = null, val mic: Boolean? = null,
 ) {
     fun toJson(): String = JSONObject().apply {
         put("id", id); put("model", model); put("app", app)
         put("battery_pct", batteryPct); put("charging", charging); put("minutes_left", minutesLeft ?: JSONObject.NULL)
         put("temp_c", tempC ?: JSONObject.NULL); put("thermal", thermal)
+        put("total_gb", totalGb ?: JSONObject.NULL); put("mic", mic ?: JSONObject.NULL)
         put("free_gb", freeGb); put("storage_minutes_left", storageMinutesLeft)
         put("wifi_rssi", wifiRssi ?: JSONObject.NULL); put("wifi_mbps", wifiMbps ?: JSONObject.NULL)
         put("recording", recording); put("rec_seconds", recSeconds); put("streaming", streaming); put("stream_ok", streamOk)

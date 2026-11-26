@@ -677,6 +677,7 @@ function tileStats(p){
     out.push({level: (ml != null ? ml < BAD : pct < 10) ? "bad" : "warn", m: ml != null ? ml : 0, text: "battery " + pct + "%" + (ml != null ? " · " + fmtMin(ml) + " left" : "")});
   if (sm != null && sm < WARN) out.push({level: sm < BAD ? "bad" : "warn", m: sm, text: "storage full in " + fmtMin(sm)});
   else if (p.free_gb != null && p.free_gb < 2) out.push({level: "bad", m: 0, text: "storage almost full (" + p.free_gb.toFixed(1) + " GB)"});
+  if (p.mic === false) out.push({level: "warn", m: 1e6, text: "🎤 off (videos will be silent)"});
   if (out.length) {
     out.sort((a, b) => (a.level === "bad" ? 0 : 1) - (b.level === "bad" ? 0 : 1) || a.m - b.m);
     return {level: out[0].level, text: out.map(x => x.text).join(" · ")};

@@ -153,8 +153,9 @@ class MainActivity : Activity() {
         setContentView(android.widget.FrameLayout(this).apply {
             addView(root, -1, -1); addView(controlView, -1, -1); addView(tally, -1, -1); addView(blackout, -1, -1)
         })
-        if (checkSelfPermission(Manifest.permission.CAMERA) != PackageManager.PERMISSION_GRANTED)
-            requestPermissions(arrayOf(Manifest.permission.CAMERA, Manifest.permission.POST_NOTIFICATIONS), 1)
+        if (checkSelfPermission(Manifest.permission.CAMERA) != PackageManager.PERMISSION_GRANTED ||
+            checkSelfPermission(Manifest.permission.RECORD_AUDIO) != PackageManager.PERMISSION_GRANTED)
+            requestPermissions(arrayOf(Manifest.permission.CAMERA, Manifest.permission.RECORD_AUDIO, Manifest.permission.POST_NOTIFICATIONS), 1)
         askToStayAwake()
         refresh()
     }

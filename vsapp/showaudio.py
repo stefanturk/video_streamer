@@ -76,6 +76,10 @@ class Relay:
     FADE_OUT_S, FADE_IN_S = 1.0, 0.15
     STEPS = 8                   # the fade moves in 8 small steps a block, not one jump (no zipper noise)
     QUIET_LEARN_PEAK = int(32767 * 10 ** (-40 / 20.0))   # the AGC keeps learning in the quiet from sound louder than this
+    # A busy Pi stalls this thread for a moment now and then. Giving up the time lost (the old 0.5 s) made the sound run ~0.25% slow, and the
+    # mux that waits for the sound then held the picture back more and more: a delay that crept up to 10+ s (seen 2026-11-26). So catch up
+    # (the sound is a few small blocks, it bursts through the pipe in no time) and only resync after a stall this long.
+    PUMP_RESYNC_S = 5.0
     METER_FALL_DB_S = 30.0      # the out meter's peak falls this fast
 
     def __init__(self, delay_ms: int = 0, agc: bool = True, clock: Callable[[], float] = time.monotonic):
@@ -215,7 +219,7 @@ class Relay:
             write(self.next_block())
             t += BLOCK / RATE
             lag = time.monotonic() - t
-            if lag > 0.5:
-                t = time.monotonic()                        # a long stall: start again from now rather than burst
+            if lag > self.PUMP_RESYNC_S:
+                t = time.monotonic()                        # a very long stall: start again from now rather than burst
             elif lag < 0:
                 time.sleep(-lag)

@@ -189,6 +189,15 @@ class QuietGateTests(unittest.TestCase):
             r.feed(packet(self.i, 48000, 2, 1, tone(-50, BLOCK))); self.i += 1; r.next_block()
         self.assertAlmostEqual(g, r.agc.gain_db, delta=0.5)                   # not crept up on the noise while muted
 
+    def test_a_stall_of_the_pump_is_caught_up_not_given_away(self):
+        r = Relay(delay_ms=0, agc=False); stop = threading.Event(); n = [0]
+        def write(b):
+            n[0] += 1
+            if n[0] == 5: time.sleep(1.0)                              # the Pi was busy for a second
+        th = threading.Thread(target=r.pump, args=(write, stop)); th.start()
+        time.sleep(2.5); stop.set(); th.join()
+        self.assertGreaterEqual(n[0], 2.5 / 0.02 * 0.93)               # the sound ran at real time: nothing lost to the stall
+
     def test_a_weak_desk_lifts_itself_out_of_the_quiet_and_is_heard(self):
         r = Relay(delay_ms=0); r.floor = 5000.0; self.i = 0           # the desk sends -35 dB: far under the quiet line, as on the owner's rig
         heard = 0

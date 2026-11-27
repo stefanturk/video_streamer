@@ -213,13 +213,18 @@ class Relay:
                 time.sleep(0.2)
 
     def pump(self, write: Callable[[bytes], None], stop: threading.Event):
-        """Write one block every 20 ms by our own clock (catching up after a stall, never racing ahead), until `stop` or `write` fails."""
+        """Keep the sound at real time by our own clock, until `stop` or `write` fails. Each pass writes every 20 ms block that is due
+        in ONE write: on the busy Pi the app's other threads make each wake-up of this one slow (the GIL), so one block per wake-up
+        ran only ~92% of real time and the mux, waiting on the sound, held the picture back (a standing 10-16 s delay, dropped video,
+        green glitches; seen 2026-11-26). A stall is caught up in one go; only a stall past PUMP_RESYNC_S starts again from now."""
         t = time.monotonic()
         while not stop.is_set():
-            write(self.next_block())
-            t += BLOCK / RATE
-            lag = time.monotonic() - t
-            if lag > self.PUMP_RESYNC_S:
-                t = time.monotonic()                        # a very long stall: start again from now rather than burst
-            elif lag < 0:
-                time.sleep(-lag)
+            now = time.monotonic()
+            if now - t > self.PUMP_RESYNC_S:
+                t = now
+            due = min(100, max(1, int((now - t) / (BLOCK / RATE)) + 1))
+            write(b"".join(self.next_block() for _ in range(due)))
+            t += due * BLOCK / RATE
+            ahead = t - time.monotonic()
+            if ahead > 0:
+                time.sleep(ahead)

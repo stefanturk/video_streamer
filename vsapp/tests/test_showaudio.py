@@ -190,13 +190,21 @@ class QuietGateTests(unittest.TestCase):
         self.assertAlmostEqual(g, r.agc.gain_db, delta=0.5)                   # not crept up on the noise while muted
 
     def test_a_stall_of_the_pump_is_caught_up_not_given_away(self):
-        r = Relay(delay_ms=0, agc=False); stop = threading.Event(); n = [0]
+        r = Relay(delay_ms=0, agc=False); stop = threading.Event(); n = [0]; stalled = []
         def write(b):
-            n[0] += 1
-            if n[0] == 5: time.sleep(1.0)                              # the Pi was busy for a second
+            n[0] += len(b) // (BLOCK * 4)
+            if not stalled and n[0] >= 5: stalled.append(1); time.sleep(1.0)   # the Pi was busy for a second
         th = threading.Thread(target=r.pump, args=(write, stop)); th.start()
         time.sleep(2.5); stop.set(); th.join()
         self.assertGreaterEqual(n[0], 2.5 / 0.02 * 0.93)               # the sound ran at real time: nothing lost to the stall
+
+    def test_a_slow_writer_still_gets_sound_at_real_time(self):
+        r = Relay(delay_ms=0, agc=False); stop = threading.Event(); n = [0]
+        def write(b):
+            n[0] += len(b) // (BLOCK * 4); time.sleep(0.03)            # every wake-up costs 30 ms (a busy Pi): one block a wake-up would be 66%
+        th = threading.Thread(target=r.pump, args=(write, stop)); th.start()
+        time.sleep(3.0); stop.set(); th.join()
+        self.assertGreaterEqual(n[0], 3.0 / 0.02 * 0.9)
 
     def test_a_weak_desk_lifts_itself_out_of_the_quiet_and_is_heard(self):
         r = Relay(delay_ms=0); r.floor = 5000.0; self.i = 0           # the desk sends -35 dB: far under the quiet line, as on the owner's rig

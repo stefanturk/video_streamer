@@ -376,7 +376,8 @@ class SoundOutMeterTests(unittest.TestCase):
     def test_the_bar_and_the_quiet_switch_are_on_the_page(self):
         page = open(PAGE).read()
         self.assertIn('id="omtr"', page.split('<aside class="side left">')[1].split("</aside>")[0])
-        self.assertIn('id="omtr2"', page)                      # Sound in and Sound out: two bars        self.assertIn('id="qmute"', page); self.assertIn("/api/quiet_mute", page)
+        self.assertIn('id="omtr2"', page)                      # Sound in and Sound out: two bars
+        self.assertIn('id="qmute"', page); self.assertIn("/api/quiet_mute", page)
         self.assertNotIn("snddelay", page); self.assertNotIn("/api/audio_delay", page)    # 2026-11-24: not on the iPad (the API stays)
 
     def test_one_sound_meter_whose_tap_opens_the_sound_menu_not_the_stream_menu(self):

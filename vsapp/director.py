@@ -130,6 +130,10 @@ class Director:
     def tap(self, angle: str):
         self._tap = angle
 
+    def unpin_logo(self):
+        """Off Air is over: a backdrop tapped earlier no longer holds, so a camera comes up in every mode (manual included)."""
+        self.logo_pinned = False
+
     def hold(self, angle: str):
         self._holds.append(angle)
 

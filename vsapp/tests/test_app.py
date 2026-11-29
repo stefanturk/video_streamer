@@ -114,6 +114,15 @@ class AppTests(unittest.TestCase):
         self.assertEqual((st["mode"], st["show"]), ("record", True))
         with self.assertRaises(ValueError): self.app.set_mode("party")
 
+    def test_leaving_off_air_drops_a_pinned_backdrop_in_manual_mode_too(self):
+        self._logo(); self.app.reload_assets(); self.app.set_band("Band A")
+        self.app.set_control("manual")
+        self.app.set_mode("stream"); self.app.report(rep("a"), "1.2.3.4")
+        self.app.pick("logo")
+        self.assertTrue(self.app.director.logo_pinned)
+        self.app.set_mode("logo"); self.app.set_mode("stream")
+        self.assertFalse(self.app.director.logo_pinned)
+
     def test_streaming_mode_streams_but_never_tells_a_phone_to_record_and_the_pi_does_not_record(self):
         self.app.set_mode("stream")
         r = self.app.report(rep("a", recording=False), "1.2.3.4")

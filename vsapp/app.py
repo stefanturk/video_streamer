@@ -981,6 +981,8 @@ class App:
         show: streams and records). Leaving "record" is a normal Stop show, so the report and the phones' last files behave as ever."""
         if mode not in ("logo", "stream", "record"):
             raise ValueError("bad mode")
+        if mode != "logo" and self._mode() == "logo":
+            self.director.unpin_logo()                # Off Air to Stream or Record: a camera comes up, in manual mode too
         if mode == "record":
             with self.lock:
                 self.s["live"] = False; self._save()

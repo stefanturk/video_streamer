@@ -20,7 +20,7 @@ html,body{height:100%;overflow:hidden;background:var(--bg);color:var(--text);fon
 body{display:flex;flex-direction:column;gap:10px;padding:max(10px,env(safe-area-inset-top)) max(12px,env(safe-area-inset-right)) max(10px,env(safe-area-inset-bottom)) max(12px,env(safe-area-inset-left))}
 button{font:inherit;color:inherit;border:0;background:none;cursor:pointer}
 
-/* ── layout (2026-11-22): the program view at the top, as big as fits; live controls in the left column, the show (Logo / Stream /
+/* ── layout (2026-11-22): the program view at the top, as big as fits; live controls in the left column, the show (Off Air / Stream /
    Record, Stream, Files) and its warnings in the right; the camera tiles in a row underneath. fitStrip() sizes the rows. ── */
 body{display:grid;grid-template-columns:clamp(150px,15vw,210px) minmax(0,1fr) clamp(150px,15vw,210px);grid-template-rows:minmax(0,1fr) auto;
   grid-template-areas:"left prog right" "strip strip strip";align-content:start}
@@ -247,7 +247,7 @@ body{display:grid;grid-template-columns:clamp(150px,15vw,210px) minmax(0,1fr) cl
 
 <aside class="side right">
   <div class="slabel">Show</div>
-  <div class="seg vert" id="modeseg"><button data-m="logo">Logo</button><button data-m="stream">Stream</button><button data-m="record">Record</button></div>
+  <div class="seg vert" id="modeseg"><button data-m="logo">Off Air</button><button data-m="stream">Stream</button><button data-m="record">Record</button></div>
   <button class="btn" id="watchbtn">Stream<span class="fbadge" id="watchers" title="watching now"></span></button>
   <button class="btn" id="filesbtn" title="Video files on the phones, and where they go">Files<span class="fbadge" id="filesbadge"></span></button>
   <button class="actcard" id="actcard" hidden title="Copying: tap for what is next"><span id="actline"></span><span class="abar"><i id="actfill"></i></span></button>
@@ -398,12 +398,12 @@ function fmtMin(m){ if (m == null) return ""; if (m >= 120) return (m/60).toFixe
 const esc = t => String(t).replace(/[&<>"]/g, c => ({"&":"&amp;","<":"&lt;",">":"&gt;",'"':"&quot;"}[c]));
 
 // ── top bar
-const MODE_TOAST = {logo: "Logo: nothing streams", stream: "Streaming: nothing is recorded", record: "Recording: every phone records"};
+const MODE_TOAST = {logo: "Off Air: nothing streams", stream: "Streaming: nothing is recorded", record: "Recording: every phone records"};
 function modeAsk(from, to){
   if (to === "record") return "Start recording? Every phone starts recording" + (from === "logo" ? " and the show starts streaming." : ".");
   if (from === "record") return "Stop recording? Every phone stops recording" + (to === "stream" ? " (streaming goes on)." : " and streaming stops.");
   if (to === "stream") return "Start streaming? The show goes out to viewers (nothing is recorded).";
-  return "Back to the logo? Nothing streams to viewers.";
+  return "Go Off Air? Nothing streams to viewers.";
 }
 $("#modeseg").onclick = e => {
   const b = e.target.closest("button[data-m]"); if (!b || !S) return;
@@ -1027,7 +1027,7 @@ function fileChip(f, up, speed){
 }
 function filesHtml(j, mode){
   curNaming = j.naming || (S && S.naming) || {};
-  // A ready destination says so even while live (2026-11-22: it said "not ready" while streaming); only Collect waits for Logo.
+  // A ready destination says so even while live (2026-11-22: it said "not ready" while streaming); only Collect waits for Off Air.
   const destOk = !!(j.mac && j.mac.ready), onLogo = (S.mode || "logo") === "logo";
   const macOk = destOk && onLogo;                                        // never offer Collect while streaming or recording
   const tgs = j.targets || [], act = tgs.find(t => t.active);

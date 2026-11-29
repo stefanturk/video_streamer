@@ -2773,6 +2773,8 @@ class App:
             for aid, a in sorted(self.s["angles"].items(), key=lambda kv: kv[1].get("order", 0)):
                 overdue = self._want_stream(aid) and self.now() - self._want_since.get(aid, self.now()) > STREAM_GRACE_S
                 v = self.registry.view(aid, overdue, "record_stream" if self.s["show"] else "stream" if self._streaming() else "idle", a.get("tilt_zero", 0.0))
+                if v and aid in (st.get("stutter") or []) and not a.get("usb"):
+                    v["alerts"] = list(v["alerts"]) + [{"kind": "stutter", "level": "warn", "text": "video is stuttering: check its Wi-Fi"}]
                 if v and a.get("usb"):
                     v["alerts"] = []                  # a camera on a cable has no battery, Wi-Fi or tilt, and unplugging it is not a fault
                 if v:

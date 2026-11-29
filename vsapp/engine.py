@@ -12,7 +12,7 @@ import time
 from typing import Callable, Dict, Iterable, List, Optional, Set
 
 from vsswitch.core import Switcher
-from .lagprobe import ArrivalBacklog, FrameCounter, parse_progress, stage_lag_s
+from .lagprobe import ArrivalBacklog, FrameCounter, GapCounter, parse_progress, stage_lag_s
 from vsswitch.run import file_reader, listener_cmd, pull_reader, srt_reader, webcam_reader
 
 OUTPUTS = ("hdmi", "stream", "both", "neither")
@@ -365,6 +365,7 @@ class Engine:
         self._running = threading.Event()
         self._main: Optional[threading.Thread] = None
         self.frames_in = 0
+        self.gaps: Dict[str, GapCounter] = {}          # each source's late frames: the phone card's "video is stuttering"
         self.arrival: Dict[str, ArrivalBacklog] = {}   # health: each source's frames arriving late against their own picture clock
         self.prog_bytes = 0                          # health: program bytes out of the switcher (its rate turns queued bytes into seconds)
         self.last_key: Dict[str, bytes] = {}        # usb / screen angle -> its latest keyframe (PAT/PMT + packets): the tile photo is decoded from it
@@ -508,7 +509,9 @@ class Engine:
     def status(self) -> dict:
         with self.lock:
             st = self.sw.status()
+        now = time.monotonic()
         st.update(output=self.output, frames_in=self.frames_in, streaming=sorted(self.streaming),
+                  stutter=sorted(n for n, g in list(self.gaps.items()) if g.stuttering(now)),
                   logo=self.logo.status() if self.logo else {"on": False},
                   show_sound={"mux": self.mux is not None, "bypassed": bool(self.mux and self.mux.bypassed)},
                   sinks={k: {"on": s.thread is not None, "bytes": s.bytes, "dropped": s.dropped, "configured": bool(s.cmd)}
@@ -574,6 +577,10 @@ class Engine:
             if ab is None:
                 ab = self.arrival[name] = ArrivalBacklog()
             ab.add(time.monotonic(), f.pts)
+            gc = self.gaps.get(name)
+            if gc is None:
+                gc = self.gaps[name] = GapCounter()
+            gc.add(time.monotonic())
             if f.key and (self.sources.get(name) or {}).get("kind") in ("usb", "screen"):     # their tile photo is made here
                 self.last_key[name] = b"".join(f.psi + f.packets)
             with self.lock:

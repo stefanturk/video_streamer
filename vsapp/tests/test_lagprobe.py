@@ -1,6 +1,6 @@
 import unittest
 
-from vsapp.lagprobe import ArrivalBacklog, FrameCounter, parse_progress, stage_lag_s
+from vsapp.lagprobe import ArrivalBacklog, GapCounter, FrameCounter, parse_progress, stage_lag_s
 
 PKT = 188
 
@@ -83,3 +83,24 @@ class ArrivalBacklogTests(unittest.TestCase):
 
 if __name__ == "__main__":
     unittest.main()
+
+
+class GapCounterTests(unittest.TestCase):
+    def feed(self, g, t0, gaps):
+        t = t0
+        for d in gaps:
+            t += d; g.add(t)
+        return t
+
+    def test_a_steady_source_is_not_stuttering(self):
+        g = GapCounter(); t = self.feed(g, 100, [0.033] * 300)
+        self.assertFalse(g.stuttering(t))
+
+    def test_three_long_gaps_in_ten_seconds_is_stuttering_and_it_clears(self):
+        g = GapCounter(); t = self.feed(g, 100, [0.033] * 30 + [0.6] + [0.033] * 30 + [0.7] + [0.033] * 30 + [0.5] + [0.033] * 10)
+        self.assertTrue(g.stuttering(t))
+        self.assertFalse(g.stuttering(t + 15))
+
+    def test_a_restart_gap_is_not_a_stutter(self):
+        g = GapCounter(); t = self.feed(g, 100, [0.033] * 10 + [5.0, 6.0, 7.0] + [0.033] * 10)
+        self.assertFalse(g.stuttering(t))

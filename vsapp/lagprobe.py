@@ -84,3 +84,23 @@ class ArrivalBacklog:
         if self._now_off is None or not self._offs:
             return None
         return round(max(0.0, self._now_off - self._offs[0][1]), 3)
+
+
+class GapCounter:
+    """For one source: is its video stuttering? Counts frames that arrived more than `gap_s` after the one before (but under `restart_s`,
+    which is a reconnect, not a stutter): `count` of them within `window_s` is stuttering."""
+
+    def __init__(self, gap_s: float = 0.4, restart_s: float = 3.0, count: int = 3, window_s: float = 10.0):
+        self.gap_s, self.restart_s, self.count, self.window_s = gap_s, restart_s, count, window_s
+        self._last: Optional[float] = None
+        self._gaps: "deque" = deque()
+
+    def add(self, wall: float):
+        if self._last is not None and self.gap_s < wall - self._last < self.restart_s:
+            self._gaps.append(wall)
+        self._last = wall
+
+    def stuttering(self, now: float) -> bool:
+        while self._gaps and now - self._gaps[0] > self.window_s:
+            self._gaps.popleft()
+        return len(self._gaps) >= self.count

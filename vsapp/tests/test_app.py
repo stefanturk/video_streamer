@@ -971,6 +971,14 @@ class AppTests(unittest.TestCase):
         self.assertTrue(self.app.s["angles"]["a"]["enabled"]); self.assertFalse(reply()["record_only"])
         with self.assertRaises(ValueError): self.app.set_angle("a", {"stream_mode": "party"})
 
+    def test_a_stuttering_phone_gets_an_amber_alert_on_its_card(self):
+        self.app.report(rep("a"), "1.2.3.4")
+        card = lambda: [x for x in self.app.state()["angles"] if x["id"] == "a"][0]["phone"]["alerts"]
+        self.assertNotIn("stutter", [x["kind"] for x in card()])
+        self.eng.status = lambda: {"current": None, "live": [], "output": "x", "stutter": ["a"]}
+        al = [x for x in card() if x["kind"] == "stutter"]
+        self.assertEqual(1, len(al)); self.assertEqual("warn", al[0]["level"])
+
     def test_phones_that_follow_record_get_no_rec_commands(self):
         self.app.report(rep("a"), "1.2.3.4")
         self.app.start_show(); self.app.stop_show()

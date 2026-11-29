@@ -961,7 +961,7 @@ function streamHtml(){
         ${seg("g_open", [["code", "Open, with the code"], ["nocode", "Open, no code"], ["closed", "Closed"]], fm)}
         <div class="hint">${filmHint}</div>
         <label style="margin-top:14px">TVs on the Pi's HDMI</label>
-        ${seg("hdmi_f", [["auto", "When a TV is detected"], ["on", "Always on"], ["off", "Off"]], S.hdmi_mode || (S.hdmi_force ? "on" : "auto"))}
+        ${seg("hdmi_f", [["off", "Off"], ["auto", "When Detected"], ["on", "On"]], S.hdmi_mode || (S.hdmi_force ? "on" : "auto"))}
         <div class="hint">${{on: "The picture is sent to the HDMI port even if no TV shows up.", off: "Nothing goes to HDMI and the Pi's HDMI player is stopped (saves a lot of CPU)."}[S.hdmi_mode] || "The picture goes to HDMI only when the Pi sees a TV."}</div>
         <label style="margin-top:14px">Internet (steezysound)</label>
         ${seg("inet", INTERNET, S.internet || "off")}

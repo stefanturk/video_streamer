@@ -97,8 +97,6 @@ class Relay:
         self._ratecv = {}
         self.source = ""
         self.last_packet = 0.0
-        self._seen = {}         # source -> (when last heard, its recent peak): only the louder one is played
-        self._active = None
         self.packets = 0
         self.quiet = False
         self._g = 1.0           # the gate's gain now: 1 open, 0 shut
@@ -141,31 +139,12 @@ class Relay:
                 del self.buf[:min(-d, len(self.buf))]       # sooner: skip ahead
             self.delay_ms = ms
 
-    SOURCE_STALE_S = 2.0
-
-    def _wanted(self, src: int, pk: int) -> bool:
-        """Two sources at once (the desk and the aux dongle) mixed into one buffer stutter: play one, the one with the louder recent peak,
-        and change only when the other is clearly louder (2x) or the playing one has gone away (2026-11-28)."""
-        now = self.clock()
-        t0, hold = self._seen.get(src, (now, 0))
-        self._seen[src] = (now, max(pk, int(hold * 0.5 ** (now - t0))))
-        live = {k: v[1] for k, v in self._seen.items() if now - v[0] < self.SOURCE_STALE_S}
-        cur = self._active
-        if cur not in live:
-            cur = max(live, key=live.get)
-        elif any(h > 2 * max(live[cur], 1) for k, h in live.items() if k != cur):
-            cur = max(live, key=live.get)
-        self._active = cur
-        return cur == src
-
     def feed(self, data: bytes):
         if len(data) < HEADER.size:
             return
         magic, _seq, rate, ch, src = HEADER.unpack(data[:HEADER.size])
         pcm = data[HEADER.size:]
         if magic != b"VST1" or not (8000 <= rate <= 96000) or ch not in (1, 2) or len(pcm) % (2 * ch):
-            return
-        if not self._wanted(src, audioop.max(pcm, 2) if pcm else 0):
             return
         if ch == 1:
             pcm = audioop.tostereo(pcm, 2, 1, 1)
@@ -221,7 +200,7 @@ class Relay:
         age = self.clock() - self.last_packet if self.last_packet else None
         return {"source": self.source if age is not None and age < 2.0 else "", "buffered_ms": round(self.buffered_ms()),
                 "delay_ms": self.delay_ms, "gain_db": round(self.agc.gain_db, 1) if self.agc else 0.0,
-                "heard": {SOURCES.get(k, str(k)): v[1] for k, v in self._seen.items() if self.clock() - v[0] < self.SOURCE_STALE_S}, "out_db": round(self.out_db, 1), "level_raw": self.level_raw, "silent_for": self.silent_for(), "muted": self.quiet and self._g <= 0.0}
+                "out_db": round(self.out_db, 1), "level_raw": self.level_raw, "silent_for": self.silent_for(), "muted": self.quiet and self._g <= 0.0}
 
     # --- threads (the Pi) ---------------------------------------------------------------------
     def listen(self, port: int = PORT, stop: Optional[threading.Event] = None):

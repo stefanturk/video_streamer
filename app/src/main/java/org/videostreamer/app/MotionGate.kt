@@ -37,3 +37,7 @@ class MotionGate(private val stillAfterMs: Long = STILL_AFTER_MS, private val th
         const val GYRO_THRESHOLD = 0.5f    // rad/s: picking up or tilting the phone; rumble turns it far less
     }
 }
+
+/** Is the phone upside down (landscape, the other way round)? Gravity along the screen's x axis: about +9.8 right side up, -9.8 upside down
+ *  (read from a Pixel 8a, 2026-11-29). Hysteresis, so a phone held near the middle does not flicker. */
+fun upsideDown(was: Boolean, gravityX: Float): Boolean = if (was) gravityX < -3f else gravityX < -6f

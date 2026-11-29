@@ -199,11 +199,12 @@ class MainActivity : Activity() {
     }
 
     /** Movement wakes the screen at once; going black is left to the 1 s tick. */
+    @Volatile private var upsideDownNow = false
     private val motion = object : android.hardware.SensorEventListener {
         override fun onSensorChanged(e: android.hardware.SensorEvent) {
             val was = gate.isStill(System.currentTimeMillis())
             if (e.sensor.type == android.hardware.Sensor.TYPE_GYROSCOPE) gate.feedGyro(e.values[0], e.values[1], e.values[2], System.currentTimeMillis())
-            else gate.feed(e.values[0], e.values[1], e.values[2], System.currentTimeMillis())
+            else { upsideDownNow = upsideDown(upsideDownNow, e.values[0]); gate.feed(e.values[0], e.values[1], e.values[2], System.currentTimeMillis()) }
             if (was) handler.post { refresh() }
         }
         override fun onAccuracyChanged(s: android.hardware.Sensor?, a: Int) {}
@@ -299,7 +300,7 @@ class MainActivity : Activity() {
         status.text = if (!on && notice == null) "starting camera..." else phoneStatus(rec, secs, connected, RigHub.everConnected, notice, RigHub.liveOn.value)
         status.setTextColor(if (rec) Color.rgb(255, 120, 120) else Color.WHITE)
         status.background = rounded(if (rec) Color.rgb(70, 20, 24) else Color.rgb(34, 34, 34))
-        val warn = controlRoomWarning(connected, RigHub.everConnected, rec)
+        val warn = if (upsideDownNow) "UPSIDE DOWN\nThis phone's picture is upside down. Turn it the other way up" else controlRoomWarning(connected, RigHub.everConnected, rec)
         warnCard.visibility = if (warn != null) View.VISIBLE else View.GONE
         warn?.let { warnCard.text = it }
         featuredBox.visibility = if (connected && RigHub.onAir.value) View.VISIBLE else View.GONE

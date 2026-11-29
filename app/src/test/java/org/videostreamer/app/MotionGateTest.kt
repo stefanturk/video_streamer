@@ -68,4 +68,12 @@ class MotionGateTest {
         assertEquals(-1f, screenBrightnessFor(still = true, needsAttention = true), 0.0001f)      // a warning or "plug me in" stays readable
         assertEquals(-1f, screenBrightnessFor(still = false, needsAttention = false), 0.0001f)
     }
+
+    @org.junit.Test fun `upside down needs gravity clearly reversed and does not flicker`() {
+        org.junit.Assert.assertFalse(upsideDown(false, 4.4f))      // right side up, pointing down (the 8a, measured)
+        org.junit.Assert.assertFalse(upsideDown(false, -4f))       // not clearly reversed yet
+        org.junit.Assert.assertTrue(upsideDown(false, -9.7f))      // upside down (the 8a, measured)
+        org.junit.Assert.assertTrue(upsideDown(true, -4f))         // stays on until it is clearly back
+        org.junit.Assert.assertFalse(upsideDown(true, 0f))
+    }
 }

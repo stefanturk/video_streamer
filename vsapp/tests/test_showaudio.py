@@ -115,6 +115,16 @@ class RelayTests(unittest.TestCase):
             r.feed(packet(i, 16000, 1, 2, chunk))
         self.assertGreater(r.buffered_ms(), 500)
 
+    def test_the_relay_counts_exactly_how_many_packets_the_lights_sent_that_never_arrived(self):
+        r = Relay(delay_ms=0, agc=False)
+        chunk = b"\x01\x00" * 256
+        for i in (0, 1, 2, 5, 6, 9):                       # 3, 4 and 7, 8 never came
+            r.feed(packet(i, 16000, 1, 2, chunk))
+        self.assertEqual(6, r.packets); self.assertEqual(4, r.lost)
+        self.assertEqual(4, r.status()["lost"])
+        r.feed(packet(0, 16000, 1, 2, chunk))              # the lights restarted: a new count, not 'lost' millions
+        self.assertEqual(4, r.lost)
+
     def test_a_delay_of_zero_still_keeps_a_cushion_against_late_packets(self):
         r = Relay(delay_ms=0, agc=False)
         pcm = tone(-6, BLOCK)

@@ -98,6 +98,8 @@ class Relay:
         self.source = ""
         self.last_packet = 0.0
         self.packets = 0
+        self.lost = 0                 # packets the lights sent that never arrived (gaps in their sequence numbers)
+        self._seq: Optional[int] = None
         self.quiet = False
         self._g = 1.0           # the gate's gain now: 1 open, 0 shut
         self.out_db = -120.0    # the peak level going out (after the gain and the gate), falling slowly
@@ -142,7 +144,7 @@ class Relay:
     def feed(self, data: bytes):
         if len(data) < HEADER.size:
             return
-        magic, _seq, rate, ch, src = HEADER.unpack(data[:HEADER.size])
+        magic, seq, rate, ch, src = HEADER.unpack(data[:HEADER.size])
         pcm = data[HEADER.size:]
         if magic != b"VST1" or not (8000 <= rate <= 96000) or ch not in (1, 2) or len(pcm) % (2 * ch):
             return
@@ -169,6 +171,9 @@ class Relay:
                 over = len(self.buf) - self._bytes(lead)        # a backlog: skip back to the set delay in one jump
                 over -= over % FRAME_BYTES
                 del self.buf[:over]
+            if self._seq is not None and 0 < seq - self._seq <= 1000:
+                self.lost += seq - self._seq - 1
+            self._seq = seq
             self.source = SOURCES.get(src, "")
             self.last_packet = now
             self.packets += 1
@@ -200,13 +205,17 @@ class Relay:
         age = self.clock() - self.last_packet if self.last_packet else None
         return {"source": self.source if age is not None and age < 2.0 else "", "buffered_ms": round(self.buffered_ms()),
                 "delay_ms": self.delay_ms, "gain_db": round(self.agc.gain_db, 1) if self.agc else 0.0,
-                "packets": self.packets, "out_db": round(self.out_db, 1), "level_raw": self.level_raw, "silent_for": self.silent_for(), "muted": self.quiet and self._g <= 0.0}
+                "packets": self.packets, "lost": self.lost, "out_db": round(self.out_db, 1), "level_raw": self.level_raw, "silent_for": self.silent_for(), "muted": self.quiet and self._g <= 0.0}
 
     # --- threads (the Pi) ---------------------------------------------------------------------
     def listen(self, port: int = PORT, stop: Optional[threading.Event] = None):
         """Receive the lights' packets until `stop`."""
         s = socket.socket(socket.AF_INET, socket.SOCK_DGRAM)
         s.setsockopt(socket.SOL_SOCKET, socket.SO_REUSEADDR, 1)
+        try:
+            s.setsockopt(socket.SOL_SOCKET, socket.SO_RCVBUF, 1 << 20)     # a bunch of the dongle's chunks must never overflow it
+        except OSError:
+            pass
         s.bind(("127.0.0.1", port)); s.settimeout(0.5)
         while stop is None or not stop.is_set():
             try:

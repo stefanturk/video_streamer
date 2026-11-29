@@ -72,8 +72,8 @@ class Relay:
     The quiet gate (set_quiet, from the same quiet as the backdrop): fades the sound out over FADE_OUT_S and back in over FADE_IN_S.
     The quiet is decided on the live sound and this plays `delay_ms` behind it, so the band's first notes arrive after the gate opened."""
 
-    SLACK_MS = 250
-    JITTER_MS = 100             # always hold at least this much: with a delay of 0 any late packet ran the buffer dry and the sound stuttered (aux, 2026-11-28)
+    SLACK_MS = 700              # room for the aux dongle's bursts (16 chunks, ~0.5 s, at once): trimmed at 250 they lost most of the sound (2026-11-28)
+    JITTER_MS = 40             # always hold at least this much: with a delay of 0 any late packet ran the buffer dry and the sound stuttered (aux, 2026-11-28)
     FADE_OUT_S, FADE_IN_S = 1.0, 0.15
     STEPS = 8                   # the fade moves in 8 small steps a block, not one jump (no zipper noise)
     QUIET_LEARN_PEAK = int(32767 * 10 ** (-40 / 20.0))   # the AGC keeps learning in the quiet from sound louder than this

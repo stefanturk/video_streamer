@@ -108,6 +108,13 @@ class RelayTests(unittest.TestCase):
         self.assertEqual(0, peak(out[1]))
         self.assertGreater(peak(out[8]), 10000)
 
+    def test_a_half_second_burst_from_the_aux_dongle_is_kept_whole(self):
+        r = Relay(delay_ms=0, agc=False)
+        chunk = tone(-6, 256, rate=16000, ch=1)                     # 256 frames mono at 16 kHz
+        for i in range(32):                                         # ~0.5 s at once
+            r.feed(packet(i, 16000, 1, 2, chunk))
+        self.assertGreater(r.buffered_ms(), 500)
+
     def test_a_delay_of_zero_still_keeps_a_cushion_against_late_packets(self):
         r = Relay(delay_ms=0, agc=False)
         pcm = tone(-6, BLOCK)
@@ -129,7 +136,7 @@ class RelayTests(unittest.TestCase):
         pcm = tone(-6, BLOCK)
         for i in range(500):                                                       # 4 s arrive at once (a hiccup)
             r.feed(packet(i, 48000, 2, 1, pcm))
-        self.assertLessEqual(r.buffered_ms(), 100 + 250)
+        self.assertLessEqual(r.buffered_ms(), 100 + Relay.SLACK_MS)
 
     def test_after_a_backlog_the_sound_is_back_at_the_set_delay_not_at_the_limit(self):
         r = Relay(delay_ms=500, agc=False)

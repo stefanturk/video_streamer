@@ -91,7 +91,12 @@ class Sink:
                 continue
             self.q_bytes = max(0, self.q_bytes - len(data))
             self.bytes += len(data)
-            if not self.cmd or not self._is_ready():
+            if not self.cmd:
+                continue
+            if not self._is_ready():
+                if self.proc is not None and self.proc.poll() is None:      # switched off (or the TV went): stop the player, free its CPU
+                    self.proc.kill()
+                    self.proc = None
                 continue
             try:
                 if self.proc is None or self.proc.poll() is not None:
@@ -344,10 +349,11 @@ class Engine:
         self.q: "queue.Queue" = queue.Queue(maxsize=3000)
         self.sources: Dict[str, dict] = {}          # name -> {kind, port|path}
         self.output = "neither"
+        self.hdmi_mode = "auto"                   # "auto": the player runs when a TV is detected; "on": always; "off": never (2026-11-28)
         self.hdmi_force = False                    # 2026-11-26: run the HDMI player even when no TV is detected (the owner's setup never reads as a TV)
         self.hls_dir = hls_dir
         self.pull_ffmpeg = hls_ffmpeg               # guests are read with the local ffmpeg (RTSP from MediaMTX), not the SRT one
-        self.sinks: Dict[str, Sink] = {"hdmi": Sink("hdmi", hdmi_cmd, ready=lambda: self.hdmi_force or hdmi_connected()), "stream": Sink("stream", stream_cmd)}
+        self.sinks: Dict[str, Sink] = {"hdmi": Sink("hdmi", hdmi_cmd, ready=lambda: self.hdmi_mode == "on" or self.hdmi_force or (self.hdmi_mode == "auto" and hdmi_connected())), "stream": Sink("stream", stream_cmd)}
         if hls_dir:
             os.makedirs(hls_dir, exist_ok=True)
             self.sinks["hls"] = Sink("hls", hls_cmd(hls_dir, hls_ffmpeg))

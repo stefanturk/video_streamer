@@ -48,6 +48,26 @@ class SinkReadyTests(unittest.TestCase):
             e.hdmi_force = True
             self.assertTrue(e.sinks["hdmi"].ready())
 
+    def test_hdmi_off_stops_the_player_even_with_a_tv_detected(self):
+        from unittest import mock
+        with mock.patch("vsapp.engine.hdmi_connected", return_value=True):
+            e = Engine(hdmi_cmd="cat >/dev/null")
+            self.assertTrue(e.sinks["hdmi"].ready())
+            e.hdmi_mode = "off"
+            self.assertFalse(e.sinks["hdmi"].ready())
+            e.hdmi_mode = "on"
+            self.assertTrue(e.sinks["hdmi"].ready())
+
+    def test_a_running_player_is_killed_when_hdmi_goes_off(self):
+        s = Sink("hdmi", "cat >/dev/null", ready=lambda: self.on, ready_every=0.0)
+        self.on = True; s.start(); s.write(b"x" * 100)
+        for _ in range(50):
+            if s.proc is not None: break
+            time.sleep(0.05)
+        p = s.proc; self.assertIsNotNone(p)
+        self.on = False; s.write(b"y" * 100); time.sleep(1.0)
+        self.assertIsNotNone(p.poll()); s.close()
+
     def test_no_drm_at_all_counts_as_connected(self):
         self.assertTrue(hdmi_connected(os.path.join(tempfile.mkdtemp(), "nope")))   # Mac: let mpv open a window
 

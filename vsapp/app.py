@@ -150,7 +150,7 @@ class App:
         self.director = Director(interval=self.s["interval"], start_timeout=6.0, retry_after=10.0, now=now)  # real phones: SRT handshake + keyframe can take 3-5 s
         self.director.set_mode(self.s["control"])
         self.director.set_auto_backdrop(self.s.get("auto_backdrop", True))
-        self.engine.hdmi_force = bool(self.s.get("hdmi_force", False))
+        self.engine.hdmi_mode = self.hdmi_mode()
         relay = getattr(engine, "show_audio", None)
         if relay is not None:
             relay.set_delay(self.s.get("audio_delay_ms", 0))
@@ -2617,6 +2617,20 @@ class App:
         self.log("threshold", value=got)
         return got
 
+    def hdmi_mode(self) -> str:
+        m = self.s.get("hdmi_mode")
+        return m if m in ("auto", "on", "off") else ("on" if self.s.get("hdmi_force") else "auto")
+
+    def set_hdmi_mode(self, mode: str):
+        """The Stream sheet's HDMI switch: auto (when a TV is detected), on (always), off (never: no player, no CPU)."""
+        if mode not in ("auto", "on", "off"):
+            raise ValueError("mode must be auto, on or off")
+        with self.lock:
+            self.s["hdmi_mode"] = mode; self.s["hdmi_force"] = mode == "on"; self._save()
+            self.engine.hdmi_mode = mode
+            self.log("hdmi_mode", mode=mode)
+            self.changed.notify_all()
+
     def set_hdmi_force(self, on: bool):
         """The Stream sheet's switch: keep the Pi's HDMI player running even when no TV is detected."""
         with self.lock:
@@ -2766,7 +2780,7 @@ class App:
                     "sources": [{"id": x["id"], "kind": x["kind"], "name": x["name"], "quiet": x["id"] == (q or {}).get("id"),
                                  "in_set": x["id"] in self._backdrop_set()} for x in assets_mod.sources(self.assets, self.s["band"])],
                     "backdrop": {"set": self._backdrop_set(), "current": (q or {}).get("id"), "on": bool(self._bd_on)},
-                    "auto_backdrop": bool(self.s.get("auto_backdrop", True)), "hdmi_force": bool(self.s.get("hdmi_force", False)),
+                    "auto_backdrop": bool(self.s.get("auto_backdrop", True)), "hdmi_force": bool(self.s.get("hdmi_force", False)), "hdmi_mode": self.hdmi_mode(),
                     "corner_logo": {"available": self.corner_logo() is not None, "on": self.logo_on()},
                     "watch_access": self.s.get("watch_access", "off"), "internet": self.internet(), "watchers": self.watchers(), "sound": self._sound_state(), "audio_check": self._safe(self.audio_check), "activity": self._safe(self.activity_view),
                     "engine": st, "on_air": st.get("current"), "on_air_name": self._name_of(st.get("current")),
@@ -2899,7 +2913,7 @@ class App:
             hdmi = (self.engine.status().get("sinks") or {}).get("hdmi") or {}
         except Exception:
             hdmi = {}
-        if hdmi.get("configured") and not hdmi.get("on") and not self.s.get("hdmi_force"):
+        if hdmi.get("configured") and not hdmi.get("on") and self.hdmi_mode() == "auto":
             problems.append("the TVs' HDMI player is not running (cable out, or no TV switched on?)")
         try:
             if (self.engine.status().get("show_sound") or {}).get("bypassed"):

@@ -303,6 +303,8 @@ class MainActivity : Activity() {
         warnCard.visibility = if (warn != null) View.VISIBLE else View.GONE
         warn?.let { warnCard.text = it }
         featuredBox.visibility = if (connected && RigHub.onAir.value) View.VISIBLE else View.GONE
+        // the Control room button only where there is none on this Wi-Fi to reach (a phone that is the control room keeps it to open it)
+        controlBtn.visibility = if (role().hosts || !connected) View.VISIBLE else View.GONE
         // tally: a red frame round the whole screen while this camera is on the TVs (visible from across the room)
         // drawn on its own layer above everything (2026-11-19: as the root's background the preview and side panel covered most of it)
         tally.visibility = if (connected && RigHub.onAir.value && !controlShown) View.VISIBLE else View.GONE

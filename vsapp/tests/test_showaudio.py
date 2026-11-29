@@ -125,12 +125,6 @@ class RelayTests(unittest.TestCase):
         r.feed(packet(0, 16000, 1, 2, chunk))              # the lights restarted: a new count, not 'lost' millions
         self.assertEqual(4, r.lost)
 
-    def test_the_aux_dongle_gets_a_cushion_longer_than_its_half_second_lumps_and_the_desk_keeps_the_short_one(self):
-        aux = Relay(delay_ms=0, agc=False); aux.feed(packet(0, 16000, 1, 2, b"\x01\x00" * 256))
-        self.assertGreaterEqual(aux.buffered_ms(), Relay.AUX_JITTER_MS); self.assertGreater(Relay.AUX_JITTER_MS, 500)
-        desk = Relay(delay_ms=0, agc=False); desk.feed(packet(0, 48000, 2, 1, b"\x01\x00" * 2 * 960))
-        self.assertLess(desk.buffered_ms(), Relay.AUX_JITTER_MS)
-
     def test_a_delay_of_zero_still_keeps_a_cushion_against_late_packets(self):
         r = Relay(delay_ms=0, agc=False)
         pcm = tone(-6, BLOCK)

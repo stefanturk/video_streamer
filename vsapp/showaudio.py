@@ -73,7 +73,6 @@ class Relay:
     The quiet is decided on the live sound and this plays `delay_ms` behind it, so the band's first notes arrive after the gate opened."""
 
     SLACK_MS = 1500             # a late or bunched-up arrival (the aux dongle's 0.5 s bursts, a busy Pi) must not be cut: trimmed at 740 ms the sound dropped out 2026-11-28
-    AUX_JITTER_MS = 550         # the aux dongle delivers 0.5 s lumps (measured 2026-11-29, nothing lost): the cushion must outlast one gap between them
     JITTER_MS = 150            # always hold at least this much: with a delay of 0 any late packet ran the buffer dry and the sound stuttered (aux, 2026-11-28)
     FADE_OUT_S, FADE_IN_S = 1.0, 0.15
     STEPS = 8                   # the fade moves in 8 small steps a block, not one jump (no zipper noise)
@@ -142,9 +141,6 @@ class Relay:
                 del self.buf[:min(-d, len(self.buf))]       # sooner: skip ahead
             self.delay_ms = ms
 
-    def _jitter(self, src: int) -> int:
-        return self.AUX_JITTER_MS if SOURCES.get(src) == "aux" else self.JITTER_MS
-
     def feed(self, data: bytes):
         if len(data) < HEADER.size:
             return
@@ -167,10 +163,10 @@ class Relay:
             self._loud_at = now
         with self.lock:
             if not self.primed:
-                self.buf += bytes(self._bytes(max(self.delay_ms, self._jitter(src))))
+                self.buf += bytes(self._bytes(max(self.delay_ms, self.JITTER_MS)))
                 self.primed = True
             self.buf += pcm
-            lead = max(self.delay_ms, self._jitter(src))
+            lead = max(self.delay_ms, self.JITTER_MS)
             if len(self.buf) > self._bytes(lead + self.SLACK_MS):
                 over = len(self.buf) - self._bytes(lead)        # a backlog: skip back to the set delay in one jump
                 over -= over % FRAME_BYTES

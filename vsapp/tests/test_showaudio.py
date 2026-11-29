@@ -125,6 +125,16 @@ class RelayTests(unittest.TestCase):
         r.feed(packet(0, 16000, 1, 2, chunk))              # the lights restarted: a new count, not 'lost' millions
         self.assertEqual(4, r.lost)
 
+    def test_arrival_gaps_tell_a_sender_stall_from_a_listener_stall(self):
+        r = Relay(delay_ms=0, agc=False)
+        for i in range(10):                                 # the kernel saw a steady 16 ms; our thread only woke every 400 ms
+            r.note_arrival(kernel_t=100 + i * 0.016, app_t=100 + (i // 25) * 0.4 + 0.4 * (1 if i == 9 else 0))
+        r.note_arrival(kernel_t=100.5, app_t=100.9)          # the kernel saw a 340 ms gap: the sender stalled
+        st = r.status()
+        self.assertGreaterEqual(st["k_gaps"], 1)
+        self.assertGreaterEqual(st["a_gap_max_ms"], 300)
+        self.assertGreaterEqual(st["k_gap_max_ms"], 300)
+
     def test_a_delay_of_zero_still_keeps_a_cushion_against_late_packets(self):
         r = Relay(delay_ms=0, agc=False)
         pcm = tone(-6, BLOCK)

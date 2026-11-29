@@ -98,6 +98,10 @@ class Relay:
         self.source = ""
         self.last_packet = 0.0
         self.packets = 0
+        self._k_last: Optional[float] = None       # arrival gaps (2026-11-29, diagnosing the aux stutter): the kernel's stamp on each packet
+        self._a_last: Optional[float] = None       # against the time our listener thread got it. Gaps in the kernel's = the sender stalled;
+        self.k_gaps = self.a_gaps = 0              # gaps only in ours = this thread was starved.
+        self.k_gap_max = self.a_gap_max = 0.0
         self.lost = 0                 # packets the lights sent that never arrived (gaps in their sequence numbers)
         self._seq: Optional[int] = None
         self.quiet = False
@@ -140,6 +144,21 @@ class Relay:
             elif d < 0:
                 del self.buf[:min(-d, len(self.buf))]       # sooner: skip ahead
             self.delay_ms = ms
+
+    GAP_S = 0.2
+
+    def note_arrival(self, kernel_t: Optional[float], app_t: float):
+        if kernel_t is not None:
+            if self._k_last is not None and kernel_t - self._k_last > self.GAP_S:
+                self.k_gaps += 1
+            if self._k_last is not None:
+                self.k_gap_max = max(self.k_gap_max, kernel_t - self._k_last)
+            self._k_last = kernel_t
+        if self._a_last is not None and app_t - self._a_last > self.GAP_S:
+            self.a_gaps += 1
+        if self._a_last is not None:
+            self.a_gap_max = max(self.a_gap_max, app_t - self._a_last)
+        self._a_last = app_t
 
     def feed(self, data: bytes):
         if len(data) < HEADER.size:
@@ -205,7 +224,7 @@ class Relay:
         age = self.clock() - self.last_packet if self.last_packet else None
         return {"source": self.source if age is not None and age < 2.0 else "", "buffered_ms": round(self.buffered_ms()),
                 "delay_ms": self.delay_ms, "gain_db": round(self.agc.gain_db, 1) if self.agc else 0.0,
-                "packets": self.packets, "lost": self.lost, "out_db": round(self.out_db, 1), "level_raw": self.level_raw, "silent_for": self.silent_for(), "muted": self.quiet and self._g <= 0.0}
+                "packets": self.packets, "lost": self.lost, "k_gaps": self.k_gaps, "a_gaps": self.a_gaps, "k_gap_max_ms": round(self.k_gap_max * 1000), "a_gap_max_ms": round(self.a_gap_max * 1000), "out_db": round(self.out_db, 1), "level_raw": self.level_raw, "silent_for": self.silent_for(), "muted": self.quiet and self._g <= 0.0}
 
     # --- threads (the Pi) ---------------------------------------------------------------------
     def listen(self, port: int = PORT, stop: Optional[threading.Event] = None):
@@ -216,10 +235,25 @@ class Relay:
             s.setsockopt(socket.SOL_SOCKET, socket.SO_RCVBUF, 1 << 20)     # a bunch of the dongle's chunks must never overflow it
         except OSError:
             pass
+        stamps = False
+        try:
+            s.setsockopt(socket.SOL_SOCKET, 35, 1)             # SO_TIMESTAMPNS (Linux): the kernel stamps each packet as it arrives
+            stamps = True
+        except OSError:
+            pass
         s.bind(("127.0.0.1", port)); s.settimeout(0.5)
         while stop is None or not stop.is_set():
             try:
-                self.feed(s.recv(65536))
+                if stamps:
+                    data, anc, _fl, _ad = s.recvmsg(65536, 64)
+                    kt = None
+                    for lvl, typ, val in anc:
+                        if lvl == socket.SOL_SOCKET and typ == 35 and len(val) >= 16:
+                            sec, nsec = struct.unpack("ll", val[:16]); kt = sec + nsec / 1e9
+                    self.note_arrival(kt, time.time())
+                else:
+                    data = s.recv(65536)
+                self.feed(data)
             except socket.timeout:
                 continue
             except OSError:

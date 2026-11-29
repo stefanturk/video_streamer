@@ -27,6 +27,16 @@ import wave
 from typing import Callable, Dict, Optional, Tuple
 
 SHOW_JSON = "show.json"
+
+
+def hide_file(path: str) -> None:
+    """Finder hides it (macOS "hidden" flag); the name is unchanged, so every tool that reads it still finds it. Never fatal."""
+    try:
+        subprocess.run(["chflags", "hidden", path], check=False, capture_output=True, timeout=5)
+    except Exception:
+        pass
+
+
 _SHOW_JSON = re.compile(r"show(_\d+)?\.json")    # a second copy saved by a receiver that never overwrites (2026-11-25)
 RETIME_FPS = 30                                    # the Pi's USB camera runs at 30 fps
 HIDDEN = ".video_streamer/"
@@ -402,6 +412,7 @@ class Filer:
                 if e["to"] == SHOW_JSON:
                     os.makedirs(folder, exist_ok=True)
                     shutil.copyfile(src, os.path.join(folder, SHOW_JSON))     # the received one stays: it tells the filer about the set
+                    hide_file(os.path.join(folder, SHOW_JSON))                # not in the user's Finder window
                     r.update(filed=True, src=src, filed_size=os.path.getsize(src)); n += 1
                     continue
                 if e.get("remux") and src.lower().endswith(".ts"):

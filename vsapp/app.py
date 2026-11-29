@@ -35,6 +35,7 @@ from . import drives as drives_mod
 COMMANDS = ("rec_start", "rec_stop", "zoom", "snapshot", "set_snapshot_every", "level", "keyframe")
 TEST_PATTERN = "testpattern"   # engine source name of the test pattern clip ("Test the TVs")
 TEST_PATTERN_S = 60.0          # ... which takes itself off after this long
+STREAM_MODES = ("both", "either", "record_only")   # per phone: Stream AND Record, Stream OR Record, Record Only
 LOGO = "logo"          # engine source name of the current band's logo clip
 CONTACT_S = 15.0       # a phone silent for longer than this is not put on air
 POLL_WAIT = 4.0        # long-poll: answer at once on a change, else after this long (that is also the status cadence)
@@ -552,7 +553,7 @@ class App:
         return bool(self.s["show"])
 
     def _kept_out(self) -> set:
-        return {aid for aid, a in self.s["angles"].items() if not a.get("enabled", True) or a.get("guest")}   # guests: never auto
+        return {aid for aid, a in self.s["angles"].items() if not a.get("enabled", True) or a.get("guest") or self._either_now(a)}   # guests: never auto
 
     def _reply(self, aid: str, server_ip: str, cmds: List[dict]) -> dict:
         a = self.s["angles"][aid]
@@ -668,6 +669,7 @@ class App:
         """Run the Director and push the result to the engine; wake long-polls when anything a phone cares about changed."""
         st = self.engine.status()
         before = self._decision
+        self.director.set_kept_out(self._kept_out())      # Stream OR Record phones drop out when the show starts, back in when it stops
         smart = self._smart_pick if self.s["control"] == "smart" else None
         self._guest_turns(after=False)
         self.director.set_screens({aid: a.get("screen_role", "backdrop") for aid, a in self.s["angles"].items()
@@ -744,8 +746,15 @@ class App:
                 a["screen_role"] = fields["screen_role"]
             if "unlimited" in fields and a.get("guest"):
                 a["unlimited"] = bool(fields["unlimited"])  # a guest the director lets stay on the big screen as long as they like
+            if "stream_mode" in fields and not a.get("guest") and not a.get("screen"):
+                if fields["stream_mode"] not in STREAM_MODES:
+                    raise ValueError("stream_mode must be both, either or record_only")
+                a["stream_mode"] = fields["stream_mode"]
+                fields = dict(fields, enabled=fields["stream_mode"] != "record_only")
             if "enabled" in fields:
-                a["enabled"] = bool(fields["enabled"])     # False = "Keep out of the Stream"
+                a["enabled"] = bool(fields["enabled"])     # False = Record Only (the old "Keep out of the Stream")
+                if "stream_mode" not in fields:
+                    a["stream_mode"] = "both" if a["enabled"] else "record_only"
                 if not a["enabled"] and a.get("guest"):
                     self.director.feature(aid, False)      # blocking a guest takes them off the big screen now, however long their turn was
                 self.director.set_kept_out(self._kept_out())
@@ -830,10 +839,13 @@ class App:
         recording = bool(rs().get("recording")) if rs else False
         return UHD if self.s["show"] and recording else HD
 
-    @staticmethod
-    def _kept_out_cam(a: dict) -> bool:
-        """"Keep out of the Stream" on a camera of ours (not a guest, not a screen share)."""
-        return not a.get("guest") and not a.get("screen") and not a.get("enabled", True)
+    def _either_now(self, a: dict) -> bool:
+        """"Stream OR Record": while the show records, this phone only records (it still streams when only streaming)."""
+        return a.get("stream_mode") == "either" and bool(self.s["show"]) and not a.get("guest") and not a.get("screen")
+
+    def _kept_out_cam(self, a: dict) -> bool:
+        """Record Only ("Keep out of the Stream"), or Stream OR Record while the show records, on a camera of ours (not a guest or a screen)."""
+        return not a.get("guest") and not a.get("screen") and (not a.get("enabled", True) or self._either_now(a))
 
     def _rec_only(self, a: dict) -> bool:
         """Records, is never live (2026-11-25: one rule for every camera, so a phone and a USB camera look and act alike): kept out of the
@@ -2770,7 +2782,7 @@ class App:
                                "guest": bool(a.get("guest")), "remote": bool(a.get("remote")), "unlimited": bool(a.get("unlimited")),
                                "screen": bool(a.get("screen")), "screen_role": a.get("screen_role") if a.get("screen") else None,
                                "rec_only": self._rec_only(a),
-                               "audio_channels": a["audio_channels"], "enabled": a.get("enabled", True),
+                               "audio_channels": a["audio_channels"], "enabled": a.get("enabled", True), "stream_mode": a.get("stream_mode") or ("both" if a.get("enabled", True) else "record_only"),
                                "phone": v, "live": aid in live, "on_air": st.get("current") == aid,
                                "streaming": self._want_stream(aid), "failed": bool(self._decision and aid in self._decision.failed),
                                "featured": self._featured(aid),

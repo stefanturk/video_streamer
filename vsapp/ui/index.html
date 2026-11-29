@@ -1357,7 +1357,7 @@ function openSheet(id){
     <div class="row"><button class="btn" id="s_tilt">This phone is angled correctly</button></div>
     <div class="hint">Set the phone up the way you want it, then tap this. That tilt becomes the right one: "tipped over" is judged from it.</div>` : ""}
     <label>Stream</label>
-    <div class="row"><button class="btn" id="s_enable"></button>${a.kind === "phone" && (a.away || (a.phone && a.phone.offline)) ? `<button class="btn" id="s_forget" style="color:var(--bad)">Forget this phone</button>` : ""}</div>
+    <div class="row">${a.guest || a.screen ? `<button class="btn" id="s_enable"></button>` : `<div class="seg" id="s_smode" style="display:flex"><button data-v="both">Stream AND Record</button><button data-v="either">Stream OR Record</button><button data-v="record_only">Record Only</button></div>`}${a.kind === "phone" && (a.away || (a.phone && a.phone.offline)) ? `<button class="btn" id="s_forget" style="color:var(--bad)">Forget this phone</button>` : ""}</div>
     <div class="hint">Kept out: it keeps recording, and Auto and Smart never pick it, but a tap still puts it on.</div>
     <div class="row"><button class="btn go" id="s_done" style="margin-left:auto">Done</button></div>`);
   const sh = $("#sheet");
@@ -1367,7 +1367,8 @@ function openSheet(id){
     api("/api/cmd", {id, cmd:"zoom", value:+b.dataset.z}).then(() => updateSheetLive()); updateSheetLive(); };
   const tl = $("#s_tilt");
   if (tl) tl.onclick = () => api("/api/angle", {id, tilt_here: true}).then(() => toast("Saved: this tilt is the right one")).catch(() => toast("This phone has not reported its tilt yet"));
-  $("#s_enable").onclick = () => api("/api/angle", {id, enabled:!S.angles.find(x => x.id === id).enabled});
+  if ($("#s_smode")) $("#s_smode").onclick = e => { const b = e.target.closest("button"); if (b) api("/api/angle", {id, stream_mode: b.dataset.v}); };
+  if ($("#s_enable")) $("#s_enable").onclick = () => api("/api/angle", {id, enabled:!S.angles.find(x => x.id === id).enabled});
   $("#s_done").onclick = closeSheet;
   const fg = $("#s_forget");
   if (fg) fg.onclick = () => { if (confirm("Forget " + a.name + "? It comes back as new if it ever connects again.")) api("/api/angle", {id, forget: true}).then(() => { closeSheet(); toast("Forgotten"); }).catch(() => toast("It is connected: it can't be forgotten now")); };
@@ -1383,7 +1384,8 @@ function updateSheetLive(force){
     b.classList.toggle("on", at != null && Math.abs(at - z) < 0.05);
     b.style.display = (p.zoom_min == null || (z >= p.zoom_min - 0.1 && z <= p.zoom_max + 0.1)) ? "" : "none";
   }
-  $("#s_enable").textContent = a.screen ? (a.enabled ? "Block this screen" : "Let this screen show again")
+  if ($("#s_smode")) for (const b of $("#s_smode").children) b.classList.toggle("on", b.dataset.v === (a.stream_mode || "both"));
+  if ($("#s_enable")) $("#s_enable").textContent = a.screen ? (a.enabled ? "Block this screen" : "Let this screen show again")
                              : a.guest ? (a.enabled ? "Block this guest" : "Let this guest feature again")
                                         : (a.enabled ? "Keep out of the Stream" : "Put back in the Stream");
   // What is written on the mixer for each desk channel (index 0 = channel 1); the same list stage_lighting shows.

@@ -954,6 +954,23 @@ class AppTests(unittest.TestCase):
         self.app.set_angle("a", {"enabled": True})
         self.assertFalse(reply(recording=False)["record_only"])
 
+    def test_a_phone_has_three_stream_modes_and_or_means_stream_when_only_streaming(self):
+        reply = lambda: self.app.report(rep("a", recording=False), "1.2.3.4")
+        self.app.set_mode("stream"); reply()
+        self.app.set_angle("a", {"stream_mode": "either"})
+        self.assertFalse(reply()["record_only"])                    # streaming only: it streams
+        self.assertNotIn("a", self.app._kept_out())
+        self.app.set_mode("record")
+        self.assertTrue(reply()["record_only"])                     # the show records: this phone only records
+        self.assertIn("a", self.app._kept_out())                    # auto and smart leave it alone
+        self.app.set_angle("a", {"stream_mode": "record_only"})
+        self.assertFalse(self.app.s["angles"]["a"]["enabled"])
+        self.app.set_mode("stream")
+        self.assertTrue(reply()["record_only"])
+        self.app.set_angle("a", {"stream_mode": "both"})
+        self.assertTrue(self.app.s["angles"]["a"]["enabled"]); self.assertFalse(reply()["record_only"])
+        with self.assertRaises(ValueError): self.app.set_angle("a", {"stream_mode": "party"})
+
     def test_phones_that_follow_record_get_no_rec_commands(self):
         self.app.report(rep("a"), "1.2.3.4")
         self.app.start_show(); self.app.stop_show()

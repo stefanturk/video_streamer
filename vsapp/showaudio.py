@@ -73,6 +73,7 @@ class Relay:
     The quiet is decided on the live sound and this plays `delay_ms` behind it, so the band's first notes arrive after the gate opened."""
 
     SLACK_MS = 250
+    JITTER_MS = 100             # always hold at least this much: with a delay of 0 any late packet ran the buffer dry and the sound stuttered (aux, 2026-11-28)
     FADE_OUT_S, FADE_IN_S = 1.0, 0.15
     STEPS = 8                   # the fade moves in 8 small steps a block, not one jump (no zipper noise)
     QUIET_LEARN_PEAK = int(32767 * 10 ** (-40 / 20.0))   # the AGC keeps learning in the quiet from sound louder than this
@@ -80,6 +81,7 @@ class Relay:
     # mux that waits for the sound then held the picture back more and more: a delay that crept up to 10+ s (seen 2026-11-26). So catch up
     # (the sound is a few small blocks, it bursts through the pipe in no time) and only resync after a stall this long.
     PUMP_RESYNC_S = 5.0
+    LIGHTS_GAIN_DB = 20.0       # the lights' ui24 input gain (its limit), applied before their quiet line is judged
     METER_FALL_DB_S = 30.0      # the out meter's peak falls this fast
 
     def __init__(self, delay_ms: int = 0, agc: bool = True, clock: Callable[[], float] = time.monotonic):
@@ -88,7 +90,7 @@ class Relay:
         self.level_raw = 0      # the last incoming block's peak, before the AGC and the gate
         self._loud_at = None    # when an incoming block last peaked over the line
         self.delay_ms = max(0, int(delay_ms))
-        self.agc = Agc() if agc else None
+        self.agc = Agc(up_db_s=2.0) if agc else None
         self.buf = bytearray()
         self.primed = False
         self.lock = threading.Lock()
@@ -153,16 +155,18 @@ class Relay:
         self.level_raw = pk
         # the quiet is judged AFTER the AGC's gain: a desk sending -35 dB would otherwise never pass the line, stay "quiet", get muted
         # and (because the AGC stood still in the quiet) never be turned up: a lock that only "always play" broke (2026-11-26)
-        eff = pk * (10 ** (self.agc.gain_db / 20.0)) if self.agc else pk
+        # and at least as loud as the lights hear it: they lift the desk by their input gain (+20 dB) before they judge it (2026-11-28)
+        eff = pk * (10 ** (max(self.agc.gain_db, self.LIGHTS_GAIN_DB) / 20.0)) if self.agc else pk
         if eff > self.floor or self._loud_at is None:
             self._loud_at = now
         with self.lock:
             if not self.primed:
-                self.buf += bytes(self._bytes(self.delay_ms))
+                self.buf += bytes(self._bytes(max(self.delay_ms, self.JITTER_MS)))
                 self.primed = True
             self.buf += pcm
-            if len(self.buf) > self._bytes(self.delay_ms + self.SLACK_MS):
-                over = len(self.buf) - self._bytes(self.delay_ms)        # a backlog: skip back to the set delay in one jump
+            lead = max(self.delay_ms, self.JITTER_MS)
+            if len(self.buf) > self._bytes(lead + self.SLACK_MS):
+                over = len(self.buf) - self._bytes(lead)        # a backlog: skip back to the set delay in one jump
                 over -= over % FRAME_BYTES
                 del self.buf[:over]
             self.source = SOURCES.get(src, "")

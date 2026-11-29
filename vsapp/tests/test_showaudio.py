@@ -99,14 +99,20 @@ class RelayTests(unittest.TestCase):
         self.assertEqual(BLOCK * 4, len(b)); self.assertEqual(0, peak(b))
 
     def test_desk_packets_come_out_in_order_after_the_delay(self):
-        r = Relay(delay_ms=40, agc=False)
+        r = Relay(delay_ms=140, agc=False)
         pcm = tone(-6, BLOCK)
         for i in range(10):
             r.feed(packet(i, 48000, 2, 1, pcm))
         out = [r.next_block() for _ in range(12)]
-        self.assertEqual(0, peak(out[0]))                                          # the first 40 ms are the delay
+        self.assertEqual(0, peak(out[0]))                                          # the first 140 ms are the delay
         self.assertEqual(0, peak(out[1]))
-        self.assertGreater(peak(out[3]), 10000)
+        self.assertGreater(peak(out[8]), 10000)
+
+    def test_a_delay_of_zero_still_keeps_a_cushion_against_late_packets(self):
+        r = Relay(delay_ms=0, agc=False)
+        pcm = tone(-6, BLOCK)
+        r.feed(packet(0, 48000, 2, 1, pcm))
+        self.assertGreaterEqual(r.buffered_ms(), Relay.JITTER_MS)
 
     def test_the_aux_dongle_mono_at_44k1_becomes_48k_stereo(self):
         r = Relay(delay_ms=0, agc=False)

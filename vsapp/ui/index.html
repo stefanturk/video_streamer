@@ -243,7 +243,6 @@ body{display:grid;grid-template-columns:clamp(150px,15vw,210px) minmax(0,1fr) cl
   <div class="omtr" id="omtr" title="The show's sound (desk 7+8) against the quiet line. Tap for the sound settings."><i id="ol"></i><em id="qline"></em><span id="otxt"></span></div>
   <div class="acheck" id="acheck" hidden></div>
   <div class="nudge" id="nudge" hidden></div>
-  <button class="btn" id="hidebtn" title="Tuck away phones that are not connected">Hide offline</button>
 </aside>
 
 <aside class="side right">
@@ -354,7 +353,7 @@ function rigChip(){
 const driveLevel = lv => lv === "ok" ? "ok" : lv === "warn" ? "warn" : "bad";
 function paintDrive(){
   const e = $("#drivepill"), dv = S.drives; if (!e) return;
-  e.hidden = !dv; if (!dv) return;
+  e.hidden = !dv || dv.level === "ok"; if (e.hidden) return;
   e.className = "pill " + driveLevel(dv.level);
   e.innerHTML = `<span class="dot"></span>${esc(dv.banner)}`;
   e.onclick = openFiles;
@@ -436,17 +435,9 @@ addEventListener("keydown", e => {
   else if (k === "b") goBack();
   else if (k === "m" || k === "a" || k === "s") { const b = $(`#ctl button[data-v="${{m:"manual", a:"auto", s:"smart"}[k]}"]`); if (b && !b.disabled) b.click(); }
 });
-// Hide offline: phones that are not connected leave the strip (remembered on this device)
-let hideOffline = false; try { hideOffline = localStorage.getItem("vs_hide_offline") === "1"; } catch (e) {}
-let showAway = false;           // the phones from last time that have not come (hidden by themselves after 2 min): shown on request
-function paintHide(){
-  const all = (S && S.angles) || [], away = all.filter(a => a.hidden).length, n = all.filter(a => !a.guest && (a.away || (a.phone && a.phone.offline))).length, b = $("#hidebtn");
-  if (away && !hideOffline) { b.classList.toggle("go", showAway); b.textContent = showAway ? "Hide phones not here" : "Phones not here (" + away + ")"; b.style.display = ""; return; }
-  b.classList.toggle("go", hideOffline); b.textContent = hideOffline ? "Show offline" + (n ? " (" + n + ")" : "") : "Hide offline"; b.style.display = n || hideOffline ? "" : "none"; }
-$("#hidebtn").onclick = () => {
-  if ((S.angles || []).some(a => a.hidden) && !hideOffline) showAway = !showAway;
-  else { hideOffline = !hideOffline; try { localStorage.setItem("vs_hide_offline", hideOffline ? "1" : "0"); } catch (e) {} }
-  render(); paintHide(); };
+// Phones that are not here are always tucked away (no button since 2026-11-28)
+const hideOffline = true, showAway = false;
+function paintHide(){}
 // Back: like "last channel", the camera that was on before this one; again returns
 function goBack(){ api("/api/back", {}).then(() => toast("Back")).catch(() => {}); }      // key B (no button since 2026-11-19)
 // Panic: the logo on the TVs right now, and nothing changes until you tap a camera (the same as tapping the Logo tile)
@@ -811,7 +802,7 @@ function armLook(S){
 let actMax = 0;
 function paintActivity(){
   const a = S && S.activity, c = $("#actcard");
-  if (!a || !a.line || (a.state === "idle")) { c.hidden = true; return; }
+  if (!a || !a.line || a.state === "idle" || a.state === "done") { c.hidden = true; return; }
   c.hidden = false;
   c.className = "actcard " + ({done: "ok", copying: "ok", recording: "rec", paused: "warn"}[a.state] || "");
   $("#actline").textContent = a.line;

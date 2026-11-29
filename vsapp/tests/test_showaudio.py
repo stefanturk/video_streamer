@@ -108,6 +108,15 @@ class RelayTests(unittest.TestCase):
         self.assertEqual(0, peak(out[1]))
         self.assertGreater(peak(out[8]), 10000)
 
+    def test_two_sources_at_once_play_only_the_louder_one(self):
+        r = Relay(delay_ms=0, agc=False)
+        loud, faint = tone(-6, BLOCK), tone(-60, BLOCK)
+        for i in range(10):
+            r.feed(packet(i, 48000, 2, 1, faint))             # the desk's noise
+            r.feed(packet(i, 48000, 2, 2, loud))              # the aux dongle's music
+        self.assertEqual("aux", r.source)
+        self.assertLessEqual(r.buffered_ms(), 11 * BLOCK / 48.0 + Relay.JITTER_MS + 1)   # one source's blocks (plus the first faint one), not both
+
     def test_a_delay_of_zero_still_keeps_a_cushion_against_late_packets(self):
         r = Relay(delay_ms=0, agc=False)
         pcm = tone(-6, BLOCK)

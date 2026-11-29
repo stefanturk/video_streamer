@@ -239,8 +239,10 @@ body{display:grid;grid-template-columns:clamp(150px,15vw,210px) minmax(0,1fr) cl
   <div class="every" id="every"><button data-d="-1" aria-label="faster">−</button><b id="everytxt">every 6 s</b><button data-d="1" aria-label="slower">+</button></div>
   <div class="slabel">Backdrop</div>
   <button class="btn" id="abbtn" title="Auto backdrop: the backdrop comes on by itself when the band goes quiet, like the lights' Auto Dim">Auto backdrop</button>
-  <div class="slabel">Sound</div>
-  <div class="omtr" id="omtr" title="The show's sound (desk 7+8) against the quiet line. Tap for the sound settings."><i id="ol"></i><em id="qline"></em><span id="otxt"></span></div>
+  <div class="slabel">Sound in</div>
+  <div class="omtr" id="omtr" title="The sound coming in, against the quiet line. Tap for the sound settings."><i id="ol"></i><em id="qline"></em><span id="otxt"></span></div>
+  <div class="slabel">Sound out</div>
+  <div class="omtr" id="omtr2" title="The sound going out to the TVs and viewers, after the auto gain. It should peak near 0 dB. Tap for the sound settings."><i id="ol2"></i><em id="zline" style="right:0;left:auto"></em><span id="otxt2"></span></div>
   <div class="acheck" id="acheck" hidden></div>
   <div class="nudge" id="nudge" hidden></div>
 </aside>
@@ -412,7 +414,7 @@ $("#modeseg").onclick = e => {
   api("/api/mode", {mode: m}).then(() => toast(MODE_TOAST[m]));
 };
 $("#abbtn").onclick = () => api("/api/auto_backdrop", {on: !S.auto_backdrop}).then(() => toast(S.auto_backdrop ? "Auto backdrop off" : "Auto backdrop on: the backdrop comes on in the quiet"));
-$("#omtr").onclick = () => openSound();
+$("#omtr").onclick = () => openSound(); $("#omtr2").onclick = () => openSound();
 $("#ctl").onclick = e => { const b = e.target.closest("button"); if (b && !b.disabled) api("/api/control", {mode:b.dataset.v}); };
 $("#every").onclick = e => {
   const b = e.target.closest("button"); if (!b || !S) return;
@@ -755,7 +757,9 @@ function renderOut(){
   el.className = "omtr" + (L.cls ? " " + L.cls : "") + (S.audio && S.audio.silent ? " quiet" : "");
   const pc = v => Math.max(0, Math.min(100, v / m.max * 100)) + "%";
   $("#ol").style.width = m ? pc(meterLevel(m)) : L.w + "%"; $("#qline").style.display = m ? "" : "none"; if (m) $("#qline").style.left = pc(m.floor);
-  $("#otxt").textContent = L.text;
+  $("#otxt").textContent = m ? (meterLevel(m) < m.floor ? "quiet" : "playing") : L.text;
+  const o = outLook(S.sound), el2 = $("#omtr2");               // Sound out: the level after the gain, 0 dB at the right edge
+  if (el2) { el2.className = "omtr" + (o.cls ? " " + o.cls : ""); $("#ol2").style.width = o.w + "%"; $("#otxt2").textContent = o.text + (S.sound && S.sound.gain_db ? " · gain +" + Math.round(S.sound.gain_db) + " dB" : ""); }
   el.title = m ? "Sound in " + meterLevel(m) + " · quiet below " + m.floor + ". Tap for the sound settings." : "Tap for the sound settings.";
 }
 // the lights' slider curve (cubed: most of the useful range is under 5000)

@@ -28,8 +28,14 @@ done
 TAR="$(mktemp -t vsapp_pi).tgz"
 trap 'rm -f "$TAR"' EXIT
 items="vsapp vsswitch tools/soak.py tools/pi_preflight.sh tools/mac_helper.py tools/mixer_relay.py tools/pi_drive.sh tools/pi_avahi_videostreamer.service"
-[ -d assets ] && items="$items assets"
-[ -x tools/mediamtx/bin/mediamtx ] && items="$items tools/mediamtx" || echo "note: no MediaMTX (run tools/fetch_mediamtx.sh): the iPad preview stays on HLS"
+# The two heavy parts (assets 66 MB, MediaMTX 115 MB) change rarely: they are sent only when their content hash differs from the
+# one the Pi kept at its last install (2026-11-29: every install was shipping 128 MB through the router hop, 7-14 minutes).
+heavy=""
+[ -d assets ] && heavy="$heavy assets"
+[ -x tools/mediamtx/bin/mediamtx ] && heavy="$heavy tools/mediamtx" || echo "note: no MediaMTX (run tools/fetch_mediamtx.sh): the iPad preview stays on HLS"
+HEAVY_SHA="$(for h in $heavy; do find "$h" -type f ! -name .DS_Store | LC_ALL=C sort | while read -r f; do shasum -a 256 "$f"; done; done | shasum -a 256 | cut -d' ' -f1)"
+PI_SHA="$("$PISSH" 'cat ~/video_streamer/.heavy_sha 2>/dev/null; true' | tr -d '[:space:]')"
+if [ -n "$heavy" ] && [ "$HEAVY_SHA" = "$PI_SHA" ]; then echo "assets and MediaMTX: unchanged on the Pi, not sent"; SKIPHEAVY=1; else items="$items $heavy"; SKIPHEAVY=0; fi
 [ "$SIM" = 1 ] && items="$items out/sim"
 COPYFILE_DISABLE=1 tar czf "$TAR" --no-xattrs --exclude __pycache__ --exclude tests --exclude 'showlog.jsonl' $items
 want="$(shasum -a 256 "$TAR" | cut -d' ' -f1)"
@@ -47,6 +53,8 @@ sshpass -p "$PW" scp -q -o LogLevel=ERROR -o StrictHostKeyChecking=no \
 rm -rf /tmp/vsapp_new && mkdir -p /tmp/vsapp_new && tar xzf /tmp/vsapp_pi.tgz -C /tmp/vsapp_new
 python3 -m compileall -q /tmp/vsapp_new/vsapp /tmp/vsapp_new/vsswitch >/dev/null
 mkdir -p ~/video_streamer
+# MediaMTX not sent (unchanged): carry the Pi's own copy into the new tools folder, which replaces the old one whole
+if [ ! -e /tmp/vsapp_new/tools/mediamtx ] && [ -e ~/video_streamer/tools/mediamtx ]; then mkdir -p /tmp/vsapp_new/tools; cp -a ~/video_streamer/tools/mediamtx /tmp/vsapp_new/tools/mediamtx; fi
 for d in vsapp vsswitch tools assets out/sim; do
   [ -e /tmp/vsapp_new/\$d ] || continue
   mkdir -p ~/video_streamer/\$(dirname \$d)
@@ -54,6 +62,7 @@ for d in vsapp vsswitch tools assets out/sim; do
   mv /tmp/vsapp_new/\$d ~/video_streamer/\$d; rm -rf ~/video_streamer/\$d.old
 done
 rm -rf /tmp/vsapp_new /tmp/vsapp_pi.tgz
+echo $HEAVY_SHA > ~/video_streamer/.heavy_sha
 cat > /tmp/video_streamer.service <<'UNIT'
 [Unit]
 Description=host.local (phones -> TVs switcher)

@@ -13,7 +13,7 @@ class SmokeTest {
         val name = Regex("""versionName\s*=\s*"([^"]+)"""").find(gradle)!!.groupValues[1]
         val code = Regex("""versionCode\s*=\s*(\d+)""").find(gradle)!!.groupValues[1]
         assertEquals(name, BuildConfigVersion.NAME)
-        assertEquals("0.29", name)
-        assertEquals(name.substringAfter('.').toInt().toString(), code)      // 0.29 is versionCode 29
+        assertEquals("0.30", name)
+        assertEquals(name.substringAfter('.').toInt().toString(), code)      // 0.30 is versionCode 30
     }
 }

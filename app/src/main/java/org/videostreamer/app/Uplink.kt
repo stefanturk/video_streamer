@@ -290,4 +290,4 @@ class Uplink(private val ctx: Context, private val host: UplinkHost, private val
     companion object { const val TAG = "VSUplink" }
 }
 
-object BuildConfigVersion { const val NAME = "0.29" }      // keep in step with versionName in app/build.gradle.kts
+object BuildConfigVersion { const val NAME = "0.30" }      // keep in step with versionName in app/build.gradle.kts

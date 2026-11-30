@@ -6,6 +6,7 @@ import time
 import json
 import unittest
 
+from vsapp import autosend as autosend_mod
 from vsapp.app import App, DEFAULTS
 from vsapp.registry import Registry
 
@@ -54,6 +55,7 @@ class AppTests(unittest.TestCase):
         self.path = os.path.join(self.dir, "settings.json")
         self.app = App(self.path, self.eng, Registry(now=lambda: self.t[0]), self.audio, assets_dir=os.path.join(self.dir, "assets"),
                        now=lambda: self.t[0], srt_base=9000)
+        self.app.s["sync_until"] = 1e12                              # 2026-11-30: copying waits for "Start syncing"; these tests are about what happens after it
 
     def test_the_logo_log_says_why_it_came_on_and_left(self):
         a = self.app
@@ -591,6 +593,25 @@ class AppTests(unittest.TestCase):
         self.helper.archive = True; self.app.targets["mac"].info = {"archive": True}       # the 2TB was plugged into the Mac
         self.assertTrue(self.app.auto_send_tick()); self._wait_send()
         self.assertFalse(os.path.exists(self.vid)); self.assertFalse(os.path.exists(os.path.join(show, "Front.ts")))
+
+    def test_nothing_goes_to_the_mac_until_start_syncing_is_pressed(self):
+        self._auto_setup()
+        self.app.s["sync_until"] = None
+        self.assertFalse(self.app.auto_send_tick())
+        self.app.sync(all=True)
+        self.assertTrue(self.app.auto_send_tick()); self._wait_send()
+        self.assertTrue(any("VS_20261124_212152" in f for f in self._landed()))
+
+    def test_prioritize_sends_just_that_set_and_leaves_the_others(self):
+        show = self._auto_setup()
+        newer = os.path.join(self.rec_root, "20261125-212149"); os.makedirs(newer)
+        open(os.path.join(newer, "Front.ts"), "wb").write(b"z" * 5000)
+        self.app.s["sync_until"] = None
+        self.app.sync(first="20261125-212149")
+        self.assertTrue(self.app.auto_send_tick()); self._wait_send()
+        self.assertTrue(os.path.exists(os.path.join(show, "Front.ts")))             # the older set still waits
+        self.assertFalse(os.path.exists(os.path.join(newer, "Front.ts")))           # the prioritized one went
+        self.assertFalse(self.app.auto_send_tick())
 
     # --- 2026-11-25: show.json says what every file of a set is called on the 2TB -----------------------------------------
     def test_each_set_gets_a_show_json_that_goes_first_and_stays_on_the_pi(self):
@@ -3518,3 +3539,99 @@ class RelayCredentialTests(unittest.TestCase):
         self.app.tick()
         self.assertEqual(0.0, self.app.state()["turn"]["gb"])
         self.app.set_internet("code"); self.assertTrue(self.app.state()["public_open"])
+
+
+class SyncRuleTests(unittest.TestCase):
+    """2026-11-30 (the owner): copying waits for him. Start syncing allows every set that began before the press; Prioritize allows one set
+    and puts it first, and also resumes Pause. Nothing here reads the drive."""
+    SET1, SET2 = "20261124-212149", "20261125-212149"
+
+    def setUp(self):
+        self.dir = tempfile.mkdtemp(); self.t = [1000.0]
+        self.path = os.path.join(self.dir, "settings.json")
+        self.app = App(self.path, FakeEngine(), Registry(now=lambda: self.t[0]), FakeAudio(), assets_dir=os.path.join(self.dir, "assets"),
+                       now=lambda: self.t[0], srt_base=9000)
+        self.app.s["sets"] = {self.SET1: {"start": autosend_mod.show_start(self.SET1)}, self.SET2: {"start": autosend_mod.show_start(self.SET2)}}
+        self.f1 = {"id": 1, "name": "VS_20261124_212152.mp4", "size": 5, "t": autosend_mod.show_start(self.SET1) + 3}
+        self.f2 = {"id": 2, "name": "VS_20261125_212152.mp4", "size": 5, "t": autosend_mod.show_start(self.SET2) + 3}
+
+    def test_by_default_every_set_waits(self):
+        self.assertEqual([0, 0], [self.app._gate("a", self.f1), self.app._gate("a", self.f2)])
+        self.assertEqual(0, self.app.collector.waiting("a"))
+
+    def test_start_syncing_allows_sets_that_exist_now_but_not_one_recorded_later(self):
+        self.app.sync(all=True)
+        self.assertEqual([1, 1], [self.app._gate("a", self.f1), self.app._gate("a", self.f2)])
+        later = {"id": 9, "name": "x.mp4", "size": 5, "t": time.time() + 3600}
+        self.assertEqual(0, self.app._gate("a", later))
+
+    def test_prioritize_allows_one_set_first_and_leaves_the_other(self):
+        self.app.sync(first=self.SET2)
+        self.assertEqual([0, 2], [self.app._gate("a", self.f1), self.app._gate("a", self.f2)])
+
+    def test_prioritize_and_start_syncing_both_end_a_pause(self):
+        self.app.pause_copy(True); self.app.sync(first=self.SET1)
+        self.assertFalse(self.app.collector.paused)
+        self.app.pause_copy(True); self.app.sync(all=True)
+        self.assertFalse(self.app.collector.paused)
+
+    def test_a_file_from_no_set_is_allowed_by_start_syncing(self):
+        stray = {"id": 9, "name": "x.mp4", "size": 5, "t": autosend_mod.show_start(self.SET1) - 5 * 86400}
+        self.assertEqual(0, self.app._gate("a", stray))
+        self.app.sync(all=True)
+        self.assertEqual(1, self.app._gate("a", stray))
+
+    def test_the_choice_survives_a_restart(self):
+        self.app.sync(first=self.SET1); self.app.sync(all=True)
+        again = App(self.path, FakeEngine(), Registry(now=lambda: self.t[0]), FakeAudio(), assets_dir=os.path.join(self.dir, "assets"),
+                    now=lambda: self.t[0], srt_base=9000)
+        self.assertEqual("20261124-212149", again.s["sync_first"]); self.assertTrue(again.s["sync_until"])
+        self.assertEqual(2, again._gate("a", self.f1))
+
+    def test_a_set_that_does_not_exist_is_refused(self):
+        with self.assertRaises(ValueError): self.app.sync(first="nonsense")
+        with self.assertRaises(ValueError): self.app.sync(first=["x"])
+
+    def test_pressing_during_a_show_is_remembered_but_nothing_moves(self):
+        self.app.s["show"] = True
+        self.app.sync(all=True)
+        self.assertEqual([], self.app.collector.state_for("a", True))
+
+    def test_the_activity_line_says_what_waits_and_never_the_word_safe(self):
+        self.app.mac = type("M", (), {"base": "http://x", "ready": lambda s: True, "info": {"archive": True}})()
+        self.app.registry.report({"id": "a", "model": "Pixel", "streaming": False, "files": [self.f1, self.f2]})
+        self.app.s["angles"]["a"] = {"name": "Pixel 8a", "order": 0}
+        v = self.app._activity_view()
+        self.assertEqual("held", v["state"]); self.assertIn("2 sets waiting", v["line"]); self.assertNotIn("safe", v["line"].lower())
+        self.app.sync(all=True)
+        self.assertNotEqual("held", self.app._activity_view()["state"])
+
+    def test_a_phone_that_joins_low_on_room_with_battery_copies_before_any_show(self):
+        self.app.mac = type("M", (), {"base": "http://x", "ready": lambda s: True, "announce": lambda s, *a: True, "info": {}})()
+        r = self.app.report({"id": "a", "model": "Pixel", "recording": False, "streaming": False, "battery_pct": 80, "storage_minutes_left": 15,
+                             "files": [self.f1]}, "1.2.3.4")
+        self.assertEqual([1], [x["id"] for x in r["collect"]])
+        r = self.app.report({"id": "b", "model": "Pixel", "recording": False, "streaming": False, "battery_pct": 80, "storage_minutes_left": 400,
+                             "files": [self.f2]}, "1.2.3.4")
+        self.assertEqual([], r["collect"])
+
+    def test_files_view_says_which_sets_wait_and_what_moves_now(self):
+        self.app.mac = type("M", (), {"base": "http://x", "ready": lambda s: True, "announce": lambda s, *a: True, "info": {}})()
+        self.app.s["angles"]["a"] = {"name": "Pixel 8a", "order": 0}
+        rec = os.path.join(self.dir, "rec")
+        for n in (self.SET1, self.SET2):
+            os.makedirs(os.path.join(rec, n))
+        self.app.engine.recorder = type("R", (), {"root": rec})()
+        self.app.registry.report({"id": "a", "model": "Pixel", "streaming": False, "files": [self.f1, self.f2]})
+        v = self.app.files_view()
+        self.assertEqual([], v["now"])
+        self.assertTrue(all(c["state"] == "held" and not c["allowed"] for c in v["shows"]))
+        self.app.sync(first=self.SET2)
+        self.app.collector.state_for("a", False)                                  # the phone is handed the prioritized file
+        self.app.registry.report({"id": "a", "model": "Pixel", "streaming": False, "files": [self.f1, self.f2],
+                                  "uploads": [{"id": 2, "name": "VS_20261125_212152.mp4", "sent": 2, "size": 5}]})
+        v = self.app.files_view()
+        by = {c["id"]: c for c in v["shows"]}
+        self.assertEqual(("held", False), (by[self.SET1]["state"], by[self.SET1]["allowed"]))
+        self.assertEqual(("copying", True, True), (by[self.SET2]["state"], by[self.SET2]["allowed"], by[self.SET2]["first"]))
+        self.assertEqual([("phone", 40)], [(n["from"], n["pct"]) for n in v["now"]])

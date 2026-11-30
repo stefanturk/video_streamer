@@ -74,7 +74,10 @@ AWAY_HIDE_S = 120.0       # a phone from last time that has not come this long a
 MISSED_SHOWS_FORGET = 3   # shows in a row without a phone, then it is forgotten
 DEFAULTS = {"show": False, "live": False, "show_started": None, "output": "hdmi", "control": "auto", "band": None, "interval": 6.0, "silence_s": 4.0, "snapshot_every": 30,
             "size": "1080p", "angles": {}, "backdrop_set": {}, "auto_backdrop": True, "logo_on": {}, "watch_access": "off", "audio_delay_ms": 0, "hdmi_force": False, "hdmi_mode": "auto", "usb_cam_port": None, "quiet_mute": True, "film_code": "", "film_no_code": False, "guests_open": True, "public_open": False, "film_open": False,
-            "copy_paused": False,       # the Pause button for automatic copying (2026-11-24)
+            "copy_paused": False,       # the Pause button for copying (2026-11-24)
+            "sync_until": None,         # 2026-11-30: "Start syncing" was pressed at this time: sets that began before it may copy (None = nothing copies)
+            "sync_sets": [],            # sets allowed one by one (Prioritize)
+            "sync_first": "",           # the prioritized set: it goes first
             "next_set": {"band": "", "where": ""},      # 2026-11-25: who plays the next set, and where (picked in Files)
             "sets": {},                 # set id -> {start, stop, band, where, cameras, desk}: what show.json names each set
             "desk_names": {},           # USB channel -> the desk's name, last read
@@ -186,7 +189,10 @@ class App:
                                    busy=self._copy_busy)
         # 2026-11-24 (the owner): copying runs by itself (show by show, paused while recording); a copied file is cleared off the phone
         self.collector.auto = True
+        self.collector.gate = self._gate                       # 2026-11-30: but only what he started (Start syncing / Prioritize)
         self.collector.paused = bool(self.s.get("copy_paused"))
+        self._drive_shows: list = []                           # the recording drive's show names, kept by refresh_activity (the gate must not read the drive)
+        self._send_yield = threading.Event()                   # a prioritized set is waiting: the running send stops after the file it is on
         self._clear_told: Dict[tuple, float] = {}  # (phone, file id) -> when the phone was last asked to clear that copied file
         self._told_collect: Dict[str, list] = {}  # last `collect` state each phone was given
         self._serving = False
@@ -1552,7 +1558,7 @@ class App:
                     continue
                 st = self.collector.file_state(pid, f)
                 sent = int((ups.get(f["id"]) or {}).get("sent") or 0) if st == "copying" else 0
-                out.append({"from": "phone", "to": to, "source": name, "name": f["name"], "size": int(f["size"]),
+                out.append({"from": "phone", "pid": pid, "to": to, "source": name, "name": f["name"], "size": int(f["size"]),
                             "left": max(0, int(f["size"]) - sent), "t": autosend_mod.name_time(f["name"]) or f.get("t") or 0,
                             "state": st, "away": self.registry.age(pid) is None or self.registry.age(pid) > OFFLINE_S})
         return sorted(out, key=lambda x: (x["state"] != "copying", x["t"]))
@@ -1598,6 +1604,7 @@ class App:
         if self.s["show"]:
             return
         try:
+            self._drive_shows = list(self._shows_on_drive())
             self._activity_cache = self._activity_view()
         except Exception as e:                        # a drive hiccup must never break the bar
             print("activity error:", e, flush=True)
@@ -1606,7 +1613,10 @@ class App:
         link = self.targets.get("mac")
         ready = link is not None and bool(link.ready())
         archive = ready and bool((getattr(link, "info", None) or {}).get("archive"))
-        ph, pi = self._phone_items(), self._pi_items()
+        ph_all, pi_all = self._phone_items(), self._pi_items()
+        ph = [x for x in ph_all if x["state"] in ("copying", "queued") or self.collector._allowed(x["pid"], {"name": x["name"], "t": x["t"]})]
+        pi = [x for x in pi_all if self._show_level(x["show"]) > 0]
+        held = ({self._set_of_time(x["t"]) for x in ph_all if x not in ph} | {x["show"] for x in pi_all if x not in pi})
         sd = self._send
         if sd.get("running") and sd.get("file"):
             for x in pi:
@@ -1627,9 +1637,11 @@ class App:
             state, line = "recording", "Recording · copying waits until Stop show" + (f" ({nf}, {amount})" if n else "")
         elif self.collector.paused:
             state, line = "paused", f"Copying paused · {nf}, {amount} waiting" if n else "Copying paused"
+        elif not n and held:
+            state, line = "held", f"{len(held)} set{'' if len(held) == 1 else 's'} waiting · tap Start syncing"
         elif not n:
             state = "done"
-            line = "Everything is safe on the 2TB ✓" if archive else ("Everything is copied ✓" if ready else "All copied to PI RECORD ✓")
+            line = "Everything is on the 2TB ✓" if archive else ("Everything is copied ✓" if ready else "All copied to PI RECORD ✓")
         elif not ph and not ready:
             state, line = "waiting", f"On PI RECORD · {nf}, {amount} go to the 2TB once the Mac is here"
         else:
@@ -1696,7 +1708,7 @@ class App:
             rels.update(got.get(show, {}))
             for rel in r:
                 rels.setdefault(rel, None)
-            video, wavs, gaps, a_size = [], [], 0, 0
+            video, wavs, gaps, a_size, a_done = [], [], 0, 0, 0
             for rel, path in sorted(rels.items()):
                 if rel in autosend_mod.NOT_WORK:
                     continue
@@ -1704,7 +1716,7 @@ class App:
                 size = os.path.getsize(path) if here else int((r.get(rel) or [0])[0])
                 if " Audio/" in rel:
                     if rel.endswith(".wav"):
-                        wavs.append(place(rel) if not here or rel in r else None); a_size += size
+                        wavs.append(place(rel) if not here or rel in r else None); a_size += size; a_done += size if wavs[-1] else 0
                     elif rel.endswith("gaps.log") and here:
                         try:
                             with open(path) as fh:
@@ -1723,10 +1735,15 @@ class App:
             for x in on_phone.get(show, []):
                 if not any(v["name"] == x["name"] for v in video):
                     video.append({"source": x["source"], "name": x["name"], "size_gb": round(x["size"] / 1e9, 2), "phone": True,
-                                  "pi": False, "mac": None, "state": x["state"]})
+                                  "pi": False, "mac": None, "state": x["state"],
+                                  "pct": round(100 * (x["size"] - x["left"]) / x["size"]) if x["size"] else 0})
             audio = None
+            sd = self._send
+            moving = bool(sd.get("running") and sd.get("show") == show)
             if wavs:
+                inflight = int(sd.get("bytes_done") or 0) if moving and str(sd.get("file") or "").lower().endswith(".wav") else 0
                 audio = {"channels": len(wavs), "size_gb": round(a_size / 1e9, 2), "gaps": gaps,
+                         "pct": min(100, round(100 * (a_done + inflight) / a_size)) if a_size else 0,
                          "mac": "2tb" if all(w == "2tb" for w in wavs) else (None if any(w is None for w in wavs) else "mac")}
             places = [v["mac"] for v in video] + ([audio["mac"]] if audio else [])
             status = ("safe" if places and all(p == "2tb" for p in places) else "on_mac" if places and all(places) else
@@ -1737,8 +1754,12 @@ class App:
             t0 = st.get("start") or autosend_mod.show_start(show)
             title = (f"{band} at {where}" if band and where else band or where or
                      ("Phone videos from no set" if show.startswith("Other ") else setnames.UNNAMED_SET))
+            level = self._show_level(show)
+            copying = moving or any(v.get("state") == "copying" for v in video)
+            state = "done" if status == "safe" else "copying" if copying else "waiting" if level else "held"
             cards.append({"id": show, "title": title, "when": setnames.title(t0) if t0 else show, "band": band, "where": where,
-                          "set": folder_name, "video": video, "audio": audio, "status": status})
+                          "set": folder_name, "video": video, "audio": audio, "status": status,
+                          "state": state, "allowed": level > 0, "first": level == 2})
         return cards
 
     # --- 2026-11-25: set names (band and where) and show.json --------------------------------------------------------------
@@ -1917,6 +1938,63 @@ class App:
                     print("show.json: cannot write", show, e, flush=True)
         return written
 
+    # --- 2026-11-30 (the owner): copying waits for "Start syncing" / "Prioritize" -------------------------------------------------
+    def _set_of_time(self, t: float) -> str:
+        """Which set a phone file that started at `t` belongs to (the same window as autosend.assign), else its "Other <day>" group.
+        From the saved sets and the cached drive list only: this runs under the collector's lock on every phone report."""
+        names = set(self.s.get("sets") or {}) | set(self._drive_shows)
+        starts = sorted((st, n) for n in names for st in [autosend_mod.show_start(n)] if st is not None)
+        home = None
+        for i, (st, n) in enumerate(starts):
+            nxt = starts[i + 1][0] if i + 1 < len(starts) else None
+            if st - autosend_mod.EARLY_S <= t <= st + autosend_mod.LONGEST_S and (nxt is None or t < nxt - autosend_mod.EARLY_S):
+                home = n
+        return home or "Other " + setnames.night_date(t)
+
+    def _gate(self, pid: str, f: dict) -> int:
+        """0 this file's set waits for a press, 1 it may copy, 2 it belongs to the prioritized set."""
+        t = autosend_mod.name_time(f.get("name") or "") or f.get("t") or 0
+        home = self._set_of_time(t)
+        if home == self.s.get("sync_first"):
+            return 2
+        until = self.s.get("sync_until")
+        if home in (self.s.get("sync_sets") or []) or (until is not None and t <= until):
+            return 1
+        return 0
+
+    def _show_level(self, show: str) -> int:
+        """The same for a whole show folder on the drive (what auto_send_tick sends)."""
+        if show == self.s.get("sync_first"):
+            return 2
+        until, st = self.s.get("sync_until"), autosend_mod.show_start(show)
+        if show in (self.s.get("sync_sets") or []) or (until is not None and (st is None or st <= until)):
+            return 1
+        return 0
+
+    def sync(self, all: bool = False, first=None) -> dict:
+        """Start syncing (`all`): every set that began before now may copy. Prioritize (`first` = a set id): just that set, before the rest.
+        Both end a Pause. Nothing moves during a show; the choice is kept for after it."""
+        if first is not None:
+            if not isinstance(first, str) or not first or len(first) > 80 or "/" in first:
+                raise ValueError("bad set")
+            self._drive_shows = list(self._shows_on_drive())          # a button press may look at the drive (the phone gate never does)
+            known = set(self.s.get("sets") or {}) | set(self._drive_shows)
+            if first not in known and not first.startswith("Other "):
+                raise ValueError("unknown set")
+        with self.lock:
+            if all:
+                self.s["sync_until"] = time.time()
+            if first is not None:
+                if first not in self.s["sync_sets"]:
+                    self.s["sync_sets"] = list(self.s["sync_sets"]) + [first]
+                if self.s.get("sync_first") != first and self._send.get("running") and self._send.get("show") != first:
+                    self._send_yield.set()                   # the file moving now finishes, then this set goes
+                self.s["sync_first"] = first
+            self.collector.paused = False; self.s["copy_paused"] = False
+            self._save(); self.changed.notify_all()
+        self.log("sync", all=bool(all), first=first or "")
+        return {"ok": True}
+
     def auto_send_tick(self) -> bool:
         """2026-11-24 (the owner): whenever nothing records, the Mac helper is ready and copying is not paused, send the oldest show with
         anything not yet on the Mac (its folder plus its phones' 4K). The Pi's copy is cleared only when the helper is the archive (the 2TB).
@@ -1941,7 +2019,10 @@ class App:
         archive = bool((getattr(link, "info", None) or {}).get("archive"))
         now = time.monotonic()
         backoff = getattr(self, "_send_backoff", {})
-        for show in sorted(self._shows_on_drive(), key=lambda n: (autosend_mod.show_start(n) or 0, n)):
+        self._drive_shows = list(self._shows_on_drive())
+        for show in sorted(self._drive_shows, key=lambda n: (0 if self._show_level(n) == 2 else 1, autosend_mod.show_start(n) or 0, n)):
+            if self._show_level(show) == 0:
+                continue                                  # not started by the owner (Start syncing / Prioritize)
             extras = got.get(show, {})
             todo = [rel for rel, _ in autosend_mod.pending_files(os.path.join(root, show), extras, rec.get(show, {}), archive)
                     if backoff.get((show, rel), (0, 0))[1] <= now]
@@ -1969,7 +2050,7 @@ class App:
             folder = os.path.join(self._rec_root(), show)
             if not os.path.isdir(folder):
                 raise ValueError("that show is not on the recording drive")
-            self._send_stop.clear()
+            self._send_stop.clear(); self._send_yield.clear()
             self._send = {"running": True, "show": show, "file": "", "n": 0, "of": 0, "verified": [], "failed": [], "deleted": [], "cancelled": False}
             base, key = link.base, link.key
             # Clearing the Pi's copy needs a fresh token every time, so the helper must confirm the bytes now, not an old receipt.
@@ -1981,7 +2062,8 @@ class App:
         def run():
             try:
                 r = sender_mod.send_show(folder, base, key, secret, delete_after=bool(delete_after), progress=progress, cancelled=stop_when,
-                                         extras=extras, skip=skip, _before_piece=self._piece_sent)
+                                         extras=extras, skip=skip, _before_piece=self._piece_sent,
+                                         between=(self._send_yield.is_set if auto else None))
                 out = {"verified": r.verified, "failed": [list(f) for f in r.failed], "deleted": r.deleted, "cancelled": r.cancelled}
                 bo = getattr(self, "_send_backoff", {})
                 self._send_backoff = bo
@@ -2109,6 +2191,30 @@ class App:
             n = 0
         return {"count": n, "show": tag}
 
+    def _now_view(self, shows: list) -> list:
+        """What is moving right now, for the top of Files: the phone upload and/or the Pi's send to the 2TB. [] when nothing is."""
+        title = {c["id"]: c["title"] + " · " + (c["when"] or "") for c in shows}
+        out = []
+        for pid in list(self.collector._active):
+            cur, last = self.collector._active.get(pid) or {}, self.registry.last_of(pid) or {}
+            up = next((u for u in last.get("uploads", []) if u.get("id") == cur.get("id")), None)
+            f = next((x for x in self.registry.files_of(pid) if x["id"] == cur.get("id")), None)
+            if not up or not cur.get("size"):
+                continue
+            sid = self._set_of_time(autosend_mod.name_time(cur.get("name", "")) or (f or {}).get("t") or 0)
+            out.append({"from": "phone", "set": title.get(sid, sid), "what": (self.s["angles"].get(pid) or {}).get("name") or pid,
+                        "to": self._phone_dest_name(), "pct": min(100, round(100 * up["sent"] / cur["size"])),
+                        "bps": self.collector.speed(pid), "eta_s": self.collector.eta(pid)})
+        sd = self._send
+        if sd.get("running"):
+            show, name = sd.get("show"), str(sd.get("file") or "")
+            card = next((c for c in shows if c["id"] == show), None)
+            wav = name.lower().endswith(".wav")
+            pct = (card or {}).get("audio", {}) and card["audio"].get("pct") if wav else (round(100 * max(0, (sd.get("n") or 1) - 1) / sd["of"]) if sd.get("of") else 0)
+            out.append({"from": "pi", "set": title.get(show, show), "what": "Multitrack audio package" if wav else name, "to": "2TB",
+                        "pct": pct or 0, "bps": getattr(self, "_mac_bps", None), "eta_s": None, "file": f"file {sd.get('n')} of {sd.get('of')}"})
+        return out
+
     def files_view(self) -> dict:
         """Everything the Files sheet and the Show over checklist need: per phone, each file with where it is, and what blocks it."""
         guest_videos = self._guest_videos()                   # a directory listing on the USB drive: never while holding the lock
@@ -2136,7 +2242,7 @@ class App:
                     "show": bool(self.s["show"]),
                     "guest_videos": guest_videos, "sending": self.send_view(),
                     "drives": self.drives_view(),
-                    "pi_record": self._pi_record_state(), "shows": shows, "activity": self.activity_view(),
+                    "pi_record": self._pi_record_state(), "shows": shows, "activity": self.activity_view(), "now": self._now_view(shows),
                     "naming": self.naming_view()}
 
     def _pi_record_state(self) -> dict:

@@ -588,6 +588,8 @@ def make_handler(app):
                     app.stop_collect()
                 elif path == "/api/copy/pause":                        # Pause / Resume all copying (it runs by itself otherwise)
                     app.pause_copy(body.get("on") is True)
+                elif path == "/api/sync":                              # Start syncing (all) / Prioritize (first = a set id): copying waits for it
+                    app.sync(all=body.get("all") is True, first=body.get("first"))
                 elif path == "/api/mac":
                     app.set_mac(str(body.get("url", "")), str(body.get("key", "")))
                 elif path == "/api/target":

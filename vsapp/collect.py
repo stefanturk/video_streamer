@@ -19,6 +19,7 @@ from vsswitch.durable import write_atomic
 
 MAX_ACTIVE = 1          # the Wi-Fi and the Pi's card are shared, so two phones at once finish no sooner in total; one at a time gets the neediest safe first
 LOW_BATTERY = 20        # % (not charging): this phone copies before the oldest show
+LOW_ROOM_COPY_MIN = 60   # minutes of recording left under which a phone with battery copies by itself, set started or not
 LOW_ROOM_MIN = 30       # minutes of recording left on the phone: likewise
 STALL_S = 90            # the phone with the slot reports but its upload has not moved this long (too hot, a stuck app): the slot moves on
 FRESH_S = 30            # a phone that has not reported for this long cannot take the slot (it may be gone) and does not hold it from one that is there
@@ -37,6 +38,9 @@ class Collector:
         self.busy, self.on_copied = busy, on_copied
         self.auto = False                              # queue every finished file by itself (the app turns it on)
         self.paused = False                            # the Pause button: nothing is handed out
+        # 2026-11-30 (the owner): copying is NOT automatic. gate(pid, file) -> 0 the file's set waits for a press, 1 it may copy, 2 it is the
+        # prioritized set (first). None = everything may copy. An explicit request() bypasses it.
+        self.gate: Optional[Callable[[str, dict], int]] = None
         self._lock = threading.RLock()
         self._queue: Dict[str, List[int]] = {}        # pid -> file ids still to copy, in order
         self._active: Dict[str, dict] = {}            # pid -> the entry its reply carries now
@@ -199,16 +203,29 @@ class Collector:
         low = (pct is not None and pct < LOW_BATTERY and not last.get("charging")) or (sm is not None and sm < LOW_ROOM_MIN)
         files = {x["id"]: x for x in self.registry.files_of(pid)}
         head = next((files[i] for i in self._queue.get(pid, []) if i in files), None)
-        return (0 if low else 1, (head or {}).get("t") or 1e18, 1 if last.get("charging") else 0, 101 if pct is None else pct,
+        first = any(self._level(pid, files[i]) == 2 for i in self._queue.get(pid, []) if i in files)
+        return (0 if low else 1, 0 if first else 1, (head or {}).get("t") or 1e18, 1 if last.get("charging") else 0, 101 if pct is None else pct,
                 1e9 if sm is None else sm, self._asked.get(pid, 0))
 
     def _auto_queue(self, pid: str):
         """`auto`: every finished, uncopied file this phone reports is queued (request() skips what is queued or copied already)."""
         if not self.auto or self.registry.age(pid) is None:
             return
-        files = self.registry.files_of(pid)
-        if any(not x.get("pending") and not self.is_verified(pid, x) for x in files):
-            self.request(pid)
+        files = [x for x in self.registry.files_of(pid) if not x.get("pending") and not self.is_verified(pid, x) and self._allowed(pid, x)]
+        if files:
+            self.request(pid, [x["id"] for x in sorted(files, key=lambda x: (x.get("t") or 0, x["id"]))])
+
+    def _level(self, pid: str, x: dict) -> int:
+        return 1 if self.gate is None else int(self.gate(pid, x))
+
+    def _roomy_enough(self, pid: str) -> bool:
+        """A phone nearly out of room that still has battery copies by itself: its space will be re-used (2026-11-30)."""
+        last = self.registry.last_of(pid) or {}
+        pct, sm = last.get("battery_pct"), last.get("storage_minutes_left")
+        return sm is not None and sm < LOW_ROOM_COPY_MIN and (pct is None or pct >= LOW_BATTERY or bool(last.get("charging")))
+
+    def _allowed(self, pid: str, x: dict) -> bool:
+        return self._level(pid, x) > 0 or self._roomy_enough(pid)
 
     def _fresh(self, p: str) -> bool:
         a = self.registry.age(p)
@@ -314,6 +331,8 @@ class Collector:
                     q.pop(0)                                                 # gone from the phone, or copied meanwhile
                 if not q:
                     return []
+                if self.gate is not None:                                    # the prioritized set's files go first (the running file is never cut)
+                    q.sort(key=lambda i: 0 if i in files and self._level(pid, files[i]) == 2 else 1)
                 x = files[q[0]]
                 token = self._token(pid, x, link)
                 if not link.announce(pid, x, token):

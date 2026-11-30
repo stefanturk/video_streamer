@@ -168,7 +168,8 @@ def send_file(link: _Link, token: str, pid: str, fid: int, name: str, path: str,
 def send_show(show_dir: str, base: str, key: str, secret: str, delete_after: bool = False, piece: int = PIECE,
               progress: Optional[Callable[[str, int, int], None]] = None, cancelled: Callable[[], bool] = lambda: False,
               retries: int = 5, wait: float = 2.0, _before_piece: Optional[Callable] = None,
-              extras: Optional[Dict[str, str]] = None, skip: Optional[Dict[str, list]] = None, filing_wait_s: float = FILING_WAIT_S) -> Result:
+              extras: Optional[Dict[str, str]] = None, skip: Optional[Dict[str, list]] = None, filing_wait_s: float = FILING_WAIT_S,
+              between: Optional[Callable[[], bool]] = None) -> Result:
     """Send every finished file of a show folder, one file at a time. Files go to the helper under the show's folder name.
     `extras` {rel: path}: files that live elsewhere but belong to this show (its phones' 4K as "Phones/<phone>/<name>").
     `skip` {rel: [size, mtime]}: files already sent as they are now (a Result.sent from before) are not sent again."""
@@ -192,7 +193,7 @@ def send_show(show_dir: str, base: str, key: str, secret: str, delete_after: boo
     os.replace(manifest + ".tmp", manifest)
     order = [(n, rel) for n, rel in files.items()] + [(MANIFEST, MANIFEST)]
     for idx, (name, rel) in enumerate(order, 1):
-        if cancelled():
+        if cancelled() or (between is not None and between()):     # between files only: a file that has started is finished
             res.cancelled = True
             break
         path = extras.get(rel) or os.path.join(show_dir, rel)

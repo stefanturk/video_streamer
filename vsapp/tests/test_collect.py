@@ -345,3 +345,66 @@ class AutoCollectTests(unittest.TestCase):
         self.c.state_for("a", False)
         self.c.verified("a", 1, f(1)["name"], f(1)["size"], "e" * 64)
         self.assertEqual([("a", 1)], self.copied)
+
+
+class SyncGateTests(unittest.TestCase):
+    """2026-11-30 (the owner): copying does not run by itself any more. `gate(pid, file)` says 0 = this file's set waits, 1 = it may copy,
+    2 = it is the set he prioritized (goes first). A phone nearly out of room that still has battery copies anyway (it will be re-used)."""
+    def setUp(self):
+        self.t = [1000.0]
+        self.reg = Registry(now=lambda: self.t[0]); self.mac = FakeMac()
+        self.c = Collector(self.reg, lambda: self.t[0], lambda *a, **k: None, lambda: self.mac, None)
+        self.c.auto = True
+        self.rule = {}                                                     # file t -> 0/1/2
+        self.c.gate = lambda pid, x: self.rule.get(x["t"], 0)
+
+    def phone(self, pid, files, **kw):
+        self.reg.report({"id": pid, "model": "Pixel", "files": files, "streaming": False, **kw})
+
+    def test_a_set_that_was_not_started_copies_nothing(self):
+        self.phone("a", [f(1, t=1000)])
+        self.assertEqual([], self.c.state_for("a", False))
+        self.assertEqual(0, self.c.waiting("a"))
+
+    def test_an_allowed_set_copies(self):
+        self.rule[1000] = 1
+        self.phone("a", [f(1, t=1000), f(2, t=9000)])
+        self.assertEqual([1], [x["id"] for x in self.c.state_for("a", False)])
+
+    def test_the_prioritized_set_goes_before_an_older_one(self):
+        self.rule.update({1000: 1, 9000: 2})
+        self.phone("a", [f(1, t=1000), f(2, t=9000)])
+        self.assertEqual(2, self.c.state_for("a", False)[0]["id"])
+
+    def test_the_prioritized_set_of_another_phone_goes_first(self):
+        self.rule.update({1000: 1, 9000: 2})
+        self.phone("old", [f(1, t=1000)], battery_pct=90); self.phone("new", [f(1, t=9000)], battery_pct=90)
+        self.assertEqual([], self.c.state_for("old", False))
+        self.assertTrue(self.c.state_for("new", False))
+
+    def test_the_file_already_moving_is_not_cut_off_by_a_prioritize(self):
+        self.rule[1000] = 1
+        self.phone("a", [f(1, t=1000), f(2, t=9000)])
+        self.assertEqual(1, self.c.state_for("a", False)[0]["id"])
+        self.rule[9000] = 2
+        self.assertEqual(1, self.c.state_for("a", False)[0]["id"])         # finishes first
+        self.c.verified("a", 1, f(1)["name"], f(1)["size"], "a" * 64)
+        self.assertEqual(2, self.c.state_for("a", False)[0]["id"])
+
+    def test_a_phone_low_on_room_with_battery_copies_by_itself(self):
+        self.phone("a", [f(1, t=1000)], battery_pct=70, storage_minutes_left=20)
+        self.assertEqual([1], [x["id"] for x in self.c.state_for("a", False)])
+
+    def test_a_phone_with_plenty_of_room_waits_for_the_press(self):
+        self.phone("a", [f(1, t=1000)], battery_pct=70, storage_minutes_left=300)
+        self.assertEqual([], self.c.state_for("a", False))                 # plenty of room: waits
+
+    def test_an_explicit_request_bypasses_the_gate(self):
+        self.phone("a", [f(1, t=1000)])
+        self.c.request("a", [1])
+        self.assertEqual([1], [x["id"] for x in self.c.state_for("a", False)])
+
+    def test_without_a_gate_everything_copies_as_before(self):
+        self.c.gate = None
+        self.phone("a", [f(1, t=1000)])
+        self.assertTrue(self.c.state_for("a", False))

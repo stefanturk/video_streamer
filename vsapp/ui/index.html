@@ -185,6 +185,12 @@ body{display:grid;grid-template-columns:clamp(150px,15vw,210px) minmax(0,1fr) cl
 .qr svg{display:block;width:100%;height:100%}
 .qrurl{font:600 15px ui-monospace,Menlo,monospace;margin:10px 0 4px;word-break:break-all;-webkit-user-select:all;user-select:all}
 .addr{font:700 20px ui-monospace,Menlo,monospace;padding:10px 12px;background:var(--panel2);border-radius:10px;margin-top:8px;-webkit-user-select:all;user-select:all}
+/* 2026-11-30: the Files sheet: what is copying now, then the sets */
+.folder{margin:16px 0 4px;font-weight:800;font-size:12px;letter-spacing:.08em;color:var(--dim)}
+.nowcard .bar{height:8px;background:#0c1a28;border-radius:5px;margin:7px 0 4px;overflow:hidden}.nowcard .bar i{display:block;height:100%;background:var(--accent);transition:width .6s}
+.nowcard .nowrow{margin-bottom:6px}.nowcard .btn{min-height:44px}.btn.big{min-height:48px;font-size:16px;padding:0 18px}
+.setcard .fhead{display:flex;align-items:center;gap:8px;flex-wrap:wrap}.setcard .setname{flex:1;min-width:140px;text-align:left;color:var(--text);padding:6px 0}
+.setcard .btn{min-height:44px}.setcard .sub{margin:10px 0 2px;font-size:11px;font-weight:800;letter-spacing:.08em;color:var(--dim)}
 /* ── files / show over ── */
 .fbadge{display:none;margin-left:7px;min-width:20px;padding:1px 6px;border-radius:10px;background:var(--warn);color:#000;font-size:11px;font-weight:900;letter-spacing:0}
 .fbadge.on{display:inline-block}
@@ -371,7 +377,7 @@ function paintNeeds(){
   const sig = JSON.stringify(all);
   if (e.dataset.sig === sig) return; e.dataset.sig = sig;
   e.classList.toggle("on", all.length > 0);
-  e.innerHTML = list.map((n, i) => `<div class="need ${n.level === "bad" ? "bad" : "warn"}"><b>${esc(n.name)}</b><span>${esc(n.text)}</span><span class="nbtns">${n.action === "collect" ? `<button class="go" data-i="${i}" data-a="yes">Copy now</button>` : ""}<button data-i="${i}" data-a="no">Not now</button></span></div>`).join("") + (more > 0 ? `<div class="more" id="needmore">+${more} more: tap for Files</div>` : "");
+  e.innerHTML = list.map((n, i) => `<div class="need ${n.level === "bad" ? "bad" : "warn"}"><b>${esc(n.name)}</b><span>${esc(n.text)}</span><span class="nbtns">${n.action === "collect" ? `<button class="go" data-i="${i}" data-a="yes">Sync this phone now</button>` : ""}<button data-i="${i}" data-a="no">Not now</button></span></div>`).join("") + (more > 0 ? `<div class="more" id="needmore">+${more} more: tap for Files</div>` : "");
   const nm = $("#needmore"); if (nm) nm.onclick = openFiles;
   e.querySelectorAll("button").forEach(b => b.onclick = async () => {
     const n = list[+b.dataset.i];
@@ -382,7 +388,7 @@ function paintNeeds(){
 }
 function readyBanner(){
   rigChip(); paintHide(); troubleWatch(); paintFilesBadge(); paintNeeds(); paintActivity(); paintAudioCheck(); paintNudge();
-  if (prevShow === true && S.show === false && S.report && S.report.seconds > 5) openShowOver();     // the show just stopped: files first, the report one tap away
+  // 2026-11-30 (the owner): nothing pops open when a show stops; the activity bar says what waits and Files has Start syncing
   prevShow = S.show;
   const e = $("#ready"), r = S.ready;
   if (!r || S.show) { e.style.display = "none"; e.className = "ready"; return; }
@@ -809,7 +815,7 @@ function paintActivity(){
   const a = S && S.activity, c = $("#actcard");
   if (!a || !a.line || a.state === "idle" || a.state === "done") { c.hidden = true; return; }
   c.hidden = false;
-  c.className = "actcard " + ({done: "ok", copying: "ok", recording: "rec", paused: "warn"}[a.state] || "");
+  c.className = "actcard " + ({done: "ok", copying: "ok", recording: "rec", paused: "warn", held: "warn"}[a.state] || "");
   $("#actline").textContent = a.line;
   actMax = a.left_gb > 0 ? Math.max(actMax, a.left_gb) : 0;                  // the bar fills as the pile shrinks
   $("#actfill").style.width = a.state === "done" ? "100%" : actMax ? Math.round(100 * (1 - a.left_gb / actMax)) + "%" : "0%";
@@ -1028,7 +1034,7 @@ function dur(s){
 }
 function fileChip(f, up, speed){
   if (f.state === "copying") { const pct = up && up.size ? Math.round(100 * up.sent / up.size) : 0; return `<span class="fchip copying">Copying ${pct}%${speed ? " · " + mbps(speed) : ""}</span>`; }
-  return `<span class="fchip ${f.state}">${{safe: "Safe", queued: "Waiting", pending: "Writing…", todo: "On phone only"}[f.state] || f.state}</span>`;
+  return `<span class="fchip ${f.state}">${{safe: "Copied", queued: "Waiting", pending: "Writing…", todo: "On phone only"}[f.state] || f.state}</span>`;
 }
 function filesHtml(j, mode){
   curNaming = j.naming || (S && S.naming) || {};
@@ -1043,69 +1049,53 @@ function filesHtml(j, mode){
        <div class="row" style="margin-top:8px"><button class="btn go" id="macgo">Connect</button></div></div>`;
   const mac = (destOk
     ? `<div class="macbox ok"><span class="dot"></span><div style="flex:1"><b>${esc((act && act.name) || "Destination")} ready</b><div class="fsum">${j.mac.free_gb != null ? diskIcon(j.mac.free_gb) : ""}${j.mac.busy ? " · receiving" : ""}</div></div></div>`
-    : `<div class="macbox bad"><span class="dot"></span><div style="flex:1"><b>${tgs.length ? "Chosen destination not ready" : "No destination yet"}</b><div class="fsum">Videos stay safe on the phones until one is there.</div></div></div>`) + dest + `<button class="linkbtn" id="macadd">Other destinations…</button>` + macform;
+    : `<div class="macbox bad"><span class="dot"></span><div style="flex:1"><b>${tgs.length ? "Chosen destination not ready" : "No destination yet"}</b><div class="fsum">Videos stay on the phones until one is there.</div></div></div>`) + dest + `<button class="linkbtn" id="macadd">Other destinations…</button>` + macform;
   const phones = j.phones.map(p => {
     const bad = p.files.filter(f => f.state !== "safe"), safe = p.files.filter(f => f.state === "safe");
     const up = (p.uploads || [])[0];
-    const sum = !p.files.length ? "no video files" : bad.length ? bad.length + " not copied yet (" + gb(bad.reduce((a, f) => a + f.size, 0)) + ")" : "all " + p.files.length + " safe";
+    const sum = !p.files.length ? "no video files" : bad.length ? bad.length + " not copied yet (" + gb(bad.reduce((a, f) => a + f.size, 0)) + ")" : "all " + p.files.length + " copied";
     const todo = p.files.filter(f => f.state === "todo");
-    const listed = !(mode === "over" && !bad.length), many = p.files.length > 2, unfolded = !many || filesOpen.has(p.id);
+    const listed = true, many = p.files.length > 2, unfolded = !many || filesOpen.has(p.id);
     const fold = listed && many ? `<button class="linkbtn" data-expand="${esc(p.id)}">${unfolded ? "Hide files ▴" : "Show " + p.files.length + " files ▾"}</button>` : "";
     const rows = !listed || !unfolded ? "" : p.files.map(f => `<div class="frow"><span class="fn">${esc(f.name)}</span><span class="fsum">${gb(f.size)}</span>${fileChip(f, up && up.id === f.id ? up : null, p.speed_bps)}</div>`).join("");
     return `<div class="fcard ${bad.length || !p.files.length ? "" : "safe"}"><div class="fhead"><b>${esc(p.name)}</b><span class="fsum">${p.online ? (p.free_gb != null ? diskIcon(p.free_gb) + " " : "") + (p.battery_pct != null ? battIcon(p.battery_pct, p.charging) : "") : "not connected"}</span></div>
       <div class="fsum" style="margin-top:3px">${sum}${p.eta_s != null ? " · " + dur(p.eta_s) + " left" : ""}${!p.files.some(f => f.state === "copying") && p.files.some(f => f.state === "queued") && j.phones.some(q => q.files.some(f => f.state === "copying")) ? " · waiting for its turn" : ""}</div>
       ${p.blocked ? `<div class="fwhy">${esc(p.blocked)}</div>` : ""}
       ${rows}${fold}
-      ${mode === "files" ? `<div class="row" style="margin-top:9px">${safe.length && p.online ? `<button class="btn" data-free="${esc(p.id)}" data-n="${safe.length}" data-b="${safe.reduce((a, f) => a + f.size, 0)}">Free space: ${gb(safe.reduce((a, f) => a + f.size, 0))}</button>` : ""}${p.files.length && p.online ? `<button class="btn" style="margin-left:auto;color:var(--bad)" data-force="${esc(p.id)}">Force delete…</button>` : ""}</div>` : ""}</div>`;
+      ${true ? `<div class="row" style="margin-top:9px">${safe.length && p.online ? `<button class="btn" data-free="${esc(p.id)}" data-n="${safe.length}" data-b="${safe.reduce((a, f) => a + f.size, 0)}">Free space: ${gb(safe.reduce((a, f) => a + f.size, 0))}</button>` : ""}${p.files.length && p.online ? `<button class="btn" style="margin-left:auto;color:var(--bad)" data-force="${esc(p.id)}">Force delete…</button>` : ""}</div>` : ""}</div>`;
   }).join("") || `<div class="hint">No phones yet.</div>`;
   const gv = j.guest_videos || {count: 0};
   const gvLine = gv.count > 0 ? `<div class="hint" style="margin-top:6px">📁 ${gv.count} video${gv.count === 1 ? "" : "s"} sent in by guests for this show. They are on the Pi, in guest-uploads/${esc(gv.show)}.</div>` : "";
-  const allSafe = j.unsafe_files === 0;
-  const busy = j.phones.some(p => p.files.some(f => f.state === "copying" || f.state === "queued"));
-  const stopBtn = busy ? `<button class="btn stop" id="stopcopy">Stop copying</button>` : "";
-  const head = mode === "over"
-    ? `<h2>Show over</h2><div class="${allSafe ? "bigok" : "fsum"}">${allSafe ? "✓ Every video file is safe" : j.unsafe_files + " video file" + (j.unsafe_files === 1 ? "" : "s") + " (" + j.unsafe_gb + " GB) not copied yet"}</div>${gvLine}`
-    : `<h2>Files</h2>${gvLine}`;
-  const foot = mode === "over"
-    ? `<div class="row" style="margin-top:14px"><button class="btn" id="seereport">Show report</button><button class="btn" id="seefiles">Files</button><button class="btn" style="margin-left:auto" onclick="closeSheet()">Done</button></div>`
-    : `<div class="hint">Copies run by themselves whenever nothing is recording: phones to PI RECORD (or straight to the Mac), then on to the 2TB. A phone clears a video once PI RECORD has it checked; the Pi clears its copy once the Mac has filed it in its band's folder. Anything else needs your PIN.</div>
-       <div class="row" style="margin-top:14px"><button class="btn" style="margin-left:auto" onclick="closeSheet()">Done</button></div>`;
   const pr = j.pi_record, pir = pr ? `<div class="macbox ${pr.on ? "ok" : ""}"><span class="dot"></span><div style="flex:1"><b>${pr.on ? "The Pi is recording the show" : "The Pi is not recording"}</b><div class="fsum">${pr.on ? "Every stream it receives is saved, also the ones that are not on the TVs." : esc(pr.why || "Starts with the show once a recording drive is set.")}</div></div></div>` : "";
   const sd = j.sending || {};
   const sendDone = !sd.running && ((sd.verified || []).length || (sd.failed || []).length) ? `<div class="hint" style="margin-top:8px">Last send of “${esc(sd.show)}”: ${(sd.verified || []).length} file${(sd.verified || []).length === 1 ? "" : "s"} verified on the Mac${(sd.deleted || []).length ? `, ${sd.deleted.length} removed from the Pi` : ""}${(sd.failed || []).length ? `. <span class="warnred">${sd.failed.length} failed: ${esc(sd.failed[0][1])}</span>` : ""}${sd.cancelled ? ". Stopped." : ""}</div>` : "";
   const sendBox = sd.running ? `<div class="macbox ok" style="margin-top:12px"><span class="dot"></span><div style="flex:1"><b>Sending “${esc(sd.show)}” to the Mac</b><div class="fsum">file ${sd.n} of ${sd.of}: ${esc(sd.file)}</div></div><button class="btn stop" id="sendstop">Stop</button></div>`
     : (sd.can ? `<div class="row" style="margin-top:12px"><button class="btn go" id="sendshow" data-show="${esc(sd.last_show)}">Send “${esc(sd.last_show)}” to the Mac</button><button class="btn" id="sendclear" data-show="${esc(sd.last_show)}" title="Sends it, then removes the Pi's copy of each file the Mac has verified">Send, then clear the Pi's copy</button></div>` : "") + sendDone;
-  // 2026-11-24 (the owner): simple and smart. On top: what is moving and what is next; then the shows; phones and destinations folded away
-  // unless something there needs a hand.
+  // 2026-11-30 (the owner): copying waits for him. On top: what is moving now, and Start syncing; then the shows (Prioritize one set); the rest is folded.
   const phonesNeed = j.phones.some(p => p.blocked && p.files.some(f => f.state !== "safe"));
   const destNeed = !destOk || (j.drives && j.drives.level && j.drives.level !== "ok");
   const fold = (id, title, body, open) => `<button class="linkbtn foldbtn" data-fold="${id}">${(foldOpen[id] ?? open) ? "▾" : "▸"} ${title}</button>${(foldOpen[id] ?? open) ? `<div class="foldbody">${body}</div>` : ""}`;
   const more = mac + drivesHtml(j.drives, "rows") + sendBox;
-  if (mode === "over") {
-    const last = (j.shows || []).slice(0, 1);
-    return head + namingHtml() + activityHtml(j.activity, true) + drivesHtml(j.drives, "cards") + renameBarHtml() + showCardsHtml(last) +
-      fold("phones", "Phones", phones, phonesNeed) + foot;
-  }
-  return head + namingHtml() + activityHtml(j.activity, true) + drivesHtml(j.drives, "cards") + `<label>Sets</label>` + renameBarHtml() + showCardsHtml(j.shows) +
-    fold("phones", `Phones (${j.phones.length})`, phones, phonesNeed) + fold("more", "Destinations and drives", more, destNeed) + foot;
+  const waiting = (j.shows || []).some(c => c.state === "held") || (j.activity && j.activity.state === "held");
+  const syncBtn = waiting ? `<button class="btn go big" id="syncall">Start syncing</button>` : "";
+  return `<h2>Files</h2>${gvLine}` + nowHtml(j, syncBtn) + drivesHtml(j.drives, "cards") + renameBarHtml() +
+    `<div class="folder">SHOWS</div>` + showCardsHtml(j.shows) +
+    fold("naming", "Name the next set", namingHtml(), false) +
+    fold("phones", `Phones (${j.phones.length})`, phones, phonesNeed) + fold("more", "Destinations and drives", more, destNeed) +
+    `<div class="row" style="margin-top:14px"><button class="btn" style="margin-left:auto" onclick="closeSheet()">Done</button></div>`;
 }
 const foldOpen = {};
-// The activity line, like movie_maker's: what is moving, how much is left, about how long; and (in Files) what goes next.
-function activityHtml(a, withNext){
-  if (!a || !a.line) return "";
-  const cls = {done: "ok", copying: "ok", recording: "rec", paused: "warn", waiting: "", idle: ""}[a.state] || "";
-  const nxt = (a.next || []).map(x => `<div class="frow"><span class="fn">${esc(x.source)} · ${esc(x.name)}</span><span class="fsum">${x.size_gb} GB → ${esc(x.to)}${x.note ? ` · <span class="warnred">${esc(x.note)}</span>` : ""}</span></div>`).join("");
-  const btn = a.state !== "done" && a.state !== "recording" && a.state !== "idle" ? `<button class="btn" id="copypause">${a.paused ? "Resume" : "Pause"}</button>` : "";
-  return `<div class="macbox act ${cls}"><span class="dot"></span><div style="flex:1;min-width:0"><b>${esc(a.line)}</b>${withNext && nxt ? `<div class="fsum" style="margin:6px 0 2px">Next</div>${nxt}` : ""}</div>${btn}</div>`;
+// The top card: what is copying right now (a bar and a %), else what waits. Start syncing sits beside it when sets wait.
+function nowHtml(j, syncBtn){
+  const a = j.activity || {}, now = j.now || [];
+  const pause = a.state === "copying" || a.state === "waiting" || a.state === "paused" ? `<button class="btn" id="copypause">${a.paused ? "Resume" : "Pause"}</button>` : "";
+  const bars = now.map(n => `<div class="nowrow"><b>${esc(n.set)} · ${esc(n.what)} → ${esc(n.to)}</b><div class="bar"><i style="width:${Math.max(2, n.pct || 0)}%"></i></div><div class="fsum">${n.pct || 0}%${n.bps ? " · " + mbps(n.bps) : ""}${n.eta_s ? " · " + dur(n.eta_s) + " left" : ""}${n.file ? " · " + esc(n.file) : ""}</div></div>`).join("");
+  const cls = now.length ? "ok" : (a.state === "held" || a.state === "paused" ? "warn" : a.state === "done" ? "ok" : "");
+  const line = now.length ? "" : `<b>${esc(a.line || "Nothing is copying")}</b>`;
+  if (!bars && !a.line && !syncBtn) return "";
+  return `<div class="macbox act nowcard ${cls}"><span class="dot"></span><div style="flex:1;min-width:0">${bars}${line}</div>${syncBtn}${pause}</div>`;
 }
 // One card per show: each camera's and phone's video and the desk audio, and where each copy is now.
-function placeChip(v){
-  if (v.mac === "2tb") return `<span class="fchip safe">2TB ✓</span>`;
-  if (v.mac === "mac") return `<span class="fchip queued">Mac's disk</span>`;
-  if (v.pi) return `<span class="fchip queued">PI RECORD</span>`;
-  if (v.phone) return `<span class="fchip ${v.state === "copying" ? "copying" : "todo"}">${v.state === "copying" ? "Copying…" : "On the phone"}</span>`;
-  return `<span class="fchip todo">?</span>`;
-}
 // 2026-11-25 (the owner): who plays and where, picked in Files with the logo; changeable before, during and after a set.
 let newBandOpen = false;
 const ticked = new Set();                              // set ids ticked for "give these a band / where"
@@ -1133,16 +1123,33 @@ function renameBarHtml(){
     <div class="nrow"><span class="fsum" style="width:46px">Where</span><input type="text" id="rwhere" list="nvenues" placeholder="leave empty to keep" autocapitalize="words" autocorrect="off" spellcheck="false"></div>
     <div class="nrow"><button class="btn" id="rbclear">Untick all</button><button class="btn go" id="rbapply" style="margin-left:auto">Rename</button></div></div>`;
 }
+// One group per camera or phone: "Pixel 8a · 2 videos · 14 GB" and where those copies are.
+function videoGroups(sh){
+  const g = {};
+  for (const v of sh.video || []) (g[v.source] = g[v.source] || []).push(v);
+  return Object.keys(g).map(src => {
+    const vs = g[src], gbs = vs.reduce((a, v) => a + (v.size_gb || 0), 0), cp = vs.filter(v => v.state === "copying");
+    let chip;
+    if (cp.length) chip = `<span class="fchip copying">copying ${Math.round(cp.reduce((a, v) => a + (v.pct || 0), 0) / cp.length)}%</span>`;
+    else if (vs.some(v => v.phone)) chip = `<span class="fchip ${vs.some(v => v.state === "queued") ? "queued" : "todo"}">${vs.some(v => v.state === "queued") ? "waiting" : "on the phone only"}</span>`;
+    else if (vs.some(v => !v.mac)) chip = `<span class="fchip queued">on PI RECORD</span>`;
+    else chip = vs.every(v => v.mac === "2tb") ? `<span class="fchip safe">on the 2TB ✓</span>` : `<span class="fchip queued">on the Mac</span>`;
+    return `<div class="frow"><span class="fn">${esc(src)} · ${vs.length} video${vs.length === 1 ? "" : "s"} · ${gbs.toFixed(gbs >= 10 ? 0 : 1)} GB</span>${chip}</div>`;
+  }).join("");
+}
 function showCardsHtml(shows){
   return (shows || []).map(sh => {
-    const vids = sh.video.map(v => `<div class="frow"><span class="fn">🎥 ${esc(v.source)}</span><span class="fsum">${v.size_gb} GB</span>${placeChip(v)}</div>`).join("") ||
-      `<div class="frow"><span class="fn" style="color:var(--dim)">🎥 No video</span></div>`;
+    const vids = videoGroups(sh) || `<div class="frow"><span class="fn" style="color:var(--dim)">No video</span></div>`;
     const au = sh.audio
-      ? `<div class="frow"><span class="fn">🎚 Desk audio · ${sh.audio.channels} channels</span><span class="fsum">${sh.audio.size_gb} GB${sh.audio.gaps ? ` · <span class="warnred">${sh.audio.gaps} tiny gaps</span>` : ""}</span>${placeChip({mac: sh.audio.mac, pi: true})}</div>`
-      : `<div class="frow"><span class="fn" style="color:var(--dim)">🎚 No desk audio recorded</span></div>`;
-    const st = {safe: "✓ all safe on the 2TB", on_mac: "on the Mac", on_phones: "some still on phones", on_pi: "on PI RECORD"}[sh.status] || "";
+      ? `<div class="frow"><span class="fn">Multitrack audio package · ${sh.audio.channels} channels · ${sh.audio.size_gb} GB${sh.audio.gaps ? ` · <span class="warnred">${sh.audio.gaps} tiny gaps</span>` : ""}</span>${sh.audio.mac === "2tb" ? `<span class="fchip safe">on the 2TB ✓</span>` : sh.state === "copying" && sh.audio.pct ? `<span class="fchip copying">${sh.audio.pct}%</span>` : sh.audio.mac ? `<span class="fchip queued">on the Mac</span>` : `<span class="fchip queued">on PI RECORD</span>`}</div>`
+      : `<div class="frow"><span class="fn" style="color:var(--dim)">No multitrack audio recorded</span></div>`;
+    const chip = {done: `<span class="fchip safe">on the 2TB ✓</span>`, copying: `<span class="fchip copying">${sh.first ? "going first" : "copying"}</span>`,
+                  waiting: `<span class="fchip queued">${sh.first ? "next" : "waiting"}</span>`, held: `<span class="fchip todo">not started</span>`}[sh.state] || "";
+    const prio = sh.state !== "done" && !(sh.first && sh.state === "copying") ? `<button class="btn go" data-prio="${esc(sh.id)}">Prioritize</button>` : "";
     const tick = sh.id && !String(sh.id).startsWith("Other ") ? `<button class="tick ${ticked.has(sh.id) ? "on" : ""}" data-tick="${esc(sh.id)}" title="Tick to give it a band or where">${ticked.has(sh.id) ? "✓" : ""}</button>` : "";
-    return `<div class="fcard ${sh.status === "safe" ? "safe" : ""}"><div class="fhead">${tick}<b>${esc(sh.title)}</b><span class="fsum">${esc(sh.when || "")}${st ? " · " + st : ""}</span></div>${sh.set ? `<div class="fsum" style="margin:2px 0 4px">📁 ${esc(sh.set)}</div>` : ""}${vids}${au}</div>`;
+    const key = "set:" + sh.id, open = foldOpen[key] ?? (sh.state !== "done");
+    const body = open ? `${sh.set ? `<div class="fsum" style="margin:2px 0 4px">📁 ${esc(sh.set)}</div>` : ""}<div class="sub">VIDEO</div>${vids}<div class="sub">AUDIO</div>${au}` : "";
+    return `<div class="fcard setcard ${sh.state === "done" ? "safe" : ""}"><div class="fhead">${tick}<button class="linkbtn setname" data-fold="${esc(key)}"><b>${open ? "▾" : "▸"} ${esc(sh.title)}</b></button><span class="fsum">${esc(sh.when || "")}</span>${chip}${prio}</div>${body}</div>`;
   }).join("") || `<div class="hint">No sets recorded yet.</div>`;
 }
 // The Pi's drives in the Files sheet: the "Recording to ..." chip, one line per drive, and a card for each new guest drive that waits
@@ -1222,7 +1229,7 @@ function wireFiles(j, mode){
   const ss = $("#sendshow"); if (ss) ss.onclick = async () => { const r = await post("/api/send/start", {show: ss.dataset.show}); toast(r.ok ? "Sending" : (r.j.error || "could not start")); refreshFiles(true); };
   const sx = $("#sendclear"); if (sx) sx.onclick = async () => { const r = await pinnedPost("/api/send/start", {show: sx.dataset.show, delete_after: true}); if (r.ok) toast("Sending, then clearing what the Mac has verified"); refreshFiles(true); };
   const st = $("#sendstop"); if (st) st.onclick = async () => { await post("/api/send/cancel"); toast("Stopping after this piece"); refreshFiles(true); };
-  const rp = $("#seereport"); if (rp) rp.onclick = () => { filesMode = null; openReport(); };
+  const sy = $("#syncall"); if (sy) sy.onclick = async () => { const r = await post("/api/sync", {all: true}); toast(r.ok ? "Syncing" : (r.j.error || "error")); refreshFiles(true); };
   const sf = $("#seefiles"); if (sf) sf.onclick = () => openFiles();
   const nw = $("#nwhere"); if (nw) nw.onchange = () => post("/api/next", {where: nw.value.trim()}).then(() => { toast(nw.value.trim() ? "Where: " + nw.value.trim() : "No venue"); refreshFiles(true); });
   const nn = $("#nbnew"); if (nn) nn.onclick = () => { newBandOpen = !newBandOpen; refreshFiles(true); setTimeout(() => { const i = $("#nbname"); if (i) i.focus(); }, 50); };
@@ -1241,6 +1248,7 @@ function wireFiles(j, mode){
     if (r.ok) { ticked.clear(); renameBand = null; } refreshFiles(true);
   };
   sh.onclick = e => {
+    const pr = e.target.closest("button[data-prio]"); if (pr) { post("/api/sync", {first: pr.dataset.prio}).then(r => { toast(r.ok ? "Copying this set next" : (r.j.error || "error")); refreshFiles(true); }); return; }
     const nb = e.target.closest("button[data-nb]"); if (nb) { post("/api/next", {band: nb.dataset.nb}).then(() => { toast("Band: " + nb.dataset.nb); refreshFiles(true); }); return; }
     const tk = e.target.closest("button[data-tick]"); if (tk) { const id = tk.dataset.tick; ticked.has(id) ? ticked.delete(id) : ticked.add(id); refreshFiles(true); return; }
     const rb = e.target.closest("button[data-rb]"); if (rb) { renameBand = renameBand === rb.dataset.rb ? null : rb.dataset.rb; refreshFiles(true); return; }
@@ -1268,7 +1276,6 @@ async function refreshFiles(force){
   lookInside(j.drives);
 }
 function openFiles(){ filesMode = "files"; filesKey = ""; showSheet(`<div class="hint">…</div>`); refreshFiles(true); }
-function openShowOver(){ filesMode = "over"; filesKey = ""; showSheet(`<div class="hint">…</div>`); refreshFiles(true); }
 $("#filesbtn").onclick = openFiles;
 $("#actcard").onclick = openFiles;
 setInterval(() => { if (filesMode && $("#sheet").classList.contains("on")) refreshFiles(); }, 2000);
@@ -1278,7 +1285,7 @@ function confirmFree(j, pid){
   const p = j.phones.find(x => x.id === pid); if (!p) return;
   const safe = p.files.filter(f => f.state === "safe");
   filesMode = "busy";
-  showSheet(`<h2>Free space on ${esc(p.name)}?</h2><div style="font-size:15px;line-height:1.45;margin-top:8px">Delete <b>${safe.length} video file${safe.length === 1 ? "" : "s"}</b> (${gb(safe.reduce((a, f) => a + f.size, 0))}) from this phone.<br>Each one is <b>safe</b>, checked file by file.</div>
+  showSheet(`<h2>Free space on ${esc(p.name)}?</h2><div style="font-size:15px;line-height:1.45;margin-top:8px">Delete <b>${safe.length} video file${safe.length === 1 ? "" : "s"}</b> (${gb(safe.reduce((a, f) => a + f.size, 0))}) from this phone.<br>Each one is <b>copied and checked</b>, file by file.</div>
     <div class="row" style="margin-top:16px"><button class="btn" id="fno">Keep them</button><button class="btn go" style="margin-left:auto" id="fyes">Delete from phone</button></div>`);
   $("#fno").onclick = () => openFiles();
   $("#fyes").onclick = async () => { const ids = safe.map(f => f.id); let r = true; for (let i = 0; i < ids.length && r; i += 10) r = await deleteWithPin({id: pid, ids: ids.slice(i, i + 10)}); if (r) toast("Deleting: the phone does it when it next checks in"); openFiles(); };
@@ -1290,7 +1297,7 @@ function pickForce(j, pid){
   filesMode = "busy";
   showSheet(`<h2>Force delete on ${esc(p.name)}</h2><div class="hint" style="margin:0 0 6px">Tick the videos to delete. Ones that are not copied anywhere are marked in red.</div>
     ${files.length ? `<label class="fchk fall"><input type="checkbox" id="fall"><span class="fn" style="flex:1"><b>Select all</b></span><span class="fsum" id="fcount">0 ticked</span></label>` : ""}
-    <div id="fpick">${files.map(f => `<label class="fchk"><input type="checkbox" data-fid="${f.id}" data-size="${f.size}" data-safe="${f.state === "safe" ? 1 : 0}"><span class="fn" style="flex:1">${esc(f.name)}</span><span class="fsum">${gb(f.size)}</span>${f.state === "safe" ? `<span class="fchip safe">Safe</span>` : `<span class="warnred">NOT copied</span>`}</label>`).join("") || `<div class="hint">Nothing to delete.</div>`}</div>
+    <div id="fpick">${files.map(f => `<label class="fchk"><input type="checkbox" data-fid="${f.id}" data-size="${f.size}" data-safe="${f.state === "safe" ? 1 : 0}"><span class="fn" style="flex:1">${esc(f.name)}</span><span class="fsum">${gb(f.size)}</span>${f.state === "safe" ? `<span class="fchip safe">Copied</span>` : `<span class="warnred">NOT copied</span>`}</label>`).join("") || `<div class="hint">Nothing to delete.</div>`}</div>
     <div class="row" style="margin-top:14px"><button class="btn" id="fno">Cancel</button><button class="btn go" style="margin-left:auto;background:var(--bad)" id="fnext">Delete ticked…</button></div>`);
   $("#fno").onclick = () => openFiles();
   const boxes = () => [...document.querySelectorAll("#fpick input[type=checkbox]")];

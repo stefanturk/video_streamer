@@ -16,7 +16,7 @@ const fn = name => grab(new RegExp("function " + name + "\\([^)]*\\)\\{[\\s\\S]*
 const line = name => grab(new RegExp("const " + name + " = [^\\n]*\\n"));
 const code = [line("esc"), line("gb"), line("mbps"), line("driveLevel"), "const driveLook = {};", fn("dur"), fn("fileChip"), fn("battIcon"),
               fn("diskIcon"), "const filesOpen = new Set(); let macFormOpen = false;", fn("driveSummary"), fn("drivesHtml"), fn("filesHtml"),
-              line("foldOpen"), fn("activityHtml"), fn("placeChip"), fn("showCardsHtml"),
+              line("foldOpen"), fn("nowHtml"), fn("videoGroups"), fn("showCardsHtml"),
               "let curNaming = {}; let newBandOpen = false; const ticked = new Set(); let renameBand = null;",
               fn("bandChips"), fn("namingHtml"), fn("renameBarHtml")].join("\n");
 const must = (h, want) => { if (!h.includes(want)) throw new Error("missing: " + want + "\n---\n" + h); };
@@ -26,7 +26,7 @@ const diskOf = new Function(code + "; return diskIcon;")();
 const sd = {id: "sd", name: "Pi SD card", ready: true, reachable: true, active: true, free_gb: 24};
 const file = (n, state) => ({id: "f" + n, name: "clip" + n + ".mov", size: 2e9, state});
 const phone = (files, extra) => Object.assign({id: "p1", name: "Pixel 8a", online: true, battery_pct: 80, free_gb: 40, files, uploads: []}, extra || {});
-const OPEN = {phones: true, more: true};
+const OPEN = {phones: true, more: true, naming: true};
 const files = (S, extra, open, folds, tick) => make(S)(Object.assign({mac: {ready: true, free_gb: 24}, targets: [sd], phones: [phone([file(1, "todo")])],
                                                     unsafe_files: 1, unsafe_gb: 2, drives: null, pin_set: true}, extra || {}), "files", open, folds || OPEN, tick);
 CHECK
@@ -102,21 +102,39 @@ class FilesMenuTests(unittest.TestCase):
         """)
 
     def test_shows_come_first_with_video_and_audio_and_where_each_copy_is(self):
-        """2026-11-24 (the owner): group video and audio by show, so I can see everything was captured; simpler, hide what I don't need."""
+        """2026-11-30 (the owner): the current transfer on top, then the sets: each with Prioritize, its video and ONE multitrack audio package."""
         self.check(r"""
-            const shows = [{id: "s2", title: "Tue 24 Nov, 22:03", status: "safe", video: [{source: "USB camera", name: "usb.ts", size_gb: 2.1, mac: "2tb", pi: false}],
-                            audio: {channels: 32, size_gb: 1.9, gaps: 0, mac: "2tb"}},
-                           {id: "s1", title: "Tue 24 Nov, 21:51", status: "on_phones", video: [{source: "Pixel 8a", name: "VS_1.mp4", size_gb: 0.7, phone: true, pi: false, mac: null, state: "todo"}],
-                            audio: {channels: 24, size_gb: 0.4, gaps: 113, mac: null}}];
-            const h = files({mode: "logo"}, {shows, activity: {state: "copying", line: "Copying · 3 files · 1.4 GB left · about 6 min", paused: false,
-                             next: [{from: "phone", to: "PI RECORD", source: "Pixel 8a", name: "VS_1.mp4", size_gb: 0.7, note: ""}]}}, [], {});
-            must(h, "Copying · 3 files · 1.4 GB left · about 6 min"); must(h, 'id="copypause"'); must(h, ">Pause<"); must(h, "Next");
-            must(h, "Tue 24 Nov, 22:03"); must(h, "Desk audio · 32 channels"); must(h, "2TB ✓"); must(h, "113 tiny gaps"); must(h, "On the phone");
-            must(h, "✓ all safe on the 2TB");
-            mustNot(h, "Pi SD card ready"); mustNot(h, "clip1.mov");             // destinations and phones folded away when nothing needs a hand
-            must(h, 'data-fold="more"'); must(h, 'data-fold="phones"');
-            const none = files({mode: "logo"}, {shows: [{id: "s3", title: "x", status: "on_pi", video: [], audio: null}]}, [], {});
-            must(none, "No desk audio recorded");
+            const shows = [{id: "s2", title: "Rourke at Venue A", when: "Sun 29 Nov", state: "done", status: "safe", allowed: true,
+                            video: [{source: "USB camera", name: "usb.ts", size_gb: 2.1, mac: "2tb", pi: false}],
+                            audio: {channels: 32, size_gb: 1.9, gaps: 0, mac: "2tb", pct: 100}},
+                           {id: "s1", title: "Pabsy at Venue A", when: "Sun 22 Nov", state: "copying", status: "on_phones", allowed: true, first: false,
+                            video: [{source: "Pixel 8a", name: "a.mp4", size_gb: 7, phone: true, pi: false, mac: null, state: "copying", pct: 38},
+                                    {source: "Pixel 8a", name: "b.mp4", size_gb: 7, phone: true, pi: false, mac: null, state: "todo", pct: 0}],
+                            audio: {channels: 24, size_gb: 0.4, gaps: 113, mac: null, pct: 62}},
+                           {id: "s0", title: "Band A", when: "Sun 15 Nov", state: "held", status: "on_phones", allowed: false,
+                            video: [{source: "moto", name: "c.mp4", size_gb: 5, phone: true, pi: false, mac: null, state: "todo"}], audio: null}];
+            const now = [{from: "phone", set: "Pabsy at Venue A", what: "Pixel 8a", to: "PI RECORD", pct: 38, bps: 31e6, eta_s: 240}];
+            const h = files({mode: "logo"}, {shows, now, activity: {state: "copying", line: "Copying", paused: false}}, [], {});
+            must(h, "Pabsy at Venue A · Pixel 8a → PI RECORD"); must(h, "38%"); must(h, "31 MB/s"); must(h, ">Pause<"); must(h, "SHOWS");
+            must(h, "Start syncing");                                         // a set has not been started
+            must(h, 'data-prio="s1"'); must(h, 'data-prio="s0"'); mustNot(h, 'data-prio="s2"');   // nothing to prioritize on a finished set
+            must(h, "Multitrack audio package · 24 channels"); must(h, "62%"); must(h, "113 tiny gaps");
+            must(h, "Pixel 8a · 2 videos · 14 GB"); must(h, "copying 38%"); must(h, "on the phone only"); must(h, "not started");
+            mustNot(h, "Desk audio"); mustNot(h, "safe</span>"); mustNot(h, "Show over");
+            // a finished set is folded, one that is waiting or copying is open
+            mustNot(h, "Multitrack audio package · 32"); 
+            mustNot(h, "Pi SD card ready"); mustNot(h, "clip1.mov");
+            const none = files({mode: "logo"}, {shows: [{id: "s3", title: "x", state: "waiting", status: "on_pi", video: [], audio: null}]}, [], {});
+            must(none, "No multitrack audio recorded"); mustNot(none, "Start syncing");
+        """)
+
+    def test_start_syncing_shows_only_while_a_set_waits_and_nothing_says_safe(self):
+        self.check(r"""
+            const done = [{id: "a", title: "A", state: "done", status: "safe", video: [], audio: null}];
+            const h = files({mode: "logo"}, {shows: done, activity: {state: "done", line: "Everything is on the 2TB ✓"}}, [], {});
+            mustNot(h, "syncall"); mustNot(h, "safe</span>"); mustNot(h, "all safe"); must(h, "Everything is on the 2TB");
+            const held = files({mode: "logo"}, {shows: [], activity: {state: "held", line: "2 sets waiting · tap Start syncing"}}, [], {});
+            must(held, 'id="syncall"'); must(held, "2 sets waiting");
         """)
 
     def test_a_phone_that_needs_a_hand_or_no_destination_opens_its_fold(self):
@@ -584,3 +602,11 @@ class ViewerNumbersTests(unittest.TestCase):
             must(Math.abs(M.hlsLag(new Date(pi - 3000), pi, 0) - 3) < 1e-9, "HLS: 3 s behind its program date");
             must(M.hlsLag(null, pi, 0) === null, "no program date: unknown");
         """)
+
+
+class NoPopupAtStopTests(unittest.TestCase):
+    def test_stopping_a_show_opens_nothing_and_there_is_no_show_over_sheet(self):
+        # 2026-11-30 (the owner): no popup when recording stops; no report button.
+        src = open(PAGE).read()
+        self.assertNotIn("openShowOver", src)
+        self.assertNotIn("seereport", src)

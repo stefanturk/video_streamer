@@ -17,6 +17,7 @@ class ServerTests(unittest.TestCase):
         self.dir = tempfile.mkdtemp()
         self.eng = FakeEngine()
         self.app = App(os.path.join(self.dir, "s.json"), self.eng, Registry(), FakeAudio(), assets_dir=self.dir)
+        self.app.s["sync_until"] = 1e12                     # 2026-11-30: copying waits for Start syncing; these tests are about what follows it
         self.srv = serve(self.app, port=0, host="127.0.0.1")
         self.base = f"http://127.0.0.1:{self.srv.server_address[1]}"
         self.addCleanup(self.srv.shutdown)
@@ -168,6 +169,9 @@ class ServerTests(unittest.TestCase):
         self.assertEqual(400, self.js("/api/sets/name", {"ids": "all", "band": "x"})[0])
         self.assertEqual(200, self.js("/api/copy/pause", {"on": True})[0]); self.assertTrue(self.app.collector.paused)
         self.assertEqual(200, self.js("/api/copy/pause", {"on": False})[0]); self.assertFalse(self.app.collector.paused)
+        self.assertEqual(200, self.js("/api/sync", {"all": True})[0]); self.assertTrue(self.app.s["sync_until"])
+        self.assertEqual(200, self.js("/api/sync", {"first": "20261124-212149"})[0]); self.assertEqual("20261124-212149", self.app.s["sync_first"])
+        self.assertEqual(400, self.js("/api/sync", {"first": ["x"]})[0]); self.assertEqual(400, self.js("/api/sync", {"first": "../x"})[0])
         self.assertEqual(400, self.js("/api/collect", {"id": "a", "ids": "all"})[0])
         self.assertEqual(400, self.js("/api/collect", {"id": "nobody"})[0])
         self.assertEqual("pin_needed", self.js("/api/delete", {"id": "a", "ids": [1]})[1]["error"])    # deleting needs the PIN

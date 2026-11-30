@@ -3635,3 +3635,13 @@ class SyncRuleTests(unittest.TestCase):
         self.assertEqual(("held", False), (by[self.SET1]["state"], by[self.SET1]["allowed"]))
         self.assertEqual(("copying", True, True), (by[self.SET2]["state"], by[self.SET2]["allowed"], by[self.SET2]["first"]))
         self.assertEqual([("phone", 40)], [(n["from"], n["pct"]) for n in v["now"]])
+
+    def test_a_set_that_is_only_on_the_mac_is_not_held(self):
+        from unittest import mock
+        self.app.mac = type("M", (), {"base": "http://x", "ready": lambda s: True, "info": {}})()
+        rec = os.path.join(self.dir, "rec"); os.makedirs(os.path.join(rec, self.SET1))
+        self.app.engine.recorder = type("R", (), {"root": rec})()
+        with open(os.path.join(rec, self.SET1, "Front.ts"), "wb") as fh: fh.write(b"x" * 10)
+        self.app._sent_record = lambda: {self.SET1: {"Front.ts": [10, os.path.getmtime(os.path.join(rec, self.SET1, "Front.ts")), False, "Mac"]}}
+        c = {c["id"]: c for c in self.app.shows_view()}[self.SET1]
+        self.assertEqual(("on_mac", "mac"), (c["status"], c["state"]))

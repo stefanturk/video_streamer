@@ -128,6 +128,13 @@ class FilesMenuTests(unittest.TestCase):
             must(none, "No multitrack audio recorded"); mustNot(none, "Start syncing");
         """)
 
+    def test_a_set_already_on_the_macs_disk_is_not_called_not_started(self):
+        # found live 2026-11-30: five sets on the Mac showed "not started" + Prioritize with nothing left to copy
+        self.check(r"""
+            const h = files({mode: "logo"}, {shows: [{id: "m", title: "TEST at Venue A", state: "mac", status: "on_mac", video: [], audio: null}]}, [], {});
+            must(h, "on the Mac"); mustNot(h, "not started"); mustNot(h, 'data-prio="m"'); mustNot(h, 'id="syncall"');
+        """)
+
     def test_start_syncing_shows_only_while_a_set_waits_and_nothing_says_safe(self):
         self.check(r"""
             const done = [{id: "a", title: "A", state: "done", status: "safe", video: [], audio: null}];

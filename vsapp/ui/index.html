@@ -1144,10 +1144,10 @@ function showCardsHtml(shows){
       ? `<div class="frow"><span class="fn">Multitrack audio package · ${sh.audio.channels} channels · ${sh.audio.size_gb} GB${sh.audio.gaps ? ` · <span class="warnred">${sh.audio.gaps} tiny gaps</span>` : ""}</span>${sh.audio.mac === "2tb" ? `<span class="fchip safe">on the 2TB ✓</span>` : sh.state === "copying" && sh.audio.pct ? `<span class="fchip copying">${sh.audio.pct}%</span>` : sh.audio.mac ? `<span class="fchip queued">on the Mac</span>` : `<span class="fchip queued">on PI RECORD</span>`}</div>`
       : `<div class="frow"><span class="fn" style="color:var(--dim)">No multitrack audio recorded</span></div>`;
     const chip = {done: `<span class="fchip safe">on the 2TB ✓</span>`, copying: `<span class="fchip copying">${sh.first ? "going first" : "copying"}</span>`,
-                  waiting: `<span class="fchip queued">${sh.first ? "next" : "waiting"}</span>`, held: `<span class="fchip todo">not started</span>`}[sh.state] || "";
-    const prio = sh.state !== "done" && !(sh.first && sh.state === "copying") ? `<button class="btn go" data-prio="${esc(sh.id)}">Prioritize</button>` : "";
+                  waiting: `<span class="fchip queued">${sh.first ? "next" : "waiting"}</span>`, mac: `<span class="fchip queued">on the Mac</span>`, held: `<span class="fchip todo">not started</span>`}[sh.state] || "";
+    const prio = sh.state !== "done" && sh.state !== "mac" && !(sh.first && sh.state === "copying") ? `<button class="btn go" data-prio="${esc(sh.id)}">Prioritize</button>` : "";
     const tick = sh.id && !String(sh.id).startsWith("Other ") ? `<button class="tick ${ticked.has(sh.id) ? "on" : ""}" data-tick="${esc(sh.id)}" title="Tick to give it a band or where">${ticked.has(sh.id) ? "✓" : ""}</button>` : "";
-    const key = "set:" + sh.id, open = foldOpen[key] ?? (sh.state !== "done");
+    const key = "set:" + sh.id, open = foldOpen[key] ?? (sh.state !== "done" && sh.state !== "mac");
     const body = open ? `${sh.set ? `<div class="fsum" style="margin:2px 0 4px">📁 ${esc(sh.set)}</div>` : ""}<div class="sub">VIDEO</div>${vids}<div class="sub">AUDIO</div>${au}` : "";
     return `<div class="fcard setcard ${sh.state === "done" ? "safe" : ""}"><div class="fhead">${tick}<button class="linkbtn setname" data-fold="${esc(key)}"><b>${open ? "▾" : "▸"} ${esc(sh.title)}</b></button><span class="fsum">${esc(sh.when || "")}</span>${chip}${prio}</div>${body}</div>`;
   }).join("") || `<div class="hint">No sets recorded yet.</div>`;

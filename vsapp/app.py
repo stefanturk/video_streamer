@@ -1756,7 +1756,8 @@ class App:
                      ("Phone videos from no set" if show.startswith("Other ") else setnames.UNNAMED_SET))
             level = self._show_level(show)
             copying = moving or any(v.get("state") == "copying" for v in video)
-            state = "done" if status == "safe" else "copying" if copying else "waiting" if level else "held"
+            state = ("done" if status == "safe" else "copying" if copying else "mac" if status == "on_mac" and not level else
+                     "waiting" if level else "held")
             cards.append({"id": show, "title": title, "when": setnames.title(t0) if t0 else show, "band": band, "where": where,
                           "set": folder_name, "video": video, "audio": audio, "status": status,
                           "state": state, "allowed": level > 0, "first": level == 2})

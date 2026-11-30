@@ -162,6 +162,22 @@ class CoreTests(unittest.TestCase):
         self.assertEqual(seq[0], "red")
         self.assertEqual(seq[-1], "blue")
 
+    def test_current_source_stalling_is_left_after_half_a_second_not_two(self):
+        # red feeds 2 s then goes silent but is not yet "dead"; the picture must not freeze for dead_after (2 s)
+        clock = [0.0]
+        sw = Switcher(hold=100.0, now=lambda: clock[0], rng=random.Random(0), dead_after=2.0)
+        last_red = first_blue_after = None
+        for i in range(len(self.frames["blue"])):
+            clock[0] = i / 30
+            if i < 60:
+                if sw.on_frame("red", self.frames["red"][i]): last_red = clock[0]
+            if sw.on_frame("blue", self.frames["blue"][i]) and last_red is not None and first_blue_after is None \
+                    and sw.current == "blue":
+                first_blue_after = clock[0]
+        self.assertIsNotNone(first_blue_after)
+        gap = first_blue_after - last_red
+        self.assertLess(gap, 1.6, f"picture froze for {gap:.2f}s when the current source stalled")
+
     def test_single_live_source_just_passes_through(self):
         sw, out = self.run_switcher({"red": self.frames["red"]}, hold=1.0)
         err, pts, keys, path = self.analyze(out)

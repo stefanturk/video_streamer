@@ -84,8 +84,9 @@ class Switcher:
     """Pick one live source at a time and switch to a random other live one every `hold` seconds, only on a keyframe."""
 
     def __init__(self, hold: float = 6.0, now: Callable[[], float] = time.monotonic,
-                 rng: Optional[random.Random] = None, dead_after: float = 2.0):
+                 rng: Optional[random.Random] = None, dead_after: float = 2.0, stall_after: float = 0.5):
         self.hold, self.now, self.rng, self.dead_after = hold, now, rng or random.Random(), dead_after
+        self.stall_after = min(stall_after, dead_after)   # the ON-AIR source is given up on sooner: a frozen picture is worse than a cut
         self.last_seen: Dict[str, float] = {}
         self.last_src_pts: Dict[str, int] = {}
         self.current: Optional[str] = None
@@ -139,7 +140,8 @@ class Switcher:
     # --- state ------------------------------------------------------------------------------
     def live(self) -> List[str]:
         t = self.now()
-        return [s for s, seen in self.last_seen.items() if t - seen <= self.dead_after]
+        return [s for s, seen in self.last_seen.items()
+                if t - seen <= (self.stall_after if s == self.current else self.dead_after)]
 
     def status(self) -> dict:
         return {"current": self.current, "pending": self.pending, "live": self.live(), "mode": self.mode,

@@ -49,6 +49,7 @@ class MainActivity : Activity() {
     private lateinit var root: LinearLayout
     private lateinit var blackout: View
     private lateinit var tally: View
+    private lateinit var flipCard: TextView
     private lateinit var controlBtn: Button
     private lateinit var controlView: ControlRoomView
     /** The control-room screen is up (instead of the camera view). */
@@ -162,6 +163,13 @@ class MainActivity : Activity() {
             background = GradientDrawable().apply { setColor(Color.TRANSPARENT); setStroke(14, Color.rgb(220, 30, 40)) }
             visibility = View.GONE; isClickable = false; isFocusable = false
         }
+        // Upside-down card: over the whole picture and drawn turned 180 degrees, so the person holding the phone upside down can read it
+        flipCard = TextView(this).apply {
+            text = "UPSIDE DOWN\nThis phone's picture is upside down.\nTurn it the other way up"
+            textSize = 34f; setTextColor(Color.WHITE); gravity = Gravity.CENTER; setPadding(40, 40, 40, 40)
+            setTypeface(typeface, android.graphics.Typeface.BOLD); setBackgroundColor(Color.argb(215, 190, 20, 30))
+            rotation = 180f; visibility = View.GONE; isClickable = false; isFocusable = false
+        }
         controlView = ControlRoomView(this, HubHolder.get(this), object : ControlRoomView.Actions {
             override val canFilm get() = role().films
             override fun backToCamera() = showControl(false)
@@ -169,7 +177,7 @@ class MainActivity : Activity() {
             override fun showHelp() = this@MainActivity.showHelp()
         }).apply { visibility = View.GONE }
         setContentView(android.widget.FrameLayout(this).apply {
-            addView(root, -1, -1); addView(controlView, -1, -1); addView(tally, -1, -1); addView(blackout, -1, -1)
+            addView(root, -1, -1); addView(controlView, -1, -1); addView(tally, -1, -1); addView(flipCard, -1, -1); addView(blackout, -1, -1)
         })
         if (checkSelfPermission(Manifest.permission.CAMERA) != PackageManager.PERMISSION_GRANTED ||
             checkSelfPermission(Manifest.permission.RECORD_AUDIO) != PackageManager.PERMISSION_GRANTED)
@@ -320,7 +328,8 @@ class MainActivity : Activity() {
         status.text = if (!on && notice == null) "starting camera..." else phoneStatus(rec, secs, connected, RigHub.everConnected, notice, RigHub.liveOn.value)
         status.setTextColor(if (rec) Color.rgb(255, 120, 120) else Color.WHITE)
         status.background = rounded(if (rec) Color.rgb(70, 20, 24) else Color.rgb(34, 34, 34))
-        val warn = if (upsideDownNow) "UPSIDE DOWN\nThis phone's picture is upside down. Turn it the other way up" else controlRoomWarning(connected, RigHub.everConnected, rec, wifi, goodWifi())
+        val warn = controlRoomWarning(connected, RigHub.everConnected, rec, wifi, goodWifi())
+        flipCard.visibility = if (upsideDownNow) View.VISIBLE else View.GONE
         warnCard.visibility = if (warn != null) View.VISIBLE else View.GONE
         warn?.let { warnCard.text = it }
         featuredBox.visibility = if (connected && RigHub.onAir.value) View.VISIBLE else View.GONE
@@ -339,7 +348,7 @@ class MainActivity : Activity() {
         nudge?.let { nudgeCard.text = it }
         // the control-room screen is in someone's hand: it never goes black
         val still = gate.isStill(System.currentTimeMillis()) && !controlShown
-        val needsAttention = warn != null || nudge != null
+        val needsAttention = warn != null || nudge != null || upsideDownNow     // the upside-down card keeps the screen lit
         blackout.visibility = if (still && !needsAttention) View.VISIBLE else View.GONE
         window.attributes = window.attributes.also { it.screenBrightness = screenBrightnessFor(still, needsAttention) }
         val feat = RigHub.featured.value

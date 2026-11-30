@@ -15,10 +15,10 @@ Marked **built** (overnight), **next** (small, safe, worth doing), **needs you**
 - **Panic / fallback** - one big button: logo now, and nothing changes until you tap a camera (the Logo tile does this; make
   it a dedicated thumb-sized button on the control room). **next**
 - **Guest turn order** - when 3 guests all press Feature me, today they take turns by who pressed first; show their queue
-  position on their page ("you're 2nd"). **next**
+  position on their page ("you're 2nd"). **built** (guest page: "You're in line: N cameras before yours", f661674)
 - **Audio on the program** - the TVs show video with no mixer sound; the real fix is the stage_lighting mixer tap. **needs you** (OK needed)
 - **Smart zoom** - the Smart mode picks the camera; it could also nudge a gentle crop onto the loudest performer. **later**
-- **Tally light on the phone** - the phone's screen border goes red when it is on air (the FEATURED box is the first step). **next**
+- **Tally light on the phone** - the phone's screen border goes red when it is on air (the FEATURED box is the first step). **built** (red frame round the screen while on air, MainActivity)
 
 ## After the show
 - **Recording check** - after Stop show, the control room lists each phone's file with size and "plays: yes/no" (today
@@ -30,15 +30,15 @@ Marked **built** (overnight), **next** (small, safe, worth doing), **needs you**
 
 - **Files sheet: one kind of percentage** - the phone's name row shows its battery % (e.g. "16%", "74%") right above the blue
   "Copying N%" chips, so it looks like copy progress that is stuck. Drop the battery from that header (it is on the tile) or label
-  it with the bolt/"battery". the owner's note 2026-11-17: no need to show that number there. **next** (not built)
+  it with the bolt/"battery". the owner's note 2026-11-17: no need to show that number there. **built** (0.24h: battery icon, "Copying N%", "N GB" free; no bare number)
 
 - **Files sheet: label every number** - the phone's name row shows its battery % (e.g. "16%", "74%") right above the blue
   "Copying N%" chips, so it reads like copy progress that is stuck. Keep the battery (the owner 2026-11-17) but always say what a
-  metric is: "battery 16%" (with the bolt when charging), "copying 40%", "free 61 GB", never a bare number. **next** (not built)
+  metric is: "battery 16%" (with the bolt when charging), "copying 40%", "free 61 GB", never a bare number. **built** (0.24h: battery icon, "Copying N%", "N GB" free; no bare number)
 
 - **Files sheet: make the battery % obviously a battery** - the phone's name row shows its battery % (e.g. "16%", "74%") right above
   the blue "Copying N%" chips, so it reads like stuck copy progress. Keep it (the owner 2026-11-17), but give it a battery icon (bolt
-  when charging) or a "battery" label so nobody reads it as something else. **next** (not built)
+  when charging) or a "battery" label so nobody reads it as something else. **built** (0.24h: battery icon, "Copying N%", "N GB" free; no bare number)
 
 - **Stop copying** and **auto-copy off cancels the running queue** - **built (0.24g)**.
 - **Files sheet: phone battery shown as an icon** (fill level, bolt when charging, no bare number) - **built (0.24h)**.
@@ -53,12 +53,12 @@ Marked **built** (overnight), **next** (small, safe, worth doing), **needs you**
 ## Safety and security
 - **Operator PIN** for the control room (today anyone on the LAN can purge recordings). **needs you** (decision), see big-plans.md.
 - **Show code for /film** - **built (P3)**.
-- **Router/venue Wi-Fi isolation check** - a phone that can't reach host.local says why (client isolation, wrong network). **next**
+- **Router/venue Wi-Fi isolation check** - a phone that can't reach host.local says why (client isolation, wrong network). **built** (APK 0.29, not installed: the red card says not on Wi-Fi / wrong Wi-Fi / Pi not answering; the name shows only if the OS allows it)
 
 ## Phone app
 - **Screen dimming while recording** - the phones sit in the dark; a black "dim" screen saves battery and heat (the 8a
   overheated on a pad). **next**
-- **Low-battery nudge** - at 20% the phone shows a big "plug me in". **next**
+- **Low-battery nudge** - at 20% the phone shows a big "plug me in". **built** ("PLUG ME IN" / "PLUG ME IN NOW", UplinkProtocol batteryNudge)
 - **Landscape lock + stand tilt guide** - a level indicator while setting up. **later**
 
 ## Platform

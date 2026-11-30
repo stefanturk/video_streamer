@@ -228,12 +228,40 @@ fun phoneStatus(recording: Boolean, recSeconds: Long, connected: Boolean, everCo
     }
 }
 
-/** The urgent card shown only when host.local cannot be reached (null = fine, show nothing). */
-fun controlRoomWarning(connected: Boolean, everConnected: Boolean, recording: Boolean): String? = when {
-    connected -> null
-    !everConnected -> "NO CONTROL ROOM\nCan't reach the Pi. Check this phone's Wi-Fi"
-    recording -> "LOST THE CONTROL ROOM\nStill recording. Check this phone's Wi-Fi"
-    else -> "LOST THE CONTROL ROOM\nCheck this phone's Wi-Fi"
+/** This phone's Wi-Fi right now. [gateway] is the router's address as WifiManager gives it (0 = none); [ssid] is null when the OS hides it (no location permission). */
+data class WifiNow(val onWifi: Boolean, val gateway: Int, val ssid: String?)
+
+/** The Wi-Fi this phone was on the last time the control room answered. */
+data class WifiGood(val gateway: Int, val ssid: String?)
+
+/** The OS writes "<unknown ssid>" when it will not say, and wraps real names in quotes. */
+fun cleanSsid(raw: String?): String? {
+    val s = raw?.trim()?.removeSurrounding("\"") ?: return null
+    return s.takeIf { it.isNotEmpty() && !it.startsWith("<unknown") }
+}
+
+/** Why the Pi cannot be reached, in words a person can act on. Networks are told apart by the router's address (the name is often hidden by the OS).
+ *  null = the Wi-Fi facts are not known, so no reason is given. */
+fun wifiReason(now: WifiNow?, good: WifiGood?): String? {
+    if (now == null) return null
+    val goodName = good?.ssid?.let { "\"$it\"" }
+    if (!now.onWifi) return "This phone is not on Wi-Fi. Join " + (goodName ?: "the show's Wi-Fi")
+    if (good != null && now.gateway != 0 && good.gateway != 0 && now.gateway != good.gateway)
+        return (if (now.ssid != null) "Wrong Wi-Fi: this phone is on \"${now.ssid}\". " else "Wrong Wi-Fi. ") + "Join " + (goodName ?: "the Wi-Fi the Pi is on")
+    return "On Wi-Fi" + (now.ssid?.let { " \"$it\"" } ?: "") + ", but the Pi is not answering. Check the Pi and the router are on"
+}
+
+/** The urgent card shown only when host.local cannot be reached (null = fine, show nothing). With Wi-Fi facts, the second line says why. */
+fun controlRoomWarning(connected: Boolean, everConnected: Boolean, recording: Boolean, wifi: WifiNow? = null, good: WifiGood? = null): String? {
+    if (connected) return null
+    val head = if (!everConnected) "NO CONTROL ROOM" else "LOST THE CONTROL ROOM"
+    val why = wifiReason(wifi, good)
+    return when {
+        why != null -> head + "\n" + (if (everConnected && recording) "Still recording. " else "") + why
+        !everConnected -> "NO CONTROL ROOM\nCan't reach the Pi. Check this phone's Wi-Fi"
+        recording -> "LOST THE CONTROL ROOM\nStill recording. Check this phone's Wi-Fi"
+        else -> "LOST THE CONTROL ROOM\nCheck this phone's Wi-Fi"
+    }
 }
 
 const val MAX_SERVERS = 8

@@ -297,6 +297,42 @@ class UplinkProtocolTest {
         assertEquals("LOST THE CONTROL ROOM\nCheck this phone's Wi-Fi", controlRoomWarning(false, true, false))
     }
 
+    private val gw1 = 0x0108A8C0          // 192.168.8.1 (little-endian int like WifiManager's dhcpInfo)
+    private val gw2 = 0x4400A8C0          // 192.168.0.68
+
+    @Test fun wifiReasonSaysWhyThePiCannotBeReached() {
+        // not on Wi-Fi at all
+        assertEquals("This phone is not on Wi-Fi. Join \"travel router\"", wifiReason(WifiNow(false, 0, null), WifiGood(gw1, "travel router")))
+        assertEquals("This phone is not on Wi-Fi. Join the show's Wi-Fi", wifiReason(WifiNow(false, 0, null), null))
+        // on a different network than where the Pi last answered (the router's address differs)
+        assertEquals("Wrong Wi-Fi: this phone is on \"Home\". Join \"travel router\"", wifiReason(WifiNow(true, gw2, "Home"), WifiGood(gw1, "travel router")))
+        assertEquals("Wrong Wi-Fi. Join \"travel router\"", wifiReason(WifiNow(true, gw2, null), WifiGood(gw1, "travel router")))
+        assertEquals("Wrong Wi-Fi. Join the Wi-Fi the Pi is on", wifiReason(WifiNow(true, gw2, null), WifiGood(gw1, null)))
+        // same network as before, still no answer: the Pi or the router
+        assertEquals("On Wi-Fi \"travel router\", but the Pi is not answering. Check the Pi and the router are on", wifiReason(WifiNow(true, gw1, "travel router"), WifiGood(gw1, "travel router")))
+        assertEquals("On Wi-Fi, but the Pi is not answering. Check the Pi and the router are on", wifiReason(WifiNow(true, gw1, null), WifiGood(gw1, null)))
+        // never been connected: nothing to compare with, no guessing about the network
+        assertEquals("On Wi-Fi \"Home\", but the Pi is not answering. Check the Pi and the router are on", wifiReason(WifiNow(true, gw2, "Home"), null))
+        // facts unknown: no reason
+        assertNull(wifiReason(null, WifiGood(gw1, "travel router")))
+    }
+
+    @Test fun theOsPlaceholderForAHiddenNetworkNameIsNotShown() {
+        assertNull(cleanSsid("<unknown ssid>"))
+        assertNull(cleanSsid("\"\""))
+        assertNull(cleanSsid(null))
+        assertEquals("travel router", cleanSsid("\"travel router\""))
+        assertEquals("travel router", cleanSsid("travel router"))
+    }
+
+    @Test fun theRedCardCarriesTheWifiReasonOnItsSecondLine() {
+        val why = WifiNow(false, 0, null)
+        assertEquals("NO CONTROL ROOM\nThis phone is not on Wi-Fi. Join the show's Wi-Fi", controlRoomWarning(false, false, false, why, null))
+        assertEquals("LOST THE CONTROL ROOM\nStill recording. This phone is not on Wi-Fi. Join \"travel router\"", controlRoomWarning(false, true, true, why, WifiGood(gw1, "travel router")))
+        assertNull(controlRoomWarning(true, true, true, why, null))                 // connected: nothing to say
+        assertEquals("LOST THE CONTROL ROOM\nCheck this phone's Wi-Fi", controlRoomWarning(false, true, false))   // facts unknown: as before
+    }
+
     @Test fun lowBatteryOffTheChargerAsksToBePluggedIn() {
         assertNull(batteryNudge(50, false)); assertNull(batteryNudge(15, true)); assertNull(batteryNudge(21, false))
         assertEquals("PLUG ME IN\nBattery 20%", batteryNudge(20, false))

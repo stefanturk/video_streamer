@@ -62,6 +62,24 @@ class MainActivity : Activity() {
     private fun rounded(color: Int, radius: Float = 28f) = GradientDrawable().apply { setColor(color); cornerRadius = radius }
 
     private fun prefs() = getSharedPreferences("vs", MODE_PRIVATE)
+
+    /** The phone's Wi-Fi right now; null if the OS will not say. The name is only there if the OS allows it (it needs the location permission, which we do not ask for). */
+    @Suppress("DEPRECATION")
+    private fun wifiNow(): WifiNow? = try {
+        val wm = applicationContext.getSystemService(android.net.wifi.WifiManager::class.java)
+        val ip = wm?.dhcpInfo?.ipAddress ?: 0
+        if (wm == null) null else WifiNow(wm.isWifiEnabled && ip != 0, wm.dhcpInfo?.gateway ?: 0, cleanSsid(wm.connectionInfo?.ssid))
+    } catch (e: Exception) { null }
+
+    /** The Wi-Fi where the control room last answered: kept so a later "can't reach it" can say whether this is the wrong network. */
+    private fun goodWifi(): WifiGood? = prefs().takeIf { it.contains("good_gw") }?.let { WifiGood(it.getInt("good_gw", 0), it.getString("good_ssid", null)) }
+
+    private fun rememberGoodWifi(w: WifiNow) {
+        if (w.gateway == 0) return
+        val p = prefs()
+        if (p.getInt("good_gw", 0) == w.gateway && (w.ssid == null || p.getString("good_ssid", null) == w.ssid)) return
+        p.edit().putInt("good_gw", w.gateway).putString("good_ssid", w.ssid ?: p.getString("good_ssid", null).takeIf { p.getInt("good_gw", 0) == w.gateway }).apply()
+    }
     private fun role() = Role.parse(prefs().getString(Role.PREF, null))
 
     override fun onCreate(savedInstanceState: Bundle?) {
@@ -297,10 +315,12 @@ class MainActivity : Activity() {
         liveBar.visibility = if (isLive(send, flowing)) View.VISIBLE else View.INVISIBLE
         val secs = if (rec && RigHub.recSince > 0) (System.currentTimeMillis() - RigHub.recSince) / 1000 else 0L
         val connected = System.currentTimeMillis() - RigHub.lastContactMs < 10_000
+        val wifi = wifiNow()
+        if (connected && wifi != null && wifi.onWifi) rememberGoodWifi(wifi)
         status.text = if (!on && notice == null) "starting camera..." else phoneStatus(rec, secs, connected, RigHub.everConnected, notice, RigHub.liveOn.value)
         status.setTextColor(if (rec) Color.rgb(255, 120, 120) else Color.WHITE)
         status.background = rounded(if (rec) Color.rgb(70, 20, 24) else Color.rgb(34, 34, 34))
-        val warn = if (upsideDownNow) "UPSIDE DOWN\nThis phone's picture is upside down. Turn it the other way up" else controlRoomWarning(connected, RigHub.everConnected, rec)
+        val warn = if (upsideDownNow) "UPSIDE DOWN\nThis phone's picture is upside down. Turn it the other way up" else controlRoomWarning(connected, RigHub.everConnected, rec, wifi, goodWifi())
         warnCard.visibility = if (warn != null) View.VISIBLE else View.GONE
         warn?.let { warnCard.text = it }
         featuredBox.visibility = if (connected && RigHub.onAir.value) View.VISIBLE else View.GONE

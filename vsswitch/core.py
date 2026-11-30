@@ -80,6 +80,10 @@ class Splitter:
         return None
 
 
+LEAD_TARGET_S, LEAD_GAIN, MAX_STRETCH = 0.15, 0.1, 0.02    # stretch = clamp((lead - target) * gain, 0, max)
+HARD_LEAD_S, CATCHUP_EVERY_S = 1.5, 10.0
+
+
 class Switcher:
     """Pick one live source at a time and switch to a random other live one every `hold` seconds, only on a keyframe."""
 
@@ -102,6 +106,18 @@ class Switcher:
         self.override: Optional[str] = None     # wins over everything while it is live (silence logo)
         self.fallback: Optional[str] = None     # shown when no phone is live
         self.kinds: Dict[str, str] = {}         # name -> phone | clip (default phone); clips never join auto rotation
+        # Rate lock (2026-11-30). The sound-paced mux eats picture at real time, so a source whose picture clock runs fast (the USB
+        # camera's did, +1.2%) piled up in front of it and the picture lagged the music by 12 ms more every second. The engine tells us
+        # how much picture waits there (lead_s); above LEAD_TARGET_S we stretch the timestamps we hand on, by up to MAX_STRETCH, so
+        # the picture clock cannot outrun real time. Never a speed-up. If even that is not enough (lead_s above HARD_LEAD_S) the
+        # current source's frames are dropped up to its next keyframe, once per CATCHUP_EVERY_S: the queue then drains by the time skipped.
+        self.lead_s: Optional[float] = None
+        self.stretch = 0.0
+        self.catchups = 0
+        self.on_catchup: Callable[[float], None] = lambda lead: None
+        self._acc = 0.0                         # ticks taken off the output clock since the last rebase
+        self._max_src_pts: Optional[int] = None
+        self._catchup_at = -1e9
 
     # --- control ----------------------------------------------------------------------------
     def set_mode(self, mode: str):
@@ -189,6 +205,13 @@ class Switcher:
             if prev is not None and abs(frame.pts - prev) > 2 * 90000:
                 self.need_rebase = True
             self.last_src_pts[src] = frame.pts
+        if self.lead_s is not None and self.lead_s > HARD_LEAD_S and not self.need_rebase and not frame.key \
+                and t - self._catchup_at >= CATCHUP_EVERY_S:
+            self._catchup_at = t; self.catchups += 1; self.need_rebase = True     # drop up to the next keyframe, then carry on from there
+            try:
+                self.on_catchup(self.lead_s)
+            except Exception:
+                pass
         if self.need_rebase:
             if not frame.key:
                 return []
@@ -201,17 +224,34 @@ class Switcher:
         else:
             self.delta = (self.last_out_pts + self.dur - frame.pts)
         self.need_rebase = False
+        self._acc = 0.0
+        self._max_src_pts = frame.pts
+
+    def _delta_for(self, frame: Frame) -> int:
+        """This frame's shift: the rebase's, less the stretch taken so far. The source's own progress (its furthest picture time, so
+        B-frame reordering cannot run it backwards) is what the stretch is a fraction of."""
+        if frame.pts is not None and self._max_src_pts is not None:
+            step = (frame.pts - self._max_src_pts) & ts.MASK33
+            if 0 < step < 90000:
+                self._max_src_pts = frame.pts
+                lead = self.lead_s
+                self.stretch = 0.0 if lead is None else min(MAX_STRETCH, max(0.0, (lead - LEAD_TARGET_S) * LEAD_GAIN))
+                self._acc += step * self.stretch
+            elif step >= 90000 and step < (1 << 32):
+                self._max_src_pts = frame.pts          # a jump forward inside a source: carry on from there, no stretch for the gap
+        return self.delta - int(self._acc)
 
     def _emit(self, frame: Frame) -> List[bytes]:
         out: List[bytes] = []
+        delta = self._delta_for(frame)
         pkts = (frame.psi if frame.key else []) + frame.packets
         for p in pkts:
             pid = ts.parse(p).pid
             if ts.has_payload(p):
                 self.out_cc[pid] = (self.out_cc.get(pid, -1) + 1) & 15
-            out.append(ts.rewrite(p, self.delta, self.out_cc.get(pid, 0)))
+            out.append(ts.rewrite(p, delta, self.out_cc.get(pid, 0)))
         if frame.pts is not None:
-            new_pts = ts.shift33(frame.pts, self.delta)
+            new_pts = ts.shift33(frame.pts, delta)
             if self.last_out_pts is not None:
                 d = (new_pts - self.last_out_pts) & ts.MASK33
                 if 0 < d < 90000:

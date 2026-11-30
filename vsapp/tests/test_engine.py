@@ -133,6 +133,42 @@ if __name__ == "__main__":
     unittest.main()
 
 
+class SourceRateTests(unittest.TestCase):
+    def test_status_and_health_say_how_fast_each_picture_clock_runs(self):
+        from vsapp.lagprobe import ArrivalBacklog
+        e = Engine(ffmpeg_cmd="ffmpeg")
+        fast, steady = ArrivalBacklog(), ArrivalBacklog()
+        for i in range(30 * 40):
+            fast.add(wall=100 + i / 30, pts=int(i * 3000 * 1.012)); steady.add(wall=100 + i / 30, pts=i * 3000)
+        e.arrival = {"usb": fast, "pixel": steady, "new": ArrivalBacklog()}
+        self.assertEqual({"usb": 1.012, "pixel": 1.0}, e.status()["rates"])        # a source with no history yet says nothing
+        self.assertEqual({"usb": 1.012, "pixel": 1.0}, e.health()["src_rate"])
+
+
+class MuxLeadTests(unittest.TestCase):
+    class FakeMux:
+        def __init__(self, n, bypassed=False):
+            self.q = type("Q", (), {"qsize": lambda _s, n=n: n})()
+            self.bypassed = bypassed
+
+    def test_the_switcher_is_told_how_much_picture_waits_in_front_of_the_mux(self):
+        e = Engine(ffmpeg_cmd="ffmpeg")
+        self.assertIsNone(e._mux_lead_s())                                        # no show sound: no mux, nothing to lock to
+        e.mux = self.FakeMux(45)
+        e.sw.dur = 3000
+        self.assertAlmostEqual(1.5, e._mux_lead_s())                              # 45 frames of 1/30 s
+        e.mux = self.FakeMux(45, bypassed=True)
+        self.assertIsNone(e._mux_lead_s())                                        # the picture goes round the mux: nothing waits
+
+    def test_status_shows_the_lock_and_a_catch_up_is_logged(self):
+        said = []
+        e = Engine(ffmpeg_cmd="ffmpeg", log=lambda *a: said.append(" ".join(str(x) for x in a)))
+        e.sw.on_catchup(1.7)
+        self.assertTrue(any("catch" in x and "1.7" in x for x in said))
+        st = e.status()
+        self.assertEqual(0.0, st["stretch"]); self.assertEqual(0, st["catchups"])
+
+
 class _SpyRecorder:
     def __init__(self): self.closed = []
     def close(self, name): self.closed.append(name)

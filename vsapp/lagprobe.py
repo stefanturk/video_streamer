@@ -67,10 +67,25 @@ class ArrivalBacklog:
         self._last_pts: Optional[int] = None
         self._offs: "deque" = deque()         # (wall, offset), with offsets kept increasing for a sliding minimum
         self._now_off: Optional[float] = None
+        # the picture clock's speed against the wall clock: one (wall, picture seconds so far) sample a second, a jump starts it over
+        self._rate: "deque" = deque()
+        self._psum = 0.0
+
+    RATE_WINDOW_S, RATE_MIN_S = 60.0, 10.0
 
     def add(self, wall: float, pts: Optional[int]):
         if pts is None:
             return
+        if self._last_pts is not None:
+            step = ((pts - self._last_pts + (1 << 32)) & MASK33) - (1 << 32)
+            if abs(step) > 2 * 90000:
+                self._rate.clear()           # a reconnect or a new clock: the speed is measured again from here
+            else:
+                self._psum += step / 90000.0
+        if not self._rate or wall - self._rate[-1][0] >= 1.0:
+            self._rate.append((wall, self._psum))
+            while self._rate and wall - self._rate[0][0] > self.RATE_WINDOW_S:
+                self._rate.popleft()
         if self._last_pts is not None and abs(((pts - self._last_pts + (1 << 32)) & MASK33) - (1 << 32)) > 2 * 90000:
             self._pts0 = None                # the source's clock jumped (reconnect): start over
         if self._pts0 is None:
@@ -83,6 +98,16 @@ class ArrivalBacklog:
         self._offs.append((wall, off))
         while self._offs and wall - self._offs[0][0] > self.window_s:
             self._offs.popleft()
+
+    def rate(self) -> Optional[float]:
+        """Picture seconds per wall second over the last minute (least squares, so lumpy arrival averages out). 1.0 is a clock that
+        keeps real time; above 1 it outruns it. None until there are RATE_MIN_S of samples."""
+        r = self._rate
+        if len(r) < 3 or r[-1][0] - r[0][0] < self.RATE_MIN_S:
+            return None
+        n = len(r); mw = sum(w for w, _ in r) / n; mp = sum(p for _, p in r) / n
+        den = sum((w - mw) ** 2 for w, _ in r)
+        return round(sum((w - mw) * (p - mp) for w, p in r) / den, 4) if den > 0 else None
 
     def backlog_s(self) -> Optional[float]:
         if self._now_off is None or not self._offs:

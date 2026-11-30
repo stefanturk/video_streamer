@@ -94,6 +94,38 @@ class ArrivalBacklogTests(unittest.TestCase):
         b.add(wall=101.1, pts=50 * 90000)              # reconnect: a new clock
         self.assertAlmostEqual(0.0, b.backlog_s(), places=3)
 
+    def test_rate_is_the_picture_clock_against_the_wall_clock(self):
+        b = ArrivalBacklog()
+        for i in range(30 * 70):                       # 70 s of a source whose picture clock runs 1.2% fast
+            b.add(wall=100 + i / 30, pts=int(i * 3000 * 1.012))
+        self.assertAlmostEqual(1.012, b.rate(), places=3)
+
+    def test_rate_of_a_steady_source_is_one(self):
+        b = ArrivalBacklog()
+        for i in range(30 * 70):
+            b.add(wall=100 + i / 30, pts=i * 3000)
+        self.assertAlmostEqual(1.0, b.rate(), places=3)
+
+    def test_rate_needs_a_few_seconds_before_it_says_anything(self):
+        b = ArrivalBacklog()
+        for i in range(30 * 3):
+            b.add(wall=100 + i / 30, pts=i * 3000)
+        self.assertIsNone(b.rate())
+
+    def test_a_clock_jump_does_not_poison_the_rate(self):
+        b = ArrivalBacklog()
+        for i in range(30 * 40):
+            b.add(wall=100 + i / 30, pts=i * 3000)
+        for i in range(30 * 40):                       # reconnect: a new clock far away, then steady again
+            b.add(wall=100 + 40 + i / 30, pts=5_000_000 + i * 3000)
+        self.assertAlmostEqual(1.0, b.rate(), places=2)
+
+    def test_bursty_arrival_does_not_change_the_rate(self):
+        b = ArrivalBacklog()
+        for i in range(30 * 70):                       # frames arrive in lumps of 15 but the clock is right
+            b.add(wall=100 + (i // 15) * 0.5, pts=i * 3000)
+        self.assertAlmostEqual(1.0, b.rate(), places=2)
+
 
 if __name__ == "__main__":
     unittest.main()

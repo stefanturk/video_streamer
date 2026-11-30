@@ -421,6 +421,7 @@ class Engine:
         self.srt_latency_ms = srt_latency_ms
         self.streaming: Set[str] = set()            # phones the Director wants sending (real phones are told via the uplink)
         self.sw = Switcher(hold=hold, dead_after=dead_after)
+        self.sw.on_catchup = lambda lead: log(f"picture: {lead:.1f} s of it had piled up in front of the show sound; skipped ahead to the next keyframe to catch up")
         self.lock = threading.Lock()
         self.q: "queue.Queue" = queue.Queue(maxsize=3000)
         self.sources: Dict[str, dict] = {}          # name -> {kind, port|path}
@@ -589,7 +590,8 @@ class Engine:
             st = self.sw.status()
         now = time.monotonic()
         st.update(output=self.output, frames_in=self.frames_in, streaming=sorted(self.streaming),
-                  stutter=sorted(n for n, g in list(self.gaps.items()) if g.stuttering(now)),
+                  stutter=sorted(n for n, g in list(self.gaps.items()) if g.stuttering(now)), rates=self._src_rates(),
+                  stretch=round(self.sw.stretch, 4), catchups=self.sw.catchups, lead_s=self._mux_lead_s(),
                   logo=self.logo.status() if self.logo else {"on": False},
                   show_sound={"mux": self.mux is not None, "bypassed": bool(self.mux and self.mux.bypassed)},
                   sinks={k: {"on": s.thread is not None, "bytes": s.bytes, "dropped": s.dropped, "configured": bool(s.cmd)}
@@ -662,6 +664,7 @@ class Engine:
             if f.key and (self.sources.get(name) or {}).get("kind") in ("usb", "screen"):     # their tile photo is made here
                 self.last_key[name] = b"".join(f.psi + f.packets)
             with self.lock:
+                self.sw.lead_s = self._mux_lead_s()
                 pkts = self.sw.on_frame(name, f)
             if pkts:
                 data = b"".join(pkts)
@@ -678,12 +681,30 @@ class Engine:
                 return
         self._emit_mux(data)
 
+    def _mux_lead_s(self) -> Optional[float]:
+        """Seconds of picture waiting in front of the sound-paced mux (None when it is not in the way): what the switcher's rate lock
+        keeps small. Each write into that queue is one frame."""
+        m = self.mux
+        if m is None or m.bypassed:
+            return None
+        return m.q.qsize() * self.sw.dur / 90000.0
+
+    def _src_rates(self) -> dict:
+        """Each source's picture clock against the wall clock (1.0 keeps real time; above 1 it outruns it and the picture piles up in
+        front of the sound-paced mux). 2026-11-30: the USB camera's did, and the picture lagged the music more every minute."""
+        out = {}
+        for n, ab in list(self.arrival.items()):
+            r = ab.rate()
+            if r is not None:
+                out[n] = r
+        return out
+
     def health(self) -> dict:
         """Numbers for the health history: per stage the picture it holds (s) and the bytes queued in front of it."""
         cur = self.sw.current
         ab = self.arrival.get(cur) if cur else None
         h = {"engine_q_frames": self.q.qsize(), "in_backlog_s": ab.backlog_s() if ab else None, "prog_bytes": self.prog_bytes,
-             "current": cur}
+             "current": cur, "src_rate": self._src_rates()}
         lg = self.logo
         h["logo"] = None if lg is None else {"lag_s": lg.lag_s(), "q_bytes": lg.q_bytes, "restarts": lg.restarts,
                                               "bypassed": lg.bypassed, "last_error": lg.last_error()}

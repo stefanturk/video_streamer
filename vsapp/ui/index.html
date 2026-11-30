@@ -31,18 +31,19 @@ body{display:grid;grid-template-columns:clamp(150px,15vw,210px) minmax(0,1fr) cl
 .side .btn{width:100%;min-height:38px}
 .seg.vert{display:flex;flex-direction:column}
 .seg.vert button{min-height:36px;width:100%}
+#modeseg button{min-height:64px}                                  /* Off Air / Stream / Record: tall, so the right one is easy to hit (2026-11-29) */
 .side .every{display:flex}.side .every b{flex:1;min-width:0}
 .side .pill{white-space:normal;line-height:1.25}
 #offline{position:fixed;left:50%;top:8px;transform:translateX(-50%);z-index:8}
 /* a short window (a small iPad, a laptop): tighter again, still no scrolling */
-@media (max-height:720px){.side{gap:4px}.side .btn{min-height:32px}.seg.vert button{min-height:30px}.side .slabel{margin-top:2px}}
+@media (max-height:720px){.side{gap:4px}.side .btn{min-height:32px}.seg.vert button{min-height:30px}#modeseg button{min-height:54px}.side .slabel{margin-top:2px}}
 /* a phone, or an iPad held upright: everything stacks and the page scrolls */
 @media (max-width:760px),(orientation:portrait){
   html,body{overflow:auto}
   body{display:flex;flex-direction:column}
   .side{flex-direction:row;flex-wrap:wrap;overflow:visible;align-items:center}
   .side .slabel{display:none}
-  .side .btn,.seg.vert{width:auto}.seg.vert{flex-direction:row}.seg.vert button{width:auto}
+  .side .btn,.seg.vert{width:auto}.seg.vert{flex-direction:row}.seg.vert button{width:auto}#modeseg button{min-height:52px}
   .side .omtr{width:110px}
   .prog{order:2;height:calc((100vw - 24px) * 9 / 16);flex:none}.side.right{order:1}.side.left{order:3}.strip{order:4}
 }

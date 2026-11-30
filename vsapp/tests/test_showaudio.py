@@ -158,6 +158,39 @@ class RelayTests(unittest.TestCase):
             r.feed(packet(i, 48000, 2, 1, pcm))
         self.assertLessEqual(r.buffered_ms(), 100 + Relay.SLACK_MS)
 
+    def test_every_backlog_cut_is_counted_with_how_much_sound_it_threw_away(self):
+        r = Relay(delay_ms=100, agc=False)
+        pcm = tone(-6, BLOCK)
+        for i in range(500):                                          # 10 s at once
+            r.feed(packet(i, 48000, 2, 1, pcm))
+        st = r.status()
+        self.assertGreaterEqual(st["trims"], 1)
+        self.assertGreater(st["trimmed_ms"], 5000)
+
+    def test_silence_played_while_the_lights_are_sending_is_counted(self):
+        t = [100.0]
+        r = Relay(delay_ms=0, agc=False, clock=lambda: t[0])
+        r.feed(packet(0, 48000, 2, 1, tone(-6, BLOCK)))               # 150 ms cushion + 20 ms of sound
+        for _ in range(12):
+            r.next_block()                                            # 240 ms asked for: 70 ms short
+        st = r.status()
+        self.assertGreaterEqual(st["dry"], 1); self.assertGreaterEqual(st["silence_ms"], 60)
+        self.assertEqual(1, st["reprimes"])
+        idle = Relay(delay_ms=0, agc=False)
+        idle.next_block()                                             # no feed at all: not a dropout, not counted
+        self.assertEqual(0, idle.status()["dry"])
+
+    def test_the_level_shown_is_held_not_one_random_block(self):
+        t = [100.0]
+        r = Relay(delay_ms=0, agc=False, clock=lambda: t[0])
+        r.feed(packet(0, 48000, 2, 1, tone(-6, BLOCK)))
+        r.feed(packet(1, 48000, 2, 1, tone(-40, BLOCK)))              # a quiet block right after a loud one
+        st = r.status()
+        self.assertLess(st["level_raw"], 500)                         # the bare block peak: the quiet one
+        self.assertAlmostEqual(-6, st["level_peak_db"], delta=0.5)    # the held peak: what the desk really sent
+        t[0] += 2.5
+        self.assertEqual(0, r.status()["level_peak"])                 # and it lets go after a couple of seconds
+
     def test_after_a_backlog_the_sound_is_back_at_the_set_delay_not_at_the_limit(self):
         r = Relay(delay_ms=500, agc=False)
         pcm = tone(-6, BLOCK)                                         # 20 ms a packet

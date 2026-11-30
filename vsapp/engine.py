@@ -199,6 +199,19 @@ class AudioMux:
         self.bypassed = False
         self._in = self._out = 0
         self._w0 = time.monotonic()
+        # Diagnostics (2026-11-29, the /watch dropouts): how unevenly the picture reaches the mux and how long the mux makes us wait
+        # to take it. The mux paces the sound by the picture's timing, so a gap here is where the sound backs up.
+        from .showaudio import WindowMax
+        self.bypasses = 0
+        self.in_gap_ms = WindowMax()       # longest wait between two pieces of picture handed to the mux
+        self.in_write_ms = WindowMax()     # longest time one write into the mux's stdin took
+        self.out_gap_ms = WindowMax()      # longest wait between two pieces of muxed output
+        self._last_in = None
+
+    def status(self) -> dict:
+        return {"bypassed": self.bypassed, "bypasses": self.bypasses, "restarts": self.restarts, "dropped": self.dropped,
+                "q_bytes": self.q_bytes, "in_gap_max_ms": round(self.in_gap_ms.value()),
+                "in_write_max_ms": round(self.in_write_ms.value()), "out_gap_max_ms": round(self.out_gap_ms.value())}
 
     def start(self):
         self.stop.clear()
@@ -241,6 +254,7 @@ class AudioMux:
         healthy = got_out >= 0.4 * got_in
         if not healthy and not self.bypassed:
             self.bypassed = True
+            self.bypasses += 1
             self.log(f"show sound: the mux took {got_in // 1000} kB of picture and gave {got_out // 1000} kB: sending the video straight, without the sound")
         elif healthy and self.bypassed:
             self.bypassed = False
@@ -266,7 +280,12 @@ class AudioMux:
                     except queue.Empty:
                         continue
                     self.q_bytes = max(0, self.q_bytes - len(data))
+                    t0 = time.monotonic()
+                    if self._last_in is not None:
+                        self.in_gap_ms.add((t0 - self._last_in) * 1000.0)
                     self.proc.stdin.write(data); self.proc.stdin.flush()
+                    self._last_in = time.monotonic()
+                    self.in_write_ms.add((self._last_in - t0) * 1000.0)
                     self.frames_in.feed(data)
             except (BrokenPipeError, OSError, ValueError):
                 pass
@@ -287,10 +306,15 @@ class AudioMux:
             time.sleep(1.0)
 
     def _read(self, proc, done: threading.Event):
+        last = None
         while True:
             chunk = proc.stdout.read1(65536) if hasattr(proc.stdout, "read1") else proc.stdout.read(65536)
             if not chunk:
                 break
+            now = time.monotonic()
+            if last is not None:
+                self.out_gap_ms.add((now - last) * 1000.0)
+            last = now
             self._out += len(chunk)
             self.frames_out.feed(chunk)
             if not self.bypassed:

@@ -19,6 +19,32 @@ PORT = 9410
 SOURCES = {1: "desk", 2: "aux"}
 
 
+class WindowMax:
+    """The largest value seen in the last `window_s` to 2 x `window_s` (two windows kept), so a status read shows recent trouble
+    and forgets it again, instead of a max-since-boot that one bad moment pins forever (diagnostics, 2026-11-29)."""
+
+    def __init__(self, window_s: float = 5.0, clock: Callable[[], float] = time.monotonic):
+        self.window_s, self.clock = window_s, clock
+        self._t0 = clock()
+        self._cur = self._prev = 0.0
+
+    def _roll(self):
+        now = self.clock()
+        if now - self._t0 >= 2 * self.window_s:
+            self._cur = self._prev = 0.0; self._t0 = now
+        elif now - self._t0 >= self.window_s:
+            self._prev, self._cur = self._cur, 0.0; self._t0 = now
+
+    def add(self, v: float):
+        self._roll()
+        if v > self._cur:
+            self._cur = v
+
+    def value(self) -> float:
+        self._roll()
+        return max(self._cur, self._prev)
+
+
 def packet(seq: int, rate: int, ch: int, src: int, pcm: bytes) -> bytes:
     """What stage_lighting's VideoTap sends (used by the tests)."""
     return HEADER.pack(b"VST1", seq & 0xFFFFFFFF, rate, ch, src) + pcm
@@ -107,6 +133,19 @@ class Relay:
         self.quiet = False
         self._g = 1.0           # the gate's gain now: 1 open, 0 shut
         self.out_db = -120.0    # the peak level going out (after the gain and the gate), falling slowly
+        # Diagnostics (2026-11-29, the /watch dropouts): every way the relay itself loses or invents sound, counted. Nothing here
+        # changes what is played.
+        self.trims = 0                # backlog cuts in feed (sound thrown away)
+        self.trimmed_ms = 0.0
+        self.dry = 0                  # blocks that came out short (padded with silence) while sound was arriving
+        self.silence_ms = 0.0         # silence padded into those blocks
+        self.reprimes = 0             # times a dry run made the next sound wait a fresh cushion
+        self.pump_writes = 0
+        self.pump_write_ms = WindowMax(clock=clock)   # how long one write into the mux's pipe took (the mux not taking sound)
+        self.pump_late_ms = WindowMax(clock=clock)    # how far behind real time the pump had fallen before a write
+        self.buf_max_ms = WindowMax(clock=clock)      # the cushion's high and low marks
+        self._buf_min = None
+        self.level_peak = WindowMax(window_s=1.0, clock=clock)   # incoming peak held 1-2 s (level_raw is one 8 ms block: reads 5-10x low)
 
     def set_quiet(self, on: bool):
         self.quiet = bool(on)
@@ -174,6 +213,7 @@ class Relay:
         now = self.clock()
         pk = audioop.max(pcm, 2) if pcm else 0
         self.level_raw = pk
+        self.level_peak.add(pk)
         # the quiet is judged AFTER the AGC's gain: a desk sending -35 dB would otherwise never pass the line, stay "quiet", get muted
         # and (because the AGC stood still in the quiet) never be turned up: a lock that only "always play" broke (2026-11-26)
         # and at least as loud as the lights hear it: they lift the desk by their input gain (+20 dB) before they judge it (2026-11-28)
@@ -190,6 +230,9 @@ class Relay:
                 over = len(self.buf) - self._bytes(lead)        # a backlog: skip back to the set delay in one jump
                 over -= over % FRAME_BYTES
                 del self.buf[:over]
+                self.trims += 1
+                self.trimmed_ms += over / FRAME_BYTES / RATE * 1000.0
+            self.buf_max_ms.add(self.buffered_ms())
             if self._seq is not None and 0 < seq - self._seq <= 1000:
                 self.lost += seq - self._seq - 1
             self._seq = seq
@@ -202,8 +245,16 @@ class Relay:
         with self.lock:
             out = bytes(self.buf[:need]); del self.buf[:need]
             if len(out) < need:
+                if self.last_packet and self.clock() - self.last_packet < 2.0:     # dry while the lights are sending (not: no feed at all)
+                    self.dry += 1
+                    self.silence_ms += (need - len(out)) / FRAME_BYTES / RATE * 1000.0
+                    if self.primed:
+                        self.reprimes += 1
                 self.primed = False                         # ran dry: the next sound waits its delay again
                 out += bytes(need - len(out))
+            b = self.buffered_ms()
+            if self._buf_min is None or b < self._buf_min[0] or self.clock() - self._buf_min[1] > 5.0:
+                self._buf_min = (b, self.clock())
         if self.agc:
             # In the quiet the gain still learns, but only from a real signal (peak over -40 dB): a weak desk (-35 dB) must be able to lift itself
             # out of the quiet, while room noise between songs (-50 dB) must not be pumped up.
@@ -224,7 +275,13 @@ class Relay:
         age = self.clock() - self.last_packet if self.last_packet else None
         return {"source": self.source if age is not None and age < 2.0 else "", "buffered_ms": round(self.buffered_ms()),
                 "delay_ms": self.delay_ms, "gain_db": round(self.agc.gain_db, 1) if self.agc else 0.0,
-                "packets": self.packets, "lost": self.lost, "k_gaps": self.k_gaps, "a_gaps": self.a_gaps, "k_gap_max_ms": round(self.k_gap_max * 1000), "a_gap_max_ms": round(self.a_gap_max * 1000), "out_db": round(self.out_db, 1), "level_raw": self.level_raw, "silent_for": self.silent_for(), "muted": self.quiet and self._g <= 0.0}
+                "packets": self.packets, "lost": self.lost, "k_gaps": self.k_gaps, "a_gaps": self.a_gaps, "k_gap_max_ms": round(self.k_gap_max * 1000), "a_gap_max_ms": round(self.a_gap_max * 1000), "out_db": round(self.out_db, 1), "level_raw": self.level_raw, "silent_for": self.silent_for(), "muted": self.quiet and self._g <= 0.0,
+                "level_peak": int(self.level_peak.value()),
+                "level_peak_db": round(20 * math.log10(self.level_peak.value() / 32767.0), 1) if self.level_peak.value() > 0 else None,
+                "trims": self.trims, "trimmed_ms": round(self.trimmed_ms), "dry": self.dry, "silence_ms": round(self.silence_ms),
+                "reprimes": self.reprimes, "pump_writes": self.pump_writes, "pump_write_max_ms": round(self.pump_write_ms.value()),
+                "pump_late_max_ms": round(self.pump_late_ms.value()), "buf_max_ms": round(self.buf_max_ms.value()),
+                "buf_min_ms": round(self._buf_min[0]) if self._buf_min else None}
 
     # --- threads (the Pi) ---------------------------------------------------------------------
     def listen(self, port: int = PORT, stop: Optional[threading.Event] = None):
@@ -270,7 +327,12 @@ class Relay:
             if now - t > self.PUMP_RESYNC_S:
                 t = now
             due = min(100, max(1, int((now - t) / (BLOCK / RATE)) + 1))
-            write(b"".join(self.next_block() for _ in range(due)))
+            self.pump_late_ms.add(max(0.0, now - t) * 1000.0)
+            data = b"".join(self.next_block() for _ in range(due))
+            w0 = time.monotonic()
+            write(data)
+            self.pump_write_ms.add((time.monotonic() - w0) * 1000.0)
+            self.pump_writes += 1
             t += due * BLOCK / RATE
             ahead = t - time.monotonic()
             if ahead > 0:

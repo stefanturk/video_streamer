@@ -2615,7 +2615,12 @@ class App:
         relay = getattr(self.engine, "show_audio", None)
         if relay is None:
             return {"on": False, "delay_ms": self.s.get("audio_delay_ms", 0), "quiet_mute": bool(self.s.get("quiet_mute", True))}
-        return dict(relay.status(), on=True, quiet_mute=bool(self.s.get("quiet_mute", True)))
+        st = dict(relay.status(), on=True, quiet_mute=bool(self.s.get("quiet_mute", True)))
+        mux = getattr(self.engine, "mux", None)
+        if mux is not None and hasattr(mux, "status"):             # diagnostics (2026-11-29): where the program's sound is lost on its way out
+            st["mux"] = mux.status()
+            st["sinks_dropped"] = {k: s.dropped for k, s in getattr(self.engine, "sinks", {}).items() if s.thread is not None}
+        return st
 
     def set_threshold(self, value) -> float:
         """The quiet threshold, shared with the lights: it IS their silence line (one number, one detector, both iPads)."""

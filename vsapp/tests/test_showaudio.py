@@ -203,6 +203,35 @@ class RelayTests(unittest.TestCase):
         t[0] += 2.5
         self.assertEqual(0, r.status()["level_peak"])                 # and it lets go after a couple of seconds
 
+    def test_a_leftover_cushion_is_caught_up_once_without_a_click(self):
+        """2026-11-29: after the mux's start-up wait the cushion sat at 600-850 ms instead of 150 (the sound ~0.5 s later than needed),
+        because it is under the cut line. Held over lead + 200 ms for 10 s, it is brought back to the lead once, crossfaded."""
+        t = [100.0]
+        r = Relay(delay_ms=0, agc=False, clock=lambda: t[0])
+        pcm = tone(-6, BLOCK, f=500.0)                                # 10 whole cycles a packet: seamless from packet to packet
+        for i in range(30):                                           # a 600 ms backlog plus the cushion
+            r.feed(packet(i, 48000, 2, 1, pcm))
+        self.assertGreater(r.buffered_ms(), 600)
+        out = b""
+        for i in range(30, 30 + 800):                                 # 16 s in step: one packet in, one block out
+            r.feed(packet(i, 48000, 2, 1, pcm)); out += r.next_block(); t[0] += 0.02
+        self.assertLess(abs(r.buffered_ms() - Relay.JITTER_MS), 30)
+        st = r.status()
+        self.assertEqual(1, st["catchups"]); self.assertGreater(st["caught_up_ms"], 400)
+        p = array.array("h", pcm * 2)[::2]
+        own = max(abs(p[i + 1] - p[i]) for i in range(len(p) - 1))   # the tone's own largest sample step
+        a = array.array("h", out)[::2]
+        start = next(i for i, v in enumerate(a) if v)                 # past the opening cushion of silence
+        self.assertLessEqual(max(abs(a[i + 1] - a[i]) for i in range(start + 1, len(a) - 1)), own * 1.5)   # no click at the cut
+
+    def test_a_cushion_at_the_lead_is_left_alone(self):
+        t = [100.0]
+        r = Relay(delay_ms=0, agc=False, clock=lambda: t[0])
+        pcm = tone(-6, BLOCK)
+        for i in range(800):
+            r.feed(packet(i, 48000, 2, 1, pcm)); r.next_block(); t[0] += 0.02
+        self.assertEqual(0, r.status()["catchups"])
+
     def test_after_a_backlog_the_sound_is_back_at_the_set_delay_not_at_the_limit(self):
         r = Relay(delay_ms=500, agc=False)
         pcm = tone(-6, BLOCK)                                         # 20 ms a packet
@@ -428,19 +457,49 @@ class AudioMuxTests(unittest.TestCase):
                                  "def eat():\n    while sys.stdin.buffer.read(65536): pass\n"
                                  "threading.Thread(target=eat, daemon=True).start()\n"
                                  "while True:\n    sys.stdout.buffer.write(b'x'); sys.stdout.buffer.flush(); time.sleep(0.2)\"\n")
-        mux = AudioMux(Relay(delay_ms=0), fake, lambda b: None, window_s=1.0, min_in_bytes=100_000); mux.start()
+        mux = AudioMux(Relay(delay_ms=0), fake, lambda b: None, window_s=1.0, min_in_bytes=100_000, startup_grace_s=0); mux.start()
+        flips = []
+        mux.on_bypass = flips.append
         try:
             for _ in range(30):
                 mux.write(b"v" * 20_000); time.sleep(0.05)
             self.assertTrue(mux.bypassed)
+            self.assertEqual([True], flips)                        # the engine is told, so it can restart the outputs
         finally:
             mux.close()
+
+    def test_a_mux_still_starting_up_is_not_bypassed(self):
+        """2026-11-29, no sound after a boot: the first window judged a slow-starting ffmpeg broken and the outputs opened video-only."""
+        from vsapp.engine import AudioMux
+        fake = self._fake_ffmpeg("exec python3 -c \"import sys,threading,time\n"
+                                 "def eat():\n    while sys.stdin.buffer.read(65536): pass\n"
+                                 "threading.Thread(target=eat, daemon=True).start()\n"
+                                 "while True:\n    sys.stdout.buffer.write(b'x'); sys.stdout.buffer.flush(); time.sleep(0.2)\"\n")
+        mux = AudioMux(Relay(delay_ms=0), fake, lambda b: None, window_s=1.0, min_in_bytes=100_000, startup_grace_s=10.0); mux.start()
+        try:
+            for _ in range(30):
+                mux.write(b"v" * 20_000); time.sleep(0.05)
+            self.assertFalse(mux.bypassed)
+        finally:
+            mux.close()
+
+    def test_outputs_start_again_when_the_sound_leaves_or_rejoins_the_program(self):
+        from vsapp.engine import Engine
+        e = Engine(hold=1.0, show_audio=Relay(delay_ms=0))
+        class P:
+            killed = False
+            def poll(self): return None if not self.killed else -9
+            def kill(self): self.killed = True
+        s = e.sinks["stream"]; s.thread = object(); s.proc = P()
+        idle = e.sinks["hdmi"]; idle.thread = None; idle.proc = P()          # an output that is off is left alone
+        e.mux.on_bypass(False)
+        self.assertTrue(s.proc.killed); self.assertFalse(idle.proc.killed)
 
     def test_a_working_mux_is_not_bypassed_and_a_bypassed_one_comes_back(self):
         from vsapp.engine import AudioMux
         fake = self._fake_ffmpeg("cat\n")                         # copies everything it is given: a healthy mux
         outs = []
-        mux = AudioMux(Relay(delay_ms=0), fake, lambda b: outs.append(len(b)), window_s=1.0, min_in_bytes=100_000); mux.start()
+        mux = AudioMux(Relay(delay_ms=0), fake, lambda b: outs.append(len(b)), window_s=1.0, min_in_bytes=100_000, startup_grace_s=0); mux.start()
         try:
             mux.bypassed = True                                    # as if it had failed before
             for _ in range(40):

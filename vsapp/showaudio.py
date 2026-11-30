@@ -146,6 +146,9 @@ class Relay:
         self.buf_max_ms = WindowMax(clock=clock)      # the cushion's high and low marks
         self._buf_min = None
         self.level_peak = WindowMax(window_s=1.0, clock=clock)   # incoming peak held 1-2 s (level_raw is one 8 ms block: reads 5-10x low)
+        self.catchups = 0             # a leftover cushion brought back to the lead (see _catch_up)
+        self.caught_up_ms = 0.0
+        self._over_since: Optional[float] = None
         self.events = collections.deque(maxlen=50)    # each pause over GAP_S: {t (wall), kind sender|listener, gap_ms}
         self.on_event: Optional[Callable[[dict], None]] = None   # the app logs each one with the Pi's state at that moment
 
@@ -255,9 +258,45 @@ class Relay:
             self.last_packet = now
             self.packets += 1
 
+    CATCHUP_OVER_MS = 200      # a cushion this far over the lead...
+    CATCHUP_HOLD_S = 10.0      # ...for this long (not a passing bunch of packets) is brought back to the lead, once
+    CATCHUP_FADE = 480         # frames (10 ms) crossfaded across the skip, so it does not click
+
+    def _catch_up(self):
+        """With the lock held. The mux's start-up wait (and any long hiccup under the cut line) leaves extra sound queued: the sound
+        then plays that much later than it needs to, for good (2026-11-29: 600-850 ms instead of 150). Skip the excess in one go,
+        crossfading the sound before the skip into the sound after it."""
+        lead = max(self.delay_ms, self.JITTER_MS)
+        now = self.clock()
+        if self.buffered_ms() <= lead + self.CATCHUP_OVER_MS:
+            self._over_since = None
+            return
+        if self._over_since is None:
+            self._over_since = now
+            return
+        if now - self._over_since < self.CATCHUP_HOLD_S:
+            return
+        self._over_since = None
+        fb = self.CATCHUP_FADE * FRAME_BYTES
+        skip = len(self.buf) - self._bytes(lead) - fb
+        skip -= skip % FRAME_BYTES
+        if skip <= fb:
+            return
+        a, b = bytes(self.buf[:fb]), bytes(self.buf[skip:skip + fb])
+        n = fb // self.STEPS // FRAME_BYTES * FRAME_BYTES
+        parts = []
+        for k in range(self.STEPS):
+            g = (k + 0.5) / self.STEPS
+            lo, hi = k * n, ((k + 1) * n if k < self.STEPS - 1 else fb)
+            parts.append(audioop.add(audioop.mul(a[lo:hi], 2, 1.0 - g), audioop.mul(b[lo:hi], 2, g), 2))
+        self.buf[:skip + fb] = b"".join(parts)
+        self.catchups += 1
+        self.caught_up_ms += skip / FRAME_BYTES / RATE * 1000.0
+
     def next_block(self) -> bytes:
         need = BLOCK * FRAME_BYTES
         with self.lock:
+            self._catch_up()
             out = bytes(self.buf[:need]); del self.buf[:need]
             if len(out) < need:
                 if self.last_packet and self.clock() - self.last_packet < 2.0:     # dry while the lights are sending (not: no feed at all)
@@ -296,7 +335,8 @@ class Relay:
                 "trims": self.trims, "trimmed_ms": round(self.trimmed_ms), "dry": self.dry, "silence_ms": round(self.silence_ms),
                 "reprimes": self.reprimes, "pump_writes": self.pump_writes, "pump_write_max_ms": round(self.pump_write_ms.value()),
                 "pump_late_max_ms": round(self.pump_late_ms.value()), "buf_max_ms": round(self.buf_max_ms.value()),
-                "buf_min_ms": round(self._buf_min[0]) if self._buf_min else None, "events": list(self.events)[-10:]}
+                "buf_min_ms": round(self._buf_min[0]) if self._buf_min else None,
+                "catchups": self.catchups, "caught_up_ms": round(self.caught_up_ms), "events": list(self.events)[-10:]}
 
     # --- threads (the Pi) ---------------------------------------------------------------------
     def listen(self, port: int = PORT, stop: Optional[threading.Event] = None):

@@ -248,7 +248,7 @@ class AudioMux:
 
     def status(self) -> dict:
         return {"bypassed": self.bypassed, "bypasses": self.bypasses, "restarts": self.restarts, "dropped": self.dropped,
-                "q_bytes": self.q_bytes, "in_gap_max_ms": round(self.in_gap_ms.value()),
+                "q_bytes": self.q_bytes, "q_items": self.q.qsize(), "in_gap_max_ms": round(self.in_gap_ms.value()),
                 "in_write_max_ms": round(self.in_write_ms.value()), "out_gap_max_ms": round(self.out_gap_ms.value()),
                 "pts_rate": self.pts_rate(), "pts_jumps": self.pts_jumps, "frames_in": self.frames_in.frames - self._base_in,
                 "frames_out": self.frames_out.frames - self._base_out}

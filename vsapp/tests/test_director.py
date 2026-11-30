@@ -663,7 +663,25 @@ class Holders(Base):
         self.d.feature("a", True)
         self.assertEqual("a", self.step(30).target)
         self.d.feature("a", False)
-        self.assertEqual("a", self.step(0.1).target)
+        self.assertNotEqual("a", self.step(0.1).target)          # letting go leaves the phone at once (2026-11-30), it does not linger
+
+    def test_a_repeated_feature_on_then_off_still_leaves_the_phone(self):
+        self.step()
+        self.d.feature("c", True); self.step(0.1)
+        self.step(4.0); self.d.feature("c", True); self.step(0.1)   # the phone says on twice (seen live 2026-11-30)
+        self.d.feature("c", False)
+        dec = self.step(0.1)
+        self.assertNotEqual("c", dec.target)
+        self.assertIsNone(dec.held)
+
+    def test_letting_go_leaves_the_phone_in_auto_after_it_came_on_by_rotation(self):
+        self.step()
+        while self.d.target != "b":
+            self.step(1.0)
+        self.d.feature("b", True); self.step(0.1)
+        self.step(10)
+        self.d.feature("b", False)
+        self.assertNotEqual("b", self.step(0.1).target)
 
 
 class Zoom(Base):

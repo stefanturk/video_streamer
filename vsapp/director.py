@@ -310,6 +310,7 @@ class Director:
 
         # iPad and phone inputs
         was = self._holder_angles()
+        was_feature = bool(self.holders) and all(k == "feature" for k, _ in self.holders)   # only Feature me leaves; a finger stays
         before_shown = current if (not self.landed and current in avail) else self.target   # what the TVs show now
         keep_tap = None                              # a quick tap on the last finger: stay on it as a tap
         for angle, keep in self._releases:
@@ -367,7 +368,10 @@ class Director:
                         if self.landed:
                             self.target_since = t
                 elif tapped is None and self.before_hold in avail:
-                    self._go(self.before_hold, current)
+                    back = self.before_hold
+                    if was_feature and back == self.target:    # it was on air before the press too: letting go still leaves it (2026-11-30)
+                        back = self._after(back, avail) or back
+                    self._go(back, current)
                     if self.landed:
                         self.target_since = t
             if tapped is not None:

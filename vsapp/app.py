@@ -2607,7 +2607,7 @@ class App:
             base["level"] = int(peak * 10 ** ((gain + self.METER_OFFSET_DB) / 20.0))
         return base
 
-    METER_OFFSET_DB = -10.0     # Sound in is drawn this much lower than the level the quiet line judges
+    METER_OFFSET_DB = -20.0    # Sound in is drawn this much lower than the level the quiet line judges
     DESK_QUIET_S = 5.0          # no desk packets this long during a show: the mixer's USB is out (or the lights' audio stopped)
     LOW_WINDOW_S = 10.0         # the show sound's loudest peak over this long...
     LOW_MARGIN = 2.0            # ...under this many times the quiet line (+6 dB) = too low: it keeps going "quiet"

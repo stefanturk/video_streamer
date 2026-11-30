@@ -355,7 +355,7 @@ function troubleWatch(){
 }
 function rigChip(){
   const w = S.rig && S.rig.warn || [], e = $("#rigpill");
-  e.hidden = !w.length; e.textContent = w.length ? "⚠ " + w[0] : "";
+  e.hidden = !w.length; e.textContent = w.length ? "⚠ " + w[0] + (w.length > 1 ? ` (+${w.length - 1} more)` : "") : ""; e.title = w.join("\n");
   paintDrive();
 }
 // Where the Pi records, always on screen while it has drives to choose from: green PI RECORD, amber a fallback, red nowhere.

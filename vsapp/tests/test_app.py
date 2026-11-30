@@ -1,4 +1,5 @@
 import json
+import types
 import os
 import tempfile
 import threading
@@ -1233,8 +1234,73 @@ class AppTests(unittest.TestCase):
         self.app.read_rig = lambda: {"load": 0.3, "cpus": 4, "temp_c": 78.0}
         self.assertIn("hot", self.app.state()["rig"]["warn"][0])
         self.app.read_rig = lambda: {"load": 7.5, "cpus": 4, "temp_c": None}
-        self.assertIn("busy", self.app.state()["rig"]["warn"][0])
+        self.assertEqual([], self.app.state()["rig"]["warn"])                        # load alone says nothing any more (2026-11-30)
+        self.assertEqual(7.5, self.app.state()["rig"]["load"])                       # but the number stays for the history
         self.assertIsNone(self.app.state()["rig"]["temp_c"])                         # a Mac has no sensor: no temperature, no warning
+
+    def _health(self, **v):
+        self.app.read_rig = lambda: {"load": 9.0, "cpus": 4, "temp_c": 50.0}
+        self.app.health = types.SimpleNamespace(latest=v)
+
+    def _warn(self):
+        return self.app.state()["rig"]["warn"]
+
+    def test_a_late_picture_is_a_chip_only_after_five_seconds(self):
+        self._health(lag_mux_s=2.1)
+        self.assertEqual([], self._warn())                                           # a blip is not a warning
+        self.t[0] += 4.0; self.assertEqual([], self._warn())
+        self.t[0] += 1.5
+        self.assertEqual(["the picture is running late (mux 2.1 s)"], self._warn())
+        self._health(lag_mux_s=0.2)
+        self.assertEqual([], self._warn())                                           # and it goes when it catches up
+
+    def test_the_late_chip_names_the_worst_stage(self):
+        self._health(lag_mux_s=1.6, lag_hls_s=3.4, q_engine_s=0.1)
+        self._warn(); self.t[0] += 6.0
+        self.assertEqual(["the picture is running late (HLS 3.4 s)"], self._warn())
+
+    def test_a_late_stage_that_flickers_does_not_stay_flagged(self):
+        self._health(lag_mux_s=2.0); self._warn(); self.t[0] += 3.0
+        self._health(lag_mux_s=0.1); self._warn(); self.t[0] += 3.0      # caught up: the clock restarts
+        self._health(lag_mux_s=2.0); self._warn(); self.t[0] += 3.0
+        self.assertEqual([], self._warn())
+
+    def test_a_maxed_cpu_names_the_busiest_job_after_ten_seconds(self):
+        self._health(cpu_total=388.0, cpu_mux=40.0, cpu_hdmi=210.0, cpu_lights=30.0)
+        self._warn(); self.t[0] += 9.0
+        self.assertEqual([], self._warn())
+        self.t[0] += 2.0
+        self.assertEqual(["the Pi's CPU is maxed (97%, mostly hdmi)"], self._warn())
+        self._health(cpu_total=150.0); self.assertEqual([], self._warn())
+
+    def test_iowait_is_not_a_busy_chip(self):
+        self._health(cpu_total=60.0, load1=9.0)                                      # the load is high, the cores are idle
+        self._warn(); self.t[0] += 60.0
+        self.assertEqual([], self._warn())
+
+    def test_the_sound_feed_chip_needs_new_stalls_while_the_feed_is_on(self):
+        st = {"source": "desk", "dry": 10, "a_gaps": 0}
+        self.app.engine.show_audio = types.SimpleNamespace(status=lambda: dict(st))
+        self._health()
+        self.assertEqual([], self._warn())                                           # first look: just the baseline
+        self.t[0] += 5.0; st["dry"] = 11; self.assertEqual([], self._warn())         # one is not a pattern
+        self.t[0] += 5.0; st["dry"] = 14
+        self.assertEqual(["the show sound's feed is stalling"], self._warn())
+        self.t[0] += 40.0                                                            # no new stalls for a while: it clears
+        self.assertEqual([], self._warn())
+
+    def test_no_sound_feed_chip_when_there_is_no_feed(self):
+        st = {"source": "", "dry": 0, "a_gaps": 0}
+        self.app.engine.show_audio = types.SimpleNamespace(status=lambda: dict(st))
+        self._health(); self._warn()
+        self.t[0] += 5.0; st["dry"] = 20
+        self.assertEqual([], self._warn())                                           # a dead feed is the desk check's job, not this chip's
+
+    def test_throttling_now_is_a_chip_but_old_throttling_is_not(self):
+        self._health(throttled=float(0x50005))
+        self.assertEqual(["the Pi is slowing itself down (power or heat)"], self._warn())
+        self._health(throttled=float(0x50000))                                       # since boot only: over
+        self.assertEqual([], self._warn())
 
     def test_rig_health_survives_a_broken_reader(self):
         def boom(): raise OSError("no /proc")

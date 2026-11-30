@@ -237,6 +237,7 @@ class App:
         self._guest_names: Dict[str, str] = {}    # guests seen this show by id -> name (they leave; the report keeps them)
         self._bat_min: Dict[str, int] = {}
         self.read_rig = _read_rig
+        self._rig_since: Dict[str, float] = {}; self._feed_hist: list = []
         self.health = None                        # health.HealthMonitor (set by __main__): the 48 h history behind /api/health
         self._prev_cam: Optional[str] = None      # the camera on air before the current one (for Back)
         self._test_was_on = False
@@ -3047,21 +3048,62 @@ class App:
                 "cuts": self._cuts, "airtime": air, "lowest_battery": sorted(low, key=lambda x: x["pct"])}
 
     RIG_HOT_C = 75.0
-    RIG_BUSY = 1.5          # one-minute load per CPU
+    RIG_LATE_S, RIG_LATE_FOR_S = 1.5, 5.0      # a stage holding more than this for this long: the picture is late
+    RIG_CPU_MAX, RIG_CPU_FOR_S = 360.0, 10.0   # percent of ONE core (400 = all four) for this long: the CPU is maxed
+    RIG_FEED_RISE, RIG_FEED_WINDOW_S = 3, 30.0 # this many new relay stalls inside this window: the sound feed is stalling
+    RIG_LATE = (("lag_mux_s", "mux"), ("lag_hls_s", "HLS"), ("lag_webrtc_s", "WebRTC"), ("q_engine_s", "engine queue"))
+    RIG_JOBS = ("usb", "phones", "guests", "logo", "mux", "hls", "webrtc", "mediamtx", "lights", "hdmi", "app", "short_jobs")
+
+    def _rig_for(self, key: str, bad: bool, seconds: float) -> bool:
+        """True once `key` has been bad for `seconds` running; any good reading restarts the clock."""
+        since = self._rig_since
+        if not bad:
+            since.pop(key, None)
+            return False
+        t = since.setdefault(key, self.now())
+        return self.now() - t >= seconds
 
     def rig_health(self) -> dict:
-        """The machine itself (the Pi also runs the lights): hot or swamped is worth a chip before it becomes a dropped frame."""
+        """The machine itself (the Pi also runs the lights). 2026-11-30: chips name the EFFECT (picture late, CPU maxed, sound feed
+        stalling, throttled, hot), not the load average, which counts USB waits and swung 4 to 9 while the glitches did not follow it."""
         try:
             r = self.read_rig()
         except Exception:
             return {"load": None, "temp_c": None, "warn": []}
         warn: List[str] = []
-        t, load, n = r.get("temp_c"), r.get("load"), r.get("cpus") or 1
+        t, load = r.get("temp_c"), r.get("load")
+        h = getattr(self.health, "latest", None) or {}
         if t is not None and t >= self.RIG_HOT_C:
             warn.append(f"the Pi is hot ({t:.0f} C)")
-        if load is not None and load / n >= self.RIG_BUSY:
-            warn.append(f"the machine is busy (load {load:.1f} on {n} cores)")
+        th = h.get("throttled")
+        if th is not None and int(th) & 0xF:                 # bits 0-3 are NOW (under-voltage, capped, throttled, hot); 16+ is history
+            warn.append("the Pi is slowing itself down (power or heat)")
+        late = [(h[k], name) for k, name in self.RIG_LATE if h.get(k) is not None and h[k] > self.RIG_LATE_S]
+        if self._rig_for("late", bool(late), self.RIG_LATE_FOR_S):
+            x, name = max(late)
+            warn.append(f"the picture is running late ({name} {x:.1f} s)")
+        cpu = h.get("cpu_total")
+        if self._rig_for("cpu", cpu is not None and cpu > self.RIG_CPU_MAX, self.RIG_CPU_FOR_S):
+            jobs = [(h.get(f"cpu_{j}") or 0.0, j) for j in self.RIG_JOBS]
+            top = max(jobs)
+            warn.append(f"the Pi's CPU is maxed ({cpu / (r.get('cpus') or 4):.0f}%" + (f", mostly {top[1]}" if top[0] > 0 else "") + ")")
+        if self._sound_feed_stalling():
+            warn.append("the show sound's feed is stalling")
         return {"load": None if load is None else round(load, 2), "temp_c": None if t is None else round(t, 1), "warn": warn}
+
+    def _sound_feed_stalling(self) -> bool:
+        """New relay stalls (dry + gaps) while the lights' feed is on. A dead feed is audio_check's job, so no feed = no chip."""
+        relay = getattr(self.engine, "show_audio", None)
+        if relay is None:
+            return False
+        try:
+            rs = relay.status()
+        except Exception:
+            return False
+        now, n = self.now(), int(rs.get("dry") or 0) + int(rs.get("a_gaps") or 0)
+        hist = [(t, c) for t, c in self._feed_hist if now - t <= self.RIG_FEED_WINDOW_S] + [(now, n)]
+        self._feed_hist = hist
+        return bool(rs.get("source")) and n - min(c for _, c in hist) >= self.RIG_FEED_RISE
 
     READY_BATTERY = 20      # % a phone not on a charger gets a warning below (advisory: the phone itself records down to 1%)
     READY_STORAGE_MIN = 60  # minutes of 4K a phone needs room for

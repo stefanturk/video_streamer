@@ -36,6 +36,7 @@ def main():
     threading.Thread(target=lambda: [marks.append(time.time()) for _ in iter(sys.stdin.readline, "")], daemon=True).start()
     cols = ["t", "mark", "mode"] + list(COUNTERS) + list(GAUGES) + ["mux_" + k for k in MUX] + ["sinks_dropped"]
     prev = None
+    seen = set()
     print(f"writing {path}  (Enter = mark a glitch you heard)")
     with open(path, "w", newline="") as fh:
         w = csv.writer(fh); w.writerow(cols)
@@ -67,6 +68,18 @@ def main():
                           f" pump w{s.get('pump_write_max_ms')} late{s.get('pump_late_max_ms')}"
                           f" mux in-gap {m.get('in_gap_max_ms')} in-w {m.get('in_write_max_ms')} out-gap {m.get('out_gap_max_ms')}"
                           f" lvl {s.get('level_peak_db')}dB gain {s.get('gain_db')}", flush=True)
+            for ev in s.get("events") or []:
+                key = (ev.get("t"), ev.get("kind"))
+                if key not in seen:
+                    seen.add(key)
+                    if prev is not None:
+                        print(time.strftime("%T", time.localtime(ev.get("t") or 0)), "PAUSE", ev.get("kind"), f"{ev.get('gap_ms')} ms", flush=True)
+            if prev is None or not prev.get("_rate_t") or t - prev["_rate_t"] >= 30:
+                print(time.strftime("%T"), "     ", f"mode {d.get('mode')} picture rate {m.get('pts_rate')} (1.0 = real time)"
+                      f" jumps {m.get('pts_jumps')} mux q {m.get('q_bytes')} frames in/out {m.get('frames_in')}/{m.get('frames_out')}", flush=True)
+                cur["_rate_t"] = t
+            else:
+                cur["_rate_t"] = prev["_rate_t"]
             prev = cur
             time.sleep(max(0.0, a.every - (time.time() - t)))
 

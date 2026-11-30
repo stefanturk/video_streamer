@@ -135,6 +135,18 @@ class RelayTests(unittest.TestCase):
         self.assertGreaterEqual(st["a_gap_max_ms"], 300)
         self.assertGreaterEqual(st["k_gap_max_ms"], 300)
 
+    def test_each_pause_is_an_event_handed_to_the_app(self):
+        r = Relay(delay_ms=0, agc=False); got = []
+        r.on_event = got.append
+        r.note_arrival(kernel_t=100.0, app_t=100.0)
+        r.note_arrival(kernel_t=102.08, app_t=102.09)             # the lights' feed went quiet 2.08 s (the jam, 2026-11-29)
+        r.note_arrival(kernel_t=102.1, app_t=102.5)               # here the packet was there, our thread was 0.41 s late
+        self.assertEqual(["sender", "listener"], [e["kind"] for e in got])
+        self.assertEqual(2080, got[0]["gap_ms"])
+        self.assertEqual(2, len(r.status()["events"]))
+        r.on_event = lambda e: 1 / 0                              # a failing logger never breaks the sound
+        r.note_arrival(kernel_t=105.0, app_t=105.0)
+
     def test_a_delay_of_zero_still_keeps_a_cushion_against_late_packets(self):
         r = Relay(delay_ms=0, agc=False)
         pcm = tone(-6, BLOCK)

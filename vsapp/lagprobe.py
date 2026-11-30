@@ -16,6 +16,7 @@ class FrameCounter:
 
     def __init__(self):
         self.frames = 0
+        self.last_pts: Optional[int] = None
         self._buf = b""
 
     def feed(self, data: bytes):
@@ -33,6 +34,9 @@ class FrameCounter:
                 if afc & 1 and off + 4 <= i + PKT and buf[off] == 0 and buf[off + 1] == 0 and buf[off + 2] == 1 \
                         and 0xE0 <= buf[off + 3] <= 0xEF:
                     self.frames += 1
+                    if off + 14 <= i + PKT and buf[off + 7] & 0x80:      # the frame's PTS (diagnostics: does the picture run at real time?)
+                        p = buf[off + 9:off + 14]
+                        self.last_pts = ((p[0] >> 1) & 7) << 30 | p[1] << 22 | (p[2] >> 1) << 15 | p[3] << 7 | p[4] >> 1
             i += PKT
         self._buf = buf[i:] if i < n else b""
 

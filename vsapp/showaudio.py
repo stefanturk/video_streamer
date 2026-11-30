@@ -146,6 +146,8 @@ class Relay:
         self.buf_max_ms = WindowMax(clock=clock)      # the cushion's high and low marks
         self._buf_min = None
         self.level_peak = WindowMax(window_s=1.0, clock=clock)   # incoming peak held 1-2 s (level_raw is one 8 ms block: reads 5-10x low)
+        self.events = collections.deque(maxlen=50)    # each pause over GAP_S: {t (wall), kind sender|listener, gap_ms}
+        self.on_event: Optional[Callable[[dict], None]] = None   # the app logs each one with the Pi's state at that moment
 
     def set_quiet(self, on: bool):
         self.quiet = bool(on)
@@ -186,10 +188,23 @@ class Relay:
 
     GAP_S = 0.2
 
+    def _event(self, kind: str, gap_s: float):
+        ev = {"t": round(time.time(), 2), "kind": kind, "gap_ms": round(gap_s * 1000)}
+        self.events.append(ev)
+        cb = self.on_event
+        if cb is not None:
+            try:
+                cb(ev)
+            except Exception:
+                pass
+
     def note_arrival(self, kernel_t: Optional[float], app_t: float):
         if kernel_t is not None:
             if self._k_last is not None and kernel_t - self._k_last > self.GAP_S:
                 self.k_gaps += 1
+                self._event("sender", kernel_t - self._k_last)      # the lights' feed paused (the kernel saw nothing arrive)
+            elif self._a_last is not None and self._k_last is not None and app_t - self._a_last > self.GAP_S:
+                self._event("listener", app_t - self._a_last)       # packets were there, our thread was late to take them
             if self._k_last is not None:
                 self.k_gap_max = max(self.k_gap_max, kernel_t - self._k_last)
             self._k_last = kernel_t
@@ -281,7 +296,7 @@ class Relay:
                 "trims": self.trims, "trimmed_ms": round(self.trimmed_ms), "dry": self.dry, "silence_ms": round(self.silence_ms),
                 "reprimes": self.reprimes, "pump_writes": self.pump_writes, "pump_write_max_ms": round(self.pump_write_ms.value()),
                 "pump_late_max_ms": round(self.pump_late_ms.value()), "buf_max_ms": round(self.buf_max_ms.value()),
-                "buf_min_ms": round(self._buf_min[0]) if self._buf_min else None}
+                "buf_min_ms": round(self._buf_min[0]) if self._buf_min else None, "events": list(self.events)[-10:]}
 
     # --- threads (the Pi) ---------------------------------------------------------------------
     def listen(self, port: int = PORT, stop: Optional[threading.Event] = None):

@@ -36,6 +36,20 @@ class FrameCounterTests(unittest.TestCase):
             c.feed(data[i:i + 1000])
         self.assertEqual(7, c.frames)
 
+    def test_reads_each_frames_pts(self):
+        def with_pts(pts):
+            p = bytearray(video_start())
+            p[8:13] = b"\x00\x00\x80\x80\x05"                      # PES length 0, flags 0x80, PTS only, header length 5
+            p[13] = 0x21 | ((pts >> 29) & 0x0E); p[14] = (pts >> 22) & 0xFF; p[15] = ((pts >> 14) & 0xFE) | 1
+            p[16] = (pts >> 7) & 0xFF; p[17] = ((pts << 1) & 0xFE) | 1
+            return bytes(p)
+        c = FrameCounter()
+        self.assertIsNone(c.last_pts)
+        c.feed(with_pts(90000) + cont() + with_pts(8589934000))   # one second in, then near the 33-bit wrap
+        self.assertEqual(8589934000, c.last_pts)
+        c.feed(with_pts(3003))
+        self.assertEqual(3003, c.last_pts)
+
     def test_finds_its_place_again_after_junk(self):
         c = FrameCounter()
         c.feed(b"\x00\x12\x34" + video_start() + video_start())

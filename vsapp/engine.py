@@ -1,5 +1,6 @@
 """Engine: receives the angles (phones over SRT, looping clips), runs the vsswitch Switcher, fans the single MPEG-TS out to sinks
 (HDMI player, optional stream-out command). Output mode `neither` stops all receiving: pure diagnostics, almost no CPU."""
+import collections
 import glob
 import os
 import queue
@@ -207,11 +208,43 @@ class AudioMux:
         self.in_write_ms = WindowMax()     # longest time one write into the mux's stdin took
         self.out_gap_ms = WindowMax()      # longest wait between two pieces of muxed output
         self._last_in = None
+        # Does the picture handed to the mux run at real time? (2026-11-29: in Off Air the video queued in front of the mux kept growing.)
+        # Every ~1 s: (wall clock, picture seconds so far, summed from the frames' PTS steps). A step over 5 s or backwards is a jump,
+        # counted and not added. rate = picture seconds / real seconds over the last ~30 s; above 1 the sound (real time) can't keep up.
+        self._pts_hist: "collections.deque" = collections.deque(maxlen=40)
+        self._pts_prev: Optional[int] = None
+        self._pts_sum = 0.0
+        self.pts_jumps = 0
+
+    def _note_pts(self):
+        pts = self.frames_in.last_pts
+        if pts is None:
+            return
+        now = time.monotonic()
+        if self._pts_hist and now - self._pts_hist[-1][0] < 1.0:
+            return
+        if self._pts_prev is not None:
+            d = ((pts - self._pts_prev) & ((1 << 33) - 1)) / 90000.0
+            if d > 5.0:
+                self.pts_jumps += 1
+            else:
+                self._pts_sum += d
+        self._pts_prev = pts
+        self._pts_hist.append((now, self._pts_sum))
+
+    def pts_rate(self) -> Optional[float]:
+        h = list(self._pts_hist)
+        if len(h) < 10:
+            return None
+        (t0, p0), (t1, p1) = h[0], h[-1]
+        return round((p1 - p0) / (t1 - t0), 4) if t1 > t0 else None
 
     def status(self) -> dict:
         return {"bypassed": self.bypassed, "bypasses": self.bypasses, "restarts": self.restarts, "dropped": self.dropped,
                 "q_bytes": self.q_bytes, "in_gap_max_ms": round(self.in_gap_ms.value()),
-                "in_write_max_ms": round(self.in_write_ms.value()), "out_gap_max_ms": round(self.out_gap_ms.value())}
+                "in_write_max_ms": round(self.in_write_ms.value()), "out_gap_max_ms": round(self.out_gap_ms.value()),
+                "pts_rate": self.pts_rate(), "pts_jumps": self.pts_jumps, "frames_in": self.frames_in.frames - self._base_in,
+                "frames_out": self.frames_out.frames - self._base_out}
 
     def start(self):
         self.stop.clear()
@@ -287,6 +320,7 @@ class AudioMux:
                     self._last_in = time.monotonic()
                     self.in_write_ms.add((self._last_in - t0) * 1000.0)
                     self.frames_in.feed(data)
+                    self._note_pts()
             except (BrokenPipeError, OSError, ValueError):
                 pass
             done.set()

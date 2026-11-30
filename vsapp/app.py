@@ -272,7 +272,7 @@ class App:
             s["watch_access"] = "code"
         return s
 
-    HEALTH_EVENTS = {"show": "SHOW", "corner_logo": "LOGO", "cut": "CUT", "mode": "MODE", "usb": "USB", "guest": "GUEST", "backdrop": "BACKDROP"}
+    HEALTH_EVENTS = {"show": "SHOW", "corner_logo": "LOGO", "cut": "CUT", "mode": "MODE", "usb": "USB", "guest": "GUEST", "backdrop": "BACKDROP", "sound_pause": "SOUND"}
 
     def log(self, ev: str, **kw):
         """Show log: one JSON line per event (cuts, holds, show start/stop). Debugging now, an edit list later. The ones that explain a
@@ -288,6 +288,35 @@ class App:
                 fh.write(json.dumps(dict({"t": round(self.now(), 3), "ev": ev}, **kw)) + "\n")
         except OSError:
             pass
+
+    def sound_pause(self, ev: dict):
+        """A pause in the lights' sound feed (or our listener) over 200 ms (2026-11-29, the 2 s holes while jamming): one journal line and
+        a health event, with what the Pi looked like that second, so a pause can be told apart: desk/USB, power, Wi-Fi or load.
+        Called on the listener thread: the slow bits (vcgencmd, dmesg) run on their own thread."""
+        def work():
+            ctx = {"kind": ev.get("kind"), "gap_ms": ev.get("gap_ms")}
+            try:
+                with open("/proc/loadavg") as fh:
+                    ctx["load"] = fh.read().split()[0]
+            except OSError:
+                pass
+            try:
+                with open("/proc/net/wireless") as fh:
+                    for line in fh:
+                        if line.strip().startswith("wlan0:"):
+                            p = line.split(); ctx["wifi_q"], ctx["wifi_dbm"], ctx["wifi_retry"] = p[2].rstrip("."), p[3].rstrip("."), p[8]
+            except (OSError, IndexError):
+                pass
+            for key, cmd in (("throttled", ["vcgencmd", "get_throttled"]), ("dmesg", ["dmesg", "-T"])):
+                try:
+                    out = subprocess.run(cmd, capture_output=True, text=True, timeout=3).stdout.strip()
+                    ctx[key] = out.split("=")[-1] if key == "throttled" else " | ".join(out.splitlines()[-2:])[-240:]
+                except (OSError, subprocess.SubprocessError):
+                    pass
+            print("show sound: the " + ("lights' feed" if ev.get("kind") == "sender" else "listener") + f" paused {ev.get('gap_ms')} ms "
+                  + " ".join(f"{k}={v}" for k, v in ctx.items() if k not in ("kind", "gap_ms")), flush=True)
+            self.log("sound_pause", **ctx)
+        threading.Thread(target=work, daemon=True).start()
 
     def client_log(self, b: dict, ip: str):
         """An error a guest page met (film, watch, the chooser): one 'client' line in the show log, cut short, so it can be read on the Pi

@@ -183,8 +183,15 @@ class AudioMux:
     the muxed TS out to `out`. Restarts its ffmpeg if it dies; never blocks the switcher (a full queue drops)."""
 
     def __init__(self, relay, ffmpeg: str, out: Callable[[bytes], None], window_s: float = 6.0, min_in_bytes: int = 300_000,
-                 log: Callable = lambda *a: None):
+                 log: Callable = lambda *a: None, startup_grace_s: float = 15.0):
         self.relay, self.ffmpeg, self.out = relay, ffmpeg, out
+        # 2026-11-29, no sound after a boot: a busy Pi's ffmpeg takes a few seconds to give out its first bytes, the first window judged
+        # it broken, and the outputs opened on the bypassed, video-only stream (they never pick up a sound track that appears later).
+        # So no judging in a fresh mux's first startup_grace_s, and on_bypass(state) is told whenever bypass flips (the engine then
+        # restarts the outputs, so they open again on the stream as it now is).
+        self.startup_grace_s = startup_grace_s
+        self._proc_t0 = time.monotonic()
+        self.on_bypass: Callable[[bool], None] = lambda on: None
         self.q: "queue.Queue" = queue.Queue(maxsize=400)
         self.stop = threading.Event()
         self.proc: Optional[subprocess.Popen] = None
@@ -286,12 +293,22 @@ class AudioMux:
             return                                          # no picture coming in: nothing to judge
         healthy = got_out >= 0.4 * got_in
         if not healthy and not self.bypassed:
+            if time.monotonic() - self._proc_t0 < self.startup_grace_s:
+                return                                      # a fresh mux still starting up: not broken yet
             self.bypassed = True
             self.bypasses += 1
             self.log(f"show sound: the mux took {got_in // 1000} kB of picture and gave {got_out // 1000} kB: sending the video straight, without the sound")
+            self._tell_bypass(True)
         elif healthy and self.bypassed:
             self.bypassed = False
             self.log("show sound: the mux works again: the sound is back in the program")
+            self._tell_bypass(False)
+
+    def _tell_bypass(self, on: bool):
+        try:
+            self.on_bypass(on)
+        except Exception:
+            pass
 
     def _run(self):
         while not self.stop.is_set():
@@ -302,6 +319,7 @@ class AudioMux:
             except OSError:
                 os.close(r); os.close(w); time.sleep(1.0); continue
             os.close(r)
+            self._proc_t0 = time.monotonic()
             self._base_in, self._base_out = self.frames_in.frames, self.frames_out.frames
             done = threading.Event()
             threading.Thread(target=self._read, args=(self.proc, done), daemon=True).start()
@@ -429,6 +447,8 @@ class Engine:
         self.last_key: Dict[str, bytes] = {}        # usb / screen angle -> its latest keyframe (PAT/PMT + packets): the tile photo is decoded from it
         self.show_audio = show_audio                # showaudio.Relay or None: the show's sound, muxed into the program
         self.mux = AudioMux(show_audio, hls_ffmpeg, self._fan, log=log) if show_audio is not None else None
+        if self.mux is not None:
+            self.mux.on_bypass = lambda on: self.restart_outputs("the show sound " + ("left" if on else "came back to") + " the program")
         self.logo = None                            # overlay.LogoStage while a band's Logo switch is on: the corner logo on live cameras
         self._logo_key = None
         self.recorder = recorder                    # vsswitch.record.Recorder or None: the bytes of every GUEST stream are tapped to it (phones are not: their 4K stays on the phone)
@@ -684,6 +704,21 @@ class Engine:
                 self._fan(data)
         else:
             self._fan(data)
+
+    def restart_outputs(self, why: str = ""):
+        """Make every running output (HLS for /watch, WebRTC for the iPad, the HDMI player) start its process again on the next bytes.
+        An ffmpeg that copies streams decides its tracks when it opens: one opened on the video-only (bypassed) program never adds
+        the sound when it comes back (2026-11-29, no sound after a boot until the app was restarted)."""
+        n = 0
+        for s in self.sinks.values():
+            p = s.proc
+            if s.thread is not None and p is not None and p.poll() is None:
+                try:
+                    p.kill(); n += 1
+                except OSError:
+                    pass
+        if n:
+            self.log(f"outputs restarted ({n}): {why}")
 
     def _fan(self, data: bytes):
         for key, s in self.sinks.items():

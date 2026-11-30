@@ -2593,9 +2593,17 @@ class App:
         if st.get("silent_for") is None:
             return m
         base = dict(m) if m else {"kick": 0, "snare": 0, "max": 20000, "floor": int(getattr(relay, "floor", 5000))}
-        base["level"] = int(st.get("level_raw") or 0)
+        peak = st.get("level_peak")
+        if peak is None:
+            base["level"] = int(st.get("level_raw") or 0)
+        else:
+            # what the quiet line is judged on: the held peak (one 8 ms block reads far too low) lifted by the lights' input gain or our
+            # auto gain, whichever is more; drawn METER_OFFSET_DB lower because the desk's signal is meant to be quiet and amplified
+            gain = max(float(st.get("gain_db") or 0.0), float(getattr(relay, "LIGHTS_GAIN_DB", 20.0)))
+            base["level"] = int(peak * 10 ** ((gain + self.METER_OFFSET_DB) / 20.0))
         return base
 
+    METER_OFFSET_DB = -10.0     # Sound in is drawn this much lower than the level the quiet line judges
     DESK_QUIET_S = 5.0          # no desk packets this long during a show: the mixer's USB is out (or the lights' audio stopped)
     LOW_WINDOW_S = 10.0         # the show sound's loudest peak over this long...
     LOW_MARGIN = 2.0            # ...under this many times the quiet line (+6 dB) = too low: it keeps going "quiet"

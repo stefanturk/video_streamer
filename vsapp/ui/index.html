@@ -758,7 +758,7 @@ function renderOut(){
   el.className = "omtr" + (L.cls ? " " + L.cls : "") + (S.audio && S.audio.silent ? " quiet" : "");
   const pc = v => Math.max(0, Math.min(100, v / m.max * 100)) + "%";
   $("#ol").style.width = m ? pc(meterLevel(m)) : L.w + "%"; $("#qline").style.display = m ? "" : "none"; if (m) $("#qline").style.left = pc(m.floor);
-  $("#otxt").textContent = m ? (meterLevel(m) < m.floor ? "quiet" : "playing") : L.text;
+  $("#otxt").textContent = m ? (S.audio && S.audio.silent ? "quiet" : "playing") : L.text;
   const o = outLook(S.sound), el2 = $("#omtr2");               // Sound out: the level after the gain, 0 dB at the right edge
   if (el2) { el2.className = "omtr" + (o.cls ? " " + o.cls : ""); $("#ol2").style.width = o.w + "%"; $("#otxt2").textContent = o.text + (S.sound && S.sound.gain_db ? " · gain +" + Math.round(S.sound.gain_db) + " dB" : ""); }
   el.title = m ? "Sound in " + meterLevel(m) + " · quiet below " + m.floor + ". Tap for the sound settings." : "Tap for the sound settings.";

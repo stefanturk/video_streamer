@@ -1712,6 +1712,19 @@ class AppTests(unittest.TestCase):
         self.assertEqual(m["level"], 4321)
         self.assertEqual(m["floor"], 5000)
 
+    def test_the_meter_reads_the_held_peak_at_the_lights_gain_less_10_db(self):
+        # the gate judges the held peak lifted by the lights' +20 dB; the meter shows it 10 dB lower (a quiet signal we amplify)
+        r = self._relay(0.0, level=50)
+        st = r.status
+        r.status = lambda: dict(st(), level_peak=1000, gain_db=5.0)
+        self.assertEqual(self.app.state()["audio"]["meter"]["level"], 3162)
+
+    def test_the_meter_follows_a_bigger_auto_gain(self):
+        r = self._relay(0.0, level=50)
+        st = r.status
+        r.status = lambda: dict(st(), level_peak=1000, gain_db=26.0)
+        self.assertEqual(self.app.state()["audio"]["meter"]["level"], 6309)
+
     def _sf_quiet(self):
         self._logo(); self.app.reload_assets(); self.app.set_band("Band A")
         self.app.set_output("hdmi"); self.app.start_show()

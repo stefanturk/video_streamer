@@ -605,6 +605,16 @@ class AppTests(unittest.TestCase):
         self.assertTrue(os.path.exists(os.path.join(show, "show.json")))             # never cleared from the Pi
         self.assertFalse(self.app.auto_send_tick())                                 # unchanged: not rewritten, not sent again
 
+    def test_a_streamed_only_show_gets_no_show_json(self):
+        """the owner, 2026-11-29: show.json is only for recorded shows. A show folder with nothing recorded in it (stream only) stays bare."""
+        from vsapp import showfile
+        show = self._auto_setup()
+        bare = os.path.join(self.rec_root, "20261125-190000"); os.makedirs(bare)
+        self.app.name_sets(["20261124-212149", "20261125-190000"], band="Rourke")
+        self.app.auto_send_tick()
+        self.assertTrue(os.path.exists(os.path.join(show, "show.json")))             # recorded: has one
+        self.assertFalse(os.path.exists(os.path.join(bare, "show.json")))            # streamed only: none
+
     def test_renaming_a_sent_set_sends_its_show_json_again(self):
         show = self._auto_setup()
         self.assertTrue(self.app.auto_send_tick()); self._wait_send()

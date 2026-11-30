@@ -1893,6 +1893,9 @@ class App:
         written = []
         for show in shows:
             folder = os.path.join(root, show)
+            if not (extras_by_show.get(show) or direct.get(show) or sent.get(show)
+                    or [r for r in (sender_mod.files_of(folder) if os.path.isdir(folder) else []) if r != showfile_mod.NAME]):
+                continue                               # 2026-11-29: show.json is for recorded shows; a streamed-only folder stays bare
             if show.startswith("Other "):
                 day = show[len("Other "):]
                 band, where, shows_folder, set_name, st = "", "", self.OTHER_FOLDER, f"{day} Other", {}

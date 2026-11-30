@@ -186,8 +186,9 @@ def main(argv=None):
             if pid in app.s["angles"] and app.s["angles"][pid]["name"] in ("Pixel 8a", "Pixel 7a"):
                 app.set_angle(pid, {"name": name, "audio_channels": chans})
     if not a.no_webcam and not a.sim:
-        from .webcam import Scanner
-        threading.Thread(target=Scanner(app, pinned=a.webcam).run, args=(stop_cam := threading.Event(),), daemon=True).start()
+        from .webcam import Scanner, cycle_port
+        threading.Thread(target=Scanner(app, pinned=a.webcam, revive=lambda p: (app.log("usb_revive", port=f"{p[0]} port {p[1]}"), cycle_port(p)),
+                                        recording=app.recording_now, saved_port=app.usb_cam_port, save_port=app.set_usb_cam_port).run, args=(stop_cam := threading.Event(),), daemon=True).start()
     stop = threading.Event()
     if drive_scanner is not None:
         threading.Thread(target=drive_scanner.run, args=(stop,), daemon=True, name="drives").start()

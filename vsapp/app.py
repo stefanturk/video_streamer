@@ -73,7 +73,7 @@ WATCHER_ID = re.compile(r"w-[a-z0-9]{6,16}")
 AWAY_HIDE_S = 120.0       # a phone from last time that has not come this long after power-up leaves the strip, without a word
 MISSED_SHOWS_FORGET = 3   # shows in a row without a phone, then it is forgotten
 DEFAULTS = {"show": False, "live": False, "show_started": None, "output": "hdmi", "control": "auto", "band": None, "interval": 6.0, "silence_s": 4.0, "snapshot_every": 30,
-            "size": "1080p", "angles": {}, "backdrop_set": {}, "auto_backdrop": True, "logo_on": {}, "watch_access": "off", "audio_delay_ms": 0, "hdmi_force": False, "hdmi_mode": "auto", "quiet_mute": True, "film_code": "", "film_no_code": False, "guests_open": True, "public_open": False, "film_open": False,
+            "size": "1080p", "angles": {}, "backdrop_set": {}, "auto_backdrop": True, "logo_on": {}, "watch_access": "off", "audio_delay_ms": 0, "hdmi_force": False, "hdmi_mode": "auto", "usb_cam_port": None, "quiet_mute": True, "film_code": "", "film_no_code": False, "guests_open": True, "public_open": False, "film_open": False,
             "copy_paused": False,       # the Pause button for automatic copying (2026-11-24)
             "next_set": {"band": "", "where": ""},      # 2026-11-25: who plays the next set, and where (picked in Files)
             "sets": {},                 # set id -> {start, stop, band, where, cameras, desk}: what show.json names each set
@@ -2664,6 +2664,21 @@ class App:
             raise ValueError("the lights did not take it: %s" % (e,))
         self.log("threshold", value=got)
         return got
+
+    def usb_cam_port(self):
+        """The hub port the USB camera was last seen on, ('2-2.3', 4), kept so a camera that does not come up after a reboot can have that
+        port power-cycled (vsapp/webcam.py Scanner)."""
+        p = self.s.get("usb_cam_port")
+        return (str(p[0]), int(p[1])) if isinstance(p, (list, tuple)) and len(p) == 2 else None
+
+    def set_usb_cam_port(self, port):
+        with self.lock:
+            self.s["usb_cam_port"] = [port[0], int(port[1])]; self._save()
+            self.log("usb_cam_port", port=f"{port[0]} port {port[1]}")
+
+    def recording_now(self) -> bool:
+        rs = getattr(self.engine, "record_status", None)
+        return bool(rs().get("recording")) if rs else False
 
     def hdmi_mode(self) -> str:
         m = self.s.get("hdmi_mode")

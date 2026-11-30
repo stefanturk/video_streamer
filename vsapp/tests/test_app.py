@@ -6,7 +6,7 @@ import time
 import json
 import unittest
 
-from vsapp.app import App
+from vsapp.app import App, DEFAULTS
 from vsapp.registry import Registry
 
 
@@ -83,6 +83,22 @@ class AppTests(unittest.TestCase):
         self.assertEqual(self.app.state()["angles"][0]["name"], "Pixel 8a")
         self.app.set_angle("a", {"name": "Horns"})
         self.assertEqual(self.app.state()["angles"][0]["name"], "Horns")
+
+    def test_the_hdmi_switch_survives_a_restart(self):
+        # the owner, 2026-11-29: "HDMI was on again": every reboot forgot Off (hdmi_mode was saved but not in DEFAULTS, so _load dropped it)
+        self.app.set_hdmi_mode("off")
+        app2 = App(self.path, FakeEngine(), Registry(), FakeAudio(), assets_dir=self.dir, now=lambda: 0)
+        self.assertEqual(app2.hdmi_mode(), "off")
+        self.assertEqual(app2.engine.hdmi_mode, "off")
+        app3 = App(self.path, FakeEngine(), Registry(), FakeAudio(), assets_dir=self.dir, now=lambda: 0)   # and it stays after a second restart
+        self.assertEqual(app3.hdmi_mode(), "off")
+
+    def test_every_saved_setting_is_in_the_defaults(self):
+        # a key the app sets but DEFAULTS lacks is silently dropped on the next start (the HDMI switch, 2026-11-29)
+        import re
+        src = open(os.path.join(os.path.dirname(__file__), "..", "app.py")).read()
+        used = set(re.findall(r'self\.s\["([a-z_0-9]+)"\]\s*=[^=]', src)) | set(re.findall(r'self\.s\.setdefault\("([a-z_0-9]+)"', src))
+        self.assertEqual(sorted(used - set(DEFAULTS)), [])
 
     def test_settings_persist_across_restart(self):
         self.app.report(rep("a"), "1.2.3.4"); self.app.set_angle("a", {"name": "Horns", "audio_channels": [2, 3]})

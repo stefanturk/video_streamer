@@ -331,9 +331,15 @@ class Relay:
             data = b"".join(self.next_block() for _ in range(due))
             w0 = time.monotonic()
             write(data)
-            self.pump_write_ms.add((time.monotonic() - w0) * 1000.0)
+            w1 = time.monotonic()
+            self.pump_write_ms.add((w1 - w0) * 1000.0)
             self.pump_writes += 1
             t += due * BLOCK / RATE
+            # A write that waited means the mux's pipe was full: it has plenty of sound and simply is not ready for more. That time was
+            # not lost, so it is not caught up (2026-11-29: catching up a 2 s wait put the sound 2 s ahead, the mux then waited 2 s
+            # again, and /watch heard a 1.5 s cut plus 1.3 s of silence every 2 s, for good). Only our own slow wake-ups are caught up.
+            if w1 - w0 > 2 * BLOCK / RATE:
+                t = max(t, w1)
             ahead = t - time.monotonic()
             if ahead > 0:
                 time.sleep(ahead)

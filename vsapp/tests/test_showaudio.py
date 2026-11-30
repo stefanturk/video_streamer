@@ -256,13 +256,49 @@ class QuietGateTests(unittest.TestCase):
         self.assertAlmostEqual(g, r.agc.gain_db, delta=0.5)                   # not crept up on the noise while muted
 
     def test_a_stall_of_the_pump_is_caught_up_not_given_away(self):
+        # The busy Pi stalls the pump's own thread between writes (a wait INSIDE the write is the mux's pipe being full, which is not
+        # time lost: see test_a_mux_that_is_full_is_not_a_stall_to_catch_up_on).
         r = Relay(delay_ms=0, agc=False); stop = threading.Event(); n = [0]; stalled = []
+        nb = r.next_block
+        def slow_next_block():
+            if not stalled and n[0] >= 5: stalled.append(1); time.sleep(1.0)   # the Pi was busy for a second
+            return nb()
+        r.next_block = slow_next_block
         def write(b):
             n[0] += len(b) // (BLOCK * 4)
-            if not stalled and n[0] >= 5: stalled.append(1); time.sleep(1.0)   # the Pi was busy for a second
         th = threading.Thread(target=r.pump, args=(write, stop)); th.start()
         time.sleep(2.5); stop.set(); th.join()
         self.assertGreaterEqual(n[0], 2.5 / 0.02 * 0.93)               # the sound ran at real time: nothing lost to the stall
+
+    def test_a_mux_that_is_full_is_not_a_stall_to_catch_up_on(self):
+        """2026-11-29, /watch heard only half the sound: one 2 s wait on the mux's full pipe read as "2 s late", the pump stuffed in 2 s
+        of catch-up, which put the sound 2 s ahead so the mux stopped taking it for 2 s again... forever: 1.5 s cut and 1.3 s of silence
+        every 2 s. Here a mux that takes sound at real time through a 64 kB pipe starts 2.2 s late; afterwards the sound must flow clean."""
+        r = Relay(delay_ms=0, agc=False); stop = threading.Event()
+        CAP = 65536; t0 = time.monotonic(); START = 2.2; taken = [0]; written = [0]; cond = threading.Condition()
+        def consumer_level():                                         # bytes the mux has read by now: real time once it starts
+            return max(0, int((time.monotonic() - t0 - START) * RATE)) * 4
+        def write(b):
+            with cond:
+                while written[0] + len(b) - consumer_level() > CAP and not stop.is_set():
+                    cond.wait(0.005)
+                written[0] += len(b)
+        def feeder():
+            i = 0
+            while not stop.is_set():                                   # the lights: 20 ms of desk sound every 20 ms
+                due = int((time.monotonic() - t0) / 0.02)
+                while i < due:
+                    r.feed(packet(i, 48000, 2, 1, tone(-6, BLOCK))); i += 1
+                time.sleep(0.005)
+        threads = [threading.Thread(target=r.pump, args=(write, stop)), threading.Thread(target=feeder)]
+        for th in threads: th.start()
+        time.sleep(START + 2.5)
+        before = r.status()
+        time.sleep(3.0)
+        after = r.status(); stop.set()
+        for th in threads: th.join()
+        self.assertEqual(0, after["trims"] - before["trims"], "sound was cut after the mux caught up")
+        self.assertEqual(0, after["dry"] - before["dry"], "silence was played after the mux caught up")
 
     def test_a_slow_writer_still_gets_sound_at_real_time(self):
         r = Relay(delay_ms=0, agc=False); stop = threading.Event(); n = [0]

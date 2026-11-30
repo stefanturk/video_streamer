@@ -132,6 +132,7 @@ class App:
         self.assets_dir, self.now, self.srt_base = assets_dir, now, srt_base
         # 2026-11-25: text logos made for typed bands live beside the settings, not in assets/ (pi_install.sh replaces that folder)
         self.made_logos_dir = os.path.join(os.path.dirname(os.path.abspath(settings_path)), "band_logos")
+        self.corner_logo_ok = True                # False on the Pi (set in __main__): the overlay re-encodes the program, ~1 core, and lags the show
         self.make_text_logo = None                # (band, out_dir) -> '' | why  (vsapp.textlogo.make on the Pi); None = no text logos
         self._logo_threads, self._logo_waiting = [], set()
         self.log_path = log_path or os.path.join(os.path.dirname(os.path.abspath(settings_path)), "showlog.jsonl")
@@ -2722,6 +2723,8 @@ class App:
     def corner_logo(self) -> Optional[str]:
         """This band's transparent corner logo file, or None (then the Logo switch isn't shown)."""
         from .overlay import corner_logo_path
+        if not self.corner_logo_ok:
+            return None
         d = self.band_dir(self.s["band"])
         return corner_logo_path(os.path.dirname(d), self.s["band"]) if d else None
 

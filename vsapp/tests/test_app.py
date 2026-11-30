@@ -1650,6 +1650,19 @@ class AppTests(unittest.TestCase):
         self.assertTrue(app2.state()["corner_logo"]["on"] or app2.s["band"] != "A")        # saved with the other settings
         self.assertEqual({"A": True}, {k: v for k, v in app2.s["logo_on"].items() if v})
 
+    def test_the_corner_logo_is_blocked_where_the_machine_cannot_afford_it(self):
+        """The Pi: the logo overlay re-encodes the program (one core at 100%, dropped frames, lag), so there it is not offered and a saved
+        'on' does nothing. The Mac keeps it."""
+        self._logo(); self._corner(); self.app.reload_assets(); self.app.set_band("Band A")
+        self.app.set_logo_on(True)
+        self.assertTrue(self.app.state()["corner_logo"]["on"])                       # saved on, the Mac would show it
+        self.app.corner_logo_ok = False                                              # what __main__ sets on the Pi
+        self.app._sync_corner_logo()
+        self.assertEqual({"available": False, "on": False}, self.app.state()["corner_logo"])
+        self.assertIsNone(self.eng.last("corner_logo"))                              # the engine is told: no logo
+        with self.assertRaises(ValueError):
+            self.app.set_logo_on(True)
+
     def test_the_stream_size_sets_the_logo_width(self):
         self._logo(); self._corner(); self.app.reload_assets(); self.app.set_band("Band A")
         self.app.set_logo_on(True)

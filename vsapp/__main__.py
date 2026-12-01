@@ -145,7 +145,9 @@ def main(argv=None):
         app.uploads.sweep()                    # stray .part files left by a restart
     if a.multitrack_port and a.record_dir:
         from vsswitch.multitrack import MultitrackRecorder
-        app.multitrack = MultitrackRecorder(port=a.multitrack_port, floor_bytes=int(a.record_floor_gb * 1e9), allow_root=a.record_allow_root, log=print)
+        from .setnames import MIX_USB
+        app.multitrack = MultitrackRecorder(port=a.multitrack_port, floor_bytes=int(a.record_floor_gb * 1e9), allow_root=a.record_allow_root, log=print,
+                                            trash=app.trash_put, protect=MIX_USB)       # the 50 dB check: dead channels wait 24 h in the trash
         from .deskname import read_names
         app.desk_names = read_names            # the desk's channel names for the WAVs (listen only)
     from .textlogo import make as _make_text_logo

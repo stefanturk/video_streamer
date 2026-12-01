@@ -1,3 +1,4 @@
+import json
 import os
 import queue
 import shutil
@@ -303,6 +304,95 @@ class RecorderTests(unittest.TestCase):
         self.assertGreater(st["drops"], 150)
         self.assertEqual(200, st["received"])
         gate.set(); r.stop()
+
+    # --- the 50 dB check: channels nothing was plugged into are not kept (2026-11-30) ---------------------------------------------
+    def fake_trash(self):
+        """What the app's Trash does, in miniature: moves the files into a folder beside the show and remembers the call."""
+        calls = []
+        def put(paths, reason):
+            calls.append((sorted(os.path.basename(p) for p in paths), reason))
+            os.makedirs(os.path.join(self.root, "trash"), exist_ok=True)
+            for p in paths:
+                shutil.move(p, os.path.join(self.root, "trash", os.path.basename(p)))
+            return "t1"
+        return put, calls
+
+    def test_find_dead_is_the_ableton_loader_rule_more_than_50_db_below_the_loudest_or_silent(self):
+        full = 2 ** 23
+        peaks = {1: full // 2, 2: int(full * 10 ** (-70 / 20)), 3: 0, 4: int(full * 10 ** (-40 / 20)), 5: int(full * 10 ** (-55 / 20))}
+        self.assertEqual([2, 3], mt.find_dead(peaks))                          # loudest -6 dBFS: 2 is 64 down, 3 silent; 5 is -55 = 49 down: kept
+        self.assertEqual([2, 3, 5], mt.find_dead(peaks, limit_db=45))
+        self.assertEqual([3], mt.find_dead(peaks, limit_db=65))
+        self.assertEqual([3], mt.find_dead({1: full // 2, 3: 0, 4: int(full * 10 ** (-40 / 20))}))     # 40 dB down is a real, quiet channel
+
+    def test_find_dead_keeps_the_mix_and_everything_when_nothing_is_loud(self):
+        full = 2 ** 23
+        self.assertEqual([], mt.find_dead({7: 0, 8: 0, 1: full // 4}, protect=(7, 8)))           # a silent mix is kept
+        self.assertEqual([], mt.find_dead({1: 0, 2: 0, 3: 0}))                 # all silent: nothing to compare against, keep it all
+        quiet = {1: int(full * 10 ** (-60 / 20)), 2: 0}
+        self.assertEqual([], mt.find_dead(quiet))                              # nothing above -40 dBFS: a desk that was muted, keep it all
+        self.assertEqual([], mt.find_dead({}))
+
+    def feed_show(self, r, chans, blocks=4):
+        """chans: {channel: constant sample value}; one VST2 packet per block carries them all (first channel = lowest)."""
+        first = min(chans)
+        vals = [chans[c] for c in range(first, first + len(chans))]
+        self.sock.feed(*[pkt(s, first, vals) for s in range(blocks)])
+        self.assertTrue(self.sock.drained())
+
+    def test_dead_channels_go_to_the_trash_at_a_normal_stop_and_the_rest_stay(self):
+        put, calls = self.fake_trash()
+        r = self.rec(trash=put, protect=(7, 8)); r.start(self.folder)
+        self.feed_show(r, {1: 1_000_000, 2: 500, 3: 0, 4: 20_000})            # -18 dBFS, -84 (66 down), silent, -52 (34 down)
+        r.stop()
+        self.assertEqual([(["Ch02.wav", "Ch03.wav"], "dead channel")], calls)
+        self.assertEqual(["Ch01.wav", "Ch04.wav"], sorted(f for f in os.listdir(self.folder) if f.endswith(".wav")))
+        self.assertEqual([2, 3], r.status()["dropped"])
+        note = json.load(open(self.path("audio-dropped.json")))
+        self.assertEqual([2, 3], [d["channel"] for d in note["dropped"]])
+        self.assertEqual("silent", note["dropped"][1]["why"]); self.assertIn("below", note["dropped"][0]["why"])
+
+    def test_the_two_mix_channels_are_never_dropped(self):
+        put, calls = self.fake_trash()
+        r = self.rec(trash=put, protect=(7, 8)); r.start(self.folder)
+        self.feed_show(r, {6: 1_000_000, 7: 0, 8: 0})
+        r.stop()
+        self.assertEqual([], calls)
+        self.assertEqual(["Ch06.wav", "Ch07.wav", "Ch08.wav"], sorted(f for f in os.listdir(self.folder) if f.endswith(".wav")))
+
+    def test_a_quiet_show_keeps_every_channel(self):
+        put, calls = self.fake_trash()
+        r = self.rec(trash=put); r.start(self.folder)
+        self.feed_show(r, {1: 300, 2: 0, 3: 5})                                # nothing above -40 dBFS
+        r.stop()
+        self.assertEqual([], calls); self.assertEqual([], r.status()["dropped"])
+        self.assertFalse(os.path.exists(self.path("audio-dropped.json")))
+
+    def test_without_a_trash_nothing_is_ever_dropped(self):
+        r = self.rec(); r.start(self.folder)
+        self.feed_show(r, {1: 1_000_000, 2: 0})
+        r.stop()
+        self.assertEqual(["Ch01.wav", "Ch02.wav"], sorted(f for f in os.listdir(self.folder) if f.endswith(".wav")))
+
+    def test_a_recording_that_stopped_by_itself_is_not_pruned(self):
+        put, calls = self.fake_trash()
+        self.free = 10 ** 12
+        r = self.rec(trash=put, floor_bytes=10 ** 9, check_s=0.05); r.start(self.folder)
+        self.feed_show(r, {1: 1_000_000, 2: 0})
+        self.free = 0                                                          # the disk fills: the recorder stops itself
+        deadline = time.time() + 5
+        while r.status()["stopped"] is None and time.time() < deadline:
+            time.sleep(0.05)
+        r.stop()
+        self.assertEqual([], calls)                                            # a cut-off recording keeps every channel
+
+    def test_a_dead_channel_with_several_parts_takes_all_its_files(self):
+        put, calls = self.fake_trash()
+        r = self.rec(trash=put, rotate_bytes=3 * FRAMES * 2); r.start(self.folder)
+        self.feed_show(r, {1: 1_000_000, 2: 0}, blocks=5)
+        r.stop()
+        self.assertEqual("dead channel", calls[0][1])
+        self.assertTrue(all(n.startswith("Ch02") for n in calls[0][0]) and len(calls[0][0]) > 1)
 
     def left_over(self, show, ch="Ch05", data=b"RIFFxxxx", audio=True):
         folder = os.path.join(self.root, show, f"{show} Audio" if audio else "Elsewhere")

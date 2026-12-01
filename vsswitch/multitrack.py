@@ -12,6 +12,8 @@ Built like vsswitch/record.py, for the same reasons:
   - a missing block is filled with silence (and written to gaps.log) so every channel stays sample-aligned with the others.
   - plain RIFF WAV: 6 hours at 48 kHz 24-bit mono is 3.1 GB, under the 4 GB limit; still, a file rotates to Ch01-2.wav at ROTATE_BYTES.
 """
+import json
+import math
 import os
 import queue
 import shutil
@@ -22,6 +24,11 @@ import time
 from typing import Callable, Dict, List, NamedTuple, Optional
 
 from vsswitch import record as _record
+
+try:
+    import audioop                      # C-speed peak of a block (Python up to 3.12, which the Pi runs)
+except ImportError:                      # removed in 3.13
+    audioop = None
 
 PORT = 9411
 HEADER = struct.Struct("<4sIIBBBB")     # magic, seq, rate, channels, bits, source, first_channel
@@ -65,6 +72,34 @@ def decode_s24(data: bytes) -> List[int]:
         v = data[i] | (data[i + 1] << 8) | (data[i + 2] << 16)
         out.append(v - (1 << 24) if v & 0x800000 else v)
     return out
+
+
+FULL_SCALE = 1 << 23                     # a 24-bit sample
+QUIET_LIMIT_DB = 50.0                    # the Ableton loader's rule: a channel this far below the loudest of its show is "nothing plugged in"
+NEED_DBFS = -40.0                        # and only when something in the show really was loud: with nothing to compare against, keep it all
+
+
+def peak_of(mono: bytes) -> int:
+    """The biggest absolute sample in a block of mono 24-bit PCM."""
+    if audioop is not None:
+        return audioop.max(mono, 3)
+    return max((abs(v) for v in decode_s24(mono)), default=0)
+
+
+def _dbfs(peak: int) -> Optional[float]:
+    return None if peak <= 0 else 20.0 * math.log10(peak / FULL_SCALE)
+
+
+def find_dead(peaks: Dict[int, int], protect=(), limit_db: float = QUIET_LIMIT_DB, need_dbfs: float = NEED_DBFS) -> List[int]:
+    """The channels of one show that look unplugged: digitally silent, or more than `limit_db` below the loudest (same rule as
+    ableton_loader/audio.py find_quiet). `protect` channels (the show mix) are never named, and nothing is named unless the loudest channel
+    reached `need_dbfs`: a muted soundcheck keeps all its channels."""
+    db = {ch: _dbfs(p) for ch, p in peaks.items()}
+    loud = [d for d in db.values() if d is not None]
+    if not loud or max(loud) < need_dbfs:
+        return []
+    top = max(loud)
+    return sorted(ch for ch, d in db.items() if ch not in protect and (d is None or top - d > limit_db))
 
 
 def split_channels(pcm: bytes, n: int) -> List[bytes]:
@@ -113,7 +148,8 @@ class MultitrackRecorder:
                  name: Callable[[int, int], str] = default_name, floor_bytes: int = 20 * 10 ** 9, allow_root: bool = False,
                  free: Callable[[str], int] = lambda p: shutil.disk_usage(p).free, mount_ok: Optional[Callable[[str], bool]] = None,
                  opener: Optional[Callable] = None, max_packets: int = 4096, sync_s: float = SYNC_S, check_s: float = CHECK_S,
-                 rotate_bytes: int = ROTATE_BYTES, now: Callable[[], float] = time.monotonic, log: Callable = lambda *a: None):
+                 rotate_bytes: int = ROTATE_BYTES, now: Callable[[], float] = time.monotonic, log: Callable = lambda *a: None,
+                 trash: Optional[Callable[[List[str], str], str]] = None, protect=(), quiet_limit_db: float = QUIET_LIMIT_DB):
         self.port, self.host, self.name, self.floor, self.free = port, host, name, floor_bytes, free
         self.allow_root = allow_root
         self.mount_ok = mount_ok or (lambda p: _record.mount_ok(p, self.allow_root))
@@ -121,6 +157,7 @@ class MultitrackRecorder:
         self.opener = opener or (lambda p: open(p, "w+b"))
         self.max_packets, self.sync_s, self.check_s, self.rotate_bytes = max_packets, sync_s, check_s, rotate_bytes
         self.now, self.log = now, log
+        self.trash, self.protect, self.quiet_limit_db = trash, tuple(protect), quiet_limit_db   # no trash: nothing is ever dropped
         self.lock = threading.Lock()
         self.folder = ""
         self.running = False
@@ -139,6 +176,9 @@ class MultitrackRecorder:
         self.stopped: Optional[str] = None
         self.last_error: Optional[str] = None
         self._gaplog = None
+        self.peaks: Dict[int, int] = {}                 # channel -> biggest absolute sample so far (all its parts)
+        self.finals: Dict[int, List[str]] = {}          # channel -> the finished files
+        self.dropped: List[int] = []                    # channels the 50 dB check sent to the trash at the last stop
 
     def _udp(self):
         s = socket.socket(socket.AF_INET, socket.SOCK_DGRAM)
@@ -229,16 +269,48 @@ class MultitrackRecorder:
             pass
         if writer is not None:
             writer.join(timeout=30)
+        finished = writer is None or not writer.is_alive()
         self._reader = self._writer = None
         self._close_sock()
         self.running = False
+        if finished:
+            try:
+                self._prune()
+            except OSError as e:
+                self.log("multitrack: could not check for dead channels:", e)
+
+    def _prune(self):
+        """After a NORMAL stop only (never a recording that stopped by itself or had a write error): channels nothing was plugged into go to
+        the trash (find_dead), and `audio-dropped.json` in the audio folder says which and why. Nothing happens without a trash."""
+        if self.trash is None or self.stopped is not None or self.last_error or not self.peaks:
+            return
+        dead = find_dead(self.peaks, self.protect, self.quiet_limit_db)
+        paths = [f for ch in dead for f in self.finals.get(ch, [])]
+        if not dead or not paths:
+            return
+        top = max(d for d in (_dbfs(p) for p in self.peaks.values()) if d is not None)
+        rows = []
+        for ch in dead:
+            d = _dbfs(self.peaks[ch])
+            rows.append({"channel": ch, "file": os.path.basename(self.finals[ch][0]), "peak_dbfs": None if d is None else round(d, 1),
+                         "why": "silent" if d is None else f"{top - d:.0f} dB below the loudest channel"})
+        if not self.trash(paths, "dead channel"):
+            self.log("multitrack: the dead channels could not be moved to the trash, kept")
+            return
+        self.dropped = dead
+        tmp = os.path.join(self.folder, "audio-dropped.json.tmp")
+        with open(tmp, "w") as fh:
+            json.dump({"limit_db": self.quiet_limit_db, "loudest_dbfs": round(top, 1), "dropped": rows}, fh, indent=1)
+        os.replace(tmp, os.path.join(self.folder, "audio-dropped.json"))
+        self.log(f"multitrack: kept {len(self.peaks) - len(dead)} channels, {len(dead)} dead ones went to the trash:", dead)
 
     def status(self) -> dict:
         with self.lock:
             return {"running": self.running, "folder": self.folder, "channels": sorted(self.tracks),
                     "bytes": self.bytes, "drops": self.drops, "gaps": self.gaps, "lost": self.lost, "late": self.late,
                     "bad": self.bad, "received": self.received, "syncs": self.syncs, "stopped": self.stopped,
-                    "last_error": self.last_error, "files": sorted(os.path.basename(t.path) for t in self.tracks.values())}
+                    "last_error": self.last_error, "files": sorted(os.path.basename(t.path) for t in self.tracks.values()),
+                    "dropped": list(self.dropped)}
 
     # --- the reader thread: receive and queue, nothing else ---------------------------------------
     def _read_loop(self):
@@ -408,6 +480,9 @@ class MultitrackRecorder:
         t.fh.write(mono)
         t.data += len(mono)
         self.bytes += len(mono)
+        pk = peak_of(mono)
+        if pk > self.peaks.get(ch, -1):
+            self.peaks[ch] = pk
 
     def _silence(self, ch, rate, nbytes):
         chunk = 3 * rate                                    # a second at a time: a long hole never needs a huge buffer
@@ -452,6 +527,7 @@ class MultitrackRecorder:
                 stem, ext = os.path.splitext(t.path)
                 final = f"{stem}-r{n}{ext}"
             os.replace(t.path + ".part", final)
+            self.finals.setdefault(t.channel, []).append(final)
         except OSError as e:
             self.last_error = self.last_error or f"rename: {e}"
 

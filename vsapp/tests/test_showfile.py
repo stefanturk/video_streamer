@@ -24,7 +24,7 @@ class BuildTests(unittest.TestCase):
         put(self.show, "usb.ts", mtime=100); put(self.show, "usb-2.ts", mtime=200); put(self.show, "guest-ab12.ts", mtime=150)
         for ch in (7, 8, 11, 12, 14):
             put(self.show, f"20261124-214024 Audio/Ch{ch:02d}.wav")
-        put(self.show, "20261124-214024 Audio/Ch11-2.wav"); put(self.show, "20261124-214024 Audio/gaps.log")
+        put(self.show, "20261124-214024 Audio/Ch11-2.wav"); put(self.show, "20261124-214024 Audio/gaps.log"); put(self.show, "20261124-214024 Audio/audio-dropped.json")
         put(self.show, "vs-manifest.json"); put(self.show, "manifest.json")
         self.phone = put(self.d, "phones/pixel-8a-28ed/VS_20261124_214030.mp4")
 
@@ -60,6 +60,7 @@ class BuildTests(unittest.TestCase):
         self.assertEqual({"to": "Full Show (desk).wav", "kind": "mix", "side": "L"}, f["20261124-214024 Audio/Ch07.wav"])
         self.assertEqual("R", f["20261124-214024 Audio/Ch08.wav"]["side"])
         self.assertEqual("Audio/gaps.log", f["20261124-214024 Audio/gaps.log"]["to"])
+        self.assertEqual({"to": "Audio/audio-dropped.json", "kind": "note"}, f["20261124-214024 Audio/audio-dropped.json"])      # which silent channels were left out, and why
 
     def test_the_pis_own_notes_go_out_of_sight(self):
         f = self.build()["files"]

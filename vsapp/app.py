@@ -23,6 +23,7 @@ from . import retention
 from . import setnames
 from . import showfile as showfile_mod
 from .collect import Collector
+from .trash import Trash
 from vsswitch.durable import write_atomic
 from .maclink import MacLink
 from .brain import AutoDim, SilenceDetector, SmartPicker
@@ -194,6 +195,8 @@ class App:
         self._drive_shows: list = []                           # the recording drive's show names, kept by refresh_activity (the gate must not read the drive)
         self._send_yield = threading.Event()                   # a prioritized set is waiting: the running send stops after the file it is on
         self._clear_told: Dict[tuple, float] = {}  # (phone, file id) -> when the phone was last asked to clear that copied file
+        self._stray_since: Optional[float] = None  # when the watchdog first saw a recorder running with no show
+        self.trash = Trash(self._trash_dir, log=lambda *a: self.log("trash", note=" ".join(map(str, a))[:200]))   # 24 h before a thrown-away file is really gone
         self._told_collect: Dict[str, list] = {}  # last `collect` state each phone was given
         self._serving = False
         self.uploads = None                       # vsapp.uploads.GuestUploads once a recording folder is set (guests' "send a video")
@@ -981,6 +984,8 @@ class App:
 
     # --- the show ---------------------------------------------------------------------------
     def start_show(self):
+        if self.s["show"]:
+            return                                    # already on: a second Record used to begin a second show and a second audio folder
         with self.lock:
             self.s["show"] = True; self._save()
             self._snoozed = set()                              # a new show brings every prompt back
@@ -1040,6 +1045,8 @@ class App:
             return
         if self.s["show"]:
             self.stop_show()
+        elif self._recorders_running():
+            self.finish_recordings()                  # a stop that died halfway left them running with the flag already off
         with self.lock:
             on = mode == "stream"
             if bool(self.s.get("live")) != on:
@@ -1074,7 +1081,19 @@ class App:
         self._show_seen = set()
 
     def stop_show(self):
-        """Explicit stop by the operator: tell every phone to stop recording, once."""
+        """Explicit stop by the operator: tell every phone to stop recording, once. Whatever goes wrong in the bookkeeping, the Pi's own
+        recorders (the picture of guests and the desk's channels) are always stopped: 2026-11-29 a crash here left them running for an hour."""
+        try:
+            self._stop_show_state()
+        finally:
+            self.finish_recordings()              # slow, and a hung drive must not freeze every phone and the iPad: outside the lock
+        if self.multitrack is not None:
+            self._desk_names_soon()               # a channel renamed during the set counts
+        for band in sorted(self._logo_waiting):   # text logos asked for during the set
+            self._text_logo_soon(band)
+        self._logo_waiting.clear()
+
+    def _stop_show_state(self):
         with self.lock:
             if self.s["show"]:
                 self._count_missed_shows()
@@ -1085,8 +1104,9 @@ class App:
                 st = (self.s.get("sets") or {}).get(setnames.stamp(self._show_t0))
                 if st is not None:
                     st["stop"] = self._show_t1
-                    st["cameras"] = dict(st.get("cameras") or {}, **{aid: a.get("name") or aid for aid, a in self.s["angles"].items()},
-                                         **(getattr(self, "_guest_names", None) or {}))
+                    # 2026-11-29: this was dict(old, **angles, **guests): a guest is in both, and Python raises "multiple values for keyword argument"
+                    st["cameras"] = {**(st.get("cameras") or {}), **{aid: a.get("name") or aid for aid, a in self.s["angles"].items()},
+                                     **(getattr(self, "_guest_names", None) or {})}
             self.log("show", on=False)
             for aid, a in self.s["angles"].items():
                 if not a.get("usb"):
@@ -1094,15 +1114,26 @@ class App:
             self._usb_resize()                        # back to 1080p, live again
             self._decide()
             self.changed.notify_all()
-        rstop = getattr(self.engine, "record_stop", None)       # slow, and a hung drive must not freeze every phone and the iPad: outside the lock
-        if rstop is not None:
-            rstop()
-        if self.multitrack is not None:
-            self.multitrack.stop()
-            self._desk_names_soon()               # a channel renamed during the set counts
-        for band in sorted(self._logo_waiting):   # text logos asked for during the set
-            self._text_logo_soon(band)
-        self._logo_waiting.clear()
+
+    STRAY_S = 8.0                                     # a recorder may run this long with no show (a stop in progress) before the watchdog ends it
+
+    def _recorders_running(self) -> bool:
+        mt = getattr(self.multitrack, "status", None)
+        return self.recording_now() or bool(mt and (mt() or {}).get("running"))
+
+    def watch_recorders(self):
+        """Belt and braces: the guest picture and the desk's channels only record while a show is on. If they are still running with no show
+        for STRAY_S (a stop that died halfway), end them and say so."""
+        if self.s["show"] or not self._recorders_running():
+            self._stray_since = None
+            return
+        now = self.now()
+        if self._stray_since is None:
+            self._stray_since = now
+        elif now - self._stray_since >= self.STRAY_S:
+            self._stray_since = None
+            self.log("recorders_stopped", why="no show is on")
+            self.finish_recordings()
 
     def finish_recordings(self):
         """At a service stop (systemd, pkill): close what is being recorded so every file gets its final name. 2026-11-29: the service was
@@ -1483,6 +1514,18 @@ class App:
     def _rec_root(self) -> str:
         rec = getattr(self.engine, "recorder", None)
         return getattr(rec, "root", "") or ""
+
+    def _trash_dir(self) -> str:
+        """Where thrown-away files wait their day: beside `guests/` and `phones/` on the recording drive, so no show list or send sees it."""
+        root = self._rec_root()
+        if not root:
+            return ""
+        return os.path.join(os.path.dirname(root) if os.path.basename(root) == "guests" else root, ".trash")
+
+    def trash_put(self, paths: list, reason: str) -> str:
+        """Throw files away into the 24 hour trash, labelled with the show being recorded (the recorder's, or the last one)."""
+        rec = getattr(self.engine, "recorder", None)
+        return self.trash.put(paths, reason, show=str(getattr(rec, "show", "") or self.show_tag() or ""))
 
     def _shows_on_drive(self) -> list:
         root = self._rec_root()
@@ -2928,7 +2971,7 @@ class App:
         self._serving = True
         for link in list(self.targets.values()):
             self._start_link_thread(link)
-        next_send = next_act = 0.0
+        next_send = next_act = next_trash = 0.0
         while not stop.is_set():
             try:
                 self.tick()
@@ -2940,9 +2983,19 @@ class App:
                     self.auto_send_tick()
                 except Exception as e:
                     print("auto send error:", e, flush=True)
+            if time.monotonic() >= next_trash:
+                next_trash = time.monotonic() + 3600.0       # at start and hourly
+                try:
+                    self.trash.purge()
+                except Exception as e:
+                    print("trash purge error:", e, flush=True)
             if time.monotonic() >= next_act:
                 next_act = time.monotonic() + 3.0
                 self.refresh_activity()
+                try:
+                    self.watch_recorders()
+                except Exception as e:
+                    print("recorder watchdog error:", e, flush=True)
             stop.wait(0.25)
 
     # --- view -------------------------------------------------------------------------------

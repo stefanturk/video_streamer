@@ -21,7 +21,7 @@ VERSION = 1
 HIDDEN = ".video_streamer/"                     # the Pi's own notes: in the set's folder, out of movie_maker's and Finder's way
 VIDEO_EXT = (".ts", ".mp4", ".mov", ".m4v", ".mkv")
 _CHANNEL = re.compile(r"^[^/]* Audio/Ch(\d{2})(?:-(\d+))?\.wav$")
-_AUDIO_NOTE = re.compile(r"^[^/]* Audio/(gaps\.log)$")
+_AUDIO_NOTE = re.compile(r"^[^/]* Audio/(gaps\.log|audio-dropped\.json)$")
 _PHONE = re.compile(r"^Phones/([^/]+)/([^/]+)$")
 _SUFFIX = re.compile(r"(?:-recovered(?:-\d+)?|-p\d+|-\d+)+$")
 

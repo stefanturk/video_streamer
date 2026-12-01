@@ -488,6 +488,78 @@ class AppTests(unittest.TestCase):
             def stop(self): raise OSError("drive gone")
         self.app.multitrack = Bad(); self.app.finish_recordings()                 # must not stop the rest of the shutdown
 
+    def show_log(self):
+        out = []
+        for line in open(self.app.log_path):
+            try:
+                out.append(json.loads(line))
+            except ValueError:
+                pass
+        return out
+
+    def test_stop_show_with_a_guest_connected_still_stops_the_pi_recording_and_the_desk_channels(self):
+        """2026-11-29: dict(cameras, **angles, **guest_names) raised 'multiple values for keyword argument' whenever a guest was in. The show flag
+        was already off by then, so the log line, the phones' stop and BOTH recorders never ran: 56 minutes of audio and 26 of guest video for a 2 minute show."""
+        mt = self._MT(); self.app.multitrack = mt
+        self.app.report(guest("guest-ab12"), "1.2.3.4")
+        self.app.start_show()
+        self.app.stop_show()
+        self.assertIn(("record_stop",), self.eng.calls)
+        self.assertEqual(("stop",), mt.calls[-1])
+        self.assertFalse(self.app.s["show"])
+        self.assertTrue([e for e in self.show_log() if e.get("ev") == "show" and e.get("on") is False])
+        self.assertIn("guest-ab12", list(self.app.s["sets"].values())[-1]["cameras"])
+
+    def test_a_stop_that_died_halfway_is_finished_by_going_to_streaming_or_off_air(self):
+        # your second tap: the flag was already off, so set_mode skipped stop_show and the recorders ran on
+        for mode in ("stream", "logo"):
+            mt = self._MT(); self.app.multitrack = mt; self.eng.calls.clear()
+            self.eng.rec_on = True
+            self.app.s["show"] = False
+            self.app.s["live"] = (mode == "logo")                      # so the mode really changes
+            self.app.set_mode(mode)
+            self.assertIn(("record_stop",), self.eng.calls, mode)
+            self.assertEqual(("stop",), mt.calls[-1], mode)
+
+    def test_a_recorder_running_with_no_show_is_stopped_after_a_few_seconds(self):
+        mt = self._MT(); self.app.multitrack = mt
+        self.eng.rec_on = True
+        self.app.watch_recorders()
+        self.assertNotIn(("record_stop",), self.eng.calls)            # seen once: a stop may be in progress
+        self.t[0] += 9; self.app.watch_recorders()
+        self.assertIn(("record_stop",), self.eng.calls)
+        self.assertTrue([e for e in self.show_log() if e.get("ev") == "recorders_stopped"])
+
+    def test_the_watchdog_leaves_a_real_show_alone(self):
+        self.app.start_show(); self.eng.calls.clear()
+        for _ in range(5):
+            self.t[0] += 600; self.app.watch_recorders()
+        self.assertNotIn(("record_stop",), self.eng.calls)
+
+    def test_starting_a_show_that_is_already_on_does_nothing(self):
+        # 2026-11-29: a second Record while the first show was on began a second show and a second audio folder
+        self.app.start_show(); first = self.app.s["show_started"]
+        self.t[0] += 700; self.eng.calls.clear()
+        self.app.start_show()
+        self.assertEqual(first, self.app.s["show_started"]); self.assertEqual([], [c for c in self.eng.calls if c[0] == "record_start"])
+
+    def test_the_trash_sits_beside_the_shows_folder_on_the_recording_drive_and_nowhere_when_there_is_no_drive(self):
+        self.assertEqual("", self.app._trash_dir())
+        root = os.path.join(tempfile.mkdtemp(), "video_streamer", "guests")
+        self.app.engine.recorder = type("R", (), {"root": root})()
+        self.assertEqual(os.path.join(os.path.dirname(root), ".trash"), self.app._trash_dir())
+        other = tempfile.mkdtemp(); self.app.engine.recorder = type("R", (), {"root": other})()
+        self.assertEqual(os.path.join(other, ".trash"), self.app._trash_dir())           # a root that is not "guests": inside it, hidden from the shows list
+
+    def test_a_dead_channel_the_recorder_throws_away_is_moved_by_the_apps_trash_and_labelled_with_the_show(self):
+        base = tempfile.mkdtemp(); root = os.path.join(base, "video_streamer", "guests"); os.makedirs(os.path.join(root, "s1", "s1 Audio"))
+        f = os.path.join(root, "s1", "s1 Audio", "Ch02.wav"); open(f, "wb").write(b"x")
+        self.app.engine.recorder = type("R", (), {"root": root, "dir": os.path.join(root, "s1"), "show": "s1"})()
+        self.assertTrue(self.app.trash_put([f], "dead channel"))
+        self.assertFalse(os.path.exists(f))
+        [e] = self.app.trash.entries(); self.assertEqual(("dead channel", "s1"), (e["reason"], e["show"]))
+        self.assertEqual([], self.app._shows_on_drive() and [n for n in self.app._shows_on_drive() if n.startswith(".")])
+
     def test_the_desks_channel_names_are_read_and_the_last_good_ones_kept(self):
         # 2026-11-25: a set's WAVs say "11 KICK.wav"; a desk that can't be reached keeps the names read before
         self.app.desk_names = lambda: {1: "KICK", 2: "SNARE"}
@@ -2587,7 +2659,7 @@ class GuestTests(unittest.TestCase):
         self.assertGreaterEqual(r["guests"][0]["seconds"], 3); self.assertEqual(0, r["guests"][1]["seconds"])
         self.assertIn("Ana", [x["name"] for x in r["airtime"]])                              # a name, never "guest-aaaa"
         self.assertNotIn("guest-aaaa", [x["name"] for x in r["airtime"]])
-        self.app.start_show(); self.assertEqual([], self.app.state()["report"]["guests"])    # a new show starts a new list
+        self.app.stop_show(); self.app.start_show(); self.assertEqual([], self.app.state()["report"]["guests"])    # a new show (after a stop) starts a new list
 
     def test_a_guest_waiting_for_a_turn_is_told_how_many_are_ahead(self):
         self.app.set_output("hdmi"); self.app.start_show()

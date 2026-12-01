@@ -1178,6 +1178,43 @@ class AppTests(unittest.TestCase):
         self.app.probe_len = lambda path: None
         self.assertAlmostEqual(90.0, self.app.shows_view()[0]["audio"]["length_s"], places=1)
 
+    # --- 2026-11-30: Stop on a send must stick -------------------------------------------------------------------------------------
+    def test_cancelling_a_send_holds_that_show_so_the_automatic_send_does_not_restart_it(self):
+        """The Pi's automatic send rescanned within seconds and sent the show I had just stopped: all 15.6 GB went anyway."""
+        self._auto_setup(archive=True)
+        self.app._send = {"running": True, "show": self.SET}
+        self.app.stop_send()
+        self.assertEqual([self.SET], self.app.s["send_hold"])
+        self.app._send = {"running": False, "show": self.SET}
+        self.assertFalse(self.app.auto_send_tick())
+        self.assertEqual(set(), self._landed())                                          # nothing was sent behind the stop
+        self.assertTrue(next(c for c in self.app.shows_view() if c["id"] == self.SET)["send_held"])
+
+    def test_a_send_you_start_prioritize_or_start_syncing_lift_the_hold_but_only_for_what_you_asked(self):
+        self._auto_setup(archive=True)
+        self.app.s["send_hold"] = [self.SET, "20250101-000000"]
+        self.app.sync(first=self.SET)
+        self.assertEqual(["20250101-000000"], self.app.s["send_hold"])                   # Prioritize: just that show
+        self.app.s["send_hold"] = [self.SET, "20250101-000000"]
+        self.app.sync(all=True)
+        self.assertEqual([], self.app.s["send_hold"])                                    # Start syncing: everything
+        self.app.s["send_hold"] = [self.SET, "20250101-000000"]
+        self.app.send_show(self.SET); self._wait_send()
+        self.assertEqual(["20250101-000000"], self.app.s["send_hold"])                   # the Send button
+
+    def test_stopping_when_nothing_is_sending_holds_nothing_and_the_automatic_send_itself_never_lifts_a_hold(self):
+        self.app.stop_send()
+        self.assertEqual([], self.app.s["send_hold"])
+        self._auto_setup(archive=True)
+        self.app.s["send_hold"] = [self.SET]
+        self.assertFalse(self.app.auto_send_tick()); self.assertEqual([self.SET], self.app.s["send_hold"])
+
+    def test_deleting_a_set_drops_its_hold(self):
+        self._auto_setup(archive=True)
+        self.app.s["send_hold"] = [self.SET]
+        self.app.delete_set(self.SET)
+        self.assertEqual([], self.app.s["send_hold"])
+
     def test_a_phone_file_that_went_straight_to_the_mac_shows_in_its_show_card(self):
         """2026-11-24: the Moto sent five files straight to the 2TB; the cards only knew the Pi's drive."""
         show = self._auto_setup(archive=True)

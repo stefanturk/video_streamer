@@ -180,6 +180,14 @@ class FilesMenuTests(unittest.TestCase):
             must(soon, "40 min");
         """)
 
+    def test_a_set_whose_send_you_stopped_says_so(self):
+        self.check(r"""
+            const mk = (id, extra) => Object.assign({id, title: "T" + id, when: "x", state: "waiting", status: "on_pi", video: [], audio: null}, extra);
+            const h = files({mode: "logo"}, {shows: [mk("a", {send_held: true}), mk("b")]}, [], {});
+            must(h, "send stopped");
+            if (h.split("send stopped").length !== 2) throw new Error("only the held set should say it");
+        """)
+
     def test_a_set_already_on_the_macs_disk_is_not_called_not_started(self):
         # found live 2026-11-30: five sets on the Mac showed "not started" + Prioritize with nothing left to copy
         self.check(r"""

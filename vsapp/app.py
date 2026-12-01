@@ -81,6 +81,7 @@ DEFAULTS = {"show": False, "live": False, "show_started": None, "output": "hdmi"
             "sync_first": "",           # the prioritized set: it goes first
             "next_set": {"band": "", "where": ""},      # 2026-11-25: who plays the next set, and where (picked in Files)
             "sets": {},                 # set id -> {start, stop, band, where, cameras, desk}: what show.json names each set
+            "send_hold": [],            # 2026-11-30: shows whose send you stopped: the automatic send leaves them until you start them again
             "alive_at": None,            # 2026-11-30: while a show is on, when the Pi was last seen working (a restart reads it)
             "ledger": {},               # 2026-11-30: phone id -> {files: {id: {name, size, t}}, seen}: files a phone still holds that are not On Computer (the registry is memory only)
             "deleted_sets": {},         # 2026-11-30: show id -> {from, to, t, title}: a deleted set; a phone that comes back with its files is cleaned quietly
@@ -1938,6 +1939,7 @@ class App:
             steady = [v["dur_s"] for v in video if v.get("dur_s") and not str(v["name"]).startswith("guest-")] + ([wav_secs] if wav_secs else [])
             differs = bool(longest) and any(x < longest - self.LENGTH_DIFFERS_S for x in steady)      # a guest's visit is shorter by nature: not counted
             cards.append({"id": show, "length_s": round(longest, 1) if longest else None, "lengths_differ": differs,
+                          "send_held": show in (self.s.get("send_hold") or []),
                           "title": title, "when": setnames.title(t0) if t0 else show, "band": band, "where": where,
                           "set": folder_name, "video": video, "audio": audio, "status": status,
                           "state": state, "allowed": level > 0, "first": level == 2})
@@ -2167,7 +2169,9 @@ class App:
         with self.lock:
             if all:
                 self.s["sync_until"] = time.time()
+                self._lift_hold()                            # Start syncing: you want everything to go, a stopped send included
             if first is not None:
+                self._lift_hold(first)
                 if first not in self.s["sync_sets"]:
                     self.s["sync_sets"] = list(self.s["sync_sets"]) + [first]
                 if self.s.get("sync_first") != first and self._send.get("running") and self._send.get("show") != first:
@@ -2206,6 +2210,8 @@ class App:
         for show in sorted(self._drive_shows, key=lambda n: (0 if self._show_level(n) == 2 else 1, autosend_mod.show_start(n) or 0, n)):
             if self._show_level(show) == 0:
                 continue                                  # not started by the owner (Start syncing / Prioritize)
+            if show in (self.s.get("send_hold") or []):
+                continue                                  # he stopped this send: only he starts it again
             extras = got.get(show, {})
             todo = [rel for rel, _ in autosend_mod.pending_files(os.path.join(root, show), extras, rec.get(show, {}), archive)
                     if backoff.get((show, rel), (0, 0))[1] <= now]
@@ -2233,6 +2239,8 @@ class App:
             folder = os.path.join(self._rec_root(), show)
             if not os.path.isdir(folder):
                 raise ValueError("that show is not on the recording drive")
+            if not auto:
+                self._lift_hold(show)                       # the Send button: you asked for it
             self._send_stop.clear(); self._send_yield.clear()
             self._send = {"running": True, "show": show, "file": "", "n": 0, "of": 0, "verified": [], "failed": [], "deleted": [], "cancelled": False}
             base, key = link.base, link.key
@@ -2271,7 +2279,24 @@ class App:
         return {"show": show}
 
     def stop_send(self):
+        """Stop the send now running. 2026-11-30: that show is also HELD, because the automatic send rescans every 10 s and used to start it
+        again at once (the whole 15.6 GB went anyway). Send, Prioritize or Start syncing lift the hold; so does deleting the set."""
+        with self.lock:
+            show = self._send.get("show") if self._send.get("running") else None
+            if show:
+                hold = list(self.s.get("send_hold") or [])
+                if show not in hold:
+                    hold.append(show)
+                self.s["send_hold"] = hold[-50:]; self._save()
+                self.log("send_held", show=show)
         self._send_stop.set()
+
+    def _lift_hold(self, show=None):
+        """Let the automatic send take a held show again (all of them when `show` is None). Called with the lock held, by what YOU press."""
+        hold = list(self.s.get("send_hold") or [])
+        new = [] if show is None else [h for h in hold if h != show]
+        if new != hold:
+            self.s["send_hold"] = new; self._save()
 
     def stop_collect(self):
         """The old Stop copying button: now the same as Pause (copying is automatic, so a cancel would only queue it all again)."""
@@ -2628,6 +2653,7 @@ class App:
         with self.lock:
             self.s.setdefault("deleted_sets", {})[show] = {"from": lo, "to": hi, "t": self.now(), "title": title}
             self.s.get("archive", {}).pop(show, None)
+            self._lift_hold(show)
             self._save()
         n = 0
         for aid in list(self.registry.ids()):

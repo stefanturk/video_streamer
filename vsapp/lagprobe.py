@@ -41,6 +41,21 @@ class FrameCounter:
         self._buf = buf[i:] if i < n else b""
 
 
+AAC_SHIFT = 1920       # 1024 samples at 48 kHz in 90 kHz ticks: the mux's output picture time runs this far ahead of (input - first input)
+
+
+def pts_hold_s(first_in: Optional[int], last_in: Optional[int], last_out: Optional[int], shift: int = AAC_SHIFT) -> Optional[float]:
+    """Seconds of picture inside an ffmpeg that copies it and rebases its clock to the first frame it was given (the show-sound mux):
+    newest picture time in minus newest out, both on the output's clock. Unlike counting frames, frames ffmpeg threw away while starting
+    do not count as held (2026-11-30: they made lag_mux_s read ~1 s high for whole runs)."""
+    if first_in is None or last_in is None or last_out is None:
+        return None
+    d = (last_in - first_in + shift - last_out) & MASK33
+    if d >= 1 << 32:
+        return 0.0                         # out slightly ahead (the shift): nothing held
+    return round(d / 90000.0, 3)
+
+
 def stage_lag_s(frames_in: Optional[int], frames_out: Optional[int], fps: float = 30.0) -> Optional[float]:
     if frames_in is None or frames_out is None:
         return None

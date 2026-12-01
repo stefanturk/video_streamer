@@ -13,10 +13,11 @@ import time
 from typing import Callable, Dict, Iterable, List, Optional, Set
 
 from vsswitch.core import Switcher
-from .lagprobe import ArrivalBacklog, FrameCounter, GapCounter, parse_progress, stage_lag_s
+from .lagprobe import ArrivalBacklog, FrameCounter, GapCounter, parse_progress, pts_hold_s, stage_lag_s
 from vsswitch.run import file_reader, listener_cmd, pull_reader, srt_reader, webcam_reader
 
 OUTPUTS = ("hdmi", "stream", "both", "neither")
+MUX_FLOOR_S = 0.1          # the mux's own hold with picture and sound aligned (Pi lab, 2026-11-30: 0.077 s)
 
 
 class Sink:
@@ -161,8 +162,11 @@ def webrtc_cmd(srt_base: str, path: str = "program", ffmpeg: str = "ffmpeg") -> 
         url = shlex.quote(f"{srt_base.rstrip('/')}?pkt_size=1316")
     else:
         url = shlex.quote(f"{srt_base.rstrip('/')}?streamid=publish:{path}&pkt_size=1316&latency=20000")
-    # WebRTC has no AAC: the show's sound goes on as Opus (a program without sound just has nothing to convert)
-    return f"{ffmpeg} -hide_banner -nostdin -loglevel error {PROGRESS} -fflags +genpts -f mpegts -i - -c:v copy -c:a libopus -b:a 128k -ar 48000 -f mpegts {url}"
+    # WebRTC has no AAC: the show's sound goes on as Opus (a program without sound just has nothing to convert). -muxdelay 0 and
+    # -flush_packets 1: ffmpeg's default 0.7 s mux delay sent the sound in ~0.1 s lumps, and a browser playing with sound holds the
+    # picture back to match it (Pi lab 2026-11-30: sound held 0.245 s -> 0.148 s; the picture's 0.145 s is unchanged).
+    return (f"{ffmpeg} -hide_banner -nostdin -loglevel error {PROGRESS} -fflags +genpts -f mpegts -i - -c:v copy -c:a libopus -b:a 128k "
+            f"-ar 48000 -flush_packets 1 -muxdelay 0 -f mpegts {url}")
 
 
 def mux_cmd(ffmpeg: str, audio_fd: int) -> str:
@@ -200,6 +204,7 @@ class AudioMux:
         self.q_bytes = 0
         self.frames_in, self.frames_out = FrameCounter(), FrameCounter()     # health: picture held inside the mux
         self._base_in = self._base_out = 0
+        self._first_in_pts: Optional[int] = None    # this process's first picture time: its output clock starts there (lag_s)
         # The picture must never depend on the sound. Every window_s we compare what went in with what came out: video in (at least
         # min_in_bytes of it) but little out means the mux is swallowing the picture, so `bypassed` is set and the engine sends the
         # video straight to the sinks. The mux keeps running (its output is dropped) and takes over again once it is healthy.
@@ -281,8 +286,13 @@ class AudioMux:
             self.dropped += 1
 
     def lag_s(self) -> Optional[float]:
+        """Picture held inside the mux (s). From the timestamps when known: counting frames also counted the ~1 s ffmpeg throws away
+        while starting, for the whole run (2026-11-30)."""
         if self.proc is None:
             return None
+        h = pts_hold_s(self._first_in_pts, self.frames_in.last_pts, self.frames_out.last_pts)
+        if h is not None:
+            return h
         return stage_lag_s(self.frames_in.frames - self._base_in, self.frames_out.frames - self._base_out)
 
     def _judge(self):
@@ -321,6 +331,7 @@ class AudioMux:
             os.close(r)
             self._proc_t0 = time.monotonic()
             self._base_in, self._base_out = self.frames_in.frames, self.frames_out.frames
+            self._first_in_pts = None; self.frames_out.last_pts = None
             done = threading.Event()
             threading.Thread(target=self._read, args=(self.proc, done), daemon=True).start()
             threading.Thread(target=self._sound, args=(w, done), daemon=True).start()
@@ -338,6 +349,8 @@ class AudioMux:
                     self._last_in = time.monotonic()
                     self.in_write_ms.add((self._last_in - t0) * 1000.0)
                     self.frames_in.feed(data)
+                    if self._first_in_pts is None:
+                        self._first_in_pts = self.frames_in.last_pts
                     self._note_pts()
             except (BrokenPipeError, OSError, ValueError):
                 pass
@@ -682,12 +695,18 @@ class Engine:
         self._emit_mux(data)
 
     def _mux_lead_s(self) -> Optional[float]:
-        """Seconds of picture waiting in front of the sound-paced mux (None when it is not in the way): what the switcher's rate lock
-        keeps small. Each write into that queue is one frame."""
+        """Seconds the picture is ahead of the show sound at the mux (None when the mux is not in the way): what the switcher's rate
+        lock keeps small. The picture waiting in front of it (each write into that queue is one frame) plus the picture it holds inside
+        past its own floor: it holds each frame until the sound's timestamps reach it, so a sound clock that started behind the
+        picture's kept the picture ~0.5 s late for the whole run (2026-11-30, measured on the Pi)."""
         m = self.mux
         if m is None or m.bypassed:
             return None
-        return m.q.qsize() * self.sw.dur / 90000.0
+        lead = m.q.qsize() * self.sw.dur / 90000.0
+        hold = m.lag_s()
+        if hold is not None and hold > MUX_FLOOR_S:
+            lead += hold - MUX_FLOOR_S
+        return lead
 
     def _src_rates(self) -> dict:
         """Each source's picture clock against the wall clock (1.0 keeps real time; above 1 it outruns it and the picture piles up in

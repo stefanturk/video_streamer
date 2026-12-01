@@ -11,10 +11,11 @@ FPS, TICK = 30, 3000
 
 
 class Sim:
-    def __init__(self, rate=1.0, report_lead=True, hold=1e9):
+    def __init__(self, rate=1.0, report_lead=True, hold=1e9, sound_late=0.0):
         self.wall = 1000.0
         self.sw = Switcher(hold=hold, now=lambda: self.wall)
         self.rate, self.report = rate, report_lead
+        self.sound_late = sound_late           # the sound's clock starts this far behind the picture's: the mux holds the picture that long
         self.i = 0
         self.src_pts = 90000
         self.queue = []                    # output PTS of every frame waiting in front of the mux
@@ -40,7 +41,7 @@ class Sim:
         if out:
             pts = ts.parse(out[0]).pts
             if self.mux_pos is None:
-                self.mux_pos = pts
+                self.mux_pos = pts - self.sound_late * 90000
             if self._last_out is not None:
                 self.out_steps.append((pts - self._last_out) & ts.MASK33)
             self._last_out = pts
@@ -78,10 +79,23 @@ class RateLockTests(unittest.TestCase):
         s.run(60)
         self.assertEqual({int(TICK * 1.012)}, set(s.out_steps))
 
-    def test_the_stretch_is_never_more_than_two_percent_and_never_a_speed_up(self):
+    def test_the_stretch_is_never_more_than_five_percent_and_never_a_speed_up(self):
+        s = Sim(rate=1.10)
+        s.run(120)
+        self.assertGreaterEqual(min(s.out_steps), int(TICK * 1.10 * 0.95) - 2)
+        self.assertLessEqual(max(s.out_steps), int(TICK * 1.10) + 1)
+
+    def test_a_sound_clock_that_starts_late_is_caught_up_within_a_minute(self):
+        """The Pi, 2026-11-30: the mux held the picture ~0.5 s for whole runs because the sound's timestamps started behind."""
+        s = Sim(rate=1.0, sound_late=1.2)
+        s.run(60)
+        self.assertLess(s.lead_now(), 0.3)
+        self.assertEqual(0, s.sw.catchups)                           # squeezed away, no skip
+
+    def test_the_old_two_percent_ceiling_is_gone(self):
         s = Sim(rate=1.05)
         s.run(120)
-        self.assertGreaterEqual(min(s.out_steps), int(TICK * 1.05 * 0.98) - 2)
+        self.assertGreaterEqual(min(s.out_steps), int(TICK * 1.05 * 0.95) - 2)
         self.assertLessEqual(max(s.out_steps), int(TICK * 1.05) + 1)
 
     def test_a_cut_to_a_steady_phone_leaves_the_lock_and_the_picture_stays_continuous(self):
@@ -97,13 +111,13 @@ class RateLockTests(unittest.TestCase):
         self.assertTrue(all(0 < d < 90000 for d in s.out_steps))
 
     def test_a_clock_too_fast_for_the_stretch_is_caught_up_by_skipping_to_a_keyframe(self):
-        s = Sim(rate=1.05)                                    # 3% more than the 2% stretch can take
+        s = Sim(rate=1.08)                                    # 3% more than the 5% stretch can take
         s.run(10 * 60)
         self.assertGreaterEqual(s.sw.catchups, 1)
         self.assertLess(s.max_lead, 3.0)             # bounded (it grew without limit before)
 
     def test_a_catch_up_is_told_to_whoever_listens(self):
-        s = Sim(rate=1.05)
+        s = Sim(rate=1.08)
         told = []
         s.sw.on_catchup = lambda lead: told.append(lead)
         s.run(5 * 60)

@@ -147,9 +147,12 @@ class SourceRateTests(unittest.TestCase):
 
 class MuxLeadTests(unittest.TestCase):
     class FakeMux:
-        def __init__(self, n, bypassed=False):
+        def __init__(self, n, bypassed=False, hold=None):
             self.q = type("Q", (), {"qsize": lambda _s, n=n: n})()
-            self.bypassed = bypassed
+            self.bypassed, self.hold = bypassed, hold
+
+        def lag_s(self):
+            return self.hold
 
     def test_the_switcher_is_told_how_much_picture_waits_in_front_of_the_mux(self):
         e = Engine(ffmpeg_cmd="ffmpeg")
@@ -159,6 +162,28 @@ class MuxLeadTests(unittest.TestCase):
         self.assertAlmostEqual(1.5, e._mux_lead_s())                              # 45 frames of 1/30 s
         e.mux = self.FakeMux(45, bypassed=True)
         self.assertIsNone(e._mux_lead_s())                                        # the picture goes round the mux: nothing waits
+
+    def test_picture_held_inside_the_mux_past_its_floor_counts_too(self):
+        """2026-11-30 lab: the mux holds the picture until the sound's timestamps catch up with it (up to ~0.55 s), so a sound clock that
+        starts behind the picture's makes the picture late for the whole run. Its own floor (aligned: ~0.08 s) is not a lead."""
+        from vsapp.engine import MUX_FLOOR_S
+        e = Engine(ffmpeg_cmd="ffmpeg"); e.sw.dur = 3000
+        e.mux = self.FakeMux(3, hold=0.55)
+        self.assertAlmostEqual(0.1 + 0.55 - MUX_FLOOR_S, e._mux_lead_s())
+        e.mux = self.FakeMux(3, hold=0.05)
+        self.assertAlmostEqual(0.1, e._mux_lead_s())                              # under the floor: only the queue
+        e.mux = self.FakeMux(3, hold=None)
+        self.assertAlmostEqual(0.1, e._mux_lead_s())                              # not known yet: only the queue
+
+    def test_the_mux_hold_is_read_from_its_timestamps_not_its_frame_count(self):
+        from vsapp.engine import AudioMux
+        m = AudioMux(None, "ffmpeg", lambda b: None)
+        m.proc = object()
+        m.frames_in.frames, m.frames_out.frames = 1000, 950        # 50 frames "missing": ~30 were thrown away at its start
+        self.assertAlmostEqual(50 / 30, m.lag_s(), places=2)        # no timestamps yet: the count is all there is
+        m._first_in_pts, m.frames_in.last_pts = 90000, 90000 + 999 * 3000
+        m.frames_out.last_pts = 999 * 3000 + 1920 - 20 * 3000      # 20 frames really inside
+        self.assertAlmostEqual(20 / 30, m.lag_s(), places=2)
 
     def test_status_shows_the_lock_and_a_catch_up_is_logged(self):
         said = []

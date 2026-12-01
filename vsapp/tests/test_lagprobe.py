@@ -1,6 +1,6 @@
 import unittest
 
-from vsapp.lagprobe import ArrivalBacklog, GapCounter, FrameCounter, parse_progress, stage_lag_s
+from vsapp.lagprobe import ArrivalBacklog, GapCounter, FrameCounter, parse_progress, pts_hold_s, stage_lag_s
 
 PKT = 188
 
@@ -125,6 +125,26 @@ class ArrivalBacklogTests(unittest.TestCase):
         for i in range(30 * 70):                       # frames arrive in lumps of 15 but the clock is right
             b.add(wall=100 + (i // 15) * 0.5, pts=i * 3000)
         self.assertAlmostEqual(1.0, b.rate(), places=2)
+
+
+
+class PtsHoldTests(unittest.TestCase):
+    """2026-11-30 lab on the Pi: the mux (ffmpeg 5.1) throws away the frames it reads while starting (~1 s), so frames in minus frames
+    out counted them as held for the rest of the run (lag_mux_s read 0.6/1.1/1.6 s). Its output picture time is the input's minus the
+    process's first input frame's, plus 1920 (the AAC priming). The picture still inside = newest in - newest out, on that clock."""
+
+    def test_the_hold_comes_from_the_timestamps_not_the_frame_count(self):
+        first, last_in = 90000, 90000 + 30 * 3000                  # 1 s of picture written
+        last_out = last_in - first + 1920 - 2 * 3000                # the last 2 frames still inside
+        self.assertAlmostEqual(0.067, pts_hold_s(first, last_in, last_out), places=3)
+
+    def test_unknown_until_both_sides_have_a_timestamp(self):
+        self.assertIsNone(pts_hold_s(None, 1, 1)); self.assertIsNone(pts_hold_s(1, None, 1)); self.assertIsNone(pts_hold_s(1, 1, None))
+
+    def test_never_negative_and_survives_the_33_bit_wrap(self):
+        self.assertEqual(0.0, pts_hold_s(90000, 90000, 9000))                 # out a little past in (the priming shift): 0, not -
+        first = (1 << 33) - 3000
+        self.assertAlmostEqual(0.1, pts_hold_s(first, (first + 9 * 3000) & ((1 << 33) - 1), 9 * 3000 + 1920 - 3 * 3000), places=3)
 
 
 if __name__ == "__main__":

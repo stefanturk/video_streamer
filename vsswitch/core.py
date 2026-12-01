@@ -80,7 +80,7 @@ class Splitter:
         return None
 
 
-LEAD_TARGET_S, LEAD_GAIN, MAX_STRETCH = 0.15, 0.1, 0.02    # stretch = clamp((lead - target) * gain, 0, max)
+LEAD_TARGET_S, LEAD_GAIN, MAX_STRETCH = 0.15, 0.1, 0.05    # stretch = clamp((lead - target) * gain, 0, max)
 HARD_LEAD_S, CATCHUP_EVERY_S = 1.5, 10.0
 
 
@@ -108,7 +108,8 @@ class Switcher:
         self.kinds: Dict[str, str] = {}         # name -> phone | clip (default phone); clips never join auto rotation
         # Rate lock (2026-11-30). The sound-paced mux eats picture at real time, so a source whose picture clock runs fast (the USB
         # camera's did, +1.2%) piled up in front of it and the picture lagged the music by 12 ms more every second. The engine tells us
-        # how much picture waits there (lead_s); above LEAD_TARGET_S we stretch the timestamps we hand on, by up to MAX_STRETCH, so
+        # how much picture waits there (lead_s); above LEAD_TARGET_S we stretch the timestamps we hand on, by up to MAX_STRETCH (5%: the
+        # picture plays up to 31.5 fps for a while, unseen), so
         # the picture clock cannot outrun real time. Never a speed-up. If even that is not enough (lead_s above HARD_LEAD_S) the
         # current source's frames are dropped up to its next keyframe, once per CATCHUP_EVERY_S: the queue then drains by the time skipped.
         self.lead_s: Optional[float] = None

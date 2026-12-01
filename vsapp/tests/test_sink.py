@@ -79,6 +79,13 @@ class WebrtcTests(unittest.TestCase):
         self.assertIn("-c:v copy", c); self.assertIn("-f mpegts", c)
         self.assertIn("srt://127.0.0.1:8890?streamid=publish:program", c)
 
+    def test_webrtc_sound_goes_out_as_it_is_made_not_in_lumps(self):
+        """2026-11-30 Pi lab: with ffmpeg's default 0.7 s mux delay the Opus sound left in ~0.1 s lumps (held 0.245 s vs 0.148 s), and a
+        browser playing with sound holds the picture back to match it."""
+        c = webrtc_cmd("srt://127.0.0.1:8890", "program")
+        self.assertIn("-muxdelay 0", c); self.assertIn("-flush_packets 1", c)
+        self.assertLess(c.index("-muxdelay 0"), c.index("srt://"))
+
     def test_webrtc_cmd_over_local_udp_for_the_mac(self):
         # the Mac's Homebrew ffmpeg has no libsrt: MediaMTX takes the program as UDP MPEG-TS there instead
         c = webrtc_cmd("udp://127.0.0.1:8891", "program")

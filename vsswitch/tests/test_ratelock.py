@@ -68,6 +68,12 @@ class RateLockTests(unittest.TestCase):
         self.assertLess(s.lead_now(), 0.6)
         self.assertLess(s.max_lead, 0.8)
 
+    def test_the_lock_aims_low_so_the_picture_waits_about_a_twentieth_of_a_second(self):
+        s = Sim(rate=1.002)                                  # a real phone clock is within ~0.1% (a 1.2% one settles higher: proportional lock)
+        s.run(5 * 60)
+        self.assertLess(s.lead_now(), 0.12)                  # the target is 0.05 s; one frame of slack each way
+        self.assertGreater(s.lead_now(), 0.0)
+
     def test_a_steady_source_is_never_stretched(self):
         s = Sim(rate=1.0)
         s.run(120)

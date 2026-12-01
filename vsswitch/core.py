@@ -80,7 +80,7 @@ class Splitter:
         return None
 
 
-LEAD_TARGET_S, LEAD_GAIN, MAX_STRETCH = 0.15, 0.1, 0.05    # stretch = clamp((lead - target) * gain, 0, max)
+LEAD_TARGET_S, LEAD_GAIN, MAX_STRETCH = 0.05, 0.1, 0.05    # stretch = clamp((lead - target) * gain, 0, max)
 HARD_LEAD_S, CATCHUP_EVERY_S = 1.5, 10.0
 
 

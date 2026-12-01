@@ -79,7 +79,7 @@ class AppTests(unittest.TestCase):
     def test_reply_tells_the_phone_the_stream_size_and_a_lan_srt_latency(self):
         reply = self.app.report(rep("a"), "1.2.3.4")
         self.assertEqual(reply["size"], "1080p")
-        self.assertEqual(reply["srt_latency_ms"], 120)
+        self.assertEqual(reply["srt_latency_ms"], 80)
 
     def test_angle_defaults_to_the_phone_model_name_and_can_be_renamed(self):
         self.app.report(rep("a"), "1.2.3.4")

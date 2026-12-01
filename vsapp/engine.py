@@ -425,7 +425,7 @@ class _Gated:
 class Engine:
     def __init__(self, ffmpeg_cmd: str = "ffmpeg", hold: float = 6.0, hdmi_cmd: Optional[str] = None,
                  stream_cmd: Optional[str] = None, dead_after: float = 2.0, log: Callable = lambda *a: None,
-                 sim_files: Optional[Dict[str, str]] = None, sim_start_delay: float = 0.4, srt_latency_ms: int = 120,
+                 sim_files: Optional[Dict[str, str]] = None, sim_start_delay: float = 0.4, srt_latency_ms: int = 80,
                  hls_dir: Optional[str] = None, hls_ffmpeg: str = "ffmpeg", webrtc_srt: Optional[str] = None,
                  webrtc_ready: Optional[Callable[[], bool]] = None, recorder=None, show_audio=None):
         self.ffmpeg_cmd, self.log = ffmpeg_cmd, log

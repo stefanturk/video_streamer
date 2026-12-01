@@ -598,7 +598,7 @@ class App:
             return self._guest_reply(aid, cmds)
         return {"ok": True, "stream_to": f"{server_ip}:{a['port']}", "stream": self._want_stream(aid), "record": self._want_record(a, aid), "live": self._streaming(), "size": self.s["size"],
                 "record_only": self._rec_only(a),
-                "srt_latency_ms": int(getattr(self.engine, "srt_latency_ms", 120)),
+                "srt_latency_ms": int(getattr(self.engine, "srt_latency_ms", 80)),
                 "snapshot_every": self._photo_every(a), "commands": cmds, "featured": self._featured(aid),
                 "on_air": self._streaming() and self._picked == aid, "mode": self._mode(), "addresses": self._addresses(),
                 "collect": self.collector.state_for(aid, bool(self.s["show"]), server_ip)}           # on the TVs now, whoever put it there: the phone shows FEATURED

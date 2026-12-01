@@ -74,7 +74,7 @@ def main(argv=None):
     ap.add_argument("--sim", action="store_true", help="fake phones + fake band for development")
     ap.add_argument("--sim-dir", default=os.path.join(HERE, "out", "sim"))
     ap.add_argument("--sim-phones", type=int, default=3, help="how many fake phones (1-8)")
-    ap.add_argument("--srt-latency", type=int, default=120, help="SRT receive latency in ms")
+    ap.add_argument("--srt-latency", type=int, default=80, help="SRT receive latency in ms")
     a = ap.parse_args(argv)
 
     ffmpeg_cmd = a.ffmpeg_cmd

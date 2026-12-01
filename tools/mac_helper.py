@@ -180,6 +180,62 @@ class Helper:
             return bool(p) and os.path.isfile(p) and os.path.getsize(p) == rec.get("filed_size", rec["size"])
         return bool(p) and os.path.isfile(p) and os.path.getsize(p) == rec["size"]
 
+    # --- files that moved onto this drive from the Mac's own disk (2026-11-30) ------------------------------------------------
+    def adopt(self, prev_state: str, prev_root: str, root: str) -> int:
+        """The Mac helper that ran while the 2TB was away filed files under `prev_root`; the launcher later moved them to the same place under
+        `root` (this drive). Take over its record of each one that is really here now at the size it was filed at, so this helper can say
+        "verified, on the archive" for it. Nothing is re-hashed: the move was SHA-checked. Returns how many records were taken."""
+        try:
+            with open(os.path.join(prev_state, "done.json")) as fh:
+                old = json.load(fh)
+        except (OSError, ValueError):
+            return 0
+        if not isinstance(old, dict) or not prev_root or not root:
+            return 0
+        prev_root = os.path.normpath(prev_root)
+        n = 0
+        with self.lock:
+            for t, r in old.items():
+                if t in self.done or not isinstance(r, dict) or not r.get("dest"):
+                    continue
+                rel = os.path.relpath(os.path.normpath(r["dest"]), prev_root)
+                if rel.startswith(".."):
+                    continue
+                new = os.path.join(root, rel)
+                try:
+                    if not os.path.isfile(new) or os.path.getsize(new) != r.get("filed_size", r.get("size")):
+                        continue
+                except OSError:
+                    continue
+                self.done[t] = dict(r, dest=new, filed=True)
+                n += 1
+            if n:
+                self._save()
+                self.log("took over", n, "files the Mac moved here from its own disk")
+        return n
+
+    def have(self, items: list) -> list:
+        """Per item {pid, name, size}: {"have": bool, "label": str}. True only on the archive, with the file really on this drive at its filed size."""
+        out = []
+        with self.lock:
+            ready = self.archive and self.ready()
+            idx = {}
+            if ready:
+                for r in self.done.values():
+                    if r.get("pid") and r.get("name"):
+                        idx.setdefault((r["pid"], r["name"], r.get("size")), []).append(r)
+            for it in items[:500]:
+                ok = False
+                try:
+                    for r in idx.get((str(it.get("pid")), str(it.get("name")), it.get("size")), []):
+                        p = r.get("dest")
+                        if p and os.path.isfile(p) and os.path.getsize(p) == r.get("filed_size", r["size"]):
+                            ok = True; break
+                except (OSError, AttributeError, TypeError):
+                    ok = False
+                out.append({"have": ok, "label": self.label if ok else ""})
+        return out
+
     # --- persistence ----------------------------------------------------------------------------
     def _key(self) -> str:
         p = os.path.join(self.state_dir, "key")
@@ -475,7 +531,7 @@ def make_handler(helper: Helper):
 
         def do_POST(self):
             path = urlparse(self.path).path
-            if not self._key_ok() or path not in ("/announce", "/ack"):
+            if not self._key_ok() or path not in ("/announce", "/ack", "/have"):
                 return self._send(404, {"error": "not found"})
             try:
                 b = self._json()
@@ -483,6 +539,8 @@ def make_handler(helper: Helper):
                     code = helper.announce(str(b.get("token", "")), str(b.get("pid", "")), b.get("id"), str(b.get("name", "")), b.get("size"),
                                            str(b.get("sha") or ""), str(b.get("ip") or ""))
                     return self._send(code, {"ok": code == 200})
+                if path == "/have":
+                    return self._send(200, {"items": helper.have([x for x in b.get("items", []) if isinstance(x, dict)])})
                 helper.ack([t for t in b.get("tokens", []) if isinstance(t, str)][:200])
                 return self._send(200, {"ok": True})
             except (ValueError, TypeError, AttributeError):
@@ -589,6 +647,8 @@ def main(argv=None):
     ap.add_argument("--kind", default="", help="pi-drive | pi-sd | mac | other (the iPad adds a warning for pi-sd)")
     ap.add_argument("--file-into", default="", help="the Mac only: put each checked file of a set at its final name under this folder "
                                                     "(the 2TB's root: '<Band> Shows/<date> <Where>/...', tools/mac_filer.py)")
+    ap.add_argument("--adopt-from", default="", help="the archive only: the state folder of the helper that received on the Mac's own disk while this drive was away")
+    ap.add_argument("--adopt-root", default="", help="with --adopt-from: that helper's filing folder; what moved from it to --file-into is taken over")
     ap.add_argument("--ffmpeg", default="ffmpeg"); ap.add_argument("--ffprobe", default="ffprobe")
     a = ap.parse_args(argv)
     h = Helper(a.dest, a.state, a.floor_gb, require_mount=a.require_mount, allow_root=a.allow_root, label=a.label, kind=a.kind, archive=a.archive)
@@ -597,6 +657,16 @@ def main(argv=None):
         import mac_filer
         h.filer = mac_filer.Filer(a.file_into, a.state, log=h.log, ffmpeg=a.ffmpeg, ffprobe=a.ffprobe)
         h.start_filer()
+    if a.adopt_from and a.file_into:
+        def adopting():
+            while True:
+                try:
+                    if h.ready():
+                        h.adopt(a.adopt_from, a.adopt_root, a.file_into)
+                except Exception as e:                                    # never takes the receiver down
+                    h.log("adopt error", e)
+                time.sleep(30.0)
+        threading.Thread(target=adopting, daemon=True, name="adopt").start()
     srv = serve(h, a.port)
     print(f"mac_helper on port {srv.server_address[1]}  dest={a.dest}\n  key: {h.key}", flush=True)
     try:

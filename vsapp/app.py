@@ -1616,6 +1616,58 @@ class App:
         except (OSError, ValueError):
             return {}
 
+    PLACES_EVERY_S = 120.0       # how often the Pi asks the 2TB helper which files it now holds (2026-11-30)
+    PLACES_PER_PASS = 400
+
+    def refresh_places(self) -> int:
+        """2026-11-30 (the owner): the Mac may move files from its own disk onto the 2TB long after the Pi sent them, and nobody told the Pi.
+        Ask the 2TB's helper, per file the Pi has marked "only on the Mac's disk", whether it holds that file now; if it says so (on its
+        drive, at the filed size) the record becomes On Computer with the check, and the file is not sent again. The helper's word only:
+        an unplugged 2TB, another drive or a different size changes nothing. Returns how many records changed."""
+        link = self.targets.get("mac")
+        have = getattr(link, "have", None)
+        info = getattr(link, "info", None) or {}
+        if link is None or have is None or not link.ready() or not info.get("archive") or not str(info.get("label") or "").upper().startswith("2TB"):
+            return 0
+        root = self._rec_root()
+        items, where = [], []
+        for show, files in self._sent_record().items():
+            names = {}
+            try:
+                with open(os.path.join(root, show, sender_mod.MANIFEST)) as fh:
+                    names = {rel: n for n, rel in (json.load(fh).get("files") or {}).items()}
+            except (OSError, ValueError, AttributeError, TypeError):
+                pass
+            for rel, v in files.items():
+                if not isinstance(v, list) or len(v) < 3 or (v[2] and (len(v) < 4 or not v[3] or str(v[3]).upper().startswith("2TB"))):
+                    continue                                   # already On Computer (the 2TB), or not a record we understand
+                items.append({"pid": show, "name": names.get(rel) or sender_mod.sent_name(rel), "size": v[0]}); where.append((show, rel))
+                if len(items) >= self.PLACES_PER_PASS:
+                    break
+            if len(items) >= self.PLACES_PER_PASS:
+                break
+        if not items:
+            return 0
+        answers = have(items)
+        if len(answers) != len(items):
+            return 0
+        got = [(w, a) for w, a in zip(where, answers) if isinstance(a, dict) and a.get("have")]
+        if not got:
+            return 0
+        changed = 0
+        with self.lock:
+            rec = self._sent_record()                          # fresh: a send may have written meanwhile
+            for (show, rel), a in got:
+                v = (rec.get(show) or {}).get(rel)
+                if isinstance(v, list) and len(v) >= 3:
+                    rec[show][rel] = [v[0], v[1], True, str(a.get("label") or "2TB")[:40]]
+                    changed += 1
+            if changed:
+                write_atomic(self._sent_path(), json.dumps(rec))
+        if changed:
+            self.log("places_updated", files=changed)
+        return changed
+
     def _phone_extras(self) -> tuple:
         """({show: {"Phones/<phone>/<name>": path}}, {"Other <day>": {...}}) for the phones' 4K on the recording drive."""
         root = self._rec_root()
@@ -3310,6 +3362,7 @@ class App:
         for link in list(self.targets.values()):
             self._start_link_thread(link)
         next_send = next_act = next_trash = 0.0
+        next_places = time.monotonic() + 30.0
         while not stop.is_set():
             try:
                 self.tick()
@@ -3321,6 +3374,12 @@ class App:
                     self.auto_send_tick()
                 except Exception as e:
                     print("auto send error:", e, flush=True)
+            if time.monotonic() >= next_places:
+                next_places = time.monotonic() + self.PLACES_EVERY_S
+                try:
+                    self.refresh_places()
+                except Exception as e:
+                    print("places refresh error:", e, flush=True)
             if time.monotonic() >= next_trash:
                 next_trash = time.monotonic() + 3600.0       # at start and hourly
                 try:

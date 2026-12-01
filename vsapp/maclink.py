@@ -61,6 +61,20 @@ class MacLink:
         except (urllib.error.URLError, OSError, ValueError):
             return False                                  # 507 (no room) lands here too: the file simply waits
 
+    def have(self, items: list) -> list:
+        """Ask the helper which of these files {pid, name, size} it holds on its archive drive now: [{have, label}], same order. [] if it can't say."""
+        out: list = []
+        try:
+            for i in range(0, len(items), 200):
+                _, r = self._call("POST", "/have", {"items": items[i:i + 200]})
+                part = r.get("items")
+                if not isinstance(part, list) or len(part) != len(items[i:i + 200]):
+                    return []
+                out.extend(x if isinstance(x, dict) else {} for x in part)
+        except (urllib.error.URLError, OSError, ValueError):
+            return []
+        return out
+
     def poll_once(self) -> bool:
         """Ask the helper how it is, take its verified files into the collector, tell it we noted them. False if it can't be reached."""
         try:

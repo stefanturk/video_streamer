@@ -148,6 +148,13 @@ class BackgroundTests(unittest.TestCase):
         self.assertIn("--archive", args); self.assertIn("--require-mount", args)
         self.assertTrue(state.endswith("/2tb"))
 
+    def test_with_the_2tb_it_takes_over_what_the_macs_own_disk_received_while_it_was_away(self):
+        _, state, args = launcher.background_plan(True, vol="/Volumes/2TB Storage", home="/Users/x", state="/s")
+        val = lambda k: args[args.index(k) + 1]
+        self.assertEqual(("/s/mac", "/Users/x/Movies/VideoStreamer"), (val("--adopt-from"), val("--adopt-root")))
+        _, _, args = launcher.background_plan(False, vol="/Volumes/2TB Storage", home="/Users/x")
+        self.assertNotIn("--adopt-from", args)
+
     def test_without_the_2tb_it_uses_the_macs_disk_in_the_same_layout(self):
         dest, state, args = launcher.background_plan(False, vol="/Volumes/2TB Storage", home="/Users/x")
         self.assertEqual("/Users/x/Movies/VideoStreamer/.incoming", dest)          # hidden: no visible "inbox" beside the shows

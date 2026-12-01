@@ -419,6 +419,80 @@ class HardeningTests(unittest.TestCase):
         self.assertEqual(200, self.put(DATA[:1000], 0, token="tok_" + "c" * 20)[0])
 
 
+
+class AdoptTests(unittest.TestCase):
+    """2026-11-30: files the Mac received on its own disk and later moved to the 2TB are the 2TB helper's to answer for (the Pi asks)."""
+    def setUp(self):
+        self.root = tempfile.mkdtemp(); self.addCleanup(shutil.rmtree, self.root, ignore_errors=True)
+        self.old_root, self.new_root = os.path.join(self.root, "macdisk"), os.path.join(self.root, "2tb")
+        self.old_state = os.path.join(self.root, "state-mac")
+        for d in (self.old_root, self.new_root, self.old_state):
+            os.makedirs(d)
+        self.h = mh.Helper(os.path.join(self.new_root, "video_streamer", "inbox"), os.path.join(self.root, "state-2tb"), label="2TB", archive=True)
+
+    def old_record(self, rel="Rourke Shows/s1/s1 Video/Pixel 7a.mp4", size=100, filed=90, token="t" * 24, moved=True, pid="20261124-210637", name="Pixel_7a.mp4"):
+        old = os.path.join(self.old_root, rel); new = os.path.join(self.new_root, rel)
+        if moved:
+            os.makedirs(os.path.dirname(new), exist_ok=True); open(new, "wb").write(b"x" * filed)
+        done = {}
+        try:
+            done = json.load(open(os.path.join(self.old_state, "done.json")))
+        except (OSError, ValueError):
+            pass
+        done[token] = {"size": size, "sha": "a" * 64, "t": 1.0, "dest": old, "pid": pid, "name": name, "filed": True, "filed_size": filed}
+        json.dump(done, open(os.path.join(self.old_state, "done.json"), "w"))
+        return token, new
+
+    def test_a_file_that_moved_to_the_2tb_is_taken_over_at_its_new_place(self):
+        t, new = self.old_record()
+        self.assertEqual(1, self.h.adopt(self.old_state, self.old_root, self.new_root))
+        self.assertEqual(new, self.h.done[t]["dest"])
+        self.assertEqual(0, self.h.adopt(self.old_state, self.old_root, self.new_root))        # asking again changes nothing
+
+    def test_a_file_not_moved_yet_or_a_different_size_is_not_taken(self):
+        self.old_record(moved=False)
+        t2, new2 = self.old_record(rel="Rourke Shows/s1/s1 Video/b.mp4", token="u" * 24, filed=90)
+        open(new2, "wb").write(b"y" * 5)                                                       # something else with that name
+        self.assertEqual(0, self.h.adopt(self.old_state, self.old_root, self.new_root))
+        self.assertEqual({}, self.h.done)
+
+    def test_a_record_from_somewhere_else_or_a_missing_state_is_ignored(self):
+        self.assertEqual(0, self.h.adopt(os.path.join(self.root, "nope"), self.old_root, self.new_root))
+        t, _ = self.old_record()
+        d = json.load(open(os.path.join(self.old_state, "done.json"))); d[t]["dest"] = "/elsewhere/x.mp4"
+        json.dump(d, open(os.path.join(self.old_state, "done.json"), "w"))
+        self.assertEqual(0, self.h.adopt(self.old_state, self.old_root, self.new_root))
+
+    def test_have_answers_per_file_by_show_name_and_size_and_names_the_drive(self):
+        self.old_record(); self.h.adopt(self.old_state, self.old_root, self.new_root)
+        out = self.h.have([{"pid": "20261124-210637", "name": "Pixel_7a.mp4", "size": 100},
+                           {"pid": "20261124-210637", "name": "Pixel_7a.mp4", "size": 999},        # same name, other file
+                           {"pid": "other", "name": "Pixel_7a.mp4", "size": 100}])
+        self.assertEqual([True, False, False], [x["have"] for x in out])
+        self.assertEqual("2TB", out[0]["label"])
+
+    def test_the_have_route_answers_over_http_with_the_key_only(self):
+        self.old_record(); self.h.adopt(self.old_state, self.old_root, self.new_root)
+        srv = mh.serve(self.h, 0, "127.0.0.1"); self.addCleanup(srv.shutdown)
+        def post(key):
+            c = http.client.HTTPConnection("127.0.0.1", srv.server_address[1], timeout=10)
+            c.request("POST", "/have", json.dumps({"items": [{"pid": "20261124-210637", "name": "Pixel_7a.mp4", "size": 100}]}).encode(),
+                      {"X-Helper-Key": key, "Content-Type": "application/json"})
+            r = c.getresponse(); return r.status, r.read()
+        st, body = post(self.h.key)
+        self.assertEqual((200, [True]), (st, [x["have"] for x in json.loads(body)["items"]]))
+        self.assertEqual(404, post("wrong")[0])
+
+    def test_have_says_no_when_the_file_is_gone_from_the_drive_or_this_is_not_the_archive(self):
+        t, new = self.old_record(); self.h.adopt(self.old_state, self.old_root, self.new_root)
+        q = [{"pid": "20261124-210637", "name": "Pixel_7a.mp4", "size": 100}]
+        os.remove(new)
+        self.assertEqual([False], [x["have"] for x in self.h.have(q)])
+        t, new = self.old_record(token="v" * 24, rel="Rourke Shows/s1/s1 Video/c.mp4", name="c.mp4")
+        self.h.adopt(self.old_state, self.old_root, self.new_root)
+        self.h.archive = False
+        self.assertEqual([False], [x["have"] for x in self.h.have([{"pid": "20261124-210637", "name": "c.mp4", "size": 100}])])
+
 if __name__ == "__main__":
     unittest.main()
 

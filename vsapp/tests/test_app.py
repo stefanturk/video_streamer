@@ -1,4 +1,5 @@
 import json
+import shutil
 import types
 import os
 import tempfile
@@ -4056,6 +4057,67 @@ class RelayCredentialTests(unittest.TestCase):
         self.assertEqual(0.0, self.app.state()["turn"]["gb"])
         self.app.set_internet("code"); self.assertTrue(self.app.state()["public_open"])
 
+
+class PlacesTests(unittest.TestCase):
+    """2026-11-30 (the owner): the Mac moves files from its own disk to the 2TB later; the Pi asks the 2TB helper and updates its record."""
+    SET = "20261124-210637"
+
+    def setUp(self):
+        self.dir = tempfile.mkdtemp(); self.addCleanup(shutil.rmtree, self.dir, ignore_errors=True)
+        self.app = App(os.path.join(self.dir, "settings.json"), FakeEngine(), Registry(now=lambda: 1000.0), FakeAudio(),
+                       assets_dir=os.path.join(self.dir, "assets"), now=lambda: 1000.0, srt_base=9000)
+        rec = os.path.join(self.dir, "rec"); os.makedirs(os.path.join(rec, self.SET))
+        self.app.engine.recorder = type("R", (), {"root": rec})()
+        with open(os.path.join(rec, self.SET, "vs-manifest.json"), "w") as fh:
+            json.dump({"show": self.SET, "files": {"Phones__Pixel_7a__a.mp4": "Phones/Pixel 7a/a.mp4"}}, fh)
+        self.asked = []
+        self.answer = lambda items: [{"have": True, "label": "2TB"} for _ in items]
+        def have(items):
+            self.asked.append(items); return self.answer(items)
+        self.link = type("L", (), {"base": "http://x", "key": "k", "ready": lambda s: True, "have": staticmethod(have),
+                                   "info": {"archive": True, "label": "2TB"}, "label": "2TB"})()
+        self.app.targets["mac"] = self.link
+        self.write({"Phones/Pixel 7a/a.mp4": [100, 5.0, True, "Mac disk"], "Front.ts": [7, 6.0, True, "2TB"], "b.ts": [9, 7.0, False, ""]})
+
+    def write(self, files):
+        with open(self.app._sent_path(), "w") as fh:
+            json.dump({self.SET: files}, fh)
+
+    def test_files_only_on_the_macs_disk_are_asked_about_by_show_sent_name_and_size_and_become_2tb(self):
+        self.assertEqual(2, self.app.refresh_places())
+        asked = {(x["name"], x["size"]) for x in self.asked[0]}
+        self.assertEqual({("Phones__Pixel_7a__a.mp4", 100), ("b.ts", 9)}, asked)                  # Front.ts is already on the 2TB: not asked
+        rec = self.app._sent_record()[self.SET]
+        self.assertEqual([100, 5.0, True, "2TB"], rec["Phones/Pixel 7a/a.mp4"]); self.assertEqual([9, 7.0, True, "2TB"], rec["b.ts"])
+
+    def test_a_no_changes_nothing_and_an_unreachable_helper_changes_nothing(self):
+        before = self.app._sent_record()
+        self.answer = lambda items: [{"have": False, "label": ""} for _ in items]
+        self.assertEqual(0, self.app.refresh_places()); self.assertEqual(before, self.app._sent_record())
+        self.answer = lambda items: []
+        self.assertEqual(0, self.app.refresh_places()); self.assertEqual(before, self.app._sent_record())
+
+    def test_only_the_2tb_helper_is_asked_not_the_macs_own_disk_or_no_helper(self):
+        self.link.info = {"archive": True, "label": "Mac disk"}
+        self.assertEqual(0, self.app.refresh_places()); self.assertEqual([], self.asked)
+        self.link.info = {"archive": True, "label": "2TB"}; self.link.ready = lambda: False
+        self.assertEqual(0, self.app.refresh_places()); self.assertEqual([], self.asked)
+        del self.app.targets["mac"]
+        self.assertEqual(0, self.app.refresh_places())
+
+    def test_once_updated_the_file_is_not_work_for_the_archive_again(self):
+        folder = os.path.join(self.dir, "rec", self.SET)
+        with open(os.path.join(folder, "b.ts"), "wb") as fh: fh.write(b"x" * 9)
+        os.utime(os.path.join(folder, "b.ts"), (7.0, 7.0))
+        rec = self.app._sent_record()[self.SET]
+        self.assertEqual([("b.ts", 9)], [x for x in autosend_mod.pending_files(folder, {}, rec, True) if x[0] == "b.ts"])
+        self.app.refresh_places()
+        rec = self.app._sent_record()[self.SET]
+        self.assertEqual([], [x for x in autosend_mod.pending_files(folder, {}, rec, True) if x[0] == "b.ts"])
+
+    def test_a_nothing_to_ask_makes_no_call(self):
+        self.write({"Front.ts": [7, 6.0, True, "2TB"]})
+        self.assertEqual(0, self.app.refresh_places()); self.assertEqual([], self.asked)
 
 class SyncRuleTests(unittest.TestCase):
     """2026-11-30 (the owner): copying waits for him. Start syncing allows every set that began before the press; Prioritize allows one set

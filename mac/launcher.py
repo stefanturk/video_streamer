@@ -180,7 +180,8 @@ def background_plan(vol_present: bool, vol: str = ARCHIVE_VOL, home: str = os.pa
         root = vol
         dest = os.path.join(vol, "video_streamer", "inbox")
         st = os.path.join(state, "2tb")
-        extra = ["--require-mount", "--label", "2TB"]
+        extra = ["--require-mount", "--label", "2TB",
+                 "--adopt-from", os.path.join(state, "mac"), "--adopt-root", os.path.join(home, "Movies", "VideoStreamer")]   # what the mover brought over is ours now
     else:
         root = os.path.join(home, "Movies", "VideoStreamer")
         dest = os.path.join(root, ".incoming")          # hidden staging: files are filed into <Band> Shows/<date> <Where>/ as they verify

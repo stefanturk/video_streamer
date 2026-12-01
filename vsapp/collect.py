@@ -102,6 +102,22 @@ class Collector:
                                 "dest": r.get("dest", ""), "kind": r.get("kind", ""), "archive": bool(r.get("archive"))})
         return out
 
+    def promote(self, pid: str, name: str, size: int, dest: str = "") -> bool:
+        """The archive helper says it holds this file now (the Mac moved it onto the 2TB later): the record becomes an archive copy.
+        True when something changed. Never the other way round."""
+        with self._lock:
+            hit = False
+            for k, r in self._copied.items():
+                parts = k.split("|")
+                if len(parts) >= 4 and parts[0] == pid and "|".join(parts[2:-1]) == name and parts[-1] == str(size) and not r.get("archive"):
+                    r["archive"] = True
+                    if dest:
+                        r["dest"] = dest
+                    hit = True
+            if hit:
+                self._save()
+        return hit
+
     def may_clear(self, pid: str, f: dict) -> bool:
         """The phone may delete its own copy by itself: verified on PI RECORD or on the archive (2026-11-24, the owner); a copy on the SD card,
         a lent drive or a Mac's own disk is not enough. Records from before kinds were kept count when they are on PI RECORD's mount."""

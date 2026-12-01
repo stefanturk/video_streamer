@@ -1646,15 +1646,27 @@ class App:
                     break
             if len(items) >= self.PLACES_PER_PASS:
                 break
+        phone = [c for c in self.collector.copied_items() if not c["archive"] and c["kind"] not in ("pi-record", "pi-sd", "pi-guest", "pi-drive")
+                 and not str(c["dest"]).startswith(("/mnt/", "/home/"))][:self.PLACES_PER_PASS]      # phone files that went straight to the Mac's disk
+        p_items = [{"pid": c["pid"], "name": c["name"], "size": c["size"]} for c in phone]
+        p_answers = have(p_items) if p_items else []
+        changed = 0
+        if len(p_answers) == len(p_items):
+            for c, a in zip(phone, p_answers):
+                if isinstance(a, dict) and a.get("have") and self.collector.promote(c["pid"], c["name"], c["size"]):
+                    changed += 1
         if not items:
-            return 0
+            if changed:
+                self.log("places_updated", files=changed)
+            return changed
         answers = have(items)
         if len(answers) != len(items):
-            return 0
+            return changed
         got = [(w, a) for w, a in zip(where, answers) if isinstance(a, dict) and a.get("have")]
         if not got:
-            return 0
-        changed = 0
+            if changed:
+                self.log("places_updated", files=changed)
+            return changed
         with self.lock:
             rec = self._sent_record()                          # fresh: a send may have written meanwhile
             for (show, rel), a in got:

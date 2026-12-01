@@ -4115,6 +4115,16 @@ class PlacesTests(unittest.TestCase):
         rec = self.app._sent_record()[self.SET]
         self.assertEqual([], [x for x in autosend_mod.pending_files(folder, {}, rec, True) if x[0] == "b.ts"])
 
+    def test_phone_files_that_went_straight_to_the_macs_disk_get_the_check_when_the_2tb_holds_them(self):
+        self.write({})
+        self.app.collector.verified("pixel-7a", 3, "VS_1.mp4", 500, "a" * 64, dest="/Users/x/Movies/VideoStreamer/.incoming/pixel-7a/VS_1.mp4", kind="mac", archive=False)
+        self.app.collector.verified("pixel-8a", 4, "VS_2.mp4", 600, "b" * 64, dest="/Users/x/Movies/VideoStreamer/.incoming/pixel-8a/VS_2.mp4", kind="mac", archive=False)
+        self.answer = lambda items: [{"have": x["pid"] == "pixel-7a", "label": "2TB"} for x in items]
+        self.assertEqual(1, self.app.refresh_places())
+        by = {c["name"]: c["archive"] for c in self.app.collector.copied_items()}
+        self.assertEqual({"VS_1.mp4": True, "VS_2.mp4": False}, by)
+        self.assertEqual(0, self.app.refresh_places())                             # settled: the 7a is no longer asked, the 8a says no again
+
     def test_a_nothing_to_ask_makes_no_call(self):
         self.write({"Front.ts": [7, 6.0, True, "2TB"]})
         self.assertEqual(0, self.app.refresh_places()); self.assertEqual([], self.asked)

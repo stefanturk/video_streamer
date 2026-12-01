@@ -10,18 +10,31 @@ put back and the entry stays until the clash is cleared or the day is up."""
 import json
 import os
 import shutil
+import threading
 import time
 from typing import Callable, Dict, List
 
+
+def _locked(fn):
+    """One thing at a time on the trash: make_room must never remove an entry that restore is putting back (2026-11-30 review)."""
+    def wrapper(self, *a, **k):
+        with self._lock:
+            return fn(self, *a, **k)
+    wrapper.__name__, wrapper.__doc__ = fn.__name__, fn.__doc__
+    return wrapper
+
 TRASH_HOURS = 24.0               # one setting: how long a thrown-away file stays recoverable
+PROTECT_S = 3600.0               # make_room never takes an entry younger than this: a tap just made can still be undone
 MANIFEST = "manifest.json"
 
 
 class Trash:
     def __init__(self, dir_fn: Callable[[], str], hours: float = TRASH_HOURS, now: Callable[[], float] = time.time, log: Callable = lambda *a: None):
         self.dir_fn, self.hours, self.now, self.log = dir_fn, hours, now, log
+        self._lock = threading.RLock()
 
     # --- put -------------------------------------------------------------------------------------------------------------
+    @_locked
     def put(self, paths: List[str], reason: str, show: str = "") -> str:
         """Move these files into a new trash entry. Returns its id, or "" when there is no trash folder or nothing could be moved."""
         base = self.dir_fn()
@@ -90,6 +103,7 @@ class Trash:
                         "expires": (m.get("t") or 0.0) + self.hours * 3600})
         return sorted(out, key=lambda e: e["t"])
 
+    @_locked
     def restore(self, tid: str) -> str:
         """Put every file of an entry back where it was. "" = done, else why not (nothing is moved then)."""
         base = self.dir_fn()
@@ -114,6 +128,27 @@ class Trash:
         self.log("trash: restored", tid)
         return ""
 
+    @_locked
+    def make_room(self, disk: Callable, min_free_pct: float, protect_s: float = PROTECT_S) -> int:
+        """Throw entries away EARLY while the drive is short of room (2026-11-30, the owner: "same as we do for phones"): oldest first, until at
+        least `min_free_pct` of the drive is free. An entry younger than `protect_s` is never taken, so a tap just made can still be undone.
+        `disk()` -> (free bytes, total bytes), asked again after each entry. Returns the bytes freed."""
+        base = self.dir_fn()
+        if not base:
+            return 0
+        freed = 0
+        for e in self.entries():                          # oldest first
+            free, total = disk()
+            if free is None or not total or free * 100.0 / total >= min_free_pct:
+                break
+            if self.now() - e["t"] < protect_s:
+                continue
+            shutil.rmtree(os.path.join(base, os.path.basename(e["id"])), ignore_errors=True)
+            freed += e["bytes"]
+            self.log(f"trash: made room, removed {e['id']} ({e['count']} files, {e['bytes']} bytes)")
+        return freed
+
+    @_locked
     def purge(self) -> int:
         """Remove entries older than `hours` (and unlisted folders older than that by their own age). Returns how many went."""
         base = self.dir_fn()

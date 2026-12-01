@@ -590,6 +590,10 @@ def make_handler(app):
                     app.pause_copy(body.get("on") is True)
                 elif path == "/api/sync":                              # Start syncing (all) / Prioritize (first = a set id): copying waits for it
                     app.sync(all=body.get("all") is True, first=body.get("first"))
+                elif path == "/api/band/delete":                       # Delete band in the Files pickers: no PIN, it can be typed again
+                    return self._send(200, dict(app.delete_band(body.get("band")), state=app.state()))
+                elif path == "/api/auto_copy":                         # the Auto copy switch: on = sets copy by themselves
+                    app.set_auto_copy(body.get("on"))
                 elif path == "/api/mac":
                     app.set_mac(str(body.get("url", "")), str(body.get("key", "")))
                 elif path == "/api/target":

@@ -1,5 +1,6 @@
 import json
 import shutil
+from vsapp import deskmux as deskmux_mod
 import types
 import os
 import tempfile
@@ -787,6 +788,47 @@ class AppTests(unittest.TestCase):
         self.assertEqual(["Band AeBungus"], n["bands_with_logo"])
         self.assertEqual(["Pabsy", "Rourke"], n["bands_typed"])
         self.assertEqual(["Venue A", "Kilowatt"], n["venues"])
+
+    def test_a_band_with_a_logo_and_past_sets_is_listed_once_in_one_plain_list(self):
+        """2026-11-30 (the owner): "the band plus a smaller logo text ... highlights both". A band in assets AND in a past set was in both lists."""
+        os.makedirs(os.path.join(self.dir, "assets", "Rourke", "logos")); self.app.reload_assets()
+        self.app.name_sets(["20261120-210000"], band="Rourke"); self.app.name_sets(["20261121-210000"], band="Pabsy")
+        n = self.app.naming_view()
+        self.assertEqual(["Pabsy", "Rourke"], n["bands"])
+        self.assertEqual(["Rourke"], n["bands_with_logo"]); self.assertEqual(["Pabsy"], n["bands_typed"])     # the typed list no longer repeats it
+
+    def _made_band(self, band):
+        self.made = []; self._fake_logo(band, self.app.made_logos_dir); self.app.reload_assets()
+
+    def test_deleting_a_made_band_removes_its_text_logo_and_takes_it_off_the_list_but_not_the_past_sets(self):
+        self._made_band("Pabsy"); self.app.name_sets(["20261120-210000"], band="Pabsy"); self.app.set_next(band="Pabsy")
+        out = self.app.delete_band("Pabsy")
+        self.assertTrue(out["removed_files"])
+        self.assertFalse(os.path.exists(os.path.join(self.app.made_logos_dir, "Pabsy")))
+        self.assertNotIn("Pabsy", self.app.naming_view()["bands"]); self.assertEqual("", self.app.s["next_set"]["band"])
+        self.assertEqual("Pabsy", self.app.s["sets"]["20261120-210000"]["band"])               # history is not rewritten
+        self.app.set_next(band="Pabsy")                                                         # typing it again brings it back
+        self.assertIn("Pabsy", self.app.naming_view()["bands"])
+
+    def test_deleting_a_band_with_its_own_assets_folder_hides_it_and_never_deletes_the_files(self):
+        d = os.path.join(self.dir, "assets", "Band AeBungus", "logos"); os.makedirs(d)
+        open(os.path.join(d, "x.ts"), "wb").write(b"ts"); self.app.reload_assets()
+        out = self.app.delete_band("Band AeBungus")
+        self.assertFalse(out["removed_files"]); self.assertTrue(os.path.isfile(os.path.join(d, "x.ts")))
+        self.assertNotIn("Band AeBungus", self.app.naming_view()["bands"])
+
+    def test_a_band_cannot_be_deleted_while_its_set_records_and_nonsense_is_refused(self):
+        self._made_band("Pabsy"); self.app.set_next(band="Pabsy"); self.app.start_show()
+        with self.assertRaises(ValueError): self.app.delete_band("Pabsy")
+        self.assertTrue(os.path.isdir(os.path.join(self.app.made_logos_dir, "Pabsy")))
+        self.app.stop_show()
+        for bad in ("", "../x", "a/b", None, 5):
+            with self.assertRaises(ValueError): self.app.delete_band(bad)
+
+    def test_deleting_the_band_on_screen_switches_the_screen_to_no_band(self):
+        self._made_band("Pabsy"); self.app.set_band("Pabsy")
+        self.app.delete_band("Pabsy")
+        self.assertIsNone(self.app.s["band"])
 
     def test_picking_a_known_band_for_the_next_set_switches_its_logo_too(self):
         os.makedirs(os.path.join(self.dir, "assets", "Band AeBungus", "logos")); self.app.reload_assets()
@@ -4233,3 +4275,141 @@ class SyncRuleTests(unittest.TestCase):
         self.app._sent_record = lambda: {self.SET1: {"Front.ts": [10, os.path.getmtime(os.path.join(rec, self.SET1, "Front.ts")), False, "Mac"]}}
         c = {c["id"]: c for c in self.app.shows_view()}[self.SET1]
         self.assertEqual(("on_mac", "mac"), (c["status"], c["state"]))
+
+
+class AutoCopyTests(unittest.TestCase):
+    """2026-11-30 (the owner): a switch. ON = every set may copy by itself (like Start syncing, pressed for good); OFF = as before."""
+    SET1 = "20261124-212149"
+
+    def setUp(self):
+        self.dir = tempfile.mkdtemp(); self.addCleanup(shutil.rmtree, self.dir, ignore_errors=True)
+        self.path = os.path.join(self.dir, "settings.json")
+        self.t = [1000.0]
+        self.app = App(self.path, FakeEngine(), Registry(now=lambda: self.t[0]), FakeAudio(), assets_dir=os.path.join(self.dir, "assets"),
+                       now=lambda: self.t[0], srt_base=9000)
+        self.app.s["sets"] = {self.SET1: {"start": autosend_mod.show_start(self.SET1)}}
+        self.f1 = {"id": 1, "name": "VS_20261124_212152.mp4", "size": 5, "t": autosend_mod.show_start(self.SET1) + 3}
+        self.later = {"id": 9, "name": "VS_20270101_000000.mp4", "size": 5, "t": time.time() + 3600}
+
+    def test_off_by_default_and_everything_waits(self):
+        self.assertFalse(self.app.s["auto_copy"])
+        self.assertEqual([0, 0], [self.app._gate("a", self.f1), self.app._show_level(self.SET1)])
+
+    def test_on_lets_every_set_and_every_phone_file_copy_without_a_press(self):
+        self.app.set_auto_copy(True)
+        self.assertEqual([1, 1, 1], [self.app._gate("a", self.f1), self.app._gate("a", self.later), self.app._show_level(self.SET1)])
+
+    def test_on_still_lets_prioritize_go_first_and_never_copies_a_deleted_set(self):
+        self.app.set_auto_copy(True); self.app.sync(first=self.SET1)
+        self.assertEqual(2, self.app._gate("a", self.f1))
+        self.app._tombstoned = lambda f: True
+        self.assertEqual(0, self.app._gate("a", self.f1))
+
+    def test_switching_off_again_goes_back_to_waiting_and_the_choice_survives_a_restart(self):
+        self.app.set_auto_copy(True)
+        again = App(self.path, FakeEngine(), Registry(now=lambda: self.t[0]), FakeAudio(), assets_dir=os.path.join(self.dir, "assets"),
+                    now=lambda: self.t[0], srt_base=9000)
+        self.assertTrue(again.s["auto_copy"]); self.assertEqual(1, again._show_level(self.SET1))
+        self.app.set_auto_copy(False)
+        self.assertEqual(0, self.app._show_level(self.SET1))
+
+    def test_a_stopped_send_stays_held_even_with_auto_copy_on(self):
+        self.app.set_auto_copy(True); self.app.s["send_hold"] = [self.SET1]
+        self.assertIn(self.SET1, self.app.s["send_hold"])        # auto_send_tick skips held shows before it looks at the level
+
+    def test_only_a_real_boolean_is_accepted(self):
+        with self.assertRaises(ValueError): self.app.set_auto_copy("yes")
+
+
+class TrashRoomTests(unittest.TestCase):
+    """2026-11-30 (the owner): when the recording drive is short of room, the trash is emptied early, oldest first (like the phones)."""
+    def setUp(self):
+        self.dir = tempfile.mkdtemp(); self.addCleanup(shutil.rmtree, self.dir, ignore_errors=True)
+        self.t = [1_000_000.0]
+        self.app = App(os.path.join(self.dir, "settings.json"), FakeEngine(), Registry(now=lambda: self.t[0]), FakeAudio(),
+                       assets_dir=os.path.join(self.dir, "assets"), now=lambda: self.t[0], srt_base=9000)
+        self.rec = os.path.join(self.dir, "rec"); os.makedirs(self.rec)
+        self.app.engine.recorder = type("R", (), {"root": self.rec})()
+        p = os.path.join(self.rec, "20261124-212149", "a.wav"); os.makedirs(os.path.dirname(p))
+        with open(p, "wb") as fh: fh.write(b"x" * 100)
+        self.app.trash.put([p], "deleted set", show="20261124-212149"); self.t[0] += 7200
+
+    def test_it_empties_the_trash_when_the_drive_is_nearly_full(self):
+        self.app._disk_numbers = lambda: (5, 1000)
+        self.assertEqual(100, self.app.make_room())
+        self.assertEqual([], self.app.trash.entries())
+
+    def test_it_leaves_the_trash_alone_when_there_is_room_or_no_drive(self):
+        self.app._disk_numbers = lambda: (900, 1000)
+        self.assertEqual(0, self.app.make_room()); self.assertEqual(1, len(self.app.trash.entries()))
+        self.app.engine.recorder = type("R", (), {"root": ""})()
+        self.assertEqual(0, self.app.make_room())
+
+    def test_a_failing_drive_check_never_raises(self):
+        def boom(): raise OSError("gone")
+        self.app._disk_numbers = boom
+        self.assertEqual(0, self.app.make_room())
+
+
+class DeskMuxWiringTests(unittest.TestCase):
+    """2026-11-30 (the owner): the USB camera's file gets the desk's show mix on the Pi after Stop; nothing is sent as a bare .ts meanwhile."""
+    SET = "20261124-212149"
+
+    def setUp(self):
+        self.dir = tempfile.mkdtemp(); self.addCleanup(shutil.rmtree, self.dir, ignore_errors=True)
+        self.app = App(os.path.join(self.dir, "settings.json"), FakeEngine(), Registry(now=lambda: 1000.0), FakeAudio(),
+                       assets_dir=os.path.join(self.dir, "assets"), now=lambda: 1000.0, srt_base=9000)
+        self.rec = os.path.join(self.dir, "rec"); os.makedirs(os.path.join(self.rec, self.SET))
+        self.app.engine.recorder = type("R", (), {"root": self.rec})()
+        self.ran, self.gate = [], threading.Event()
+        self.pending = [("x.ts", "x.mp4", "7", "8")]
+        real_p, real_proc = deskmux_mod.pending, deskmux_mod.process
+        deskmux_mod.pending = lambda d, sent=None, ffprobe="ffprobe", skip=None: list(self.pending)
+        def process(d, sent=None, ffmpeg="ffmpeg", ffprobe="ffprobe", log=None, stop=None, skip=None):
+            self.ran.append((os.path.basename(d), sent)); self.gate.wait(5); return 1
+        deskmux_mod.process = process
+        self.addCleanup(setattr, deskmux_mod, "pending", real_p); self.addCleanup(setattr, deskmux_mod, "process", real_proc)
+        self.gate.set()
+
+    def wait(self):
+        for _ in range(100):
+            if not self.app._deskmux_busy:
+                return
+            time.sleep(0.02)
+
+    def test_after_stop_the_show_with_a_sound_less_camera_file_is_processed_once_in_a_thread(self):
+        self.assertTrue(self.app.deskmux_tick()); self.wait()
+        self.assertEqual([(self.SET, set())], self.ran)
+
+    def test_nothing_is_processed_during_a_show_or_while_sending_or_with_no_drive(self):
+        self.app.s["show"] = True; self.assertFalse(self.app.deskmux_tick())
+        self.app.s["show"] = False; self.app._send["running"] = True; self.assertFalse(self.app.deskmux_tick())
+        self.app._send["running"] = False; self.app.engine.recorder = type("R", (), {"root": ""})(); self.assertFalse(self.app.deskmux_tick())
+        self.assertEqual([], self.ran)
+
+    def test_a_show_with_nothing_pending_is_left_alone(self):
+        self.pending = []
+        self.assertFalse(self.app.deskmux_tick()); self.assertEqual([], self.ran)
+
+    def test_files_the_mac_already_has_are_passed_as_sent_so_they_are_never_touched(self):
+        with open(self.app._sent_path(), "w") as fh: json.dump({self.SET: {"usb.ts": [1, 1.0, True, "2TB"]}}, fh)
+        self.app.deskmux_tick(); self.wait()
+        self.assertEqual({"usb.ts"}, self.ran[0][1])
+
+    def test_only_one_run_at_a_time_and_a_manual_send_of_that_show_waits(self):
+        self.gate.clear()
+        self.assertTrue(self.app.deskmux_tick())
+        self.assertFalse(self.app.deskmux_tick())
+        self.app.targets["mac"] = type("L", (), {"base": "http://x", "key": "k", "ready": lambda s: True, "info": {}})()
+        with self.assertRaises(ValueError): self.app.send_show(self.SET)
+        self.gate.set(); self.wait()
+
+    def test_auto_send_leaves_a_show_alone_while_its_camera_file_waits_for_sound(self):
+        self.app.targets["mac"] = type("L", (), {"base": "http://x", "key": "k", "ready": lambda s: True, "info": {}})()
+        self.app.s["auto_copy"] = True
+        with open(os.path.join(self.rec, self.SET, "usb.ts"), "wb") as fh: fh.write(b"x" * 10)
+        started = []
+        self.app.send_show = lambda *a, **k: started.append(a) or {}
+        self.assertFalse(self.app.auto_send_tick()); self.assertEqual([], started)
+        self.pending = []                                                       # the sound is in: now it may go
+        self.assertTrue(self.app.auto_send_tick()); self.assertEqual(1, len(started))

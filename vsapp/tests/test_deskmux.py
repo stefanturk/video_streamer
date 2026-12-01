@@ -1,0 +1,168 @@
+"""vsapp/deskmux.py: the desk's show mix (channels 7 and 8) goes into the USB camera's file on the Pi, once, after Stop (2026-11-30)."""
+import json
+import os
+import shutil
+import struct
+import subprocess
+import tempfile
+import unittest
+import wave
+
+from vsapp import deskmux
+from vsapp.autosend import show_start
+
+FFMPEG = shutil.which("ffmpeg")
+SHOW = "20261124-212149"
+
+
+def write_wav(path, seconds, click_at=None, rate=48000):
+    """24-bit mono: silence, plus a loud click at `click_at` seconds when asked."""
+    n = int(seconds * rate)
+    frames = bytearray(3 * n)
+    if click_at is not None:
+        i = int(click_at * rate)
+        for k in range(i, i + 480):                        # 10 ms of a loud tone
+            v = 6_000_000 if (k // 24) % 2 else -6_000_000
+            frames[3 * k:3 * k + 3] = struct.pack("<i", v)[:3]
+    with wave.open(path, "wb") as w:
+        w.setnchannels(1); w.setsampwidth(3); w.setframerate(rate); w.writeframes(bytes(frames))
+
+
+@unittest.skipUnless(FFMPEG, "ffmpeg is not installed")
+class DeskMuxTests(unittest.TestCase):
+    def setUp(self):
+        self.d = tempfile.mkdtemp(); self.addCleanup(shutil.rmtree, self.d, ignore_errors=True)
+        self.show = os.path.join(self.d, SHOW); self.adir = os.path.join(self.show, f"{SHOW} Audio"); os.makedirs(self.adir)
+        self.ts = os.path.join(self.show, "usb.ts")
+        subprocess.run([FFMPEG, "-v", "error", "-y", "-f", "lavfi", "-i", "testsrc=size=320x240:rate=30", "-t", "4", "-c:v", "libx264",
+                        "-g", "15", "-bf", "0", "-pix_fmt", "yuv420p", "-f", "mpegts", self.ts], check=True)
+        self.t0 = show_start(SHOW)
+
+    def wavs(self, click7=None, click8=None, seconds=6):
+        write_wav(os.path.join(self.adir, "Ch07.wav"), seconds, click7); write_wav(os.path.join(self.adir, "Ch08.wav"), seconds, click8)
+
+    def manifest(self, first_after_start, **sources):
+        src = {"usb": {"file": "usb.ts", "pieces": ["usb.ts"], "first": self.t0 + first_after_start}}
+        src.update(sources)
+        with open(os.path.join(self.show, "manifest.json"), "w") as fh:
+            json.dump({"sources": src}, fh)
+
+    def first_loud_s(self, mp4):
+        raw = subprocess.run([FFMPEG, "-v", "error", "-i", mp4, "-map", "0:a", "-f", "s16le", "-ac", "2", "-ar", "48000", "-"], capture_output=True).stdout
+        vals = struct.unpack("<%dh" % (len(raw) // 2), raw)
+        for i in range(0, len(vals), 2):
+            if abs(vals[i]) > 3000:
+                return i / 2 / 48000.0
+        return None
+
+    def test_the_camera_file_gets_the_two_mix_channels_as_stereo_and_the_ts_goes(self):
+        self.wavs(); self.manifest(0.0)
+        self.assertEqual(1, deskmux.process(self.show))
+        mp4 = os.path.join(self.show, "usb.mp4")
+        self.assertTrue(os.path.isfile(mp4)); self.assertFalse(os.path.exists(self.ts)); self.assertFalse(os.path.exists(mp4 + ".part"))
+        info = subprocess.run(["ffprobe", "-v", "error", "-show_entries", "stream=codec_type,channels", "-of", "csv=p=0", mp4], capture_output=True, text=True).stdout
+        self.assertIn("video", info); self.assertIn("audio,2", info)
+        self.assertEqual(120, deskmux.packets(mp4))                                    # every picture of the 4 s clip is still there
+
+    def test_the_sound_is_cut_by_how_late_the_camera_started(self):
+        """The desk's sound starts with the show. The camera's first picture came 1.0 s later, so a click 2.0 s into the show is 1.0 s into the file."""
+        self.wavs(click7=2.0, click8=2.0); self.manifest(1.0)
+        deskmux.process(self.show)
+        at = self.first_loud_s(os.path.join(self.show, "usb.mp4"))
+        self.assertIsNotNone(at); self.assertAlmostEqual(1.0, at, delta=0.1)
+
+    def test_a_camera_that_started_before_the_show_has_its_sound_delayed(self):
+        self.wavs(click7=1.0, click8=1.0); self.manifest(-0.5)
+        deskmux.process(self.show)
+        self.assertAlmostEqual(1.5, self.first_loud_s(os.path.join(self.show, "usb.mp4")), delta=0.1)
+
+    def test_channel_7_is_left_and_channel_8_is_right(self):
+        self.wavs(click7=1.0, click8=None); self.manifest(0.0)
+        deskmux.process(self.show)
+        raw = subprocess.run([FFMPEG, "-v", "error", "-i", os.path.join(self.show, "usb.mp4"), "-map", "0:a", "-f", "s16le", "-ac", "2", "-ar", "48000", "-"], capture_output=True).stdout
+        vals = struct.unpack("<%dh" % (len(raw) // 2), raw)
+        self.assertGreater(max(abs(v) for v in vals[0::2]), 3000); self.assertLess(max(abs(v) for v in vals[1::2]), 300)
+
+    def test_a_late_camera_gets_its_exact_offset_even_when_it_is_minutes_into_the_show(self):
+        self.wavs(click7=200.0, click8=200.0, seconds=210); self.manifest(190.0)
+        deskmux.process(self.show)
+        self.assertAlmostEqual(10.0, self.first_loud_s(os.path.join(self.show, "usb.mp4")), delta=0.15)
+
+    def test_a_camera_that_came_back_or_a_recovered_or_split_clip_is_left_for_the_mac(self):
+        self.wavs()
+        for other in ("usb-recovered.ts", "usb-p2.ts", "usb-2.ts"):
+            shutil.copy(self.ts, os.path.join(self.show, other))
+        self.manifest(0.0, **{"usb-2": {"file": "usb-2.ts", "pieces": ["usb-2.ts"], "first": self.t0 + 2400}})
+        self.assertEqual(["usb.ts"], [os.path.basename(t) for t, *_ in deskmux.pending(self.show)])    # source "usb-2" is not a first clip name
+        self.manifest(0.0, usb={"file": "usb.ts", "pieces": ["usb.ts", "usb-p2.ts"], "first": self.t0})
+        self.assertEqual([], deskmux.pending(self.show))                                                  # split in pieces
+
+    def test_a_guests_or_a_screens_sound_less_file_is_never_given_desk_sound(self):
+        self.wavs()
+        os.rename(self.ts, os.path.join(self.show, "guest-ab12.ts"))
+        with open(os.path.join(self.show, "manifest.json"), "w") as fh:
+            json.dump({"sources": {"guest-ab12": {"file": "guest-ab12.ts", "pieces": ["guest-ab12.ts"], "first": self.t0 + 5}}}, fh)
+        self.assertEqual([], deskmux.pending(self.show))
+
+    def test_a_file_with_no_manifest_entry_is_left_alone(self):
+        self.wavs()
+        self.assertEqual([], deskmux.pending(self.show))
+
+    def test_a_probe_that_cannot_run_counts_as_has_sound_so_nothing_is_replaced(self):
+        self.assertTrue(deskmux.has_audio(self.ts, ffprobe="/nonexistent/ffprobe"))
+        self.wavs(); self.manifest(0.0)
+        self.assertEqual("the .ts has sound of its own (or it could not be checked)",
+                         deskmux.mux(self.ts, os.path.join(self.show, "usb.mp4"), os.path.join(self.adir, "Ch07.wav"), os.path.join(self.adir, "Ch08.wav"),
+                                     0.0, ffprobe="/nonexistent/ffprobe"))
+        self.assertTrue(os.path.exists(self.ts))
+
+    def test_a_half_made_mp4_from_a_power_cut_is_cleared_so_the_file_is_not_stuck(self):
+        self.wavs(); self.manifest(0.0)
+        open(os.path.join(self.show, "usb.mp4.part"), "wb").write(b"x" * 100)
+        self.assertEqual([], deskmux.pending(self.show))                                               # while it exists the file waits...
+        self.assertEqual(1, deskmux.clean_stale(self.show))
+        self.assertEqual(1, deskmux.process(self.show))                                                 # ...and goes once it is cleared
+
+    def test_without_the_desk_channels_or_with_them_unfinished_nothing_is_touched(self):
+        self.assertEqual([], deskmux.pending(self.show))                                # no Audio files at all
+        self.wavs(); open(os.path.join(self.adir, "Ch07.wav.part"), "wb").close()
+        self.assertEqual([], deskmux.pending(self.show))                                # still recording
+        self.assertTrue(os.path.exists(self.ts))
+
+    def test_a_show_already_sent_to_the_mac_is_never_changed(self):
+        self.wavs(); self.manifest(0.0)
+        self.assertEqual([], deskmux.pending(self.show, sent={"usb.ts"}))
+        self.assertEqual(0, deskmux.process(self.show, sent={"usb.ts"})); self.assertTrue(os.path.exists(self.ts))
+
+    def test_a_file_that_already_has_sound_is_left_alone(self):
+        self.wavs(); self.manifest(0.0)
+        guest = os.path.join(self.show, "Mac.ts")
+        subprocess.run([FFMPEG, "-v", "error", "-y", "-f", "lavfi", "-i", "testsrc=size=160x120:rate=30", "-f", "lavfi", "-i", "sine=frequency=440", "-t", "2",
+                        "-c:v", "libx264", "-c:a", "aac", "-f", "mpegts", guest], check=True)
+        self.assertEqual([self.ts], [t for t, *_ in deskmux.pending(self.show)])
+
+    def test_a_failing_ffmpeg_leaves_the_ts_and_no_part_file_and_is_not_retried(self):
+        self.wavs(); self.manifest(0.0); skip = set(); logs = []
+        n = deskmux.process(self.show, ffmpeg="/nonexistent/ffmpeg", skip=skip, log=lambda *a, **k: logs.append(k))
+        self.assertEqual(0, n); self.assertTrue(os.path.exists(self.ts))
+        self.assertEqual([], [f for f in os.listdir(self.show) if f.endswith(".part")])
+        self.assertEqual(1, len(logs)); self.assertEqual(1, len(skip))
+        deskmux.process(self.show, ffmpeg="/nonexistent/ffmpeg", skip=skip, log=lambda *a, **k: logs.append(k))
+        self.assertEqual(1, len(logs))                                                  # the same bad file is not tried again
+
+    def test_a_show_starting_stops_the_work_and_changes_nothing(self):
+        self.wavs(); self.manifest(0.0)
+        self.assertEqual(0, deskmux.process(self.show, stop=lambda: True))
+        self.assertTrue(os.path.exists(self.ts)); self.assertFalse(os.path.exists(os.path.join(self.show, "usb.mp4")))
+
+    def test_a_picture_count_mismatch_keeps_the_ts(self):
+        self.wavs(); self.manifest(0.0)
+        real = deskmux.packets
+        deskmux.packets = lambda p, f="ffprobe": 120 if p.endswith(".ts") else 50
+        self.addCleanup(setattr, deskmux, "packets", real)
+        deskmux.process(self.show)
+        self.assertTrue(os.path.exists(self.ts)); self.assertFalse(os.path.exists(os.path.join(self.show, "usb.mp4")))
+
+
+if __name__ == "__main__":
+    unittest.main()

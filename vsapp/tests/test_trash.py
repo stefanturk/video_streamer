@@ -113,6 +113,37 @@ class TrashTests(unittest.TestCase):
         self.assertEqual((b"1", b"2"), (open(a, "rb").read(), open(b, "rb").read()))
         self.assertEqual([], self.tr.entries())
 
+    def _disk(self, total, used_other):
+        """A fake drive: free = total - what is in the trash now - used_other."""
+        def stat():
+            held = sum(e["bytes"] for e in self.tr.entries())
+            return total - used_other - held, total
+        return stat
+
+    def test_make_room_removes_the_oldest_entries_first_and_stops_once_there_is_room(self):
+        old = self.tr.put([self.make("g/a.wav", b"x" * 100)], "x"); self.now[0] += 7200
+        mid = self.tr.put([self.make("g/b.wav", b"x" * 100)], "x"); self.now[0] += 7200
+        new = self.tr.put([self.make("g/c.wav", b"x" * 100)], "x"); self.now[0] += 7200
+        # 1000 byte drive, 600 used by other things, 300 in the trash: free 100. 30% wants 300 free: two entries must go, not three.
+        freed = self.tr.make_room(self._disk(1000, 600), 30.0, protect_s=3600)
+        self.assertEqual(200, freed)
+        self.assertEqual([new], [e["id"] for e in self.tr.entries()])
+
+    def test_make_room_never_touches_what_was_just_thrown_away(self):
+        self.tr.put([self.make("g/a.wav", b"x" * 100)], "x"); self.now[0] += 600       # ten minutes old: inside the undo window
+        self.assertEqual(0, self.tr.make_room(self._disk(1000, 890), 30.0, protect_s=3600))
+        self.assertEqual(1, len(self.tr.entries()))
+
+    def test_make_room_does_nothing_when_there_is_room(self):
+        self.tr.put([self.make("g/a.wav", b"x" * 100)], "x"); self.now[0] += 7200
+        self.assertEqual(0, self.tr.make_room(self._disk(1000, 0), 30.0, protect_s=3600))
+        self.assertEqual(1, len(self.tr.entries()))
+
+    def test_make_room_with_no_drive_or_no_numbers_does_nothing(self):
+        self.assertEqual(0, Trash(lambda: "").make_room(lambda: (0, 0), 30.0))
+        self.tr.put([self.make("g/a.wav")], "x"); self.now[0] += 7200
+        self.assertEqual(0, self.tr.make_room(lambda: (None, None), 30.0, protect_s=3600))
+
     def test_a_trash_folder_with_no_list_is_cleared_by_its_age_not_trusted(self):
         os.makedirs(os.path.join(self.base, ".trash", "stray"))
         self.assertEqual([], self.tr.entries())

@@ -1089,13 +1089,18 @@ function filesHtml(j, mode){
   const more = mac + drivesHtml(j.drives, "rows") + sendBox;
   const waiting = (j.shows || []).some(c => c.state === "held") || (j.activity && j.activity.state === "held");
   const syncBtn = waiting ? `<button class="btn go big" id="syncall">Start syncing</button>` : "";
-  return `<h2>Files</h2>${gvLine}` + nowHtml(j, syncBtn) + drivesHtml(j.drives, "cards") + renameBarHtml() +
+  return `<h2>Files</h2>${gvLine}` + fold("naming", "Name the next set", namingHtml(), false) + nowHtml(j, syncBtn) + autoCopyHtml(j) + drivesHtml(j.drives, "cards") + renameBarHtml() +
     `<div class="folder">SHOWS</div>` + showCardsHtml((j.shows || []).filter(c => c.state !== "done")) + deletedHtml(j.deleted) + archiveHtml(j.archive) +
-    fold("naming", "Name the next set", namingHtml(), false) +
     fold("phones", `Phones (${j.phones.length})`, phones, phonesNeed) + fold("more", "Destinations and drives", more, destNeed) +
     `<div class="row" style="margin-top:14px"><button class="btn" style="margin-left:auto" onclick="closeSheet()">Done</button></div>`;
 }
 const foldOpen = {};
+// 2026-11-30 (the owner): ON = every set copies by itself (Files stays closed); OFF = copying waits for Start syncing, as before.
+function autoCopyHtml(j){
+  const on = !!j.auto_copy;
+  return `<div class="hint" style="margin-top:10px">Auto copy: when On, finished sets copy to the computer by themselves and nothing pops open. When Off, copying waits until you press it.</div>
+    <div class="row" style="align-items:center;gap:10px"><span style="width:90px">Auto copy</span><div class="seg" id="autocopy" style="display:flex;flex:1"><button data-v="1" class="${on ? "on" : ""}">On</button><button data-v="0" class="${on ? "" : "on"}">Off</button></div></div>`;
+}
 // The top card: what is copying right now (a bar and a %), else what waits. Start syncing sits beside it when sets wait.
 function nowHtml(j, syncBtn){
   const a = j.activity || {}, now = j.now || [];
@@ -1111,17 +1116,19 @@ function nowHtml(j, syncBtn){
 let newBandOpen = false;
 const ticked = new Set();                              // set ids ticked for "give these a band / where"
 let curNaming = {};                                    // the Files sheet's copy (fresh with every /api/files)
+// One chip per band, plain name only (2026-11-30: a band with a logo and past sets used to show twice, the second with a small "logo", and both lit up).
 function bandChips(cur, attr){
   const n = curNaming;
-  const known = (n.bands_with_logo || []).map(b => `<button class="nchip ${b === cur ? "on" : ""}" ${attr}="${esc(b)}">${esc(b)}<small>logo</small></button>`);
-  const typed = (n.bands_typed || []).map(b => `<button class="nchip ${b === cur ? "on" : ""}" ${attr}="${esc(b)}">${esc(b)}</button>`);
-  return known.concat(typed).join("");
+  const all = n.bands || [...new Set((n.bands_with_logo || []).concat(n.bands_typed || []))];
+  return all.map(b => `<button class="nchip ${b === cur ? "on" : ""}" ${attr}="${esc(b)}">${esc(b)}</button>`).join("");
 }
+let delBandMode = false;
 function namingHtml(){
   const n = curNaming, nx = n.next || {}, rec = !!n.recording;
   const venues = (n.venues || []).map(v => `<option value="${esc(v)}">`).join("");
   return `<div class="namebox"><label style="margin:0">${rec ? "Now recording" : "Next set"}</label>
-    <div class="nrow"><span class="fsum" style="width:46px">Band</span>${bandChips(nx.band, "data-nb")}<button class="nchip" id="nbnew">New band…</button></div>
+    ${delBandMode ? `<div class="hint" style="color:var(--bad)">Tap the band to delete. You will be asked to confirm.</div>` : ""}
+    <div class="nrow"><span class="fsum" style="width:46px">Band</span>${bandChips(delBandMode ? null : nx.band, delBandMode ? "data-bd" : "data-nb")}<button class="nchip" id="nbnew">New band…</button><button class="nchip" id="nbdel">${delBandMode ? "Cancel" : "Delete band…"}</button></div>
     ${newBandOpen ? `<div class="nrow"><input type="text" id="nbname" placeholder="Band name" autocapitalize="words" autocorrect="off" spellcheck="false"><button class="btn go" id="nbok">Use</button></div>` : ""}
     <div class="nrow"><span class="fsum" style="width:46px">Where</span><input type="text" id="nwhere" list="nvenues" placeholder="Venue (e.g. Venue A)" value="${esc(nx.where || "")}" autocapitalize="words" autocorrect="off" spellcheck="false"><datalist id="nvenues">${venues}</datalist></div>
     <div class="nrow"><button class="linkbtn" id="nlogo">Logo and backdrop…</button><span class="fsum" style="margin-left:auto">${rec ? "Changing it renames this set too" : "Used when you press Record"}</span></div></div>`;
@@ -1273,6 +1280,8 @@ function wireFiles(j, mode){
   const sy = $("#syncall"); if (sy) sy.onclick = async () => { const r = await post("/api/sync", {all: true}); toast(r.ok ? "Syncing" : (r.j.error || "error")); refreshFiles(true); };
   const sf = $("#seefiles"); if (sf) sf.onclick = () => openFiles();
   const nw = $("#nwhere"); if (nw) nw.onchange = () => post("/api/next", {where: nw.value.trim()}).then(() => { toast(nw.value.trim() ? "Where: " + nw.value.trim() : "No venue"); refreshFiles(true); });
+  const ac = $("#autocopy"); if (ac) ac.onclick = async e => { const b = e.target.closest("button"); if (!b) return; const r = await post("/api/auto_copy", {on: b.dataset.v === "1"}); toast(r.ok ? (b.dataset.v === "1" ? "Auto copy on" : "Auto copy off") : (r.j.error || "error")); refreshFiles(true); };
+  const nd = $("#nbdel"); if (nd) nd.onclick = () => { delBandMode = !delBandMode; newBandOpen = false; refreshFiles(true); };
   const nn = $("#nbnew"); if (nn) nn.onclick = () => { newBandOpen = !newBandOpen; refreshFiles(true); setTimeout(() => { const i = $("#nbname"); if (i) i.focus(); }, 50); };
   const useNew = () => { const v = ($("#nbname") || {}).value; if (!v || !v.trim()) return; newBandOpen = false; post("/api/next", {band: v.trim()}).then(() => { toast("Band: " + v.trim()); refreshFiles(true); }); };
   const nk = $("#nbok"); if (nk) nk.onclick = useNew;
@@ -1290,6 +1299,10 @@ function wireFiles(j, mode){
   };
   sh.onclick = e => {
     const pr = e.target.closest("button[data-prio]"); if (pr) { post("/api/sync", {first: pr.dataset.prio}).then(r => { toast(r.ok ? "Copying this set next" : (r.j.error || "error")); refreshFiles(true); }); return; }
+    const bd = e.target.closest("button[data-bd]"); if (bd) {
+      const band = bd.dataset.bd;
+      if (!confirm("Delete the band " + band + "?\n\nIt leaves this list and its made text logo is removed. Sets already recorded keep the name, and any folder you put in assets is not touched. Typing the name again brings it back.")) return;
+      delBandMode = false; post("/api/band/delete", {band}).then(r => { toast(r.ok ? "Deleted " + band : (r.j.error || "Could not delete")); refreshFiles(true); }); return; }
     const nb = e.target.closest("button[data-nb]"); if (nb) { post("/api/next", {band: nb.dataset.nb}).then(() => { toast("Band: " + nb.dataset.nb); refreshFiles(true); }); return; }
     const tk = e.target.closest("button[data-tick]"); if (tk) { const id = tk.dataset.tick; ticked.has(id) ? ticked.delete(id) : ticked.add(id); refreshFiles(true); return; }
     const rb = e.target.closest("button[data-rb]"); if (rb) { renameBand = renameBand === rb.dataset.rb ? null : rb.dataset.rb; refreshFiles(true); return; }
@@ -1396,25 +1409,35 @@ async function pinnedPost(path, body){            // a control that asks for the
 async function deleteWithPin(body){ return (await pinnedPost("/api/delete", body)).ok; }
 function openBands(){ openBackdrops(); }
 let lensWant = null;
-function openSheet(id){
-  sheetId = id; const a = S.angles.find(x => x.id === id);
-  showSheet(`
+// Angle settings. Every note sits ABOVE the control it explains (2026-11-30, the owner). The Stream choice is for the app's phones only: a guest has
+// its own Feature me, a shared screen has neither.
+function sheetHtml(a){
+  const streamHint = a.screen ? "A shared screen has no Feature me. Block it to take it off the Stream, let it show again to put it back."
+    : a.guest ? "A guest decides when to appear with their own Feature me button. Block this guest if they should not be able to."
+    : "<b>Stream AND Record</b> does both all the time. <b>Stream OR Record</b> is for weaker phones: it streams until the show records, then it only records. <b>Record Only</b> is for a phone you do not want streamed at all.";
+  return `
     <h2>Angle settings</h2>
-    <label>Name</label><input type="text" id="s_name" value="${esc(a.name)}" autocomplete="off">
+    <label>Name</label>
+    <div class="hint">Shown on its tile and used to name its files.</div>
+    <input type="text" id="s_name" value="${esc(a.name)}" autocomplete="off">
     ${a.screen ? "" : `<label>Mixer channels for this angle</label>
-    <div class="chs" id="s_chs"></div>
-    <div class="hint">Tap the channels of the people this phone films. The bars move with the live mixer. Smart mode follows these (needs the mixer multitrack).</div>`}
+    <div class="hint">Tap the channels of the people this phone films. Smart mode follows them, and the bars move with the live mixer (needs the mixer multitrack).</div>
+    <div class="chs" id="s_chs"></div>`}
     <label>Lens</label>
+    <div class="hint">The phone's own lens buttons. The zoom applies to the 4K recording too. The phone sets its level by itself when the show starts.</div>
     <div class="seg" id="s_lens" style="display:flex">
       <button data-z="0.5">0.5×</button><button data-z="1">1×</button><button data-z="2">2×</button><button data-z="3">3×</button></div>
-    <div class="hint">The same buttons as on the phone. This zooms the 4K recording too. The phone's level is set by itself at Start show.</div>
     ${a.kind === "phone" ? `<label>Angle</label>
-    <div class="row"><button class="btn" id="s_tilt">This phone is angled correctly</button></div>
-    <div class="hint">Set the phone up the way you want it, then tap this. That tilt becomes the right one: "tipped over" is judged from it.</div>` : ""}
-    <label>Stream</label>
+    <div class="hint">Set the phone up the way you want it, then tap the button. That tilt counts as right, and "tipped over" is judged from it.</div>
+    <div class="row"><button class="btn" id="s_tilt">This phone is angled correctly</button></div>` : ""}
+    <label>${a.guest || a.screen ? "Allowed on the Stream" : "Stream and record"}</label>
+    <div class="hint">${streamHint}</div>
     <div class="row">${a.guest || a.screen ? `<button class="btn" id="s_enable"></button>` : `<div class="seg" id="s_smode" style="display:flex"><button data-v="both">Stream AND Record</button><button data-v="either">Stream OR Record</button><button data-v="record_only">Record Only</button></div>`}${a.kind === "phone" && (a.away || (a.phone && a.phone.offline)) ? `<button class="btn" id="s_forget" style="color:var(--bad)">Forget this phone</button>` : ""}</div>
-    <div class="hint">Kept out: it keeps recording, and Auto and Smart never pick it, but a tap still puts it on.</div>
-    <div class="row"><button class="btn go" id="s_done" style="margin-left:auto">Done</button></div>`);
+    <div class="row"><button class="btn go" id="s_done" style="margin-left:auto">Done</button></div>`;
+}
+function openSheet(id){
+  sheetId = id; const a = S.angles.find(x => x.id === id);
+  showSheet(sheetHtml(a));
   const sh = $("#sheet");
   $("#s_name").onchange = e => api("/api/angle", {id, name:e.target.value});
   $("#s_lens").onclick = e => { const b = e.target.closest("button"); if (!b) return;

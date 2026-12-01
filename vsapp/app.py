@@ -19,6 +19,7 @@ from . import assets as assets_mod
 from . import net
 from . import autosend as autosend_mod
 from . import sender as sender_mod
+from . import deskmux as deskmux_mod
 from . import retention
 from . import setnames
 from . import showfile as showfile_mod
@@ -78,6 +79,8 @@ DEFAULTS = {"show": False, "live": False, "show_started": None, "output": "hdmi"
             "copy_paused": False,       # the Pause button for copying (2026-11-24)
             "sync_until": None,         # 2026-11-30: "Start syncing" was pressed at this time: sets that began before it may copy (None = nothing copies)
             "sync_sets": [],            # sets allowed one by one (Prioritize)
+            "hidden_bands": [],         # 2026-11-30: bands taken off the Files pickers with Delete band (their past sets keep the name)
+            "auto_copy": False,         # 2026-11-30: ON = every set may copy by itself (Start syncing for good); OFF = copying waits for a press
             "sync_first": "",           # the prioritized set: it goes first
             "next_set": {"band": "", "where": ""},      # 2026-11-25: who plays the next set, and where (picked in Files)
             "sets": {},                 # set id -> {start, stop, band, where, cameras, desk}: what show.json names each set
@@ -155,6 +158,8 @@ class App:
         self._mt_why = ""
         self._send: dict = {}                     # the show being sent to the Mac right now (or the last one's outcome)
         self._send_stop = threading.Event()
+        self._deskmux_busy = ""                   # the show whose camera file is getting the desk's sound now (vsapp/deskmux.py)
+        self._deskmux_skip: set = set()           # (path, size) of camera files that need nothing or failed: not probed again
         self._watchers: Dict[str, dict] = {}      # watch pages: id -> {name, remote, at}
         self.changed = threading.Condition(self.lock)        # long-polls wait on this
         self.s = self._load()
@@ -998,6 +1003,7 @@ class App:
     def start_show(self):
         if self.s["show"]:
             return                                    # already on: a second Record used to begin a second show and a second audio folder
+        self.make_room()                              # a full drive: the trash goes first, before the recorders open (2026-11-30)
         with self.lock:
             self.s["show"] = True; self._save()
             self._snoozed = set()                              # a new show brings every prompt back
@@ -1576,6 +1582,23 @@ class App:
             return ""
         return os.path.join(os.path.dirname(root) if os.path.basename(root) == "guests" else root, ".trash")
 
+    def _disk_numbers(self):
+        """(free bytes, total bytes) of the drive the trash lives on, or (None, None)."""
+        d = self._trash_dir()
+        if not d or not os.path.isdir(d):
+            return None, None                                  # no trash folder: nothing to empty (and never create one under an unmounted mount point)
+        du = shutil.disk_usage(d)
+        return du.free, du.total
+
+    def make_room(self) -> int:
+        """2026-11-30 (the owner): when the recording drive is under the phones' free-space line, the trash is emptied early, oldest first
+        (an entry under an hour old is kept, so a tap just made can still be undone). Returns the bytes freed; never raises."""
+        try:
+            return self.trash.make_room(self._disk_numbers, float(self.s.get("min_free_pct", retention.MIN_FREE_PCT)))
+        except Exception as e:
+            self.log("trash_make_room_failed", error=str(e)[:200])
+            return 0
+
     def trash_put(self, paths: list, reason: str) -> str:
         """Throw files away into the 24 hour trash, labelled with the show being recorded (the recorder's, or the last one)."""
         rec = getattr(self.engine, "recorder", None)
@@ -2018,6 +2041,7 @@ class App:
             nxt = dict(self.s.get("next_set") or {})
             if band is not None:
                 nxt["band"] = setnames.safe(band)
+                self.s["hidden_bands"] = [b for b in (self.s.get("hidden_bands") or []) if b != nxt["band"]]     # typing a deleted band again brings it back
             if where is not None:
                 nxt["where"] = setnames.safe(where)
             self.s["next_set"] = nxt; self._save()
@@ -2067,6 +2091,35 @@ class App:
             return None
         return {"band": band, "until": t0 + self.NUDGE_S}
 
+    def delete_band(self, band) -> dict:
+        """Delete a band from the Files pickers (2026-11-30, the owner). A text logo the app made for it is removed (it can be made again by
+        typing the band); a band with its own folder under assets/ is only taken off the list, its files are never touched. Past sets keep
+        the band's name. Refused while that band's set records."""
+        if not isinstance(band, str) or not band.strip() or "/" in band or "\\" in band or band.startswith(".") or ".." in band:
+            raise ValueError("that is not a band")
+        band = band.strip()
+        removed = False
+        with self.lock:
+            nxt = dict(self.s.get("next_set") or {})
+            if self.s["show"] and (nxt.get("band") == band or self.s.get("band") == band):
+                raise ValueError("that band is playing now: delete it after the set")
+        if self.s.get("band") == band:
+            self.set_band(None)                               # off the screen first, then its logo folder goes
+        with self.lock:
+            nxt = dict(self.s.get("next_set") or {})
+            made = os.path.join(self.made_logos_dir, band)
+            if os.path.isdir(made) and os.path.dirname(os.path.abspath(made)) == os.path.abspath(self.made_logos_dir):
+                shutil.rmtree(made, ignore_errors=True); removed = True
+            if nxt.get("band") == band:
+                nxt["band"] = ""; self.s["next_set"] = nxt
+            self.s["hidden_bands"] = ([b for b in (self.s.get("hidden_bands") or []) if b != band] + [band])[-200:]
+            self._save()
+        self.reload_assets()
+        self.log("band_deleted", band=band, files=removed)
+        with self.lock:
+            self.changed.notify_all()
+        return {"ok": True, "removed_files": removed}
+
     def _text_logo_soon(self, band: str):
         """Make a typed band's text logo in the background, never while a set records (it would take CPU from the cameras)."""
         if self.make_text_logo is None:
@@ -2098,10 +2151,12 @@ class App:
         """Files' Band and Where pickers: the next set, the bands with their own logos and videos, the bands typed before, past venues."""
         sets = (self.s.get("sets") or {}).values()
         nxt = dict({"band": "", "where": ""}, **(self.s.get("next_set") or {}))
-        known = sorted(self.assets)
-        typed = sorted({v.get("band") for v in sets if v.get("band")} | ({nxt["band"]} if nxt["band"] else set()) - set(known), key=str.lower)
+        hidden = set(self.s.get("hidden_bands") or [])
+        known = sorted(b for b in self.assets if b not in hidden)
+        typed = sorted(({v.get("band") for v in sets if v.get("band")} | ({nxt["band"]} if nxt["band"] else set())) - set(known) - hidden, key=str.lower)
         venues = sorted({v.get("where") for v in sets if v.get("where")} | ({nxt["where"]} if nxt["where"] else set()), key=str.lower)
-        out = {"next": nxt, "bands_with_logo": known, "bands_typed": typed, "venues": venues,
+        # "bands": ONE plain list for the pickers (2026-11-30: a band with a logo that also had past sets was listed twice and both lit up)
+        out = {"next": nxt, "bands": sorted(set(known) | set(typed), key=str.lower), "bands_with_logo": known, "bands_typed": typed, "venues": venues,
                "recording": setnames.stamp(self._show_t0) if self.s["show"] and self._show_t0 is not None else None}
         nd = getattr(self, "_nudge", None)
         if nd and self.now() < nd["until"]:
@@ -2207,7 +2262,7 @@ class App:
         if home == self.s.get("sync_first"):
             return 2
         until = self.s.get("sync_until")
-        if home in (self.s.get("sync_sets") or []) or (until is not None and t <= until):
+        if self.s.get("auto_copy") or home in (self.s.get("sync_sets") or []) or (until is not None and t <= until):
             return 1
         return 0
 
@@ -2216,7 +2271,7 @@ class App:
         if show == self.s.get("sync_first"):
             return 2
         until, st = self.s.get("sync_until"), autosend_mod.show_start(show)
-        if show in (self.s.get("sync_sets") or []) or (until is not None and (st is None or st <= until)):
+        if self.s.get("auto_copy") or show in (self.s.get("sync_sets") or []) or (until is not None and (st is None or st <= until)):
             return 1
         return 0
 
@@ -2245,6 +2300,64 @@ class App:
             self._save(); self.changed.notify_all()
         self.log("sync", all=bool(all), first=first or "")
         return {"ok": True}
+
+    DESKMUX_EVERY_S = 15.0
+
+    def _deskmux_waits(self, show: str, root: str) -> bool:
+        """This show still has a camera file that is about to get the desk's sound (or is getting it now): it must not be sent as it is."""
+        if self._deskmux_busy == show:
+            return True
+        try:
+            return bool(deskmux_mod.pending(os.path.join(root, show), set(self._sent_record().get(show) or {}), "ffprobe", self._deskmux_skip))
+        except Exception:
+            return False
+
+    def deskmux_tick(self) -> bool:
+        """2026-11-30 (the owner): after Stop, the USB camera's file gets channels 7 and 8 (the show mix) on the Pi, one show at a time, niced, and it
+        gives way the moment a show starts. True when a run started."""
+        with self.lock:
+            if self.s["show"] or self._deskmux_busy or self._send.get("running"):
+                return False
+            root = self._rec_root()
+            if not root:
+                return False
+        rec = self._sent_record()
+        for show in self._shows_on_drive():
+            sent = set(rec.get(show) or {})
+            try:
+                deskmux_mod.clean_stale(os.path.join(root, show))       # a half-made .mp4 from a power cut (no run is going: _deskmux_busy is empty)
+                if not deskmux_mod.pending(os.path.join(root, show), sent, "ffprobe", self._deskmux_skip):
+                    continue
+            except Exception as e:
+                self.log("deskmux_error", error=str(e)[:200]); return False
+            with self.lock:
+                if self.s["show"] or self._deskmux_busy or self._send.get("running"):
+                    return False                                # a send may have started while the folder was being looked at
+                self._deskmux_busy = show
+            def run(show=show, sent=sent):
+                try:
+                    deskmux_mod.process(os.path.join(root, show), sent, "ffmpeg", "ffprobe", log=self.log, stop=lambda: bool(self.s["show"]), skip=self._deskmux_skip)
+                except Exception as e:                      # never let a thread die silently
+                    self.log("deskmux_error", error=str(e)[:200])
+                finally:
+                    with self.lock:
+                        self._deskmux_busy = ""; self.changed.notify_all()
+            threading.Thread(target=run, daemon=True, name="deskmux").start()
+            return True
+        return False
+
+    def set_auto_copy(self, on) -> dict:
+        """The Auto copy switch (2026-11-30, the owner). ON: every set may copy by itself, like Start syncing pressed for good; nothing opens.
+        OFF: copying waits for Start syncing / Prioritize, as before. Pause and a stopped send still hold."""
+        if not isinstance(on, bool):
+            raise ValueError("on must be true or false")
+        with self.lock:
+            self.s["auto_copy"] = on
+            if on:
+                self.collector.paused = False; self.s["copy_paused"] = False        # you switched it on to have things move
+            self._save(); self.changed.notify_all()
+        self.log("auto_copy", on=on)
+        return {"ok": True, "auto_copy": on}
 
     def auto_send_tick(self) -> bool:
         """2026-11-24 (the owner): whenever nothing records, the Mac helper is ready and copying is not paused, send the oldest show with
@@ -2276,6 +2389,8 @@ class App:
                 continue                                  # not started by the owner (Start syncing / Prioritize)
             if show in (self.s.get("send_hold") or []):
                 continue                                  # he stopped this send: only he starts it again
+            if self._deskmux_waits(show, root):
+                continue                                  # its camera file is about to get the desk's sound: send it after that
             extras = got.get(show, {})
             todo = [rel for rel, _ in autosend_mod.pending_files(os.path.join(root, show), extras, rec.get(show, {}), archive)
                     if backoff.get((show, rel), (0, 0))[1] <= now]
@@ -2300,6 +2415,8 @@ class App:
             show = show or (self._shows_on_drive() or [""])[0]
             if not show or show != os.path.basename(show) or show.startswith("."):
                 raise ValueError("pick one of the shows on the recording drive")
+            if self._deskmux_busy == show:
+                raise ValueError("this show's camera file is getting the desk's sound: try again in a minute")
             folder = os.path.join(self._rec_root(), show)
             if not os.path.isdir(folder):
                 raise ValueError("that show is not on the recording drive")
@@ -2515,7 +2632,7 @@ class App:
                     "guest_videos": guest_videos, "sending": self.send_view(),
                     "drives": self.drives_view(),
                     "pi_record": self._pi_record_state(), "shows": shows, "archive": self._archive_view(shows), "deleted": self.deleted_view(),
-                    "activity": self.activity_view(), "now": self._now_view(shows), "naming": self.naming_view()}
+                    "activity": self.activity_view(), "auto_copy": bool(self.s.get("auto_copy")), "now": self._now_view(shows), "naming": self.naming_view()}
 
     ARCHIVE_KEEP = 300                               # shows the archive remembers (a line each: title, date, length, file names)
 
@@ -3373,7 +3490,7 @@ class App:
         self._serving = True
         for link in list(self.targets.values()):
             self._start_link_thread(link)
-        next_send = next_act = next_trash = 0.0
+        next_send = next_act = next_trash = next_room = next_mux = 0.0
         next_places = time.monotonic() + 30.0
         while not stop.is_set():
             try:
@@ -3392,6 +3509,15 @@ class App:
                     self.refresh_places()
                 except Exception as e:
                     print("places refresh error:", e, flush=True)
+            if time.monotonic() >= next_mux:
+                next_mux = time.monotonic() + self.DESKMUX_EVERY_S
+                try:
+                    self.deskmux_tick()
+                except Exception as e:
+                    print("deskmux error:", e, flush=True)
+            if time.monotonic() >= next_room:
+                next_room = time.monotonic() + 60.0          # a minute: the drive fills while a show records
+                self.make_room()
             if time.monotonic() >= next_trash:
                 next_trash = time.monotonic() + 3600.0       # at start and hourly
                 try:
@@ -3448,7 +3574,7 @@ class App:
                     "audio": {"online": bool(getattr(self.audio, "online", True)), "levels": levels, "no_signal": no_signal,
                               "silent": self.silence.silent, "meter": self._meter_state()},
                     "alert_count": n_alerts, "server_time": self.now(), "interval": self.s["interval"], "size": self.s["size"], "auto_logo": self.director.auto_logo, "film_code": self.s.get("film_code") or "", "guests_open": bool(self.s.get("guests_open", True)), "film_no_code": bool(self.s.get("film_no_code")), "public_open": self.public_open(), "turn": self.turn_view(), "code_locked": self.code_locked(), "rig": self.rig_health(), "test_tvs": bool(self._test_until), "ready": self.readiness(), "report": self.show_report(),
-                    "airtime": {k: round(v, 1) for k, v in self._airtime.items()}, "keep_recordings": self.s["keep_recordings"], "copy_paused": bool(self.s.get("copy_paused")), "pin_set": self.pin_is_set(), "pi_record": self._pi_record_state(), "drives": self.drives_view(), "needs": self.needs_view(), "sending": self.send_view(), "storage": self._storage_badge(), "mac": (self.mac.public() if self.mac and hasattr(self.mac, "public") else None), "targets": self.targets_view(), "target": self.s.get("target") if self.s.get("target") in self.targets else next((k for k, v in self.targets.items() if v is self.mac), ""), "webrtc": "webrtc" in (getattr(self.engine, "sinks", None) or {}),
+                    "airtime": {k: round(v, 1) for k, v in self._airtime.items()}, "keep_recordings": self.s["keep_recordings"], "copy_paused": bool(self.s.get("copy_paused")), "auto_copy": bool(self.s.get("auto_copy")), "pin_set": self.pin_is_set(), "pi_record": self._pi_record_state(), "drives": self.drives_view(), "needs": self.needs_view(), "sending": self.send_view(), "storage": self._storage_badge(), "mac": (self.mac.public() if self.mac and hasattr(self.mac, "public") else None), "targets": self.targets_view(), "target": self.s.get("target") if self.s.get("target") in self.targets else next((k for k, v in self.targets.items() if v is self.mac), ""), "webrtc": "webrtc" in (getattr(self.engine, "sinks", None) or {}),
                     "director": self.director.status(), "why": list(getattr(self, "_why_recent", [])), "photo_every": self._photo_every({}), "smart_ok": self.picker is not None and bool(levels)}
 
     def _tcp_probe_relay(self) -> bool:

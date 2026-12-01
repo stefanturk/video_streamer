@@ -199,6 +199,11 @@ class ServerTests(unittest.TestCase):
         self.assertEqual(200, self.js("/api/sync", {"all": True})[0]); self.assertTrue(self.app.s["sync_until"])
         self.assertEqual(200, self.js("/api/sync", {"first": "20261124-212149"})[0]); self.assertEqual("20261124-212149", self.app.s["sync_first"])
         self.assertEqual(400, self.js("/api/sync", {"first": ["x"]})[0]); self.assertEqual(400, self.js("/api/sync", {"first": "../x"})[0])
+        self.assertEqual(400, self.js("/api/band/delete", {"band": "../x"})[0]); self.assertEqual(400, self.js("/api/band/delete", {})[0])
+        self.assertEqual(200, self.js("/api/band/delete", {"band": "Nobody"})[0]); self.assertIn("Nobody", self.app.s["hidden_bands"])
+        self.assertEqual(200, self.js("/api/auto_copy", {"on": True})[0]); self.assertTrue(self.app.s["auto_copy"])
+        self.assertEqual(200, self.js("/api/auto_copy", {"on": False})[0]); self.assertFalse(self.app.s["auto_copy"])
+        self.assertEqual(400, self.js("/api/auto_copy", {"on": "yes"})[0]); self.assertEqual(400, self.js("/api/auto_copy", {})[0])
         self.assertEqual(400, self.js("/api/collect", {"id": "a", "ids": "all"})[0])
         self.assertEqual(400, self.js("/api/collect", {"id": "nobody"})[0])
         self.assertEqual("pin_needed", self.js("/api/delete", {"id": "a", "ids": [1]})[1]["error"])    # deleting needs the PIN

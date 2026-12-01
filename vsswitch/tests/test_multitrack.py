@@ -304,6 +304,37 @@ class RecorderTests(unittest.TestCase):
         self.assertEqual(200, st["received"])
         gate.set(); r.stop()
 
+    def left_over(self, show, ch="Ch05", data=b"RIFFxxxx", audio=True):
+        folder = os.path.join(self.root, show, f"{show} Audio" if audio else "Elsewhere")
+        os.makedirs(folder, exist_ok=True)
+        with open(os.path.join(folder, ch + ".wav.part"), "wb") as fh:
+            fh.write(data)
+        return folder
+
+    def test_a_show_that_was_cut_off_is_finished_when_the_next_show_starts(self):
+        """2026-11-29: the service stopped during a show and 32 x 488 MB stayed `.wav.part`: the Files sheet said 'No multitrack audio recorded'."""
+        old = self.left_over("20261129-170835", data=b"the sound")
+        other = self.left_over("20261129-180000", ch="Ch01", audio=False)         # not an Audio folder: never touched
+        new = os.path.join(self.root, "20261130-100000", "20261130-100000 Audio"); os.makedirs(os.path.dirname(new))
+        r = self.rec(); self.assertEqual("", r.start(new))
+        self.assertEqual(["Ch05.wav"], os.listdir(old))
+        self.assertEqual(b"the sound", open(os.path.join(old, "Ch05.wav"), "rb").read())
+        self.assertEqual(["Ch01.wav.part"], os.listdir(other))
+        self.assertTrue(any("finished" in " ".join(map(str, a)) for a in self.logs))
+
+    def test_finishing_a_cut_off_show_never_replaces_a_wav_that_is_already_there(self):
+        old = self.left_over("20261129-170835", data=b"new")
+        open(os.path.join(old, "Ch05.wav"), "wb").write(b"kept")
+        new = os.path.join(self.root, "20261130-100000", "20261130-100000 Audio"); os.makedirs(os.path.dirname(new))
+        self.rec().start(new)
+        self.assertEqual(b"kept", open(os.path.join(old, "Ch05.wav"), "rb").read())
+        self.assertEqual(b"new", open(os.path.join(old, "Ch05-recovered.wav"), "rb").read())
+
+    def test_the_show_being_recorded_is_not_touched_by_the_clean_up(self):
+        mine = self.left_over("20261130-100000", data=b"mine")                    # same folder the new recording uses
+        r = self.rec(); self.assertEqual("", r.start(mine))
+        self.assertEqual(["Ch05.wav.part"], [f for f in os.listdir(mine) if f.startswith("Ch05")])
+
     def test_start_again_after_stop_and_stop_twice_is_harmless(self):
         r = self.rec(); r.start(self.folder)
         self.sock.feed(pkt(0, 1, [1])); self.assertTrue(self.sock.drained()); r.stop(); r.stop()

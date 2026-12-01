@@ -107,6 +107,21 @@ def _frames(path: str, ffprobe: str) -> Tuple[Optional[int], Optional[float]]:
         return None, None
 
 
+def leading_nonkey(path: str, ffprobe: str = "ffprobe", look: int = 900) -> int:
+    """How many video packets come before the first keyframe (looks at the first `look`). 2026-11-29: a guest's .ts from the Pi starts
+    part-way through a group of pictures; ffmpeg cannot decode those pictures and an .mp4 leaves them out, so they must not count as lost."""
+    try:
+        r = subprocess.run([ffprobe, "-v", "error", "-select_streams", "v:0", "-read_intervals", f"%+#{look}", "-show_entries", "packet=flags",
+                            "-of", "csv=p=0", path], capture_output=True, timeout=120)
+        flags = (r.stdout or b"").decode().split()
+    except (OSError, subprocess.SubprocessError):
+        return 0
+    for i, f in enumerate(flags):
+        if "K" in f:
+            return i
+    return 0
+
+
 def stale_first_stamp(src: str, ffprobe: str = "ffprobe") -> Optional[int]:
     """2026-11-25: the Pi's USB camera .ts has a wrong time on its FIRST frame only (26 hours before the rest) and real times after it.
     The second frame's decode time in 90 kHz ticks when that is the case (the first frame is more than an hour from it), else None."""
@@ -148,6 +163,8 @@ def remux(src: str, dst: str, ffmpeg: str = "ffmpeg", ffprobe: str = "ffprobe", 
             pass
         return "ffmpeg refused: " + (r.stderr or b"").decode("utf-8", "replace").strip()[-200:]
     (n0, d0), (n1, d1) = _frames(src, ffprobe), _frames(part, ffprobe)
+    if n0:
+        n0 -= leading_nonkey(src, ffprobe)               # pictures before the first keyframe cannot be in the .mp4: not a loss
     if not n0 or not n1 or abs(n0 - n1) > 2 or (not retime and d0 and d1 and abs(d0 - d1) > 2.0):
         os.remove(part)
         return f"the .mp4 does not match the .ts ({n0} vs {n1} frames)"
@@ -292,6 +309,7 @@ class Filer:
         self.state.setdefault("sets", {})                 # set id -> its folder now (to move it on a rename)
         self.refused: Dict[str, str] = {}                 # set id -> why its folder was not moved
         self.problems: Dict[str, str] = {}                # final path -> what went wrong (a .ts kept as it is)
+        self._retried: set = set()                        # kept .ts files already tried again in this run
 
     def _save(self):
         tmp = self.state_path + ".tmp"
@@ -439,6 +457,8 @@ class Filer:
                     dst = os.path.splitext(dst)[0] + ".ts"
                     self.problems[dst] = why
                 final = move_in(src, dst)
+                if e.get("remux") and final.lower().endswith(".ts"):
+                    self._retried.add(final)            # just tried: the next try is after a restart (_retry_ts)
                 r.update(dest=final, filed=True, filed_size=os.path.getsize(final)); n += 1
             except OSError as ex:
                 self.log("could not file", src, ex)
@@ -464,8 +484,36 @@ class Filer:
             for r in (rl, rr):
                 os.remove(r["dest"]); r.update(dest=final, filed=True, filed_size=os.path.getsize(final)); r.pop("waiting", None)
             n += 2
+        n += self._retry_ts(recs, shows)
         self._desk_sound(recs, shows)
         return n
+
+    def _retry_ts(self, recs: Dict[str, dict], shows: Dict[str, dict]) -> int:
+        """A camera's .ts the filer had to keep (ffmpeg missing or refusing at the time: 2026-11-29 the guest stayed `Mac.ts`, with no sound)
+        is repackaged now, once per run per file. The .ts goes only when the checked .mp4 is in place. Returns how many became .mp4."""
+        done = 0
+        for r in recs.values():
+            src = r.get("dest") or ""
+            if not r.get("filed") or not src.lower().endswith(".ts") or src in self._retried or not os.path.isfile(src):
+                continue
+            j, e = self._entry(r, shows)
+            if j is None or not (e.get("kind") == "camera" and e.get("remux")):
+                continue
+            self._retried.add(src)
+            final = free_name(os.path.splitext(src)[0] + ".mp4")
+            why = remux(src, final, self.ffmpeg, self.ffprobe)
+            if why:
+                self.log("still cannot repackage", src, why)
+                continue
+            try:
+                os.remove(src)
+            except OSError as ex:
+                self.log("repackaged, but the .ts stays", src, ex)
+            self.problems.pop(src, None)
+            r.update(dest=final, filed=True, filed_size=os.path.getsize(final)); r.pop("desk_sound", None)
+            self.log("repackaged the kept .ts", src, "->", final)
+            done += 1
+        return done
 
     def _desk_sound(self, recs: Dict[str, dict], shows: Dict[str, dict]) -> None:
         """A camera file with no sound of its own (the USB camera) gets its show's Full Show (desk) sound, once."""
@@ -495,6 +543,7 @@ class Filer:
                 self.log("desk sound not added to", r["dest"], why); self.problems[r["dest"]] = why
             else:
                 r["desk_sound"] = True
+                r["filed_size"] = os.path.getsize(r["dest"])     # the file grew: the helper's "is it really there" check (is_safe) compares this
 
     def status(self) -> dict:
         return {"root": self.root, "sets": dict(self.state.get("sets") or {}), "refused": dict(self.refused), "problems": dict(self.problems)}

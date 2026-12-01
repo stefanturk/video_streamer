@@ -124,6 +124,73 @@ class FilerTests(unittest.TestCase):
         out = self.at("2026-11-24 Venue A Video", "USB camera.mp4")
         self.assertTrue(os.path.isfile(out)); self.assertFalse(os.path.exists(src)); self.assertEqual(out, self.recs[t]["dest"])
 
+    def mid_gop_ts(self, path, lead=7, seconds=4):
+        """A guest's .ts as the Pi writes it: the file starts part-way through a group of pictures, `lead` pictures before the first keyframe
+        (2026-11-29: ffmpeg says "non-existing PPS 0 referenced" for them and an .mp4 cannot hold them)."""
+        subprocess.run([FFMPEG, "-v", "error", "-y", "-f", "lavfi", "-i", "testsrc=s=320x240:r=30", "-t", str(seconds), "-c:v", "libx264", "-g", "30",
+                        "-bf", "0", "-bsf:v", f"noise=drop='lt(n,{lead})'", "-f", "mpegts", path], check=True)
+
+    @unittest.skipUnless(FFMPEG, "needs ffmpeg")
+    def test_a_guest_ts_that_starts_before_its_first_keyframe_is_still_repackaged(self):
+        """Venue A 2026-11-29: 7 leading pictures meant .mp4 19460 vs .ts 19467 frames, over the 2 allowed: the guest stayed a .ts with no sound."""
+        d = tempfile.mkdtemp(); self.addCleanup(shutil.rmtree, d)
+        src, dst = os.path.join(d, "g.ts"), os.path.join(d, "g.mp4")
+        self.mid_gop_ts(src)
+        n_ts, _ = mf._frames(src, "ffprobe")
+        self.assertEqual("", mf.remux(src, dst))
+        self.assertTrue(os.path.isfile(dst))
+        self.assertGreater(n_ts - mf._frames(dst, "ffprobe")[0], 2)                  # the muxer really did leave the leading pictures out
+
+    @unittest.skipUnless(FFMPEG, "needs ffmpeg")
+    def test_a_ts_kept_for_want_of_ffmpeg_becomes_an_mp4_with_the_desk_sound_on_a_later_pass(self):
+        """Venue A 2026-11-29: the guest stayed `Mac.ts` with no sound. When the filer can repackage it later, it does, and lays the desk sound on."""
+        self.show_json()
+        d = os.path.join(self.inbox, "20261124-214024"); os.makedirs(d, exist_ok=True)
+        src = os.path.join(d, "usb.ts"); self.mid_gop_ts(src)
+        t = self.receive("20261124-214024", "usb.ts", path=src)
+        for n in ("A_Audio__Ch07.wav", "A_Audio__Ch08.wav"):
+            mono(os.path.join(d, n), 3000, frames=96000)
+            self.receive("20261124-214024", n, path=os.path.join(d, n))
+        self.f.ffmpeg = "/nonexistent/ffmpeg"
+        self.f.file_all(self.recs)
+        ts = self.at("2026-11-24 Venue A Video", "USB camera.ts")
+        self.assertEqual(ts, self.recs[t]["dest"]); self.assertTrue(os.path.isfile(ts))
+        self.f.file_all(self.recs)
+        self.assertEqual(ts, self.recs[t]["dest"])                                     # not again in the same run
+        self.f = mf.Filer(self.root, os.path.join(self.d, "state"))                    # the helper starts again, now with ffmpeg
+        self.f.file_all(self.recs)
+        mp4 = self.at("2026-11-24 Venue A Video", "USB camera.mp4")
+        self.assertEqual(mp4, self.recs[t]["dest"]); self.assertEqual(os.path.getsize(mp4), self.recs[t]["filed_size"])
+        self.assertFalse(os.path.exists(ts))                                           # the .ts goes only once the .mp4 is checked
+        self.assertEqual(["USB camera.mp4"], os.listdir(self.at("2026-11-24 Venue A Video")))
+        kinds = subprocess.run(["ffprobe", "-v", "error", "-show_entries", "stream=codec_type", "-of", "csv=p=0", mp4], capture_output=True, text=True).stdout.split()
+        self.assertEqual(["video", "audio"], kinds)
+
+    @unittest.skipUnless(FFMPEG, "needs ffmpeg")
+    def test_a_ts_that_still_cannot_be_repackaged_is_tried_once_not_every_pass(self):
+        self.show_json()
+        src = os.path.join(self.inbox, "20261124-214024", "usb.ts"); os.makedirs(os.path.dirname(src), exist_ok=True)
+        open(src, "wb").write(b"not a video" * 50)
+        t = self.receive("20261124-214024", "usb.ts", path=src)
+        self.f.file_all(self.recs)
+        calls = []
+        real = mf.remux; mf.remux = lambda *a, **k: calls.append(a) or "ffmpeg refused"; self.addCleanup(setattr, mf, "remux", real)
+        self.f.file_all(self.recs)
+        self.assertEqual(0, len(calls))                                                # just tried: not again in the same run
+        self.f = mf.Filer(self.root, os.path.join(self.d, "state"))                    # the helper starts again
+        self.f.file_all(self.recs); self.f.file_all(self.recs)
+        self.assertEqual(1, len(calls))                                                # tried once after the restart, not on every pass
+        self.assertTrue(self.recs[t]["dest"].endswith(".ts"))
+
+    @unittest.skipUnless(FFMPEG, "needs ffmpeg")
+    def test_a_real_frame_loss_is_still_refused(self):
+        d = tempfile.mkdtemp(); self.addCleanup(shutil.rmtree, d)
+        src = os.path.join(d, "g.ts"); self.mid_gop_ts(src, lead=0)
+        real = mf._frames
+        mf._frames = lambda p, ff: (real(p, ff)[0] + 20, real(p, ff)[1]) if p == src else real(p, ff)     # the source claims 20 more than the mp4 holds
+        self.addCleanup(setattr, mf, "_frames", real)
+        self.assertIn("does not match", mf.remux(src, os.path.join(d, "g.mp4")))
+
     @unittest.skipUnless(FFMPEG, "needs ffmpeg")
     def test_a_ts_with_broken_times_gets_steady_ones_and_keeps_its_original_out_of_sight(self):
         """2026-11-25: the USB camera's .ts from the Venue A sets claimed 26 hours; ffmpeg refused to copy it into an .mp4."""

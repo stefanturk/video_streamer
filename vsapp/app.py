@@ -1104,6 +1104,17 @@ class App:
             self._text_logo_soon(band)
         self._logo_waiting.clear()
 
+    def finish_recordings(self):
+        """At a service stop (systemd, pkill): close what is being recorded so every file gets its final name. 2026-11-29: the service was
+        stopped mid-show and the desk's 32 channels stayed `.wav.part`, so the Files sheet said 'No multitrack audio recorded'. One that
+        fails must not stop the rest of the shutdown."""
+        for stop in (getattr(self.engine, "record_stop", None), getattr(self.multitrack, "stop", None)):
+            if stop is not None:
+                try:
+                    stop()
+                except Exception as e:                    # a drive that went away: say so, carry on closing
+                    self.log("finish_recordings_failed", error=str(e)[:200])
+
     def refresh_desk_names(self) -> bool:
         """Ask the desk for its channel names (2026-11-25: the set's WAVs say "11 KICK.wav"). The last good names stay when the desk
         can't be reached. True when the desk answered."""

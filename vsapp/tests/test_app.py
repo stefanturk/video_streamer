@@ -474,6 +474,20 @@ class AppTests(unittest.TestCase):
         self.app.stop_show()
         self.assertEqual(("stop",), mt.calls[-1])
 
+    def test_a_service_stop_during_a_show_finishes_the_recordings_first(self):
+        # 2026-11-29: SIGTERM mid-show left the 32 desk channels as .wav.part for good
+        mt = self._MT(); self.app.multitrack = mt
+        stopped = []; self.app.engine.record_stop = lambda: stopped.append(True)
+        self.app.finish_recordings()
+        self.assertEqual(("stop",), mt.calls[-1]); self.assertEqual([True], stopped)
+
+    def test_finishing_recordings_works_with_no_multitrack_and_survives_a_hung_one(self):
+        self.app.multitrack = None
+        self.app.finish_recordings()
+        class Bad(self._MT):
+            def stop(self): raise OSError("drive gone")
+        self.app.multitrack = Bad(); self.app.finish_recordings()                 # must not stop the rest of the shutdown
+
     def test_the_desks_channel_names_are_read_and_the_last_good_ones_kept(self):
         # 2026-11-25: a set's WAVs say "11 KICK.wav"; a desk that can't be reached keeps the names read before
         self.app.desk_names = lambda: {1: "KICK", 2: "SNARE"}

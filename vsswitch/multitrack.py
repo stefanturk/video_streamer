@@ -152,6 +152,36 @@ class MultitrackRecorder:
         return s
 
     # --- control ----------------------------------------------------------------------------------
+    def recover_parts(self, folder: str) -> int:
+        """Finish the channel files an earlier, cut-off show left as `ChNN.wav.part` (the service stopped or the power went mid-show; the
+        header is synced every few seconds, so each one plays). Looks only in the other `<show>/<show> Audio` folders beside this show's, never in
+        this one, and never replaces a .wav: a name taken becomes `ChNN-recovered.wav`. Returns how many files it finished."""
+        mine = os.path.dirname(os.path.abspath(folder))
+        if os.path.basename(folder.rstrip(os.sep)) != os.path.basename(mine) + " Audio":
+            return 0                                                  # not the <show>/<show> Audio layout: not ours to scan
+        root, done = os.path.dirname(mine), 0
+        try:
+            shows = sorted(os.listdir(root))
+        except OSError:
+            return 0
+        for show in shows:
+            audio = os.path.join(root, show, show + " Audio")
+            if os.path.abspath(audio) == os.path.abspath(folder) or not os.path.isdir(audio):
+                continue
+            for name in sorted(os.listdir(audio)):
+                if not (name.startswith("Ch") and name.endswith(".wav.part")):
+                    continue
+                final, n = os.path.join(audio, name[:-5]), 1
+                while os.path.exists(final):
+                    final = os.path.join(audio, name[:-9] + ("-recovered" if n == 1 else f"-recovered{n}") + ".wav"); n += 1
+                try:
+                    os.replace(os.path.join(audio, name), final); done += 1
+                except OSError as e:
+                    self.log("multitrack: could not finish", os.path.join(audio, name), e)
+        if done:
+            self.log(f"multitrack: finished {done} audio files an earlier show left unfinished")
+        return done
+
     def start(self, folder: str) -> str:
         """Record into `folder` (e.g. "<drive>/<show> Audio"; created, its parent must exist). "" = recording, else why not."""
         self.stop()
@@ -166,6 +196,10 @@ class MultitrackRecorder:
             os.makedirs(folder, exist_ok=True)
         except OSError as e:
             return f"cannot create the audio folder: {e}"
+        try:
+            self.recover_parts(folder)
+        except OSError:
+            pass                                                      # never stops a new show from recording
         try:
             sock = self.sock_factory()
         except OSError as e:

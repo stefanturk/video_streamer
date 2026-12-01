@@ -200,7 +200,7 @@ def main(argv=None):
         app.run_forever(stop)
     except KeyboardInterrupt:
         pass
-    stop.set(); health_stop.set(); app.health.tm.close(); engine.stop(); srv.shutdown()
+    stop.set(); health_stop.set(); app.health.tm.close(); app.finish_recordings(); engine.stop(); srv.shutdown()
     for x in extra:
         x.shutdown()
 

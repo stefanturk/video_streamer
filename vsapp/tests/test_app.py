@@ -8,6 +8,7 @@ import json
 import unittest
 
 from vsapp import autosend as autosend_mod
+from vsapp import setnames
 from vsapp.app import App, DEFAULTS
 from vsapp.registry import Registry
 
@@ -41,6 +42,11 @@ class FakeEngine:
 class FakeAudio:
     def __init__(self): self.v = ([0.1] * 4, False); online = True
     def get(self): return self.v
+
+
+def autosend_start(show):
+    from vsapp import autosend
+    return autosend.show_start(show)
 
 
 def rep(pid="p1", **kw):
@@ -878,7 +884,7 @@ class AppTests(unittest.TestCase):
         self.app.auto_send_tick(); self._wait_send()
         self.app.refresh_activity()
         a = self.app.state()["activity"]
-        self.assertEqual(("done", 0), (a["state"], a["files_left"])); self.assertIn("2TB", a["line"])
+        self.assertEqual(("done", 0), (a["state"], a["files_left"])); self.assertIn("Computer", a["line"]); self.assertNotIn("2TB", a["line"])
 
     def test_a_show_card_groups_its_video_and_audio_and_says_where_each_copy_is(self):
         show = self._auto_setup(archive=True)
@@ -895,6 +901,282 @@ class AppTests(unittest.TestCase):
         card = self.app.shows_view()[0]
         self.assertTrue(all(v["mac"] == "2tb" and not v["pi"] for v in card["video"]))   # moved: listed from the record
         self.assertEqual("2tb", card["audio"]["mac"]); self.assertEqual("safe", card["status"])
+
+    def _sparse(self, path, nbytes):
+        with open(path, "wb") as fh:
+            fh.seek(nbytes - 1); fh.write(b"\0")
+
+    def test_a_show_card_carries_the_length_of_the_set_the_longest_of_its_files(self):
+        """2026-11-30 (the owner): the length sits by the title so it shows folded; every source should be the same length."""
+        show = self._auto_setup(archive=True)
+        os.makedirs(os.path.join(show, "20261124-212149 Audio"))
+        for ch in (1, 2):
+            self._sparse(os.path.join(show, "20261124-212149 Audio", f"Ch{ch:02d}.wav"), 44 + 144000 * 90)       # 90 s of 48 kHz 24-bit mono
+        lens = {"Front.ts": 92.0, "VS_20261124_212152.mp4": 91.0}
+        self.app.probe_len = lambda path: lens.get(os.path.basename(path))
+        card = self.app.shows_view()[0]
+        self.assertEqual(92.0, card["length_s"]); self.assertFalse(card["lengths_differ"])
+        self.assertEqual({92.0, 91.0}, {v["dur_s"] for v in card["video"]})
+        self.assertAlmostEqual(90.0, card["audio"]["length_s"], places=2)
+
+    def test_a_source_much_shorter_than_the_rest_is_flagged_but_a_guest_never_is(self):
+        show = self._auto_setup(archive=True)
+        lens = {"Front.ts": 120.0, "VS_20261124_212152.mp4": 60.0}
+        self.app.probe_len = lambda path: lens.get(os.path.basename(path))
+        self.assertTrue(self.app.shows_view()[0]["lengths_differ"])                   # a phone that recorded half the show
+        lens["VS_20261124_212152.mp4"] = 115.0
+        open(os.path.join(show, "guest-ab12.ts"), "wb").write(b"g" * 1000); lens["guest-ab12.ts"] = 20.0
+        self.assertFalse(self.app.shows_view()[0]["lengths_differ"])                  # 5 s apart is fine; a guest visit is shorter by nature
+
+    def test_the_sets_own_start_and_stop_give_a_length_when_no_file_can_be_measured(self):
+        self._auto_setup(archive=True)
+        self.app.probe_len = lambda path: None
+        self.app.s.setdefault("sets", {})["20261124-212149"] = {"start": 1000.0, "stop": 1112.0, "band": "", "where": ""}
+        self.assertEqual(112.0, self.app.shows_view()[0]["length_s"])
+
+    def test_measuring_is_remembered_and_never_more_than_a_few_files_per_refresh(self):
+        show = self._auto_setup(archive=True)
+        calls = []
+        self.app.probe_len = None                                                      # the real one: patched below at its ffprobe call
+        self.app._probe_ffprobe = lambda path: (calls.append(path) or 10.0)
+        old = time.time() - 3600
+        for dp, _, fn in os.walk(os.path.dirname(self.rec_root)):
+            for n in fn:
+                os.utime(os.path.join(dp, n), (old, old))                                  # files that are no longer growing
+        self.app.shows_view(); n = len(calls)
+        self.app.shows_view()
+        self.assertGreater(n, 0)
+        self.assertEqual(n, len(calls))                                                 # the second look measured nothing again
+        self.assertLessEqual(n, 4)
+
+    def test_a_show_that_is_all_on_computer_is_kept_in_the_archive_with_its_file_names_after_the_files_move_on(self):
+        """2026-11-30 (the owner): once a set is on the 2TB it leaves the list; the archive only tracks which sets we did and their file names."""
+        show = self._auto_setup(archive=True)
+        os.makedirs(os.path.join(show, "20261124-212149 Audio"))
+        for ch in (1, 2):
+            open(os.path.join(show, "20261124-212149 Audio", f"Ch{ch:02d}.wav"), "wb").write(b"w" * 1000)
+        self.assertEqual([], self.app.files_view()["archive"])                           # not on Computer yet: not archived
+        self.app.auto_send_tick(); self._wait_send()
+        [a] = self.app.files_view()["archive"]
+        self.assertEqual("20261124-212149", a["id"]); self.assertEqual(2, a["channels"])
+        self.assertIn("Front.ts", a["files"]); self.assertTrue(any(f.endswith(".mp4") for f in a["files"]))
+        self.assertFalse(os.path.exists(os.path.join(show, "Front.ts")))                 # the Pi let go of it, the archive remembers it
+        self.assertEqual(1, len(self.app.files_view()["archive"]))
+        self.assertIn("20261124-212149", self.app.s["archive"])                          # saved with the settings, so a restart keeps it
+
+    def test_the_archive_keeps_a_show_the_cards_no_longer_list(self):
+        self.app.s["archive"] = {"20260101-100000": {"id": "20260101-100000", "title": "Old set", "when": "Thu 1 Jan", "length_s": 60.0, "files": ["a.mp4"], "channels": 0}}
+        self.assertEqual(["Old set"], [x["title"] for x in self.app.files_view()["archive"]])
+
+    def test_a_show_still_on_a_phone_is_never_archived(self):
+        self._auto_setup(archive=True)
+        self.app.report(rep("a", recording=False, files=[{"id": 9, "name": "VS_20261124_212151.mp4", "size": 30_000_000, "t": 1}]), "1.2.3.4")
+        self.assertEqual([], self.app.files_view()["archive"])
+
+    # --- 2026-11-30 (the owner): Delete set -------------------------------------------------------------------------------------------
+    SET = "20261124-212149"
+
+    def _phone_with_files(self, *names):
+        files = [{"id": 100 + i, "name": n, "size": 30_000_000, "t": 1} for i, n in enumerate(names)]
+        return self.app.report(rep("a", recording=False, files=files), "1.2.3.4")
+
+    def test_delete_set_moves_the_pis_files_to_the_trash_and_the_set_leaves_every_list(self):
+        show = self._auto_setup(archive=False)
+        self.app.s["archive"][self.SET] = {"id": self.SET, "title": "x", "when": "", "length_s": None, "files": [], "channels": 0}
+        r = self.app.delete_set(self.SET)
+        self.assertFalse(os.path.exists(os.path.join(show, "Front.ts"))); self.assertFalse(os.path.exists(self.vid))
+        self.assertEqual([self.SET], [e["show"] for e in self.app.trash.entries()])
+        self.assertEqual(2, r["trashed"])
+        self.assertNotIn(self.SET, [c["id"] for c in self.app.shows_view()])
+        self.assertNotIn(self.SET, [x["id"] for x in self.app.files_view()["archive"]])
+        self.assertNotIn(self.SET, self.app._shows_on_drive())                          # no empty folder is left to list
+        self.assertTrue(os.path.isdir(os.path.dirname(self.rec_root)))
+
+    def test_delete_set_never_touches_what_is_on_computer(self):
+        self._auto_setup(archive=True)
+        self.app.auto_send_tick(); self._wait_send()
+        landed = self._landed(); self.assertTrue(landed)
+        self.app.delete_set(self.SET)
+        self.assertEqual(landed, self._landed())
+
+    def test_delete_set_is_refused_while_that_show_is_recording(self):
+        self._auto_setup(archive=True)
+        self.app._show_t0 = autosend_start(self.SET); self.app.s["show"] = True
+        with self.assertRaises(ValueError):
+            self.app.delete_set(self.SET)
+
+    def test_an_online_phone_is_told_to_delete_that_sets_files_and_nothing_else(self):
+        self._auto_setup(archive=True)
+        self._phone_with_files("VS_20261124_212151.mp4", "VS_20261124_230000.mp4")      # the second is hours after the set
+        self.app.delete_set(self.SET)
+        cmds = self.app.report(rep("a", recording=False, files=[{"id": 100, "name": "VS_20261124_212151.mp4", "size": 30_000_000, "t": 1},
+                                                                 {"id": 101, "name": "VS_20261124_230000.mp4", "size": 30_000_000, "t": 1}]), "1.2.3.4")["commands"]
+        dels = [(c["id"], c["force"]) for c in cmds if c["cmd"] == "delete"]
+        self.assertEqual([("100", "1")], dels)
+
+    def test_a_phone_that_comes_back_later_is_cleaned_quietly_and_the_set_shows_nowhere(self):
+        self._auto_setup(archive=True)
+        self.app.delete_set(self.SET)                                                    # the phone is not here
+        self.assertEqual([], [c["id"] for c in self.app.shows_view() if c["id"] == self.SET])
+        cmds = self._phone_with_files("VS_20261124_212151.mp4")["commands"]
+        self.assertEqual(["100"], [c["id"] for c in cmds if c["cmd"] == "delete"])
+        view = self.app.files_view()
+        self.assertFalse([c for c in view["shows"] if c["id"].startswith("Other")])    # and it does not turn up as 'Phone videos from no set'
+        self.assertNotIn(self.SET, [c["id"] for c in view["shows"]])
+
+    def test_files_of_a_deleted_set_are_never_copied_from_a_phone(self):
+        self._auto_setup(archive=True)
+        self.app.delete_set(self.SET)
+        self.app.s["sync_until"] = 1e12
+        self.assertEqual(0, self.app._gate("a", {"name": "VS_20261124_212151.mp4"}))
+        self.assertNotEqual(0, self.app._gate("a", {"name": "VS_20261124_230500.mp4"}))   # a later file is not touched by it
+
+    def test_a_deleted_sets_window_ends_with_the_set_not_three_hours_later(self):
+        self._auto_setup(archive=True)
+        self.app.s.setdefault("sets", {})[self.SET] = {"start": autosend_start(self.SET), "stop": autosend_start(self.SET) + 600, "band": "", "where": ""}
+        self.app.delete_set(self.SET)
+        tb = self.app.s["deleted_sets"][self.SET]
+        self.assertEqual(autosend_start(self.SET) - 120, tb["from"]); self.assertEqual(autosend_start(self.SET) + 600 + 300, tb["to"])
+
+    def test_undo_puts_the_pis_files_back_and_stops_the_phones_being_cleaned(self):
+        show = self._auto_setup(archive=False)
+        self.app.delete_set(self.SET)
+        self.assertEqual("", self.app.undo_delete_set(self.SET))
+        self.assertTrue(os.path.exists(os.path.join(show, "Front.ts"))); self.assertTrue(os.path.exists(self.vid))
+        self.assertNotIn(self.SET, self.app.s.get("deleted_sets", {}))
+        self.assertEqual([], [c for c in self._phone_with_files("VS_20261124_212151.mp4")["commands"] if c["cmd"] == "delete"])
+        self.assertIn(self.SET, [c["id"] for c in self.app.shows_view()])
+
+    def test_the_files_sheet_lists_recent_deletes_with_their_undo_time(self):
+        self._auto_setup(archive=False)
+        self.app.delete_set(self.SET)
+        [d] = self.app.files_view()["deleted"]
+        self.assertEqual(self.SET, d["show"]); self.assertEqual(2, d["count"]); self.assertAlmostEqual(24 * 3600, d["expires_in_s"], delta=5)
+
+    def test_the_preview_names_what_is_not_on_computer_yet(self):
+        self._auto_setup(archive=True)
+        self._phone_with_files("VS_20261124_212151.mp4")
+        p = self.app.delete_preview(self.SET)
+        self.assertEqual(2, p["pi_files"]); self.assertEqual(1, p["phone_files"])
+        self.assertTrue({"Front.ts", "VS_20261124_212151.mp4"} <= {x["name"] for x in p["not_copied"]})
+        self.app.auto_send_tick(); self._wait_send()
+        self.assertEqual([], [x for x in self.app.delete_preview(self.SET)["not_copied"] if x["name"] in ("Front.ts", "VS_20261124_212152.mp4")])
+
+    def test_old_tombstones_expire_but_a_fresh_one_does_not(self):
+        self.app.s["deleted_sets"] = {"20260101-100000": {"from": 0, "to": 1, "t": self.t[0] - 181 * 86400, "title": "old"},
+                                      "20261124-212149": {"from": 0, "to": 1, "t": self.t[0] - 5 * 86400, "title": "new"}}
+        self.app.expire_tombstones()
+        self.assertEqual(["20261124-212149"], list(self.app.s["deleted_sets"]))
+
+    # --- 2026-11-30: the reminder list survives a restart and a phone that stays away ------------------------------------------------
+    def _restarted(self):
+        """The Pi's service starts again: same settings file, a registry that has heard from no phone yet."""
+        return App(self.path, self.eng, Registry(now=lambda: self.t[0]), self.audio, assets_dir=os.path.join(self.dir, "assets"),
+                   now=lambda: self.t[0], srt_base=9000)
+
+    def test_a_phone_that_has_not_checked_in_since_a_restart_still_keeps_its_show_on_the_list(self):
+        """the owner: the list reminds him of every show with ANY file still on a phone or the Pi. The registry is only in memory."""
+        self._auto_setup(archive=True)
+        self._phone_with_files("VS_20261124_212151.mp4")
+        app2 = self._restarted()
+        app2.engine.recorder = self.app.engine.recorder
+        self.assertEqual([], app2.registry.ids())                                       # nobody has reported yet
+        items = [x for x in app2._phone_items() if x["name"] == "VS_20261124_212151.mp4"]
+        self.assertEqual(1, len(items)); self.assertTrue(items[0]["away"]); self.assertEqual("a", items[0]["pid"])
+        card = next(c for c in app2.shows_view() if c["id"] == self.SET)
+        self.assertTrue(any(v["phone"] and v["name"] == "VS_20261124_212151.mp4" for v in card["video"]))
+        self.assertEqual("on_phones", card["status"])                                   # and it is not 'done': a file is still out there
+
+    def test_a_file_that_left_the_phone_leaves_the_ledger(self):
+        self._phone_with_files("VS_20261124_212151.mp4", "VS_20261124_212152.mp4")
+        self.assertEqual(2, len(self.app.s["ledger"]["a"]["files"]))
+        self._phone_with_files("VS_20261124_212152.mp4")                                 # the first was deleted or copied and verified
+        self.assertEqual(["VS_20261124_212152.mp4"], [f["name"] for f in self.app.s["ledger"]["a"]["files"].values()])
+        self.app.report(rep("a", recording=False, files=[]), "1.2.3.4")
+        self.assertNotIn("a", self.app.s["ledger"])
+
+    def test_the_ledger_is_saved_only_when_it_changes_and_never_holds_a_deleted_sets_files(self):
+        saves = []; real = self.app._save
+        self.app._save = lambda *a, **k: (saves.append(1), real(*a, **k))[1]
+        self._phone_with_files("VS_20261124_212151.mp4"); n = len(saves)
+        self._phone_with_files("VS_20261124_212151.mp4"); self._phone_with_files("VS_20261124_212151.mp4")
+        self.assertEqual(n, len(saves))
+        self.app.s["deleted_sets"] = {self.SET: {"from": autosend_start(self.SET) - 120, "to": autosend_start(self.SET) + 900, "t": 1.0, "title": "x"}}
+        self._phone_with_files("VS_20261124_212151.mp4")
+        self.assertNotIn("a", self.app.s["ledger"])
+
+    def test_forgetting_a_phone_drops_its_ledger_too(self):
+        self._phone_with_files("VS_20261124_212151.mp4")
+        self.t[0] += 10 ** 6                                                              # long gone
+        self.assertTrue(self.app.forget_angle("a"))
+        self.assertNotIn("a", self.app.s.get("ledger", {}))
+
+    # --- 2026-11-30 review fixes ---------------------------------------------------------------------------------------------------
+    def test_delete_set_queues_nothing_for_a_phone_that_is_away_so_nothing_arrives_in_a_later_show(self):
+        self._auto_setup(archive=True)
+        self._phone_with_files("VS_20261124_212151.mp4")
+        self.t[0] += 600                                                                  # the phone leaves the Wi-Fi
+        self.app.delete_set(self.SET)
+        self.assertEqual([], [c for c in self.app.registry.take("a") if c.get("cmd") == "delete"])     # nothing waits in the queue
+        self.assertEqual(["100"], [c["id"] for c in self._phone_with_files("VS_20261124_212151.mp4")["commands"] if c["cmd"] == "delete"])   # it is told when it is back
+
+    def test_a_phone_low_on_room_still_does_not_copy_a_deleted_sets_files(self):
+        self._auto_setup(archive=True)
+        self.app.delete_set(self.SET)
+        x = {"name": "VS_20261124_212151.mp4", "id": 1, "size": 10, "t": 1}
+        self.app.collector.blocked = lambda pid, f: bool(self.app._tombstoned(f))
+        self.app.report(rep("a", recording=False, battery_pct=90, storage_minutes_left=5, files=[x]), "1.2.3.4")
+        self.assertFalse(self.app.collector._allowed("a", x))                             # 'roomy enough' must not override a deleted set
+
+    def test_delete_set_refuses_what_is_not_a_real_set_or_has_no_drive(self):
+        self._auto_setup(archive=True)
+        for bad in ("Other 2026-11-24", "nonsense", "../x"):
+            with self.assertRaises(ValueError):
+                self.app.delete_set(bad)
+        self.assertNotIn("Other 2026-11-24", self.app.s.get("deleted_sets", {}))
+        self.app.engine.recorder = type("R", (), {"root": ""})()
+        with self.assertRaises(ValueError):
+            self.app.delete_set(self.SET)                                                  # no drive: not hidden, not tombstoned
+        self.assertEqual({}, self.app.s.get("deleted_sets", {}))
+
+    def test_a_stale_show_ending_does_not_count_every_phone_as_having_missed_it(self):
+        self.app.report(rep("a", recording=False), "1.2.3.4")
+        self.app.s["show"] = True; self.app.s["show_started"] = self.t[0] - 7200; self.app.s["alive_at"] = self.t[0] - 3600
+        self.app.resume_after_restart()
+        self.assertEqual(0, self.app.s["angles"]["a"].get("missed_shows", 0))
+
+    def test_the_last_seen_time_never_predates_the_start_of_the_show_it_belongs_to(self):
+        self.app.s["show"] = True; self.app.s["show_started"] = self.t[0] - 5; self.app.s["alive_at"] = self.t[0] - 7200   # the PREVIOUS show's heartbeat
+        self.assertEqual("resumed", self.app.resume_after_restart())
+
+    def test_a_phone_forgotten_after_missed_shows_leaves_the_ledger_too(self):
+        self._phone_with_files("VS_20261124_212151.mp4")
+        self.app._drop_guest("a")
+        self.assertNotIn("a", self.app.s.get("ledger", {}))
+
+    def test_a_growing_file_and_the_show_being_recorded_are_not_measured_and_the_cache_is_capped(self):
+        show = self._auto_setup(archive=True)
+        calls = []; self.app._probe_ffprobe = lambda path: (calls.append(path) or 10.0)
+        fresh = os.path.join(show, "Front.ts")                                             # modified just now: still growing
+        old = time.time() - 3600
+        os.utime(self.vid, (old, old))
+        self.app.shows_view()
+        self.assertNotIn(fresh, calls); self.assertIn(self.vid, calls)
+        calls.clear(); self.app.s["show"] = True; self.app._show_t0 = autosend_start(self.SET)
+        self.app._len_cache.clear(); self.app.shows_view()
+        self.assertEqual([], calls)                                                        # the show being recorded is never probed
+        self.app._len_cache.update({("p%d" % i, 1, 1): 1.0 for i in range(2000)})
+        extra = self.vid.replace("212152", "212199"); open(extra, "wb").write(b"v" * 10); os.utime(extra, (old, old))
+        self.app._probes_left = 1; self.app._length_of(extra)                               # a NEW measurement is what trims the cache
+        self.assertLessEqual(len(self.app._len_cache), self.app.LEN_CACHE_MAX)
+
+    def test_the_audio_length_adds_up_the_parts_of_a_channel_after_a_resume_or_a_rotation(self):
+        show = self._auto_setup(archive=True)
+        a = os.path.join(show, "20261124-212149 Audio"); os.makedirs(a)
+        for n in ("Ch01.wav", "Ch01-r2.wav", "Ch01-3.wav"):
+            self._sparse(os.path.join(a, n), 44 + 144000 * 30)
+        self.app.probe_len = lambda path: None
+        self.assertAlmostEqual(90.0, self.app.shows_view()[0]["audio"]["length_s"], places=1)
 
     def test_a_phone_file_that_went_straight_to_the_mac_shows_in_its_show_card(self):
         """2026-11-24: the Moto sent five files straight to the 2TB; the cards only knew the Pi's drive."""
@@ -3367,6 +3649,51 @@ class DriveTests(unittest.TestCase):
         self.app.drives_update([self.pi()])
         self.assertEqual("", self.app.state()["pi_record"]["why"]); self.assertIsNotNone(self.rec.show)
         self.assertTrue(self.app.state()["pi_record"]["on"])
+
+    class _Desk:
+        def __init__(self): self.calls = []
+        def start(self, folder): self.calls.append(("start", folder)); return ""
+        def stop(self): self.calls.append(("stop",))
+        def status(self): return {"running": bool(self.calls and self.calls[-1][0] == "start")}
+
+    def test_a_show_still_on_after_a_restart_gets_its_desk_audio_back_when_the_drive_appears(self):
+        """2026-11-30 (the owner): if the Pi restarts mid-show, recording RESUMES; before, only the picture came back, the 32 channels did not."""
+        desk = self._Desk(); self.app.multitrack = desk
+        self.app.drives.sd_root = ""
+        self.app.s["show"] = True; self.app.s["show_started"] = self.app.now() - 30        # what the settings file says after the restart
+        self.app.drives_update([self.pi()])
+        self.assertIsNotNone(self.rec.show)
+        starts = [c for c in desk.calls if c[0] == "start"]
+        self.assertEqual(1, len(starts))
+        self.assertEqual(os.path.join(self.rec.dir, os.path.basename(self.rec.dir) + " Audio"), starts[0][1])
+
+    def test_a_restart_after_a_long_gap_ends_the_stale_show_and_a_short_gap_keeps_it(self):
+        self.app.s["show"] = True; self.app.s["show_started"] = self.app.now() - 7200; self.app.s["alive_at"] = self.app.now() - 3600
+        started, seen = self.app.s["show_started"], self.app.s["alive_at"]
+        self.app.s.setdefault("sets", {})[setnames.stamp(started)] = {"start": started, "stop": None, "band": "", "where": ""}
+        self.assertEqual("ended", self.app.resume_after_restart())                         # an hour of silence: nobody is filming any more
+        self.assertFalse(self.app.s["show"])
+        self.assertEqual(seen, self.app.s["sets"][setnames.stamp(started)]["stop"])        # its end is when the Pi was last seen, not when we noticed
+        self.app.s["show"] = True; self.app.s["show_started"] = self.app.now() - 600; self.app.s["alive_at"] = self.app.now() - 60
+        self.assertEqual("resumed", self.app.resume_after_restart())
+        self.assertTrue(self.app.s["show"]); self.assertEqual(self.app.s["show_started"], self.app._show_t0)   # so a later Stop records its end
+        self.app.s["show"] = False
+        self.assertEqual("", self.app.resume_after_restart())                              # no show: nothing to do
+
+    def test_a_show_with_no_heartbeat_at_all_falls_back_to_when_it_started(self):
+        self.app.s["show"] = True; self.app.s["show_started"] = self.app.now() - 30; self.app.s.pop("alive_at", None)
+        self.assertEqual("resumed", self.app.resume_after_restart())
+        self.app.s["show_started"] = self.app.now() - 3 * 3600
+        self.assertEqual("ended", self.app.resume_after_restart())
+
+    def test_the_heartbeat_is_written_only_while_a_show_is_on_and_not_every_second(self):
+        self.app.beat(); self.assertIsNone(self.app.s.get("alive_at"))
+        self.app.s["show"] = True
+        self.app.beat(); self.assertEqual(self.t[0], self.app.s["alive_at"])
+        written = self.t[0]; self.t[0] += 5; self.app.beat()
+        self.assertEqual(written, self.app.s["alive_at"])                                  # settings are rewritten at most every HEARTBEAT_S
+        self.t[0] += 40; self.app.beat()
+        self.assertEqual(self.t[0], self.app.s["alive_at"])
 
     def test_an_approved_guest_drive_comes_before_the_sd_card_but_a_new_one_is_never_used(self):
         self.app.drives_update([self.guest(mount=self.guest_mnt)])

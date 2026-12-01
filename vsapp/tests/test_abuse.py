@@ -16,7 +16,7 @@ POSTS = ["/api/pick", "/api/hold", "/api/release", "/api/zoom", "/api/zoom/move"
          "/api/film_code", "/api/phone/report", "/api/phone/poll", "/api/phone/snapshot?id=x", "/join/whip?id=guest-abcd", "/join/leave?id=guest-abcd",
          "/film/upload/start", "/film/upload/chunk", "/film/upload/chunk?token=x&offset=0", "/film/upload/chunk?token=x&offset=-1", "/api/pin/set",
          "/api/pin/login", "/api/delete", "/api/collect", "/api/mac", "/api/needs/snooze", "/api/send/start", "/api/send/cancel", "/api/stop_collect",
-         "/api/drive/approve", "/api/drive/ignore", "/api/drive/preview", "/api/drive/format"]
+         "/api/drive/approve", "/api/drive/ignore", "/api/drive/preview", "/api/drive/format", "/api/set/preview", "/api/set/delete", "/api/set/undo"]
 
 
 class AbuseTests(unittest.TestCase):

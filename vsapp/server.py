@@ -617,6 +617,17 @@ def make_handler(app):
                         return
                     n = app.delete_files(str(body["id"]), ids, body.get("force") is True)
                     return self._send(200, {"ok": True, "queued": n, "state": app.state()})
+                elif path == "/api/set/preview":                       # what Delete set would remove (read only, no PIN)
+                    return self._send(200, {"ok": True, "preview": app.delete_preview(str(body.get("show", "")))})
+                elif path == "/api/set/delete":
+                    if self._pin_denied(body):
+                        return
+                    r = app.delete_set(str(body.get("show", "")))
+                    return self._send(200, {"ok": True, "result": r, "state": app.state()})
+                elif path == "/api/set/undo":                          # puts the Pi's files back while they are in the trash: never destructive
+                    why = app.undo_delete_set(str(body.get("show", "")))
+                    if why:
+                        return self._send(409, {"error": why})
                 elif path == "/api/purge":
                     if self._pin_denied(body):
                         return

@@ -14,9 +14,9 @@ const src = fs.readFileSync(process.argv[1], "utf8");
 const grab = (re) => { const m = src.match(re); if (!m) throw new Error("not found: " + re); return m[0]; };
 const fn = name => grab(new RegExp("function " + name + "\\([^)]*\\)\\{[\\s\\S]*?\\n\\}\\n"));
 const line = name => grab(new RegExp("const " + name + " = [^\\n]*\\n"));
-const code = [line("esc"), line("gb"), line("mbps"), line("driveLevel"), "const driveLook = {};", fn("dur"), fn("fileChip"), fn("battIcon"),
+const code = [line("esc"), line("gb"), line("mbps"), line("driveLevel"), "const driveLook = {};", fn("dur"), fn("fileChip"), fn("battIcon"), fn("fmtLen"), fn("fmtLeft"),
               fn("diskIcon"), "const filesOpen = new Set(); let macFormOpen = false;", fn("driveSummary"), fn("drivesHtml"), fn("filesHtml"),
-              line("foldOpen"), fn("nowHtml"), fn("videoGroups"), fn("showCardsHtml"),
+              line("foldOpen"), fn("nowHtml"), fn("videoGroups"), fn("showCardsHtml"), fn("archiveHtml"), fn("deletedHtml"),
               "let curNaming = {}; let newBandOpen = false; const ticked = new Set(); let renameBand = null;",
               fn("bandChips"), fn("namingHtml"), fn("renameBarHtml")].join("\n");
 const must = (h, want) => { if (!h.includes(want)) throw new Error("missing: " + want + "\n---\n" + h); };
@@ -63,7 +63,7 @@ class FilesMenuTests(unittest.TestCase):
                             venues: ["Venue A", "Kilowatt"], recording: null};
             const shows = [{id: "20261124-212149", title: "Rourke at Venue A", when: "Tue 24 Nov, 21:21", set: "2026-11-24 Venue A", video: [], audio: null, status: "on_pi"},
                            {id: "Other 2026-11-24", title: "Phone videos from no set", when: "", set: "", video: [], audio: null, status: "on_pi"}];
-            let h = files({mode: "logo"}, {naming, shows});
+            let h = files({mode: "logo"}, {naming, shows}, [], Object.assign({}, OPEN, {"set:20261124-212149": true}));
             must(h, "Next set"); must(h, 'class="nchip on" data-nb="Rourke"'); must(h, 'data-nb="Band AeBungus"'); must(h, "<small>logo</small>");
             must(h, 'value="Venue A"'); must(h, '<option value="Kilowatt">'); must(h, "Logo and backdrop"); must(h, "New band");
             must(h, "Rourke at Venue A"); must(h, "📁 2026-11-24 Venue A"); must(h, 'data-tick="20261124-212149"'); mustNot(h, 'data-tick="Other');
@@ -118,21 +118,75 @@ class FilesMenuTests(unittest.TestCase):
             must(h, "Pabsy at Venue A · Pixel 8a → PI RECORD"); must(h, "38%"); must(h, "31 MB/s"); must(h, ">Pause<"); must(h, "SHOWS");
             must(h, "Start syncing");                                         // a set has not been started
             must(h, 'data-prio="s1"'); must(h, 'data-prio="s0"'); mustNot(h, 'data-prio="s2"');   // nothing to prioritize on a finished set
-            must(h, "Multitrack audio package · 24 channels"); must(h, "62%"); must(h, "113 tiny gaps");
-            must(h, "Pixel 8a · 2 videos · 14 GB"); must(h, "copying 38%"); must(h, "on the phone only"); must(h, "not started");
-            mustNot(h, "Desk audio"); mustNot(h, "safe</span>"); mustNot(h, "Show over");
-            // a finished set is folded, one that is waiting or copying is open
-            mustNot(h, "Multitrack audio package · 32"); 
+            must(h, "not started"); must(h, "copying");
+            // 2026-11-30 (the owner): every set starts folded, a finished one included; the title row carries what matters
+            mustNot(h, "Multitrack audio package"); mustNot(h, "Pixel 8a · 2 videos"); mustNot(h, "VIDEO</div>");
+            const o = files({mode: "logo"}, {shows, now, activity: {state: "copying", line: "Copying", paused: false}}, [],
+                            Object.assign({}, OPEN, {"set:s1": true, "set:s0": true}));
+            must(o, "Multitrack audio package · 24 channels"); must(o, "62%"); must(o, "113 tiny gaps");
+            must(o, "Pixel 8a · 2 videos · 14 GB"); must(o, "copying 38%"); must(o, "on the phone only");
+            mustNot(o, "Desk audio"); mustNot(o, "safe</span>"); mustNot(o, "Show over");
+            mustNot(o, "Multitrack audio package · 32");                      // the finished one was not opened
             mustNot(h, "Pi SD card ready"); mustNot(h, "clip1.mov");
-            const none = files({mode: "logo"}, {shows: [{id: "s3", title: "x", state: "waiting", status: "on_pi", video: [], audio: null}]}, [], {});
+            const none = files({mode: "logo"}, {shows: [{id: "s3", title: "x", state: "waiting", status: "on_pi", video: [], audio: null}]}, [],
+                               Object.assign({}, OPEN, {"set:s3": true}));
             must(none, "No multitrack audio recorded"); mustNot(none, "Start syncing");
+        """)
+
+    def test_the_length_of_a_set_sits_by_its_title_even_when_the_set_is_folded(self):
+        """2026-11-30 (the owner): the length tells a lot at a glance, and every source should match: flag the ones that do not."""
+        self.check(r"""
+            const mk = (id, extra) => Object.assign({id, title: "T" + id, when: "Sun 29 Nov", state: "held", status: "on_pi", video: [], audio: null}, extra);
+            const h = files({mode: "logo"}, {shows: [mk("a", {length_s: 112}), mk("b", {length_s: 3750.4, lengths_differ: true}), mk("c", {length_s: null}),
+                                                      mk("d", {length_s: 59.6})]}, [], {});
+            must(h, "1:52"); must(h, "1:02:30"); must(h, "1:00");                     // 112 s, 3750 s, and 59.6 s rounds up rather than showing 0:60
+            mustNot(h, "NaN"); mustNot(h, "null");
+            must(h, "lengths differ");                                                // only on the set that has it
+            if (h.split("lengths differ").length !== 2) throw new Error("the chip should show once");
+            mustNot(h, "Multitrack audio package");                                   // and the set is still folded
+            const o = files({mode: "logo"}, {shows: [mk("e", {length_s: 100, video: [{source: "Pixel 8a", name: "a.mp4", size_gb: 1, mac: null, pi: true, dur_s: 98},
+                                                                          {source: "USB camera", name: "usb.ts", size_gb: 1, mac: null, pi: true, dur_s: null}]})]}, [],
+                            Object.assign({}, OPEN, {"set:e": true}));
+            must(o, "1:38");                                                          // a row shows its own length when it is known
+        """)
+
+    def test_a_finished_set_leaves_the_list_and_lives_in_a_folded_archive(self):
+        self.check(r"""
+            const done = {id: "d", title: "Rourke at Venue A", when: "Sun 29 Nov", state: "done", status: "safe", length_s: 112, video: [], audio: null};
+            const live = {id: "l", title: "Band A at Venue A", when: "Mon 30 Nov", state: "held", status: "on_pi", video: [], audio: null};
+            const arch = [{id: "d", title: "Rourke at Venue A", when: "Sun 29 Nov", length_s: 112, files: ["usb.ts", "Pixel 8a.mp4"], channels: 32},
+                          {id: "o", title: "Old set", when: "Thu 1 Jan", length_s: null, files: ["a.mp4"], channels: 0}];
+            const h = files({mode: "logo"}, {shows: [live, done], archive: arch}, [], {});
+            must(h, "Band A at Venue A"); must(h, "Archive"); must(h, "2 sets");
+            mustNot(h, 'data-fold="set:d"');                                         // the finished set has no card of its own any more
+            mustNot(h, "usb.ts"); mustNot(h, "Old set");                             // and the archive is folded
+            const o = files({mode: "logo"}, {shows: [live, done], archive: arch}, [], Object.assign({}, OPEN, {archive: true}));
+            must(o, "Rourke at Venue A"); must(o, "Old set"); must(o, "usb.ts"); must(o, "Pixel 8a.mp4"); must(o, "1:52"); must(o, "32 channels");
+            mustNot(o, "2TB"); mustNot(o, "Delete");
+            mustNot(files({mode: "logo"}, {shows: [live], archive: []}, [], {}), "Archive");   // nothing archived: no section
+        """)
+
+    def test_an_opened_set_offers_delete_set_and_recent_deletes_offer_undo(self):
+        self.check(r"""
+            const mk = (id, extra) => Object.assign({id, title: "T" + id, when: "Sun 29 Nov", state: "held", status: "on_pi", video: [], audio: null}, extra);
+            const folded = files({mode: "logo"}, {shows: [mk("a")]}, [], {});
+            mustNot(folded, "data-delset");                                           // folded: nothing destructive in reach
+            const o = files({mode: "logo"}, {shows: [mk("a"), mk("Other 2026-11-24")]}, [], Object.assign({}, OPEN, {"set:a": true, "set:Other 2026-11-24": true}));
+            must(o, 'data-delset="a"'); mustNot(o, 'data-delset="Other');             // a group of loose phone videos is not a set
+            const d = files({mode: "logo"}, {shows: [], deleted: [{show: "a", title: "Rourke at Venue A", count: 12, gb: 1.5, expires_in_s: 23 * 3600}]}, [], {});
+            must(d, "Rourke at Venue A"); must(d, 'data-undo="a"'); must(d, "23 h"); must(d, "12 files");
+            mustNot(files({mode: "logo"}, {shows: [], deleted: []}, [], {}), "data-undo");
+            const soon = files({mode: "logo"}, {shows: [], deleted: [{show: "b", title: "x", count: 1, gb: 0, expires_in_s: 40 * 60}]}, [], {});
+            must(soon, "40 min");
         """)
 
     def test_a_set_already_on_the_macs_disk_is_not_called_not_started(self):
         # found live 2026-11-30: five sets on the Mac showed "not started" + Prioritize with nothing left to copy
         self.check(r"""
             const h = files({mode: "logo"}, {shows: [{id: "m", title: "TEST at Venue A", state: "mac", status: "on_mac", video: [], audio: null}]}, [], {});
-            must(h, "on the Mac"); mustNot(h, "not started"); mustNot(h, 'data-prio="m"'); mustNot(h, 'id="syncall"');
+            must(h, "On Computer"); mustNot(h, "on the Mac"); mustNot(h, "2TB"); mustNot(h, "not started"); mustNot(h, 'data-prio="m"'); mustNot(h, 'id="syncall"');
+            must(files({mode: "logo"}, {shows: [{id: "m", title: "TEST at Venue A", state: "mac", status: "on_mac", video: [], audio: null}]}, [],
+                       Object.assign({}, OPEN, {"set:m": true})), "2TB is not plugged in");
         """)
 
     def test_start_syncing_shows_only_while_a_set_waits_and_nothing_says_safe(self):

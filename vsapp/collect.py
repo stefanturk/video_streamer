@@ -224,7 +224,11 @@ class Collector:
         pct, sm = last.get("battery_pct"), last.get("storage_minutes_left")
         return sm is not None and sm < LOW_ROOM_COPY_MIN and (pct is None or pct >= LOW_BATTERY or bool(last.get("charging")))
 
+    blocked = None            # (pid, file) -> True for a file that must never be copied (a deleted set's), even by a phone short of room
+
     def _allowed(self, pid: str, x: dict) -> bool:
+        if self.blocked is not None and self.blocked(pid, x):
+            return False
         return self._level(pid, x) > 0 or self._roomy_enough(pid)
 
     def _fresh(self, p: str) -> bool:

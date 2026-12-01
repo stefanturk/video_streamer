@@ -420,10 +420,16 @@ class RecorderTests(unittest.TestCase):
         self.assertEqual(b"kept", open(os.path.join(old, "Ch05.wav"), "rb").read())
         self.assertEqual(b"new", open(os.path.join(old, "Ch05-recovered.wav"), "rb").read())
 
-    def test_the_show_being_recorded_is_not_touched_by_the_clean_up(self):
-        mine = self.left_over("20261130-100000", data=b"mine")                    # same folder the new recording uses
+    def test_a_show_resumed_after_a_restart_finishes_its_own_leftovers_first_and_never_truncates_them(self):
+        """2026-11-30 (the owner): a Pi that restarts mid-show resumes recording into the same folders. The old run's ChNN.wav.part must not be
+        opened again with 'w+b' (that would empty it): they are finished first, and the new run's file takes a -r2 name."""
+        mine = self.left_over("20261130-100000", data=b"RIFF-the-first-half")           # the same folder the resumed recording uses
         r = self.rec(); self.assertEqual("", r.start(mine))
-        self.assertEqual(["Ch05.wav.part"], [f for f in os.listdir(mine) if f.startswith("Ch05")])
+        self.sock.feed(pkt(0, 5, [321])); self.assertTrue(self.sock.drained())
+        r.stop()
+        self.assertEqual(b"RIFF-the-first-half", open(os.path.join(mine, "Ch05.wav"), "rb").read())
+        self.assertTrue(os.path.exists(os.path.join(mine, "Ch05-r2.wav")))
+        self.assertFalse([f for f in os.listdir(mine) if f.endswith(".part")])
 
     def test_start_again_after_stop_and_stop_twice_is_harmless(self):
         r = self.rec(); r.start(self.folder)

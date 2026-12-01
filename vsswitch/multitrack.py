@@ -194,8 +194,9 @@ class MultitrackRecorder:
     # --- control ----------------------------------------------------------------------------------
     def recover_parts(self, folder: str) -> int:
         """Finish the channel files an earlier, cut-off show left as `ChNN.wav.part` (the service stopped or the power went mid-show; the
-        header is synced every few seconds, so each one plays). Looks only in the other `<show>/<show> Audio` folders beside this show's, never in
-        this one, and never replaces a .wav: a name taken becomes `ChNN-recovered.wav`. Returns how many files it finished."""
+        header is synced every few seconds, so each one plays). Looks in every `<show>/<show> Audio` folder beside this show's AND in this one:
+        at start() nothing of ours is writing yet, and a show resumed after a restart must not reopen (and empty) its own half-written files.
+        Never replaces a .wav: a name taken becomes `ChNN-recovered.wav`. Returns how many files it finished."""
         mine = os.path.dirname(os.path.abspath(folder))
         if os.path.basename(folder.rstrip(os.sep)) != os.path.basename(mine) + " Audio":
             return 0                                                  # not the <show>/<show> Audio layout: not ours to scan
@@ -206,7 +207,7 @@ class MultitrackRecorder:
             return 0
         for show in shows:
             audio = os.path.join(root, show, show + " Audio")
-            if os.path.abspath(audio) == os.path.abspath(folder) or not os.path.isdir(audio):
+            if not os.path.isdir(audio):
                 continue
             for name in sorted(os.listdir(audio)):
                 if not (name.startswith("Ch") and name.endswith(".wav.part")):

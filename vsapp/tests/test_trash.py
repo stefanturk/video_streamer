@@ -81,6 +81,38 @@ class TrashTests(unittest.TestCase):
         self.assertEqual("", self.tr.restore(tid))
         self.assertEqual((b"1", b"2"), (open(a, "rb").read(), open(b, "rb").read()))
 
+    def test_a_put_that_fails_part_way_puts_everything_back_and_reports_nothing_moved(self):
+        a, b = self.make("g/a.wav", b"1"), self.make("g/b.wav", b"2")
+        import shutil as sh
+        real = sh.move; n = []
+        def flaky(src, dst):
+            n.append(1)
+            if len(n) == 2:
+                raise OSError("disk error")
+            return real(src, dst)
+        import vsapp.trash as tm
+        tm.shutil.move = flaky; self.addCleanup(setattr, tm.shutil, "move", real)
+        self.assertEqual("", self.tr.put([a, b], "x"))
+        self.assertEqual((b"1", b"2"), (open(a, "rb").read(), open(b, "rb").read()))
+        self.assertEqual([], self.tr.entries())
+
+    def test_a_restore_that_fails_part_way_can_be_finished_by_asking_again(self):
+        a, b = self.make("g/a.wav", b"1"), self.make("g/b.wav", b"2")
+        tid = self.tr.put([a, b], "x")
+        import vsapp.trash as tm
+        real = tm.shutil.move; n = []
+        def flaky(src, dst):
+            n.append(1)
+            if len(n) == 2:
+                raise OSError("disk error")
+            return real(src, dst)
+        tm.shutil.move = flaky
+        self.assertIn("could not", self.tr.restore(tid))
+        tm.shutil.move = real
+        self.assertEqual("", self.tr.restore(tid))                                         # the one already back is not a clash the second time
+        self.assertEqual((b"1", b"2"), (open(a, "rb").read(), open(b, "rb").read()))
+        self.assertEqual([], self.tr.entries())
+
     def test_a_trash_folder_with_no_list_is_cleared_by_its_age_not_trusted(self):
         os.makedirs(os.path.join(self.base, ".trash", "stray"))
         self.assertEqual([], self.tr.entries())

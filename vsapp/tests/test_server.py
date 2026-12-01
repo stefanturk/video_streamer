@@ -80,6 +80,33 @@ class ServerTests(unittest.TestCase):
         cmds = self.js("/api/phone/report", {"id": "a", "model": "Pixel"})[1]["commands"]
         self.assertEqual([], [c for c in cmds if c["cmd"] in ("delete", "purge")])        # nothing was queued behind the refusal
 
+    # --- 2026-11-30: Delete set ------------------------------------------------------------------------------------------------
+    def a_set_on_the_drive(self):
+        root = os.path.join(tempfile.mkdtemp(), "video_streamer", "guests"); show = os.path.join(root, "20261124-212149")
+        os.makedirs(show); open(os.path.join(show, "usb.ts"), "wb").write(b"x" * 1000)
+        self.app.engine.recorder = type("R", (), {"root": root})()
+        return show
+
+    def test_delete_set_needs_the_pin_and_a_refused_one_does_nothing(self):
+        show = self.a_set_on_the_drive(); self.app.pin_set("4321")
+        for body in ({"show": "20261124-212149"}, {"show": "20261124-212149", "pin": "0000"}):
+            self.assertEqual(403, self.js("/api/set/delete", body)[0])
+        self.assertTrue(os.path.exists(os.path.join(show, "usb.ts"))); self.assertEqual([], self.app.trash.entries())
+        code, r = self.js("/api/set/delete", {"show": "20261124-212149", "pin": "4321"})
+        self.assertEqual(200, code); self.assertEqual(1, r["result"]["trashed"])
+        self.assertFalse(os.path.exists(os.path.join(show, "usb.ts"))); self.assertEqual(1, len(self.app.trash.entries()))
+
+    def test_the_preview_and_the_undo_need_no_pin_and_bad_input_is_refused(self):
+        show = self.a_set_on_the_drive(); self.app.pin_set("4321")
+        code, r = self.js("/api/set/preview", {"show": "20261124-212149"})
+        self.assertEqual(200, code); self.assertEqual(1, r["preview"]["pi_files"])
+        self.assertEqual(400, self.js("/api/set/preview", {"show": "nope"})[0])
+        self.assertEqual(400, self.js("/api/set/delete", {"show": "../x", "pin": "4321"})[0])
+        self.js("/api/set/delete", {"show": "20261124-212149", "pin": "4321"})
+        code, r = self.js("/api/set/undo", {"show": "20261124-212149"})
+        self.assertEqual(200, code); self.assertTrue(os.path.exists(os.path.join(show, "usb.ts")))
+        self.assertEqual(200, self.js("/api/set/undo", {"show": "20261124-212149"})[0])                      # undoing twice is harmless
+
     def test_set_pin_then_the_cookie_unlocks_deleting_and_a_wrong_pin_does_not(self):
         self.assertEqual(400, self.js("/api/pin/set", {"pin": "12"})[0])               # 4 to 8 digits
         code, body, h = self.call("/api/pin/set", {"pin": "4321"})

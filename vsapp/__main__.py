@@ -197,6 +197,7 @@ def main(argv=None):
     if drive_scanner is not None:
         threading.Thread(target=drive_scanner.run, args=(stop,), daemon=True, name="drives").start()
     print(f"host.local on http://localhost:{a.port}  (settings: {settings})", flush=True)
+    print("show after the restart:", app.resume_after_restart() or "none was on", flush=True)       # resume, or end a show nobody has filmed for 10 min
     signal.signal(signal.SIGTERM, lambda *_: stop.set())       # systemd / pkill: shut down cleanly (Docker listeners too)
     try:
         app.run_forever(stop)

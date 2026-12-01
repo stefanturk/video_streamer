@@ -403,6 +403,17 @@ function readyBanner(){
 setInterval(poll, 500); poll();
 
 const fmtAge = a => a == null ? "—" : a < 90 ? Math.round(a) + " s" : Math.round(a/60) + " min";
+// A length in seconds as 1:52 or 1:02:30 ("" when it is not known). 59.6 s is "1:00", never "0:60".
+function fmtLen(s){
+  if (s == null || !isFinite(s) || s <= 0) return "";
+  const t = Math.round(s), h = Math.floor(t / 3600), m = Math.floor(t % 3600 / 60), x = t % 60;
+  return h ? `${h}:${String(m).padStart(2, "0")}:${String(x).padStart(2, "0")}` : `${m}:${String(x).padStart(2, "0")}`;
+}
+// How long an Undo has left: "23 h", "40 min".
+function fmtLeft(s){
+  if (s == null || s <= 0) return "";
+  return s >= 7200 ? Math.round(s / 3600) + " h" : s >= 3600 ? "1 h" : Math.max(1, Math.round(s / 60)) + " min";
+}
 function fmtMin(m){ if (m == null) return ""; if (m >= 120) return (m/60).toFixed(1) + " h"; return Math.round(m) + " min"; }
 const esc = t => String(t).replace(/[&<>"]/g, c => ({"&":"&amp;","<":"&lt;",">":"&gt;",'"':"&quot;"}[c]));
 
@@ -1068,7 +1079,7 @@ function filesHtml(j, mode){
   const gvLine = gv.count > 0 ? `<div class="hint" style="margin-top:6px">📁 ${gv.count} video${gv.count === 1 ? "" : "s"} sent in by guests for this show. They are on the Pi, in guest-uploads/${esc(gv.show)}.</div>` : "";
   const pr = j.pi_record, pir = pr ? `<div class="macbox ${pr.on ? "ok" : ""}"><span class="dot"></span><div style="flex:1"><b>${pr.on ? "The Pi is recording the show" : "The Pi is not recording"}</b><div class="fsum">${pr.on ? "Every stream it receives is saved, also the ones that are not on the TVs." : esc(pr.why || "Starts with the show once a recording drive is set.")}</div></div></div>` : "";
   const sd = j.sending || {};
-  const sendDone = !sd.running && ((sd.verified || []).length || (sd.failed || []).length) ? `<div class="hint" style="margin-top:8px">Last send of “${esc(sd.show)}”: ${(sd.verified || []).length} file${(sd.verified || []).length === 1 ? "" : "s"} verified on the Mac${(sd.deleted || []).length ? `, ${sd.deleted.length} removed from the Pi` : ""}${(sd.failed || []).length ? `. <span class="warnred">${sd.failed.length} failed: ${esc(sd.failed[0][1])}</span>` : ""}${sd.cancelled ? ". Stopped." : ""}</div>` : "";
+  const sendDone = !sd.running && ((sd.verified || []).length || (sd.failed || []).length) ? `<div class="hint" style="margin-top:8px">Last send of “${esc(sd.show)}”: ${(sd.verified || []).length} file${(sd.verified || []).length === 1 ? "" : "s"} verified on Computer${(sd.deleted || []).length ? `, ${sd.deleted.length} removed from the Pi` : ""}${(sd.failed || []).length ? `. <span class="warnred">${sd.failed.length} failed: ${esc(sd.failed[0][1])}</span>` : ""}${sd.cancelled ? ". Stopped." : ""}</div>` : "";
   const sendBox = sd.running ? `<div class="macbox ok" style="margin-top:12px"><span class="dot"></span><div style="flex:1"><b>Sending “${esc(sd.show)}” to the Mac</b><div class="fsum">file ${sd.n} of ${sd.of}: ${esc(sd.file)}</div></div><button class="btn stop" id="sendstop">Stop</button></div>`
     : (sd.can ? `<div class="row" style="margin-top:12px"><button class="btn go" id="sendshow" data-show="${esc(sd.last_show)}">Send “${esc(sd.last_show)}” to the Mac</button><button class="btn" id="sendclear" data-show="${esc(sd.last_show)}" title="Sends it, then removes the Pi's copy of each file the Mac has verified">Send, then clear the Pi's copy</button></div>` : "") + sendDone;
   // 2026-11-30 (the owner): copying waits for him. On top: what is moving now, and Start syncing; then the shows (Prioritize one set); the rest is folded.
@@ -1079,7 +1090,7 @@ function filesHtml(j, mode){
   const waiting = (j.shows || []).some(c => c.state === "held") || (j.activity && j.activity.state === "held");
   const syncBtn = waiting ? `<button class="btn go big" id="syncall">Start syncing</button>` : "";
   return `<h2>Files</h2>${gvLine}` + nowHtml(j, syncBtn) + drivesHtml(j.drives, "cards") + renameBarHtml() +
-    `<div class="folder">SHOWS</div>` + showCardsHtml(j.shows) +
+    `<div class="folder">SHOWS</div>` + showCardsHtml((j.shows || []).filter(c => c.state !== "done")) + deletedHtml(j.deleted) + archiveHtml(j.archive) +
     fold("naming", "Name the next set", namingHtml(), false) +
     fold("phones", `Phones (${j.phones.length})`, phones, phonesNeed) + fold("more", "Destinations and drives", more, destNeed) +
     `<div class="row" style="margin-top:14px"><button class="btn" style="margin-left:auto" onclick="closeSheet()">Done</button></div>`;
@@ -1133,23 +1144,37 @@ function videoGroups(sh){
     if (cp.length) chip = `<span class="fchip copying">copying ${Math.round(cp.reduce((a, v) => a + (v.pct || 0), 0) / cp.length)}%</span>`;
     else if (vs.some(v => v.phone)) chip = `<span class="fchip ${vs.some(v => v.state === "queued") ? "queued" : "todo"}">${vs.some(v => v.state === "queued") ? "waiting" : "on the phone only"}</span>`;
     else if (vs.some(v => !v.mac)) chip = `<span class="fchip queued">on PI RECORD</span>`;
-    else chip = vs.every(v => v.mac === "2tb") ? `<span class="fchip safe">on the 2TB ✓</span>` : `<span class="fchip queued">on the Mac</span>`;
-    return `<div class="frow"><span class="fn">${esc(src)} · ${vs.length} video${vs.length === 1 ? "" : "s"} · ${gbs.toFixed(gbs >= 10 ? 0 : 1)} GB</span>${chip}</div>`;
+    else chip = vs.every(v => v.mac === "2tb") ? `<span class="fchip safe">On Computer ✓</span>` : `<span class="fchip queued">On Computer</span>`;
+    const secs = vs.every(v => v.dur_s) ? fmtLen(vs.reduce((a, v) => a + v.dur_s, 0)) : "";       // a camera's length, when every piece of it is measured
+    return `<div class="frow"><span class="fn">${esc(src)} · ${vs.length} video${vs.length === 1 ? "" : "s"} · ${gbs.toFixed(gbs >= 10 ? 0 : 1)} GB${secs ? " · " + secs : ""}</span>${chip}</div>`;
   }).join("");
+}
+// 2026-11-30 (the owner): a set that is fully On Computer leaves the list; the archive keeps what we did and the file names, folded.
+function archiveHtml(list){
+  if (!list || !list.length) return "";
+  const open = foldOpen["archive"] ?? false;
+  const rows = open ? list.map(a => `<div class="frow"><span class="fn">${esc(a.title)}</span><span class="fsum">${esc(a.when || "")}${fmtLen(a.length_s) ? " · ⏱ " + fmtLen(a.length_s) : ""}${a.channels ? " · " + a.channels + " channels" : ""}</span></div>` +
+    (a.files || []).map(f => `<div class="frow"><span class="fn" style="color:var(--dim);padding-left:14px">${esc(f)}</span></div>`).join("")).join("") : "";
+  return `<div class="fcard"><div class="fhead"><button class="linkbtn setname" data-fold="archive"><b>${open ? "▾" : "▸"} Archive</b></button><span class="fsum">${list.length} set${list.length === 1 ? "" : "s"} on Computer</span></div>${rows}</div>`;
+}
+// Sets deleted in the last day: the Pi's files wait in the trash, so each has an Undo (phone files are already gone).
+function deletedHtml(list){
+  if (!list || !list.length) return "";
+  return list.map(d => `<div class="fcard"><div class="frow"><span class="fn">Deleted: ${esc(d.title)} · ${d.count} file${d.count === 1 ? "" : "s"}</span><span class="fsum">undo for ${fmtLeft(d.expires_in_s)}</span><button class="btn" data-undo="${esc(d.show)}">Undo</button></div></div>`).join("");
 }
 function showCardsHtml(shows){
   return (shows || []).map(sh => {
     const vids = videoGroups(sh) || `<div class="frow"><span class="fn" style="color:var(--dim)">No video</span></div>`;
     const au = sh.audio
-      ? `<div class="frow"><span class="fn">Multitrack audio package · ${sh.audio.channels} channels · ${sh.audio.size_gb} GB${sh.audio.gaps ? ` · <span class="warnred">${sh.audio.gaps} tiny gaps</span>` : ""}</span>${sh.audio.mac === "2tb" ? `<span class="fchip safe">on the 2TB ✓</span>` : sh.state === "copying" && sh.audio.pct ? `<span class="fchip copying">${sh.audio.pct}%</span>` : sh.audio.mac ? `<span class="fchip queued">on the Mac</span>` : `<span class="fchip queued">on PI RECORD</span>`}</div>`
+      ? `<div class="frow"><span class="fn">Multitrack audio package · ${sh.audio.channels} channels · ${sh.audio.size_gb} GB${sh.audio.gaps ? ` · <span class="warnred">${sh.audio.gaps} tiny gaps</span>` : ""}</span>${sh.audio.mac === "2tb" ? `<span class="fchip safe">On Computer ✓</span>` : sh.state === "copying" && sh.audio.pct ? `<span class="fchip copying">${sh.audio.pct}%</span>` : sh.audio.mac ? `<span class="fchip queued">On Computer</span>` : `<span class="fchip queued">on PI RECORD</span>`}</div>`
       : `<div class="frow"><span class="fn" style="color:var(--dim)">No multitrack audio recorded</span></div>`;
-    const chip = {done: `<span class="fchip safe">on the 2TB ✓</span>`, copying: `<span class="fchip copying">${sh.first ? "going first" : "copying"}</span>`,
-                  waiting: `<span class="fchip queued">${sh.first ? "next" : "waiting"}</span>`, mac: `<span class="fchip queued">on the Mac</span>`, held: `<span class="fchip todo">not started</span>`}[sh.state] || "";
+    const chip = {done: `<span class="fchip safe">On Computer ✓</span>`, copying: `<span class="fchip copying">${sh.first ? "going first" : "copying"}</span>`,
+                  waiting: `<span class="fchip queued">${sh.first ? "next" : "waiting"}</span>`, mac: `<span class="fchip queued">On Computer</span>`, held: `<span class="fchip todo">not started</span>`}[sh.state] || "";
     const prio = sh.state !== "done" && sh.state !== "mac" && !(sh.first && sh.state === "copying") ? `<button class="btn go" data-prio="${esc(sh.id)}">Prioritize</button>` : "";
     const tick = sh.id && !String(sh.id).startsWith("Other ") ? `<button class="tick ${ticked.has(sh.id) ? "on" : ""}" data-tick="${esc(sh.id)}" title="Tick to give it a band or where">${ticked.has(sh.id) ? "✓" : ""}</button>` : "";
-    const key = "set:" + sh.id, open = foldOpen[key] ?? (sh.state !== "done" && sh.state !== "mac");
-    const body = open ? `${sh.set ? `<div class="fsum" style="margin:2px 0 4px">📁 ${esc(sh.set)}</div>` : ""}<div class="sub">VIDEO</div>${vids}<div class="sub">AUDIO</div>${au}` : "";
-    return `<div class="fcard setcard ${sh.state === "done" ? "safe" : ""}"><div class="fhead">${tick}<button class="linkbtn setname" data-fold="${esc(key)}"><b>${open ? "▾" : "▸"} ${esc(sh.title)}</b></button><span class="fsum">${esc(sh.when || "")}</span>${chip}${prio}</div>${body}</div>`;
+    const key = "set:" + sh.id, open = foldOpen[key] ?? false;                      // 2026-11-30 (the owner): every set starts folded
+    const body = open ? `${sh.set ? `<div class="fsum" style="margin:2px 0 4px">📁 ${esc(sh.set)}</div>` : ""}${sh.state === "mac" ? `<div class="fsum" style="margin:2px 0 4px">On the Mac's disk (the 2TB is not plugged in)</div>` : ""}<div class="sub">VIDEO</div>${vids}<div class="sub">AUDIO</div>${au}${String(sh.id).startsWith("Other ") ? "" : `<div class="row" style="margin-top:8px"><button class="btn" style="margin-left:auto;color:var(--bad)" data-delset="${esc(sh.id)}">Delete set…</button></div>`}` : "";
+    return `<div class="fcard setcard ${sh.state === "done" ? "safe" : ""}"><div class="fhead">${tick}<button class="linkbtn setname" data-fold="${esc(key)}"><b>${open ? "▾" : "▸"} ${esc(sh.title)}</b></button><span class="fsum">${esc(sh.when || "")}</span>${fmtLen(sh.length_s) ? `<span class="fsum" title="How long the set ran">⏱ ${fmtLen(sh.length_s)}</span>` : ""}${sh.lengths_differ ? `<span class="fchip todo" title="A phone, the USB camera or the desk audio is much shorter than the rest">lengths differ</span>` : ""}${chip}${prio}</div>${body}</div>`;
   }).join("") || `<div class="hint">No sets recorded yet.</div>`;
 }
 // The Pi's drives in the Files sheet: the "Recording to ..." chip, one line per drive, and a card for each new guest drive that waits
@@ -1179,6 +1204,22 @@ function drivesHtml(dv, part){
   if (part === "cards") return cards;                  // a new drive always asks, right on top
   if (part === "rows") return `<div class="dchip"><span class="pill ${driveLevel(dv.level)}"><span class="dot"></span>${esc(dv.banner)}</span></div>${rows}`;
   return `<div class="dchip"><span class="pill ${driveLevel(dv.level)}"><span class="dot"></span>${esc(dv.banner)}</span></div>${rows}${cards}`;
+}
+// Delete set: what goes (counts), what is not On Computer yet (red), then the PIN. The Pi's files wait 24 h in the trash; phone files do not.
+async function openDeleteSet(id){
+  filesMode = "busy";
+  const r = await post("/api/set/preview", {show: id});
+  if (!r.ok) { toast(r.j.error || "Could not look at that set"); openFiles(); return; }
+  const p = r.j.preview, lost = p.not_copied || [], n = (k, w) => k + " " + w + (k === 1 ? "" : "s");
+  const red = lost.length
+    ? `<div class="warnred" style="margin-top:8px">${lost.length === 1 ? "1 file is" : lost.length + " files are"} NOT on Computer yet (${p.not_copied_gb} GB) and will be lost for good:</div>
+       <div class="fcard" style="max-height:180px;overflow:auto">${lost.map(x => `<div class="frow"><span class="fn">${esc(x.name)}</span><span class="fsum">${x.size_gb} GB · ${esc(x.where)}</span></div>`).join("")}</div>`
+    : `<div class="fsum" style="margin-top:8px">Everything is On Computer already.</div>`;
+  showSheet(`<h2>Delete ${esc(p.title)}?</h2>
+    <div style="font-size:15px;line-height:1.45;margin-top:6px">${n(p.pi_files, "file")} on PI RECORD wait 24 hours in the trash (you can Undo). ${n(p.phone_files, "video")} on phones are deleted when each phone checks in, with no undo. What is on Computer is never touched.</div>${red}
+    <div class="row" style="margin-top:14px"><button class="btn" id="dsno">Cancel</button><button class="btn go" style="margin-left:auto;background:var(--bad)" id="dsyes">Delete set</button></div>`);
+  $("#dsno").onclick = () => openFiles();
+  $("#dsyes").onclick = async () => { $("#dsyes").disabled = true; const d = await pinnedPost("/api/set/delete", {show: id}); if (d.ok) toast("Deleted. The Pi's files wait 24 h in the trash"); openFiles(); };
 }
 // Reformat: what will be erased, the phrase typed exactly, the owner's permission ticked; only then the button wakes up (and the PIN is asked).
 async function openReformat(uuid){
@@ -1253,6 +1294,8 @@ function wireFiles(j, mode){
     const tk = e.target.closest("button[data-tick]"); if (tk) { const id = tk.dataset.tick; ticked.has(id) ? ticked.delete(id) : ticked.add(id); refreshFiles(true); return; }
     const rb = e.target.closest("button[data-rb]"); if (rb) { renameBand = renameBand === rb.dataset.rb ? null : rb.dataset.rb; refreshFiles(true); return; }
     const fo = e.target.closest("button[data-fold]"); if (fo) { const id = fo.dataset.fold; foldOpen[id] = !fo.textContent.trim().startsWith("▾"); refreshFiles(true); return; }
+    const ds = e.target.closest("button[data-delset]"); if (ds) { openDeleteSet(ds.dataset.delset); return; }
+    const un = e.target.closest("button[data-undo]"); if (un) { post("/api/set/undo", {show: un.dataset.undo}).then(r => { toast(r.ok ? "Put back" : (r.j.error || "Could not undo")); refreshFiles(true); }); return; }
     const ex = e.target.closest("button[data-expand]"); if (ex) { const id = ex.dataset.expand; filesOpen.has(id) ? filesOpen.delete(id) : filesOpen.add(id); refreshFiles(true); return; }
     const c = e.target.closest("button[data-collect]"); if (c) { post("/api/collect", {id: c.dataset.collect}).then(() => { toast("Collecting"); refreshFiles(true); }); return; }
     const f = e.target.closest("button[data-free]"); if (f) { confirmFree(j, f.dataset.free); return; }

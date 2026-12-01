@@ -81,6 +81,10 @@ DEFAULTS = {"show": False, "live": False, "show_started": None, "output": "hdmi"
             "sync_first": "",           # the prioritized set: it goes first
             "next_set": {"band": "", "where": ""},      # 2026-11-25: who plays the next set, and where (picked in Files)
             "sets": {},                 # set id -> {start, stop, band, where, cameras, desk}: what show.json names each set
+            "alive_at": None,            # 2026-11-30: while a show is on, when the Pi was last seen working (a restart reads it)
+            "ledger": {},               # 2026-11-30: phone id -> {files: {id: {name, size, t}}, seen}: files a phone still holds that are not On Computer (the registry is memory only)
+            "deleted_sets": {},         # 2026-11-30: show id -> {from, to, t, title}: a deleted set; a phone that comes back with its files is cleaned quietly
+            "archive": {},              # 2026-11-30: show id -> {title, when, length_s, files, channels} of shows fully On Computer (the Files archive)
             "desk_names": {},           # USB channel -> the desk's name, last read
             # the owner's channel list (2026-11-25), used where the desk gives no name (it was on its Default show): USB 11-32
             "channel_names": dict(zip(map(str, range(11, 33)), ["Guit1", "Guit2", "Guit3", "Guit4", "Bass", "Trump", "Sax", "Keys", "Keys",
@@ -190,13 +194,17 @@ class App:
                                    busy=self._copy_busy)
         # 2026-11-24 (the owner): copying runs by itself (show by show, paused while recording); a copied file is cleared off the phone
         self.collector.auto = True
+        self.collector.blocked = lambda pid, f: bool(self._tombstoned(f))      # 2026-11-30: a deleted set's files are never copied, even by a phone short of room
         self.collector.gate = self._gate                       # 2026-11-30: but only what he started (Start syncing / Prioritize)
         self.collector.paused = bool(self.s.get("copy_paused"))
         self._drive_shows: list = []                           # the recording drive's show names, kept by refresh_activity (the gate must not read the drive)
         self._send_yield = threading.Event()                   # a prioritized set is waiting: the running send stops after the file it is on
         self._clear_told: Dict[tuple, float] = {}  # (phone, file id) -> when the phone was last asked to clear that copied file
         self._stray_since: Optional[float] = None  # when the watchdog first saw a recorder running with no show
-        self.trash = Trash(self._trash_dir, log=lambda *a: self.log("trash", note=" ".join(map(str, a))[:200]))   # 24 h before a thrown-away file is really gone
+        self.probe_len = None                      # path -> seconds (a test can replace it); None = ffprobe, remembered, a few per look
+        self._len_cache: Dict[tuple, Optional[float]] = {}
+        self._probes_left = 0
+        self.trash = Trash(self._trash_dir, now=lambda: self.now(), log=lambda *a: self.log("trash", note=" ".join(map(str, a))[:200]))   # 24 h before a thrown-away file is really gone
         self._told_collect: Dict[str, list] = {}  # last `collect` state each phone was given
         self._serving = False
         self.uploads = None                       # vsapp.uploads.GuestUploads once a recording folder is set (guests' "send a video")
@@ -390,7 +398,8 @@ class App:
             if gap is None or gap > OFFLINE_S:
                 self._snoozed = {k for k in self._snoozed if k[0] != aid}      # a phone that came back gets its prompts again
             cmds = self.registry.report(r)
-            cmds = cmds + self._auto_clear(aid)
+            self._update_ledger(aid)
+            cmds = cmds + self._auto_clear(aid) + self._tombstone_cmds(aid)
             b = r.get("battery_pct")
             if self.s["show"] and isinstance(b, (int, float)) and not isinstance(b, bool):
                 self._bat_min[aid] = min(self._bat_min.get(aid, 101), int(b))      # lowest battery this show, for the report
@@ -551,6 +560,7 @@ class App:
                   self._told_feat):
             d.pop(aid, None)
         self._client_ip.pop(aid, None)
+        (self.s.get("ledger") or {}).pop(aid, None)
         self._leveled.discard(aid)
         self._giving_up.pop(aid, None)
         self._snap_at.pop(aid, None)
@@ -574,6 +584,7 @@ class App:
             if age is not None and age <= OFFLINE_S:
                 return False
             self._drop_guest(aid)                         # the same clean-up a guest gets: the engine, the registry, the director, the saved settings
+            self.s.get("ledger", {}).pop(aid, None)        # and the files it was remembered to hold: the owner said he no longer cares about this phone
             self._save(); self.changed.notify_all()
             return True
 
@@ -1012,20 +1023,60 @@ class App:
                 self._pi_rec_why = rs(setnames.stamp(t0)) or ""
                 if self._pi_rec_why:
                     self.log("pi_record_off", why=self._pi_rec_why)
-            self._mt_why = ""
-            if self.multitrack is not None:           # the desk's channels go beside the video, in "<show> Audio"
-                rec = getattr(self.engine, "recorder", None)
-                base = getattr(rec, "dir", None) if getattr(rec, "show", None) else None     # the folder of THIS show, never an old one
-                if base:
-                    self._mt_why = self.multitrack.start(os.path.join(base, f"{os.path.basename(base)} Audio")) or ""
-                else:
-                    self._mt_why = "no recording drive: the desk's channels are not being recorded"
-                if self._mt_why:
-                    self.log("multitrack_off", why=self._mt_why)
-                self._desk_names_soon()
+            self._start_multitrack()
             self._usb_resize()                        # 4K while the Pi records it (and then off the live picture)
             self._decide()
             self.changed.notify_all()                 # every phone hears record=true now, not at its next poll
+
+    def _start_multitrack(self):
+        """The desk's channels go beside the video, in "<show> Audio" of the show being recorded. Also the way back after a restart."""
+        self._mt_why = ""
+        if self.multitrack is not None:
+            rec = getattr(self.engine, "recorder", None)
+            base = getattr(rec, "dir", None) if getattr(rec, "show", None) else None     # the folder of THIS show, never an old one
+            if base:
+                self._mt_why = self.multitrack.start(os.path.join(base, f"{os.path.basename(base)} Audio")) or ""
+            else:
+                self._mt_why = "no recording drive: the desk's channels are not being recorded"
+            if self._mt_why:
+                self.log("multitrack_off", why=self._mt_why)
+            self._desk_names_soon()
+
+    # --- a restart in the middle of a show (2026-11-30, the owner: resume recording) ------------------------------------------------
+    RESUME_WINDOW_S = 600.0                          # resume only if the Pi was seen working this recently; older = nobody is filming, end the show
+    HEARTBEAT_S = 30.0                               # while a show is on, "the Pi is alive" is written this often
+
+    def beat(self):
+        """While a show is on, remember (in the settings) that the Pi was alive just now: a restart reads it to tell a blip from a forgotten show."""
+        if not self.s["show"]:
+            return
+        now = self.now()
+        if now - float(self.s.get("alive_at") or 0) >= self.HEARTBEAT_S:
+            with self.lock:
+                self.s["alive_at"] = now; self._save()
+
+    def resume_after_restart(self) -> str:
+        """At start-up with the show flag still on: "resumed" (seen alive within RESUME_WINDOW_S: the recorders come back when the drive
+        appears, in _apply_drive), "ended" (nobody was filming for a long while: the show is stopped, so an unattended Pi cannot record for hours
+        as it did on 2026-11-29), or "" (no show)."""
+        if not self.s["show"]:
+            return ""
+        started = self.s.get("show_started")
+        t0 = started if isinstance(started, (int, float)) and not isinstance(started, bool) else 0
+        seen = max(float(self.s.get("alive_at") or 0), float(t0))      # a heartbeat from the PREVIOUS show is not this show's
+        if isinstance(started, (int, float)) and not isinstance(started, bool):
+            self._show_t0, self._show_t1 = float(started), None
+        if self.now() - float(seen or 0) > self.RESUME_WINDOW_S:
+            self.log("show_stale_ended", started=started, last_seen=seen)
+            self._show_seen = set(self.s["angles"])                # nobody "missed" a show that nobody was running: no phone is counted out
+            self.stop_show()
+            with self.lock:                                        # the set ended when the Pi was last seen working, not when we noticed
+                st = (self.s.get("sets") or {}).get(setnames.stamp(self._show_t0)) if self._show_t0 is not None else None
+                if st is not None and seen:
+                    st["stop"] = float(seen); self._save()
+            return "ended"
+        self.log("show_resumed", started=started, last_seen=seen)
+        return "resumed"
 
     def _mode(self) -> str:
         return "record" if self.s["show"] else "stream" if self.s.get("live") else "logo"
@@ -1369,6 +1420,8 @@ class App:
                 if rstop is not None:
                     rstop()
             self.log("pi_record_on" if not self._pi_rec_why else "pi_record_off", why=self._pi_rec_why)
+            if not self._pi_rec_why and self.s["show"]:
+                self._start_multitrack()                           # the desk's channels come back with the picture (resume after a restart)
         self.pick_target()
         self.log("drive", active=active, banner=m.view()["banner"], why=why)
 
@@ -1592,14 +1645,29 @@ class App:
             self._send["bytes_done"] = got
 
     def _phone_dest_name(self) -> str:
-        """Where the phones send right now, in words: the 2TB (the Mac on its archive), the Mac, PI RECORD, ..."""
+        """Where the phones send right now, in words: Computer (the 2TB, or the Mac's own disk when the 2TB is away), PI RECORD, ..."""
         m = self.mac
         if m is None:
             return "nowhere yet"
         info = getattr(m, "info", None) or {}
         if m is self.targets.get("mac"):
-            return "2TB" if info.get("archive") else "the Mac"
+            return "Computer"                          # 2026-11-30 (the owner): the 2TB and the Mac are one place to him
         return str(getattr(m, "label", "") or info.get("label") or "the Pi's drive")
+
+    def _update_ledger(self, aid: str):
+        """Write down the files this phone holds that are not On Computer yet. The registry forgets them at a restart; the list of shows with a
+        file still out there (the owner's reminder) must not, and a phone that stays away must keep its show on it. Saved only when it changes."""
+        mine = {}
+        for f in self.registry.files_of(aid):
+            if f.get("pending") or self.collector.is_verified(aid, f) or self._tombstoned(f):
+                continue
+            mine[str(f["id"])] = {"name": f["name"], "size": int(f["size"]), "t": autosend_mod.name_time(f["name"]) or f.get("t") or 0}
+        led = self.s.setdefault("ledger", {})
+        if mine:
+            if (led.get(aid) or {}).get("files") != mine:
+                led[aid] = {"files": mine, "seen": self.now()}; self._save()
+        elif aid in led:
+            del led[aid]; self._save()
 
     def _phone_items(self) -> List[dict]:
         out = []
@@ -1609,13 +1677,23 @@ class App:
             ups = {u.get("id"): u for u in last.get("uploads") or []}
             name = (self.s["angles"].get(pid) or {}).get("name") or pid
             for f in self.registry.files_of(pid):
-                if f.get("pending") or self.collector.is_verified(pid, f):
+                if f.get("pending") or self.collector.is_verified(pid, f) or self._tombstoned(f):
                     continue
                 st = self.collector.file_state(pid, f)
                 sent = int((ups.get(f["id"]) or {}).get("sent") or 0) if st == "copying" else 0
                 out.append({"from": "phone", "pid": pid, "to": to, "source": name, "name": f["name"], "size": int(f["size"]),
                             "left": max(0, int(f["size"]) - sent), "t": autosend_mod.name_time(f["name"]) or f.get("t") or 0,
                             "state": st, "away": self.registry.age(pid) is None or self.registry.age(pid) > OFFLINE_S})
+        known = set(self.registry.ids())
+        for pid, ent in list((self.s.get("ledger") or {}).items()):      # phones that have not checked in since the Pi started
+            if pid in known:
+                continue
+            name = (self.s["angles"].get(pid) or {}).get("name") or pid
+            for f in (ent.get("files") or {}).values():
+                if self._tombstoned(f):
+                    continue
+                out.append({"from": "phone", "pid": pid, "to": to, "source": name, "name": f["name"], "size": int(f["size"]), "left": int(f["size"]),
+                            "t": f.get("t") or 0, "state": "todo", "away": True})
         return sorted(out, key=lambda x: (x["state"] != "copying", x["t"]))
 
     def _pi_items(self) -> List[dict]:
@@ -1630,7 +1708,7 @@ class App:
         out = []
         for show in sorted(set(self._shows_on_drive()) | set(other), key=lambda n: (autosend_mod.show_start(n) or 0, n)):
             for rel, size in autosend_mod.pending_files(os.path.join(root, show), got.get(show, {}), rec.get(show, {}), archive):
-                out.append({"from": "pi", "to": "2TB" if archive else (getattr(link, "label", "") or "Mac"), "show": show, "rel": rel,
+                out.append({"from": "pi", "to": "Computer", "show": show, "rel": rel,
                             "source": autosend_mod.show_title(show), "name": os.path.basename(rel), "size": size, "left": size})
         return out
 
@@ -1696,9 +1774,9 @@ class App:
             state, line = "held", f"{len(held)} set{'' if len(held) == 1 else 's'} waiting · tap Start syncing"
         elif not n:
             state = "done"
-            line = "Everything is on the 2TB ✓" if archive else ("Everything is copied ✓" if ready else "All copied to PI RECORD ✓")
+            line = "Everything is on Computer ✓" if archive else ("Everything is copied ✓" if ready else "All copied to PI RECORD ✓")
         elif not ph and not ready:
-            state, line = "waiting", f"On PI RECORD · {nf}, {amount} go to the 2TB once the Mac is here"
+            state, line = "waiting", f"On PI RECORD · {nf}, {amount} go to Computer once it is connected"
         else:
             moving = any(x["state"] == "copying" for x in ph) or bool(sd.get("running"))
             state = "copying" if moving else "waiting"
@@ -1709,11 +1787,44 @@ class App:
                 "paused": bool(self.collector.paused)}
 
     VIDEO_EXT = (".ts", ".mp4", ".mov", ".m4v", ".mkv")
+    LEN_CACHE_MAX = 500
+    GROWING_S = 60.0                                 # a file touched this recently may still be growing: not measured now (it would be every look)
+    PROBES_PER_LOOK = 4                              # new files measured per refresh of the Files sheet: the rest next time
+    LENGTH_DIFFERS_S = 10.0                          # a phone / USB camera / audio this much shorter than the longest is flagged
+
+    def _probe_ffprobe(self, path: str) -> Optional[float]:
+        try:
+            r = subprocess.run(["ffprobe", "-v", "error", "-show_entries", "format=duration", "-of", "csv=p=0", path],
+                               capture_output=True, timeout=10)
+            return float(r.stdout.decode().strip()) if r.returncode == 0 and r.stdout.strip() else None
+        except (OSError, subprocess.SubprocessError, ValueError):
+            return None
+
+    def _length_of(self, path: str) -> Optional[float]:
+        """Seconds of a video file on the Pi: measured once (ffprobe), remembered by path+size+time, a few new ones per look."""
+        if self.probe_len is not None:
+            return self.probe_len(path)
+        try:
+            st = os.stat(path)
+        except OSError:
+            return None
+        key = (path, st.st_size, int(st.st_mtime))
+        if key in self._len_cache:
+            return self._len_cache[key]
+        if self._probes_left <= 0 or time.time() - st.st_mtime < self.GROWING_S:
+            return None
+        self._probes_left -= 1
+        if len(self._len_cache) >= self.LEN_CACHE_MAX:
+            for k in list(self._len_cache)[: len(self._len_cache) - self.LEN_CACHE_MAX // 2]:       # down to half the cap, oldest out: it never grows without limit
+                del self._len_cache[k]
+        self._len_cache[key] = self._probe_ffprobe(path)
+        return self._len_cache[key]
 
     def shows_view(self, limit: int = 8) -> List[dict]:
         """The Files menu: one card per show, newest first: its video (each camera, each phone) and its desk audio, and where each copy is
         (phone, PI RECORD, the 2TB or a Mac's own disk), from the recording drive, the phones' reports and the record of what was sent."""
         root = self._rec_root()
+        self._probes_left = self.PROBES_PER_LOOK
         rec = self._sent_record()
         got, other = self._phone_extras() if root else ({}, {})
         got.update(other)
@@ -1742,7 +1853,7 @@ class App:
                 direct.setdefault(home, []).append({"source": (self.s["angles"].get(c["pid"]) or {}).get("name") or c["pid"], "name": c["name"],
                                                     "size_gb": round(c["size"] / 1e9, 2), "phone": False, "pi": False,
                                                     "mac": "2tb" if c["archive"] else "mac"})
-        names = set(self._shows_on_drive() if root else []) | set(rec) | set(on_phone)
+        names = (set(self._shows_on_drive() if root else []) | set(rec) | set(on_phone)) - set(self.s.get("deleted_sets") or {})
         with self.lock:
             set_info = {k: dict(v) for k, v in (self.s.get("sets") or {}).items()}
         for n in names:
@@ -1763,7 +1874,9 @@ class App:
             rels.update(got.get(show, {}))
             for rel in r:
                 rels.setdefault(rel, None)
-            video, wavs, gaps, a_size, a_done = [], [], 0, 0, 0
+            video, wavs, gaps, a_size, a_done, wav_secs = [], [], 0, 0, 0, 0.0
+            ch_secs: Dict[str, float] = {}
+            live_show = bool(self.s["show"]) and show == self.show_tag()      # the growing files of the show being recorded are never probed
             for rel, path in sorted(rels.items()):
                 if rel in autosend_mod.NOT_WORK:
                     continue
@@ -1772,6 +1885,9 @@ class App:
                 if " Audio/" in rel:
                     if rel.endswith(".wav"):
                         wavs.append(place(rel) if not here or rel in r else None); a_size += size; a_done += size if wavs[-1] else 0
+                        mch = re.search(r"Ch(\d+)", os.path.basename(rel))
+                        ch_secs[mch.group(1) if mch else rel] = ch_secs.get(mch.group(1) if mch else rel, 0.0) + max(0.0, (size - 44) / 144000.0)     # parts of one channel add up
+                        wav_secs = max(ch_secs.values())                                  # 48 kHz 24-bit mono: 144,000 bytes a second
                     elif rel.endswith("gaps.log") and here:
                         try:
                             with open(path) as fh:
@@ -1783,7 +1899,8 @@ class App:
                     src = rel.split("/")[1] if rel.startswith("Phones/") else os.path.splitext(os.path.basename(rel))[0]
                     src = (self.s["angles"].get(src) or {}).get("name") or ("USB camera" if src.startswith("usb") else src)
                     video.append({"source": src, "name": os.path.basename(rel), "size_gb": round(size / 1e9, 2), "phone": False,
-                                  "pi": here, "mac": place(rel) if (not here or rel in r) else None})
+                                  "pi": here, "mac": place(rel) if (not here or rel in r) else None,
+                                  "dur_s": self._length_of(path) if here and not live_show else None})
             for x in direct.get(show, []):                 # went straight from the phone to a Mac (not through the Pi's drive)
                 if not any(v["name"] == x["name"] for v in video):
                     video.append(x)
@@ -1797,7 +1914,7 @@ class App:
             moving = bool(sd.get("running") and sd.get("show") == show)
             if wavs:
                 inflight = int(sd.get("bytes_done") or 0) if moving and str(sd.get("file") or "").lower().endswith(".wav") else 0
-                audio = {"channels": len(wavs), "size_gb": round(a_size / 1e9, 2), "gaps": gaps,
+                audio = {"channels": len(wavs), "size_gb": round(a_size / 1e9, 2), "gaps": gaps, "length_s": round(wav_secs, 2),
                          "pct": min(100, round(100 * (a_done + inflight) / a_size)) if a_size else 0,
                          "mac": "2tb" if all(w == "2tb" for w in wavs) else (None if any(w is None for w in wavs) else "mac")}
             places = [v["mac"] for v in video] + ([audio["mac"]] if audio else [])
@@ -1813,7 +1930,15 @@ class App:
             copying = moving or any(v.get("state") == "copying" for v in video)
             state = ("done" if status == "safe" else "copying" if copying else "mac" if status == "on_mac" and not level else
                      "waiting" if level else "held")
-            cards.append({"id": show, "title": title, "when": setnames.title(t0) if t0 else show, "band": band, "where": where,
+            known = [v["dur_s"] for v in video if v.get("dur_s")]
+            if wav_secs:
+                known.append(wav_secs)
+            set_len = (st["stop"] - st["start"]) if st.get("start") and st.get("stop") and st["stop"] > st["start"] else None
+            longest = max(known + ([set_len] if set_len else []), default=None)
+            steady = [v["dur_s"] for v in video if v.get("dur_s") and not str(v["name"]).startswith("guest-")] + ([wav_secs] if wav_secs else [])
+            differs = bool(longest) and any(x < longest - self.LENGTH_DIFFERS_S for x in steady)      # a guest's visit is shorter by nature: not counted
+            cards.append({"id": show, "length_s": round(longest, 1) if longest else None, "lengths_differ": differs,
+                          "title": title, "when": setnames.title(t0) if t0 else show, "band": band, "where": where,
                           "set": folder_name, "video": video, "audio": audio, "status": status,
                           "state": state, "allowed": level > 0, "first": level == 2})
         return cards
@@ -2009,6 +2134,8 @@ class App:
 
     def _gate(self, pid: str, f: dict) -> int:
         """0 this file's set waits for a press, 1 it may copy, 2 it belongs to the prioritized set."""
+        if self._tombstoned(f):
+            return 0                                   # a deleted set's files are never copied: they are deleted when the phone checks in
         t = autosend_mod.name_time(f.get("name") or "") or f.get("t") or 0
         home = self._set_of_time(t)
         if home == self.s.get("sync_first"):
@@ -2267,7 +2394,7 @@ class App:
             card = next((c for c in shows if c["id"] == show), None)
             wav = name.lower().endswith(".wav")
             pct = (card or {}).get("audio", {}) and card["audio"].get("pct") if wav else (round(100 * max(0, (sd.get("n") or 1) - 1) / sd["of"]) if sd.get("of") else 0)
-            out.append({"from": "pi", "set": title.get(show, show), "what": "Multitrack audio package" if wav else name, "to": "2TB",
+            out.append({"from": "pi", "set": title.get(show, show), "what": "Multitrack audio package" if wav else name, "to": "Computer",
                         "pct": pct or 0, "bps": getattr(self, "_mac_bps", None), "eta_s": None, "file": f"file {sd.get('n')} of {sd.get('of')}"})
         return out
 
@@ -2298,8 +2425,30 @@ class App:
                     "show": bool(self.s["show"]),
                     "guest_videos": guest_videos, "sending": self.send_view(),
                     "drives": self.drives_view(),
-                    "pi_record": self._pi_record_state(), "shows": shows, "activity": self.activity_view(), "now": self._now_view(shows),
-                    "naming": self.naming_view()}
+                    "pi_record": self._pi_record_state(), "shows": shows, "archive": self._archive_view(shows), "deleted": self.deleted_view(),
+                    "activity": self.activity_view(), "now": self._now_view(shows), "naming": self.naming_view()}
+
+    ARCHIVE_KEEP = 300                               # shows the archive remembers (a line each: title, date, length, file names)
+
+    def _archive_view(self, cards: List[dict]) -> List[dict]:
+        """2026-11-30 (the owner): a show fully On Computer leaves the list; the archive just remembers which shows we did and their file names,
+        even after the files have moved on. A show that is not all On Computer any more (a late phone file) leaves the archive again."""
+        with self.lock:
+            arch = self.s.setdefault("archive", {})
+            changed = False
+            for c in cards:
+                if c.get("state") == "done":
+                    entry = {"id": c["id"], "title": c["title"], "when": c.get("when") or "", "length_s": c.get("length_s"),
+                             "files": sorted({str(v["name"]) for v in c.get("video") or []}), "channels": int((c.get("audio") or {}).get("channels") or 0)}
+                    if arch.get(c["id"]) != entry:
+                        arch[c["id"]] = entry; changed = True
+                elif c["id"] in arch:
+                    del arch[c["id"]]; changed = True
+            for k in sorted(arch)[:-self.ARCHIVE_KEEP] if len(arch) > self.ARCHIVE_KEEP else []:
+                del arch[k]; changed = True
+            if changed:
+                self._save()
+            return [dict(arch[k]) for k in sorted(arch, reverse=True)]
 
     def _pi_record_state(self) -> dict:
         rs = getattr(self.engine, "record_status", None)
@@ -2353,6 +2502,169 @@ class App:
                 self.log("delete", angle=pid, file=f["name"], force=bool(force))
             self.changed.notify_all()
             return len(files)
+
+    # --- 2026-11-30 (the owner): Delete set --------------------------------------------------------------------------------------------
+    TOMBSTONE_DAYS = 180                             # how long a phone that never comes back is still cleaned if it does
+    TOMB_AFTER_S = 300.0                             # a phone's file of a set may start up to this long after the set stopped
+    TOMB_NO_STOP_S = 1800.0                          # a set with no recorded stop: its window is this long after its start
+
+    def _show_window(self, show: str) -> tuple:
+        """(from, to) in epoch seconds: the files of this show. Starts EARLY_S before the show; ends 5 minutes after it stopped (or after its
+        last file on the Pi, or 30 minutes after it started when neither is known), and never runs into the next set."""
+        info = (self.s.get("sets") or {}).get(show) or {}
+        start = info.get("start") or autosend_mod.show_start(show) or 0.0
+        end = info.get("stop")
+        if not end:
+            root = self._rec_root()
+            folder = os.path.join(root, show) if root else ""
+            mt = []
+            for dp, _, fn in os.walk(folder) if folder and os.path.isdir(folder) else []:
+                for n in fn:
+                    try:
+                        m = os.path.getmtime(os.path.join(dp, n))
+                    except OSError:
+                        continue
+                    if start <= m <= start + autosend_mod.LONGEST_S:
+                        mt.append(m)
+            end = max(mt) if mt else start + self.TOMB_NO_STOP_S - self.TOMB_AFTER_S
+        end += self.TOMB_AFTER_S
+        later = sorted(x for n in (set(self.s.get("sets") or {}) | set(self._drive_shows)) for x in [autosend_mod.show_start(n)] if x and x > start)
+        if later:
+            end = min(end, later[0] - autosend_mod.EARLY_S)
+        return start - autosend_mod.EARLY_S, end
+
+    def _tombstoned(self, f: dict) -> str:
+        """The deleted set this phone file belongs to ('' = none): inside the set's own window, and not claimed by a later set."""
+        tombs = self.s.get("deleted_sets")
+        if not tombs:
+            return ""
+        t = autosend_mod.name_time(f.get("name") or "") or f.get("t") or 0
+        for sid, tb in list(tombs.items()):
+            if tb.get("from", 0) <= t <= tb.get("to", 0):
+                home = self._set_of_time(t)
+                if home == sid or home.startswith("Other "):
+                    return sid
+        return ""
+
+    def _tombstone_cmds(self, aid: str) -> List[dict]:
+        """Delete commands for files this phone holds of a deleted set (quietly, forced: the set was deleted on purpose). Never during a show."""
+        if self.s["show"] or not self.s.get("deleted_sets"):
+            return []
+        out, now = [], self.now()
+        for f in self.registry.files_of(aid):
+            if f.get("pending") or not self._tombstoned(f):
+                continue
+            k = (aid, f["id"])
+            if now - self._clear_told.get(k, -1e9) < self.CLEAR_RETRY_S:
+                continue
+            if k not in self._clear_told:
+                self.log("deleted_set_clear", angle=aid, file=f["name"], show=self._tombstoned(f))
+            self._clear_told[k] = now
+            out.append({"cmd": "delete", "id": str(f["id"]), "name": f["name"], "size": str(f["size"]), "force": "1"})
+        return out
+
+    def expire_tombstones(self):
+        with self.lock:
+            tombs = self.s.get("deleted_sets") or {}
+            old = [k for k, v in tombs.items() if self.now() - float(v.get("t") or 0) > self.TOMBSTONE_DAYS * 86400]
+            for k in old:
+                del tombs[k]
+            if old:
+                self._save()
+
+    def _pi_files_of(self, show: str) -> List[str]:
+        """Every file of a show on the recording drive: its folder, and the phones' 4K filed to it (phones/<phone>/...)."""
+        root = self._rec_root()
+        if not root:
+            return []
+        out = []
+        folder = os.path.join(root, show)
+        if os.path.isdir(folder):
+            for dp, _, fn in os.walk(folder):
+                out += [os.path.join(dp, n) for n in sorted(fn)]
+        got, other = self._phone_extras()
+        out += [p for p in {**got, **other}.get(show, {}).values() if p and os.path.isfile(p)]
+        return out
+
+    def delete_preview(self, show: str) -> dict:
+        """What Delete set would remove, for the confirmation: counts, and the files that are NOT On Computer (gone for good if deleted)."""
+        card = next((c for c in self.shows_view(limit=10 ** 6) if c["id"] == show), None)
+        if card is None:
+            raise ValueError("no such set")
+        lost = [{"name": v["name"], "size_gb": v["size_gb"], "where": "phone" if v.get("phone") else "PI RECORD"} for v in card["video"] if not v.get("mac")]
+        if card.get("audio") and not card["audio"].get("mac"):
+            lost.append({"name": "Multitrack audio package", "size_gb": card["audio"]["size_gb"], "where": "PI RECORD"})
+        return {"show": show, "title": card["title"], "when": card.get("when") or "", "pi_files": len(self._pi_files_of(show)),
+                "phone_files": sum(1 for v in card["video"] if v.get("phone")), "not_copied": lost,
+                "not_copied_gb": round(sum(x["size_gb"] for x in lost), 2)}
+
+    def delete_set(self, show: str) -> dict:
+        """Delete a set. The Pi's files wait 24 hours in the trash (Undo); the phones are told to delete at once, and a phone that is away is
+        cleaned when it next checks in. What is On Computer is never touched. PIN is the server's job."""
+        if not isinstance(show, str) or not show or "/" in show or show.startswith(".") or autosend_mod.show_start(show) is None:
+            raise ValueError("that is not a set")         # a set is named by the time it began; "Other <day>" groups and stray folders are not deleted this way
+        if not self._rec_root():
+            raise ValueError("no recording drive: nothing was deleted")
+        with self.lock:
+            if self.s["show"] and self.show_tag() == show:
+                raise ValueError("that set is still recording")
+        if self._send.get("running") and self._send.get("show") == show:
+            self.stop_send()                          # a send of it must not be copying files that are about to go
+        title = autosend_mod.show_title(show)
+        for c in self.s.get("archive", {}).values():
+            if c.get("id") == show:
+                title = c.get("title") or title
+        lo, hi = self._show_window(show)
+        paths = self._pi_files_of(show)
+        if paths and not self.trash.put(paths, "deleted set", show=show):
+            raise ValueError("could not move the files to the trash: is the drive plugged in?")
+        root = self._rec_root()
+        if root:                                      # the emptied folder must not stay in the list
+            for dp, _, _ in os.walk(os.path.join(root, show), topdown=False):
+                try:
+                    os.rmdir(dp)
+                except OSError:
+                    pass
+        with self.lock:
+            self.s.setdefault("deleted_sets", {})[show] = {"from": lo, "to": hi, "t": self.now(), "title": title}
+            self.s.get("archive", {}).pop(show, None)
+            self._save()
+        n = 0
+        for aid in list(self.registry.ids()):
+            age = self.registry.age(aid)
+            if age is None or age > OFFLINE_S:
+                continue                                   # a phone that is away is told when it checks in; a queued command would wait for the NEXT show
+            for c in self._tombstone_cmds(aid):
+                self.registry.queue(aid, c); n += 1
+        self.log("delete_set", show=show, files=len(paths), phone_deletes=n)
+        with self.lock:
+            self.changed.notify_all()
+        return {"trashed": len(paths), "phone_deletes": n}
+
+    def undo_delete_set(self, show: str) -> str:
+        """Put a deleted set's Pi files back (while they are still in the trash). "" = done, else why not. Phone files already deleted stay deleted."""
+        for e in self.trash.entries(show):
+            if e["reason"] == "deleted set":
+                why = self.trash.restore(e["id"])
+                if why:
+                    return why
+        with self.lock:
+            (self.s.get("deleted_sets") or {}).pop(show, None)
+            self._save()
+            self.changed.notify_all()
+        self.log("delete_set_undone", show=show)
+        return ""
+
+    def deleted_view(self) -> List[dict]:
+        """Recently deleted sets, for an Undo row in Files: what is still in the trash and for how long."""
+        out = []
+        for e in self.trash.entries():
+            if e["reason"] != "deleted set":
+                continue
+            tb = (self.s.get("deleted_sets") or {}).get(e["show"]) or {}
+            out.append({"show": e["show"], "title": tb.get("title") or autosend_mod.show_title(e["show"]), "count": e["count"],
+                        "gb": round(e["bytes"] / 1e9, 2), "expires_in_s": max(0, round(e["expires"] - self.now()))})
+        return out
 
     def purge_recordings(self):
         """The iPad's "Delete test recordings": every phone deletes its finished files (never the one being written)."""
@@ -2986,13 +3298,14 @@ class App:
             if time.monotonic() >= next_trash:
                 next_trash = time.monotonic() + 3600.0       # at start and hourly
                 try:
-                    self.trash.purge()
+                    self.trash.purge(); self.expire_tombstones()
                 except Exception as e:
                     print("trash purge error:", e, flush=True)
             if time.monotonic() >= next_act:
                 next_act = time.monotonic() + 3.0
                 self.refresh_activity()
                 try:
+                    self.beat()
                     self.watch_recorders()
                 except Exception as e:
                     print("recorder watchdog error:", e, flush=True)

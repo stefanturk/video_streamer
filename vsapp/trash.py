@@ -45,8 +45,12 @@ class Trash:
                 shutil.move(p, os.path.join(entry, stored))
                 items.append({"from": os.path.abspath(p), "file": stored, "size": size})
         except OSError as e:
-            self.log("trash: could not move", e)
-        if not items:
+            self.log("trash: could not move, putting back what was moved:", e)
+            for i in items:                                  # all or nothing: a half-trashed show is worse than none
+                try:
+                    shutil.move(os.path.join(entry, i["file"]), i["from"])
+                except OSError:
+                    pass
             shutil.rmtree(entry, ignore_errors=True)
             return ""
         self._write(entry, {"id": tid, "t": t, "reason": reason, "show": show, "items": items})
@@ -93,15 +97,19 @@ class Trash:
         m = self._manifest(entry) if entry else None
         if m is None:
             return "that is no longer in the trash"
-        for i in m["items"]:
+        left = [i for i in m["items"] if os.path.exists(os.path.join(entry, i["file"]))]       # ones a failed try already put back are done
+        for i in left:
             if os.path.exists(i["from"]):
                 return f"{os.path.basename(i['from'])} is already there: nothing was put back"
-        try:
-            for i in m["items"]:
+        for i in list(left):
+            try:
                 os.makedirs(os.path.dirname(i["from"]), exist_ok=True)
                 shutil.move(os.path.join(entry, i["file"]), i["from"])
-        except OSError as e:
-            return f"could not put the files back: {e}"
+            except OSError as e:
+                m["items"] = left
+                self._write(entry, m)                         # what is still here stays listed, so asking again finishes the job
+                return f"could not put the files back: {e}"
+            left.remove(i)
         shutil.rmtree(entry, ignore_errors=True)
         self.log("trash: restored", tid)
         return ""

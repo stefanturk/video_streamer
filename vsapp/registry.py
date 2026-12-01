@@ -17,9 +17,9 @@ def _ago(age: float) -> str:
 
 
 _NUMS = ("battery_pct", "minutes_left", "temp_c", "free_gb", "total_gb", "storage_minutes_left", "wifi_rssi", "wifi_mbps", "tilt_deg", "zoom",
-         "zoom_min", "zoom_max", "rec_seconds", "charge_rate")
+         "zoom_min", "zoom_max", "rec_seconds", "charge_rate", "enc_ms", "send_ms")
 _BOOLS = ("recording", "streaming", "stream_ok", "charging", "feature", "follows_record", "guest", "landscape", "camera", "mic")
-_STRS = ("model", "app", "orientation", "error", "stream_size")
+_STRS = ("model", "app", "orientation", "error", "stream_size", "enc_mode")
 
 
 def clean_report(r: dict) -> dict:

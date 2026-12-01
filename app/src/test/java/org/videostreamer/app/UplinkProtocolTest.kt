@@ -9,6 +9,13 @@ class UplinkProtocolTest {
         id: String = "pixel-8a-3f9c", battery: Int = 82, minutesLeft: Int? = 214, tilt: Int? = 2, error: String? = null,
     ) = StatusReport(id, "Pixel 8a", "0.14", battery, false, minutesLeft, 36.5, 0, 41.2, 105, -58, 433, true, 642, true, true, 1.0f, tilt, "landscape", error)
 
+    @Test fun reportSaysHowLongThePhoneHoldsEachFrame() {
+        val j = JSONObject(report().copy(encMs = 180, sendMs = 210, encMode = "low-latency").toJson())
+        assertEquals(180, j.getInt("enc_ms")); assertEquals(210, j.getInt("send_ms")); assertEquals("low-latency", j.getString("enc_mode"))
+        val u = JSONObject(report().toJson())
+        assertTrue(u.isNull("enc_ms")); assertTrue(u.isNull("send_ms")); assertTrue(u.isNull("enc_mode"))     // unknown, never a made-up 0
+    }
+
     @Test fun reportSaysTheCamerasZoomRangeSoTheIpadShowsOnlyRealSteps() {
         val j = JSONObject(report().copy(zoom = 2f, zoomMin = 0.5f, zoomMax = 8f).toJson())
         assertEquals(2.0, j.getDouble("zoom"), 0.001)

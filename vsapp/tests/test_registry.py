@@ -278,3 +278,13 @@ class NeedsTests(unittest.TestCase):
 
     def test_a_phone_we_cannot_hear_needs_nothing_here(self):
         self.assertEqual([], needs_for(report(battery_pct=5, charging=False, free_gb=0.1), 99.0, "PI RECORD", 4))
+
+
+class PhoneLatencyFieldTests(unittest.TestCase):
+    def test_the_phones_own_frame_delay_is_kept(self):
+        """APK 0.31 (2026-11-30): how long the phone holds each frame (camera to encoder, and to the network) and whether its encoder
+        took the low-latency settings. The photo test put ~0.4 s of the moto's 1.27 s inside the phone."""
+        from vsapp.registry import clean_report
+        r = clean_report(report(enc_ms=180, send_ms=215, enc_mode="low-latency"))
+        self.assertEqual(180, r["enc_ms"]); self.assertEqual(215, r["send_ms"]); self.assertEqual("low-latency", r["enc_mode"])
+        self.assertIsNone(clean_report(report(enc_ms="lots"))["enc_ms"])                    # a wrong type is unknown, not an error

@@ -24,6 +24,9 @@ data class StatusReport(
     val files: List<FileInfo> = emptyList(), val uploads: List<UploadInfo> = emptyList(),
     /** The phone's whole storage in GB (so the Pi can clear by % free) and whether it records the mic (null = unknown). */
     val totalGb: Double? = null, val mic: Boolean? = null,
+    /** How long this phone holds each frame (ms, median of the last ~3 s): camera to encoded, and camera to the network. null = unknown
+     *  or not streaming. encMode: whether the encoder took the low-latency settings ("low-latency" / "default"). */
+    val encMs: Int? = null, val sendMs: Int? = null, val encMode: String? = null,
 ) {
     fun toJson(): String = JSONObject().apply {
         put("id", id); put("model", model); put("app", app)
@@ -37,6 +40,7 @@ data class StatusReport(
         put("error", error ?: JSONObject.NULL); put("stream_size", streamSize ?: JSONObject.NULL)
         put("zoom_min", zoomMin?.toDouble() ?: JSONObject.NULL); put("zoom_max", zoomMax?.toDouble() ?: JSONObject.NULL)
         put("follows_record", true); put("feature", feature); put("charge_rate", chargeRate ?: JSONObject.NULL)
+        put("enc_ms", encMs ?: JSONObject.NULL); put("send_ms", sendMs ?: JSONObject.NULL); put("enc_mode", encMode ?: JSONObject.NULL)
         put("files", JSONArray(files.map { f -> JSONObject().apply {
             put("id", f.id); put("name", f.name); put("size", f.size); put("t", f.t); if (f.sha != null) put("sha", f.sha); if (f.pending) put("pending", true) } }))
         put("uploads", JSONArray(uploads.map { u -> JSONObject().apply {

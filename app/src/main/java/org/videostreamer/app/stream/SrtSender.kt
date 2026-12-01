@@ -51,7 +51,9 @@ class SrtSender(
     private val onState: (SendState) -> Unit,
     private val requestKeyframe: () -> Unit,
     private val retryMs: Long = 5000,
-    private val transportFactory: () -> SrtTransport = { RealSrtTransport() },
+    /** Told about each frame just before it goes out (the phone's camera-to-network delay is measured from it). */
+    private val onSend: (EncodedFrame) -> Unit = {},
+    private val transportFactory: () -> SrtTransport = { RealSrtTransport() },     // last: callers pass it as a trailing lambda
 ) {
     @Volatile private var running = false
     private var thread: Thread? = null
@@ -84,6 +86,7 @@ class SrtSender(
                 while (running) {
                     val frame = queue.take()
                     if (!gotKey) { if (!frame.isKeyframe) continue; gotKey = true }
+                    onSend(frame)
                     for (chunk in TsChunker.chunk(muxer.packetize(frame))) transport.send(chunk)
                 }
             } catch (e: InterruptedException) {

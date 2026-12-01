@@ -252,6 +252,9 @@ class Uplink(private val ctx: Context, private val host: UplinkHost, private val
             reportableFiles(files(), cur) { f -> store.get("sha|" + fileKey(f.id, f.name, f.sizeBytes)) }, offload.uploads(),
             totalGb = StatFs(Environment.getExternalStorageDirectory().path).totalBytes / 1e9,
             mic = org.videostreamer.app.camera.Recorder4k.hasMic(ctx),
+            encMs = RigHub.encoder?.encMeter?.medianMs(android.os.SystemClock.uptimeMillis()),
+            sendMs = RigHub.sendMeter?.medianMs(android.os.SystemClock.uptimeMillis()),
+            encMode = RigHub.encoder?.encMode?.takeIf { it != "none" },
         )
     }
 
@@ -290,4 +293,4 @@ class Uplink(private val ctx: Context, private val host: UplinkHost, private val
     companion object { const val TAG = "VSUplink" }
 }
 
-object BuildConfigVersion { const val NAME = "0.30" }      // keep in step with versionName in app/build.gradle.kts
+object BuildConfigVersion { const val NAME = "0.31" }      // keep in step with versionName in app/build.gradle.kts

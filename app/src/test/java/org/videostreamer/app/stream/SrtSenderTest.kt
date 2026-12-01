@@ -36,6 +36,17 @@ class SrtSenderTest {
 
     @After fun tearDown() { sender?.stop() }
 
+    @Test fun eachFrameIsToldJustBeforeItGoesOut() {
+        val told = CopyOnWriteArrayList<Long>()
+        val q = EncodedFrameQueue(30); val fc = AtomicInteger(0); val fs = AtomicInteger(0)
+        val s = SrtSender("host", 9000, q, { states += it }, { }, retryMs = 30, onSend = { told += it.ptsUs }) { FakeTransport(fc, sent, fs) }
+        sender = s; s.start()
+        waitFor { states.any { it is SendState.Connected } }
+        q.offer(frame(key = true, pts = 42L)); q.offer(frame(key = false, pts = 43L))
+        waitFor { told.size == 2 }
+        assertEquals(listOf(42L, 43L), told.toList())
+    }
+
     @Test fun retriesAfterConnectFailureUntilConnected() {
         val (s, _) = make(failConnects = 2)
         s.start()

@@ -241,7 +241,7 @@ class RigService : LifecycleService() {
             override fun run() {
                 val enc = encoder ?: return
                 val b = enc.bytesOut.get(); val kbps = (b - lastBytes) * 8 / 10 / 1000; lastBytes = b
-                Log.i("VSStats", "enc=${enc.configuredSize} frames=${enc.framesOut.get()} stream_kbps=$kbps rec=${RigHub.recording.value} send=${RigHub.sendState.value?.javaClass?.simpleName} dropped=${streamQueue?.droppedCount}")
+                Log.i("VSStats", "enc=${enc.configuredSize} frames=${enc.framesOut.get()} stream_kbps=$kbps rec=${RigHub.recording.value} send=${RigHub.sendState.value?.javaClass?.simpleName} dropped=${streamQueue?.droppedCount} enc_ms=${enc.encMeter.medianMs(android.os.SystemClock.uptimeMillis())} send_ms=${RigHub.sendMeter?.medianMs(android.os.SystemClock.uptimeMillis())} mode=${enc.encMode} q=${streamQueue?.size}")
                 main.postDelayed(this, 10_000)
             }
         }, 10_000)
@@ -254,13 +254,15 @@ class RigService : LifecycleService() {
         if (host.isEmpty()) { Log.e(TAG, "no stream destination"); return }
         val q = EncodedFrameQueue(30)
         streamQueue = q
+        val meter = org.videostreamer.app.stream.LatencyMeter(); RigHub.sendMeter = meter
         sender = SrtSender(host, port, q, { RigHub.sendState.value = it }, { encoder?.requestKeyframe() },
-            transportFactory = { RealSrtTransport(latencyMs) }).also { it.start() }
+            transportFactory = { RealSrtTransport(latencyMs) },
+            onSend = { f -> meter.add(f.ptsUs, System.nanoTime() / 1000, android.os.SystemClock.elapsedRealtimeNanos() / 1000, android.os.SystemClock.uptimeMillis()) }).also { it.start() }
         Log.i(TAG, "stream to $host:$port")
     }
 
     private fun stopStream() {
-        sender?.stop(); sender = null; streamQueue = null
+        sender?.stop(); sender = null; streamQueue = null; RigHub.sendMeter = null
         RigHub.sendState.value = null
     }
 

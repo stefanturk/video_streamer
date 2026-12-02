@@ -9,7 +9,9 @@ reconnects just work. Needs only the Python standard library."""
 import argparse
 import os
 import queue
+import re
 import shlex
+import shutil
 import signal
 import subprocess
 import sys
@@ -141,10 +143,21 @@ def _kill_group(p):
         p.kill()
 
 
+def cam_nice_prefix(environ=None, which=shutil.which) -> list:
+    """`nice -n -N` in front of the USB camera pipeline when the service asks (VS_CAM_NICE=-N, 1..10, needs CAP_SYS_NICE): the camera's frames
+    must win the CPU over the live preview work (2026-12-01: frames were lost while phones reconnected and mediamtx took the CPU).
+    A bad value, no `nice`, or no permission (GNU nice then only warns and runs the command) leaves everything as it was."""
+    v = str((os.environ if environ is None else environ).get("VS_CAM_NICE", "")).strip()
+    if not re.fullmatch(r"-(10|[1-9])", v) or not which("nice"):
+        return []
+    return ["nice", "-n", v]
+
+
 def webcam_reader(name, device, size, ffmpeg_cmd, q, stop, retry_s=1.0, tap=None, v4l2_cmd="v4l2-ctl", native=None):
     """Like pull_reader, for a camera on a USB port: the pipeline exits while it is unplugged, so try again every retry_s."""
     argv = webcam_cmd(device, size, ffmpeg_cmd, v4l2_cmd=v4l2_cmd, native=(name == "usb") if native is None else native)
     group = argv[0] == "sh"
+    argv = cam_nice_prefix() + argv            # the whole pipeline (v4l2-ctl and ffmpeg) inherits it; killpg still reaches every member
     cur = [None]
 
     def _stopper():

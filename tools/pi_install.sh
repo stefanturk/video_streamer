@@ -78,6 +78,8 @@ RestartSec=3
 # glibc gives each thread its own malloc arena; with ~32 threads that crept from 120 to 220+ MB in 12 min on the Pi.
 # Two arenas held it flat at 95-130 MB over 15 min (2026-11-16). The cap is a backstop so the lights never starve.
 Environment=MALLOC_ARENA_MAX=2
+# The USB camera's reader runs a little ahead of the rest of the app (still below the lights): see vsswitch/run.py cam_nice_prefix.
+Environment=VS_CAM_NICE=-3
 # The program segments live in RAM here. Not /dev/shm: logind (RemoveIPC) wipes stefan's /dev/shm files whenever his last ssh
 # session closes, which left the iPad program view black (2026-11-16).
 RuntimeDirectory=video_lan
@@ -89,7 +91,7 @@ IOSchedulingClass=best-effort
 IOSchedulingPriority=6
 SupplementaryGroups=video render audio
 # Port 80 so bare http://host.local and http://watch.lan work (router DNS points both names at this Pi).
-AmbientCapabilities=CAP_NET_BIND_SERVICE
+AmbientCapabilities=CAP_NET_BIND_SERVICE CAP_SYS_NICE
 
 [Install]
 WantedBy=multi-user.target
@@ -169,7 +171,8 @@ Restart=always
 RestartSec=3
 MemoryMax=200M
 MemorySwapMax=0
-Nice=5
+# Live preview only: it yields to the app and the USB camera's recording (2026-12-01: it took a whole core while phones reconnected).
+Nice=10
 
 [Install]
 WantedBy=multi-user.target

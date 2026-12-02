@@ -226,6 +226,86 @@ class Lookups(unittest.TestCase):
         self.assertEqual((m["roles"]["stream"], m["roles"]["beat"]), ([7, 8], [9, 10]))
 
 
+class Save(unittest.TestCase):
+    """Step 2 (2026-12-02): the lights write the file. A save says which rev it was based on; one based on an older rev is refused,
+    so two people editing at once never overwrite each other quietly."""
+    def setUp(self):
+        self.dir = tempfile.mkdtemp()
+        self.path = os.path.join(self.dir, "steezy", "audio_map.json")      # the folder does not exist yet
+
+    def test_the_first_save_makes_the_folder_and_rev_1(self):
+        m = am.save(am.defaults(), self.path, base_rev=0)
+        self.assertEqual(m["rev"], 1)
+        self.assertEqual(am.load(self.path), (m, []))
+
+    def test_each_save_counts_up(self):
+        am.save(am.defaults(), self.path, base_rev=0)
+        d = am.defaults(); d["roles"]["beat"] = [25, 26]
+        m = am.save(d, self.path, base_rev=1)
+        self.assertEqual((m["rev"], am.load(self.path)[0]["roles"]["beat"]), (2, [25, 26]))
+
+    def test_a_save_based_on_an_old_rev_is_refused(self):
+        am.save(am.defaults(), self.path, base_rev=0)
+        am.save(am.defaults(), self.path, base_rev=1)
+        d = am.defaults(); d["roles"]["beat"] = [25, 26]
+        with self.assertRaises(am.Conflict) as cm:
+            am.save(d, self.path, base_rev=1)
+        self.assertEqual(cm.exception.current["rev"], 2)
+        self.assertEqual(am.load(self.path)[0]["roles"]["beat"], [9, 10])
+
+    def test_a_save_with_no_base_rev_always_lands(self):
+        am.save(am.defaults(), self.path, base_rev=0)
+        self.assertEqual(am.save(am.defaults(), self.path)["rev"], 2)
+
+    def test_a_broken_map_is_never_saved(self):
+        d = am.defaults(); d["roles"]["stream"] = [25, 26]
+        with self.assertRaises(ValueError) as cm:
+            am.save(d, self.path, base_rev=0)
+        self.assertIn("stream", str(cm.exception))
+        self.assertFalse(os.path.exists(self.path))
+
+    def test_a_broken_file_on_disk_counts_as_rev_0(self):
+        os.makedirs(os.path.dirname(self.path))
+        with open(self.path, "w") as f:
+            f.write("{broken")
+        self.assertEqual(am.save(am.defaults(), self.path, base_rev=0)["rev"], 1)
+
+    def test_no_temporary_file_is_left_behind(self):
+        am.save(am.defaults(), self.path, base_rev=0)
+        self.assertEqual(sorted(os.listdir(os.path.dirname(self.path))), ["audio_map.json", "audio_map.json.lock"])
+
+
+class FromLights(unittest.TestCase):
+    """The first time the lights run with this, the file is made from what the lights use now, so nothing changes."""
+    def test_the_lights_channels_become_the_roles(self):
+        m, problems = am.from_lights({"beat_channels": [9, 10], "video_tap_channels": [7, 8]})
+        self.assertEqual((m["roles"], problems), ({"stream": [7, 8], "beat": [9, 10]}, []))
+
+    def test_settings_without_them_take_the_lights_own_code_defaults(self):
+        """The lights' code defaults are 25+26 and 7+8: a fresh lights install keeps behaving exactly as before."""
+        m, problems = am.from_lights({})
+        self.assertEqual((m["roles"], problems), ({"stream": [7, 8], "beat": [25, 26]}, []))
+
+    def test_channels_that_break_the_rules_are_reported(self):
+        m, problems = am.from_lights({"beat_channels": [9, 10], "video_tap_channels": [25, 26]})
+        self.assertTrue(any("stream" in p for p in problems))
+
+    def test_an_empty_stream_means_off_and_is_reported(self):
+        m, problems = am.from_lights({"video_tap_channels": []})
+        self.assertTrue(problems)
+
+    def test_the_rest_comes_from_the_map_given(self):
+        base = am.defaults(); base["names"]["7"] = "Stream L"; base["rev"] = 4
+        m, problems = am.from_lights({"beat_channels": [25, 26]}, base)
+        self.assertEqual((m["names"]["7"], m["rev"], m["roles"]["beat"]), ("Stream L", 4, [25, 26]))
+
+    def test_same_roles(self):
+        a = am.defaults(); b = am.defaults(); b["names"]["11"] = "x"
+        self.assertTrue(am.same_roles(a, b))
+        b["roles"]["beat"] = [25, 26]
+        self.assertFalse(am.same_roles(a, b))
+
+
 class SharedCopy(unittest.TestCase):
     def test_the_stage_lighting_copy_is_the_same_file(self):
         """Both apps read the same file, so they must read it the same way: the lights keep a byte-for-byte copy of this module."""

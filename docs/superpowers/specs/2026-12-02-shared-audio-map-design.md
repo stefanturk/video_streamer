@@ -40,9 +40,16 @@ writes. Defaults: groups 1-10 / 11-32 / drums [20,25-30], the owner's names for 
 
 ## Next steps (each its own commit, TDD)
 
-2. Writer + seeding: the lights' app writes the file (atomic, `rev` check: a save based on an old rev is refused). First run seeds
-   it from the lights' current `ui24` settings, so nothing changes on the owner's Pi. Lights' picker and Rooms go through it.
-   `deploy.sh` / `pideploy.sh` / the `/deploy` whitelist must ship `audio_map.py` from this step on.
+2. DONE (stage_lighting parts/21c_audio_map.py): first start with no map makes it from the lights' ui24 settings (their code
+   defaults 25+26 / 7+8 when settings name none), changing nothing; if those channels break the rules no map is made. After
+   that a good map's stream and kick/snare win at start (saved into settings.json before the capture child starts). The Mic
+   Light kick/snare picker and Rooms write their change into the map (kept names etc.). GET /audio_map shows the map, its
+   problems and why it is not in use; POST /audio_map {map, rev} saves (409 on an old rev, 400 with reasons) and applies at
+   once: kick/snare as before, a new stream pair rebuilds the desk feed (same path as a kick/snare change; a short gap in the
+   show sound). A broken map is ignored, never overwritten, never stops the lights. Without audio_map.py the lights run as before.
+   Deploy: pi_offline_deploy.sh and deploy.sh ship audio_map.py; with pideploy.sh send it in a SECOND run after the parts and
+   hub (an older rig's /deploy refuses the name). Test note: about ten lights tests start the real app with the real home
+   folder, so running them makes ~/.config/steezy/audio_map.json on the Mac (from the Mac's settings; harmless).
 3. Video reads it: show mix for filing and usb.mp4 (`MIX_USB`, `deskmux.MIX`), inputs range, names (instead of `channel_names`).
    Shows already recorded keep what their show.json says.
 4. UI in both apps: three expandable groups, tap to move, device picker. Video's edits go to the lights' endpoint when it runs,

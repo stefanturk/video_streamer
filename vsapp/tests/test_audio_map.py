@@ -306,6 +306,110 @@ class FromLights(unittest.TestCase):
         self.assertFalse(am.same_roles(a, b))
 
 
+class Cards(unittest.TestCase):
+    """Step 4 (the owner, 2026-12-02): each sound card keeps its own labels; the top level is the card in use."""
+
+    def test_old_maps_read_as_the_desk_with_nothing_stored(self):
+        m, problems = am.validate(am.defaults())
+        self.assertEqual((m["in_use"], m["channels"], m["cards"], problems), ("", 0, {}, []))
+
+    def test_card_name_drops_the_alsa_numbers(self):
+        self.assertEqual(am.card_name("mixer Ui24: USB Audio (hw:3,0)"), "mixer Ui24")
+        self.assertEqual(am.card_name("  MacBook Pro Microphone "), "MacBook Pro Microphone")
+        self.assertEqual(am.card_name("Scarlett 2i2 USB"), "Scarlett 2i2 USB")
+
+    def test_same_card_survives_a_new_alsa_number_and_the_short_name(self):
+        self.assertTrue(am.same_card("mixer Ui24: USB Audio (hw:3,0)", "mixer Ui24: USB Audio (hw:2,0)"))
+        self.assertTrue(am.same_card("mixer Ui24", "mixer ui24: USB Audio (hw:2,0)"))
+        self.assertTrue(am.same_card("Ui24", "mixer Ui24"))
+        self.assertFalse(am.same_card("Scarlett 2i2 USB", "mixer Ui24"))
+        self.assertFalse(am.same_card("Scarlett 2i2 USB", ""))
+
+    def test_the_empty_name_is_the_desk(self):
+        self.assertTrue(am.same_card("", "mixer Ui24: USB Audio (hw:3,0)"))
+        self.assertFalse(am.same_card("", "MacBook Pro Microphone"))
+
+    def test_fresh_labels_for_a_two_channel_card(self):
+        f = am.fresh_labels(2, "Scarlett 2i2 USB")
+        self.assertEqual(f["groups"], {"mixes": [1, 2], "inputs": [], "drums": []})
+        self.assertEqual((f["roles"], f["names"], f["channels"]), ({"stream": [1, 2], "beat": [1, 2]}, {}, 2))
+
+    def test_fresh_labels_for_one_channel_and_for_many(self):
+        self.assertEqual(am.fresh_labels(1, "Mic")["roles"], {"stream": [1], "beat": [1]})
+        f = am.fresh_labels(8, "Interface")
+        self.assertEqual(f["groups"], {"mixes": [1, 2], "inputs": [3, 4, 5, 6, 7, 8], "drums": []})
+        self.assertEqual(f["roles"], {"stream": [1, 2], "beat": [1, 2]})
+
+    def test_fresh_labels_for_a_ui24_are_stefans_desk(self):
+        f = am.fresh_labels(32, "mixer Ui24")
+        d = am.defaults()
+        self.assertEqual((f["groups"], f["names"], f["roles"], f["channels"]), (d["groups"], d["names"], d["roles"], 32))
+
+    def test_each_fresh_label_set_is_itself_valid(self):
+        for n in (1, 2, 3, 8, 32, 64):
+            m = dict(am.defaults(), **am.fresh_labels(n, "x"))
+            self.assertEqual(am.validate(m)[1], [], n)
+
+    def test_switching_away_and_back_brings_the_desk_labels_back(self):
+        m = am.defaults(); m["names"]["11"] = "Lead"; m["roles"]["beat"] = [25, 26]
+        m, _ = am.validate(m)
+        away = am.switch_card(m, "Scarlett 2i2 USB", 2)
+        self.assertEqual((away["in_use"], away["channels"], away["roles"]), ("Scarlett 2i2 USB", 2, {"stream": [1, 2], "beat": [1, 2]}))
+        self.assertEqual(am.validate(away)[1], [])
+        back = am.switch_card(away, "mixer Ui24: USB Audio (hw:2,0)", 32)
+        self.assertEqual((back["names"]["11"], back["roles"]["beat"]), ("Lead", [25, 26]))
+        self.assertEqual(back["in_use"], "mixer Ui24")
+        self.assertEqual(list(back["cards"]), ["Scarlett 2i2 USB"])             # the desk is in use, so it is not stored too
+        again = am.switch_card(back, "Scarlett 2i2 USB", 2)
+        self.assertEqual(again["roles"], away["roles"])
+        self.assertEqual(am.validate(again)[1], [])
+
+    def test_switching_to_the_same_card_only_updates_the_count(self):
+        m, _ = am.validate(am.defaults())
+        s = am.switch_card(m, "mixer Ui24: USB Audio (hw:3,0)", 32)
+        self.assertEqual((s["groups"], s["roles"], s["cards"], s["channels"]), (m["groups"], m["roles"], {}, 32))
+        self.assertEqual(s["in_use"], "")                                       # still "the desk": not renamed under the user
+        self.assertIsNot(s, m)
+
+    def test_a_card_too_small_for_its_stored_labels_gets_fresh_ones(self):
+        m, _ = am.validate(am.defaults())
+        away = am.switch_card(m, "Box", 32)
+        away["roles"]["stream"] = [1, 2]
+        s = am.switch_card(am.switch_card(away, "mixer Ui24", 32), "Box", 2)   # the Box came back with only 2 channels
+        self.assertEqual(s["groups"]["mixes"], [1, 2])
+        self.assertEqual(am.validate(s)[1], [])
+
+    def test_a_broken_stored_card_is_dropped_and_said(self):
+        d = am.defaults(); d["cards"] = {"Good": am.fresh_labels(2, "Good"), "Bad": {"groups": {"mixes": [1], "inputs": [1]}}, "N": 5}
+        m, problems = am.validate(d)
+        self.assertEqual(list(m["cards"]), ["Good"])
+        self.assertEqual(len(problems), 2)
+        self.assertEqual(m["roles"], am.defaults()["roles"])                  # the card in use is never touched by them
+
+    def test_in_use_and_channels_are_carried_and_checked(self):
+        d = am.defaults(); d["in_use"] = "mixer Ui24"; d["channels"] = 32
+        m, problems = am.validate(d)
+        self.assertEqual((m["in_use"], m["channels"], problems), ("mixer Ui24", 32, []))
+        d["in_use"] = 3; d["channels"] = -1
+        m, problems = am.validate(d)
+        self.assertEqual((m["in_use"], m["channels"], len(problems)), ("", 0, 2))
+
+    def test_a_save_past_the_cards_channels_is_refused(self):
+        with tempfile.TemporaryDirectory() as tmp:
+            path = os.path.join(tmp, "audio_map.json")
+            m = dict(am.defaults(), **am.fresh_labels(2, "Box")); m["in_use"] = "Box"
+            m["groups"]["mixes"] = [1, 2, 3]
+            with self.assertRaises(ValueError) as e:
+                am.save(m, path)
+            self.assertIn("only 2", str(e.exception))
+            m["groups"]["mixes"] = [1, 2]
+            self.assertEqual(am.save(m, path)["rev"], 1)
+
+    def test_an_unknown_count_never_refuses(self):
+        with tempfile.TemporaryDirectory() as tmp:
+            self.assertEqual(am.save(am.defaults(), os.path.join(tmp, "a.json"))["channels"], 0)
+
+
 class SharedCopy(unittest.TestCase):
     def test_the_stage_lighting_copy_is_the_same_file(self):
         """Both apps read the same file, so they must read it the same way: the lights keep a byte-for-byte copy of this module."""

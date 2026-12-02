@@ -186,10 +186,14 @@ def has_audio(path: str, ffprobe: str = "ffprobe") -> bool:
 
 def add_desk_sound(mp4: str, wav: str, offset: float = 0.0, ffmpeg: str = "ffmpeg") -> str:
     """The desk's Full Show sound as the audio of a camera file that has none (a USB camera). The picture is copied, not re-encoded.
-    `offset`: seconds the camera's first frame came after the show started (the sound starts with the show). '' when done, else why not."""
+    `offset`: seconds the camera's first frame came after the show started (the sound starts with the show; negative = before it). '' when done, else why not."""
     part = mp4 + ".part.mp4"
-    cmd = [ffmpeg, "-v", "error", "-y", "-i", mp4, "-itsoffset", f"{max(-5.0, min(5.0, offset)):.3f}", "-i", wav,
-           "-map", "0:v", "-map", "1:a", "-c:v", "copy", "-c:a", "aac", "-b:a", "192k", "-movflags", "+faststart", part]
+    off = max(-5.0, min(5.0, offset))
+    # Same rule as the Pi's vsapp/deskmux.py: a camera that began AFTER the show has its sound cut by that much from the start; one that
+    # began before it gets the sound later. (-itsoffset here was the wrong tool: the clap came out 1 s off for a 1 s offset, 2 s the other way.)
+    cmd = [ffmpeg, "-v", "error", "-y", "-i", mp4] + (["-ss", f"{off:.3f}"] if off > 0 else []) + ["-i", wav]
+    late = ["-af", f"adelay={int(round(-off * 1000))}:all=1"] if off < 0 else []
+    cmd += ["-map", "0:v", "-map", "1:a", "-c:v", "copy"] + late + ["-c:a", "aac", "-b:a", "192k", "-movflags", "+faststart", part]
     try:
         r = subprocess.run(cmd, capture_output=True, timeout=3600)
     except (OSError, subprocess.SubprocessError) as e:

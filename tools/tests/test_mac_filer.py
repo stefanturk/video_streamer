@@ -236,6 +236,35 @@ class FilerTests(unittest.TestCase):
         size = os.path.getsize(out); self.f.file_all(self.recs)
         self.assertEqual(size, os.path.getsize(out))                                  # not muxed a second time
 
+    def _burst_at(self, offset):
+        """The desk's sound has a clap 2.0 s into the show; the camera's first picture came `offset` s after the show began. Where does
+        the clap land in the camera's own timeline? (seconds)"""
+        d = tempfile.mkdtemp(); self.addCleanup(shutil.rmtree, d)
+        mp4, wav = os.path.join(d, "c.mp4"), os.path.join(d, "d.wav")
+        subprocess.run([FFMPEG, "-v", "error", "-y", "-f", "lavfi", "-i", "testsrc=s=320x240:r=30", "-t", "4", "-c:v", "libx264", mp4], check=True)
+        with wave.open(wav, "wb") as w:
+            w.setnchannels(1); w.setsampwidth(2); w.setframerate(48000)
+            w.writeframes(b"\0\0" * (48000 * 2) + (20000).to_bytes(2, "little", signed=True) * 4800 + b"\0\0" * (48000 * 3))
+        self.assertEqual("", mf.add_desk_sound(mp4, wav, offset, FFMPEG))
+        raw = subprocess.run([FFMPEG, "-v", "error", "-i", mp4, "-map", "0:a", "-ac", "1", "-ar", "8000", "-f", "s16le", "-"],
+                             capture_output=True, check=True).stdout
+        for i in range(0, len(raw) - 1, 2):
+            if abs(int.from_bytes(raw[i:i + 2], "little", signed=True)) > 5000:
+                return i / 2 / 8000
+        return None
+
+    @unittest.skipUnless(FFMPEG, "needs ffmpeg")
+    def test_the_desk_sound_lines_up_with_a_camera_that_started_after_the_show(self):
+        """2026-12-01: the camera's first picture is 1 s into the show, so a clap 2 s into the show is 1 s into the picture (the sound
+        used to be pushed LATER by the offset instead of cut by it, 2 s out)."""
+        t = self._burst_at(1.0)
+        self.assertAlmostEqual(1.0, t, delta=0.1)
+
+    @unittest.skipUnless(FFMPEG, "needs ffmpeg")
+    def test_the_desk_sound_lines_up_with_a_camera_that_started_before_the_show(self):
+        t = self._burst_at(-1.0)
+        self.assertAlmostEqual(3.0, t, delta=0.1)
+
     @unittest.skipUnless(FFMPEG, "needs ffmpeg")
     def test_a_ts_whose_first_frame_alone_has_a_wrong_time_keeps_every_real_frame_time(self):
         """The Pi's USB .ts: frame 1 stamped ~26 h before the rest. The .mp4 keeps the real gaps (a 0.5 s dropout stays 0.5 s)."""

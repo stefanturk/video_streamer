@@ -358,6 +358,8 @@ def make_handler(app):
                 return self._send(200, app.files_view())
             if path == "/api/shows":
                 return self._send(200, {"shows": app.past_shows()})
+            if path == "/api/audio_map":              # the Channels screen (group 3 step 4): the shared list, through the lights if they run
+                return self._send(200, app.audio_map_view())
             if path == "/api/access":                 # the Film/Watch menu page: what to offer
                 return self._send(200, app.access(remote=self._via_tunnel()))
             if path == "/api/addresses":
@@ -671,6 +673,9 @@ def make_handler(app):
                     app.set_quiet_mute(bool(body.get("on")))
                 elif path == "/api/audio_delay":
                     app.set_audio_delay(body.get("ms"))
+                elif path == "/api/audio_map":                         # an edit of the shared list {map, rev}: its own answer (409 = changed meanwhile)
+                    code, out = app.save_audio_map(body)
+                    return self._send(code, out)
                 elif path == "/api/threshold":
                     app.set_threshold(body.get("value"))
                 elif path == "/api/hdmi_mode":

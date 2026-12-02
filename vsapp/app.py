@@ -13,6 +13,8 @@ import socket
 import subprocess
 import threading
 import time
+import urllib.error
+import urllib.request
 from typing import Callable, Dict, List, Optional
 
 from . import assets as assets_mod
@@ -1246,6 +1248,70 @@ class App:
             if said:
                 self.log("audio_map_problems", why=said[:300])
         return m
+
+    # --- editing the shared channel list (group 3 step 4, 2026-12-02) -----------------------------------------------------------------
+    # The lights own the sound card, so while they answer every edit goes through their POST /audio_map (kick/snare, the stream pair
+    # and a new card apply at once there). When they do not, the file is written here, and a card cannot be picked.
+    def _lights_call(self, path: str, body=None, timeout: float = 4.0):
+        """(status, reply) from the lights, or None when they do not answer (or are too old to know the path: 404)."""
+        url = getattr(self.audio, "url", None)
+        if not url:
+            return None
+        req = urllib.request.Request(url.rsplit("/", 1)[0] + path, method="POST" if body is not None else "GET",
+                                     data=json.dumps(body).encode() if body is not None else None,
+                                     headers={"Content-Type": "application/json"} if body is not None else {})
+        try:
+            with urllib.request.urlopen(req, timeout=timeout) as r:
+                return r.status, json.loads(r.read() or b"{}")
+        except urllib.error.HTTPError as e:
+            if e.code == 404:
+                return None
+            try:
+                return e.code, json.loads(e.read() or b"{}")
+            except ValueError:
+                return e.code, {"error": "the lights said %d" % e.code}
+        except (OSError, ValueError):
+            return None
+
+    def audio_map_view(self) -> dict:
+        """The Channels screen: {map, problems, note, devices (the lights' cards, or None), lights (True when edits go through them)}."""
+        got = self._lights_call("/audio_map")
+        if got and got[0] == 200 and got[1].get("available") and isinstance(got[1].get("map"), dict):
+            dv = self._lights_call("/audio_devices")
+            devices = dv[1] if dv and dv[0] == 200 and dv[1].get("available") else {"listed": False, "cards": []}
+            return {"map": got[1]["map"], "problems": got[1].get("problems") or [], "note": got[1].get("note") or "",
+                    "devices": devices, "lights": True}
+        if not self.audio_map_path:
+            return {"map": audio_map_mod.defaults(), "problems": [], "note": "", "devices": None, "lights": False}
+        m, problems = audio_map_mod.load(self.audio_map_path)
+        return {"map": m, "problems": problems, "note": "", "devices": None, "lights": False}
+
+    def save_audio_map(self, body) -> tuple:
+        """(HTTP status, reply) for an edit {map, rev}: through the lights when they answer, else into the file. 409 = changed meanwhile."""
+        if not isinstance(body, dict) or not isinstance(body.get("map"), dict):
+            return 400, {"problems": ["no list sent"]}
+        got = self._lights_call("/audio_map", body)
+        if got is not None:
+            return got
+        if not self.audio_map_path:
+            return 400, {"problems": ["this video app has no shared list file"]}
+        new = dict(body["map"])
+        cur, _ = audio_map_mod.load(self.audio_map_path)
+        if (new.get("device") or "") != cur["device"]:
+            return 400, {"problems": ["the lights own the sound card: open the lights app to pick another card"]}
+        for k in ("device", "in_use", "channels", "cards"):          # the lights' own: an edit here only changes the labels
+            new[k] = cur[k]
+        rev = body.get("rev")
+        try:
+            saved = audio_map_mod.save(new, self.audio_map_path, base_rev=rev if isinstance(rev, int) and not isinstance(rev, bool) else None)
+        except audio_map_mod.Conflict as c:
+            return 409, {"map": c.current, "error": "changed in the other app since you opened it"}
+        except ValueError as e:
+            return 400, {"problems": str(e).split("; ")}
+        except OSError as e:
+            return 500, {"error": "could not save: %s" % e}
+        self.log("audio_map_saved", rev=saved["rev"], by="video app")
+        return 200, {"map": saved}
 
     def _audio_of(self, m: dict) -> dict:
         """What a set keeps of the shared list: its show mix, its desk inputs and the channels' names."""

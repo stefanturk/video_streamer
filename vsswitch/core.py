@@ -71,23 +71,41 @@ class Splitter:
         self.cur: Optional[Frame] = None
 
     def feed(self, data: bytes) -> List[Frame]:
-        self.buf += data
+        """Every byte of every camera passes here (pure Python: about one core on the Pi during a show), so the common packet, a continuation
+        of the video frame being built, is handled right here; everything else still goes through _packet() as before (2026-12-01)."""
+        buf = self.buf
+        buf += data
         out: List[Frame] = []
+        PKT = ts.PKT
+        pos, n = 0, len(buf)
+        vpid, pmt = self.video_pid, self.pmt_pid
         while True:
             # resync: need 0x47 here and (if possible) at +188
-            i = self.buf.find(b"\x47")
-            if i < 0:
-                self.buf.clear(); break
-            if i:
-                del self.buf[:i]
-            if len(self.buf) < ts.PKT:
+            if pos >= n:
                 break
-            if len(self.buf) >= 2 * ts.PKT and self.buf[ts.PKT] != 0x47:
-                del self.buf[:1]; continue
-            p = bytes(self.buf[:ts.PKT]); del self.buf[:ts.PKT]
+            if buf[pos] != 0x47:
+                i = buf.find(b"\x47", pos)
+                if i < 0:
+                    buf.clear(); pos = n = 0; break
+                pos = i
+            if n - pos < PKT:
+                break
+            if n - pos >= 2 * PKT and buf[pos + PKT] != 0x47:
+                pos += 1; continue
+            p = bytes(buf[pos:pos + PKT]); pos += PKT
+            if vpid is not None:
+                pid = ((p[1] & 0x1F) << 8) | p[2]
+                if pid == vpid:
+                    if not p[1] & 0x40 and self.cur is not None:      # no payload-unit-start: more of the current frame
+                        self.cur.packets.append(p); continue
+                elif pid != 0 and pid != pmt:                          # sound, data: nothing to do with the picture
+                    continue
             f = self._packet(p)
             if f:
                 out.append(f)
+            vpid, pmt = self.video_pid, self.pmt_pid
+        if pos:
+            del buf[:pos]
         return out
 
     def flush(self) -> List[Frame]:

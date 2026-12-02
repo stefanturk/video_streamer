@@ -281,6 +281,25 @@ class AppTests(unittest.TestCase):
         self.app.start_show()
         st = self.app.state()["pi_record"]; self.assertFalse(st["on"]); self.assertIn("no recording drive", st["why"])
 
+    def test_frames_lost_before_the_recorder_show_as_a_warning_on_the_recording_card(self):
+        """2026-12-01: the recorder's drops stay 0 when the Pi is too busy and the camera loses frames first; say so plainly."""
+        self.app.start_show()
+        self.assertEqual("", self.app.state()["pi_record"]["warn"])
+        self.eng.record_status = lambda: {"recording": True, "stopped": None, "sources": {
+            "usb": {"bytes": 5, "gaps": 0, "drops": 0, "state": "ok", "lost": 134, "worst_gap_s": 0.5},
+            "guest-x": {"bytes": 5, "gaps": 0, "drops": 0, "state": "ok", "lost": 0, "worst_gap_s": 0.0}}}
+        w = self.app.state()["pi_record"]["warn"]
+        self.assertIn("134 frames", w); self.assertIn("0.5 s", w); self.assertNotIn("guest-x", w)
+
+    def test_a_show_that_lost_camera_frames_says_so_once_in_the_show_log_when_it_stops(self):
+        self.app.start_show()
+        self.eng.record_status = lambda: {"recording": True, "stopped": None, "sources": {
+            "usb": {"bytes": 5, "gaps": 0, "drops": 0, "state": "ok", "lost": 134, "worst_gap_s": 0.5}}}
+        self.app.stop_show()
+        evs = [json.loads(l) for l in open(self.app.log_path)]
+        lost = [e for e in evs if e["ev"] == "pi_frames_lost"]
+        self.assertEqual(1, len(lost)); self.assertIn("134 frames", lost[0]["warn"])
+
     def test_a_phone_that_is_not_recording_is_still_not_asked_to_stream_the_pi_does_not_record_phones(self):
         self.app.start_show()
         self.app.report(rep("a", recording=True), "1.2.3.4"); self.app.report(rep("b", recording=False), "1.2.3.4")

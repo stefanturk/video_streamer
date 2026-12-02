@@ -120,7 +120,8 @@ class _Src:
         self.pieces = [fname]
         self.closed = False
         self.q: "queue.Queue" = queue.Queue(maxsize=max_chunks)
-        self.bytes = self.gaps = self.drops = 0
+        self.bytes = self.gaps = self.drops = self.lost = 0
+        self.worst_gap_s = 0.0               # frames that never reached tap() (camera buffer overflow) and the longest stretch
         self.first = self.last = None
         self.state = "ok"
         self.thread: Optional[threading.Thread] = None
@@ -359,6 +360,14 @@ class Recorder:
         except queue.Full:
             s.drops += 1
 
+    def note_lost(self, name: str, n: int, gap_s: float):
+        """The camera reader saw n frames missing before the recorder (see FrameWatch). Called from its read loop: must never block."""
+        with self.lock:
+            s = self.sources.get(self.current.get(name, ""))
+            if s is None:
+                return
+            s.lost += int(n); s.worst_gap_s = max(s.worst_gap_s, round(float(gap_s), 3))
+
     # --- the writer thread -------------------------------------------------------------------------
     def _fail(self, s: _Src, why: str):
         """This clip cannot be written: an alarm on the iPad, and the name's next bytes wait for the drive to be fine again."""
@@ -435,7 +444,8 @@ class Recorder:
         with self.lock:
             return {"recording": self.show is not None and not self.stopped and not self.problem, "show": self.show, "stopped": self.stopped,
                     "problem": self.problem, "failed": sorted(self.failed), "root": self.root,
-                    "sources": {n: {"bytes": s.bytes, "gaps": s.gaps, "drops": s.drops, "state": s.state} for n, s in self.sources.items()}}
+                    "sources": {n: {"bytes": s.bytes, "gaps": s.gaps, "drops": s.drops, "state": s.state,
+                                       "lost": s.lost, "worst_gap_s": s.worst_gap_s} for n, s in self.sources.items()}}
 
     def _manifest(self, final: bool = False):
         with self.lock:
@@ -444,7 +454,7 @@ class Recorder:
             self._last_manifest = self.now()
             m = {"show": os.path.basename(self.dir), "started": self.started, "stopped": self.stopped, "problem": self.problem,
                  "sources": {n: {"file": s.file, "pieces": list(s.pieces), "folder": s.dir, "bytes": s.bytes, "gaps": s.gaps, "drops": s.drops,
-                                 "first": s.first, "last": s.last, "state": s.state}
+                                 "lost": s.lost, "worst_gap_s": s.worst_gap_s, "first": s.first, "last": s.last, "state": s.state}
                              for n, s in self.sources.items()}}
         try:
             tmp = os.path.join(self.dir, "manifest.json.tmp")

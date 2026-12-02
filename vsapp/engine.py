@@ -647,7 +647,8 @@ class Engine:
             target, args = pull_reader, (name, src["path"], self.pull_ffmpeg, _Gated(self.q, ev), ev, 1.0, None)
         elif src["kind"] == "usb":
             target, args = webcam_reader, (name, src["path"], src.get("size") or (1920, 1080), self.pull_ffmpeg, _Gated(self.q, ev), ev, 1.0,
-                                           self.recorder.tap if self.recorder else None)     # the Pi has no copy of it anywhere else: it is recorded like a guest
+                                           self.recorder.tap if self.recorder else None,
+                                           getattr(self.recorder, "note_lost", None))     # the Pi has no copy of it anywhere else: it is recorded like a guest
         else:
             target, args = srt_reader, (name, src["port"], self.ffmpeg_cmd, _Gated(self.q, ev), ev, self.srt_latency_ms, None)     # a phone's 4K on the phone is its copy: the Pi records guests only
         threading.Thread(target=target, args=args, daemon=True).start()

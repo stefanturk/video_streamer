@@ -104,6 +104,28 @@ class WebcamTests(unittest.TestCase):
         self.assertEqual("libx264", argv[argv.index("-c:v") + 1])
         self.assertEqual("30", argv[argv.index("-g") + 1])              # a keyframe every second: clean cuts
 
+    def test_frames_missing_between_the_camera_and_the_recorder_are_reported(self):
+        """2026-12-01: the recorder's own counters stay 0 when the Pi is too busy to keep up and the camera drops frames upstream of it;
+        the reader watches the frame times and says how many went missing and for how long."""
+        import queue, sys, threading, time
+        from types import SimpleNamespace
+        from unittest import mock
+        from vsswitch import run
+        times = list(range(0, 3000 * 14, 3000)) + [3000 * 13 + 3000 * 5, 3000 * 13 + 3000 * 6]    # 14 steady frames, then 4 missing
+        out = "import sys\nfor t in %r: sys.stdout.write('%%d\\n' %% t); sys.stdout.flush()\n" % (times,)
+
+        class Pts:
+            def feed(self, data):
+                return [SimpleNamespace(pts=int(x)) for x in data.decode().split()]
+        got = []
+        stop = threading.Event()
+        with mock.patch.object(run, "webcam_cmd", lambda *a, **k: [sys.executable, "-c", out]), mock.patch.object(run, "Splitter", Pts):
+            th = threading.Thread(target=run.webcam_reader, args=("usb", self.DEV, (3840, 2160), "ffmpeg", queue.Queue(), stop),
+                                  kwargs={"retry_s": 0.05, "lost": lambda name, n, gap: got.append((name, n, round(gap, 3)))}, daemon=True)
+            th.start(); time.sleep(0.6); stop.set(); th.join(3)
+        self.assertEqual(("usb", 4), got[0][:2])
+        self.assertAlmostEqual(5 * 3000 / 90000, got[0][2], places=2)
+
     def test_stopping_ends_the_whole_pipe_not_just_the_shell(self):
         import os, queue, sys, tempfile, threading, time
         from vsswitch.run import webcam_reader

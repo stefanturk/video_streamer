@@ -16,6 +16,50 @@ class Frame:
     psi: List[bytes] = field(default_factory=list)   # PAT/PMT seen just before this frame
 
 
+class FrameWatch:
+    """Counts the frames that never arrived from one camera, from the gaps between frame timestamps (2026-12-01). On a Pi with no CPU to
+    spare the camera's buffers overflow BEFORE the recorder sees any bytes, so its own drop counter stays at 0 while the file is full of
+    holes. The normal frame interval is learned (median of the recent ones); a gap of more than 1.5 intervals is that many lost frames.
+    A silence over MAX_GAP_S, or a timestamp that goes backwards, is a restart, not lost frames."""
+    WRAP = 1 << 33
+    MAX_GAP_S = 10.0
+    WARM = 10                      # intervals seen before anything is counted
+    KEEP = 31
+
+    def __init__(self):
+        self.last: Optional[int] = None
+        self.hist: List[int] = []
+        self.lost = 0
+        self.worst_gap_s = 0.0
+        self.last_gap_s = 0.0
+
+    def interval(self) -> Optional[float]:
+        if len(self.hist) < self.WARM:
+            return None
+        return float(sorted(self.hist)[len(self.hist) // 2])
+
+    def feed(self, pts: Optional[int]) -> int:
+        """One frame's timestamp (90 kHz). Returns how many frames were missing just before it."""
+        if pts is None:
+            return 0
+        last, self.last = self.last, pts
+        if last is None:
+            return 0
+        d = (pts - last) % self.WRAP
+        if d > self.WRAP // 2 or d > self.MAX_GAP_S * 90000 or d == 0:
+            return 0                                           # backwards, a restart, or a duplicate
+        iv = self.interval()
+        if iv is None or d <= 1.5 * iv:
+            if d < 90000:
+                self.hist.append(d); del self.hist[:-self.KEEP]
+            return 0
+        n = max(1, int(round(d / iv)) - 1)
+        self.lost += n
+        self.last_gap_s = d / 90000.0
+        self.worst_gap_s = max(self.worst_gap_s, self.last_gap_s)
+        return n
+
+
 class Splitter:
     """Feed arbitrary byte chunks of one source's TS; get whole video frames (keyed by PUSI on the video PID)."""
 

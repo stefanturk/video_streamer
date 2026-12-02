@@ -226,7 +226,7 @@ class UsbCameraSourceTests(unittest.TestCase):
     def test_a_usb_angle_is_read_by_the_webcam_reader_at_its_size_and_tapped_for_recording(self):
         from unittest import mock
         import vsapp.engine as eng
-        spy = _SpyRecorder(); spy.tap = lambda name, data: None
+        spy = _SpyRecorder(); spy.tap = lambda name, data: None; spy.note_lost = lambda name, n, gap: None
         e = Engine(hold=1.0, recorder=spy)
         dev = "/dev/v4l/by-id/usb-X-video-index0"
         e.define("usb", "usb", path=dev, size=(3840, 2160))
@@ -236,7 +236,8 @@ class UsbCameraSourceTests(unittest.TestCase):
             wait_for(lambda: "args" in seen, 3)
         a = seen["args"]
         self.assertEqual(("usb", dev, (3840, 2160)), a[:3])
-        self.assertEqual(spy.tap, a[-1])
+        self.assertEqual(spy.tap, a[7])
+        self.assertEqual(spy.note_lost, a[8])                            # frames lost before the recorder get counted too
 
     def test_a_new_size_restarts_the_camera_so_the_picture_changes(self):
         e = Engine(hold=1.0)

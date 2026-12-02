@@ -18,7 +18,7 @@ import sys
 import threading
 import time
 
-from .core import Splitter, Switcher
+from .core import FrameWatch, Splitter, Switcher
 
 
 def log(*a):
@@ -153,8 +153,10 @@ def cam_nice_prefix(environ=None, which=shutil.which) -> list:
     return ["nice", "-n", v]
 
 
-def webcam_reader(name, device, size, ffmpeg_cmd, q, stop, retry_s=1.0, tap=None, v4l2_cmd="v4l2-ctl", native=None):
-    """Like pull_reader, for a camera on a USB port: the pipeline exits while it is unplugged, so try again every retry_s."""
+def webcam_reader(name, device, size, ffmpeg_cmd, q, stop, retry_s=1.0, tap=None, lost=None, v4l2_cmd="v4l2-ctl", native=None):
+    """Like pull_reader, for a camera on a USB port: the pipeline exits while it is unplugged, so try again every retry_s.
+    lost(name, n, gap_s) hears about frames that went missing before they reached the recorder (the camera's own buffer overflowed
+    because the machine was too busy): the recorder's counters can't see those."""
     argv = webcam_cmd(device, size, ffmpeg_cmd, v4l2_cmd=v4l2_cmd, native=(name == "usb") if native is None else native)
     group = argv[0] == "sh"
     argv = cam_nice_prefix() + argv            # the whole pipeline (v4l2-ctl and ffmpeg) inherits it; killpg still reaches every member
@@ -170,7 +172,7 @@ def webcam_reader(name, device, size, ffmpeg_cmd, q, stop, retry_s=1.0, tap=None
                                       start_new_session=group)
         if stop.is_set():
             _kill_group(p) if group else p.kill()
-        sp = Splitter()
+        sp = Splitter(); fw = FrameWatch()
         with p.stdout:
             while not stop.is_set():
                 data = p.stdout.read1(188 * 64) if hasattr(p.stdout, "read1") else p.stdout.read(188 * 64)
@@ -179,6 +181,13 @@ def webcam_reader(name, device, size, ffmpeg_cmd, q, stop, retry_s=1.0, tap=None
                 if tap is not None:
                     tap(name, data)
                 for f in sp.feed(data):
+                    if lost is not None:
+                        n = fw.feed(f.pts)
+                        if n:
+                            try:
+                                lost(name, n, fw.last_gap_s)
+                            except Exception:
+                                pass
                     q.put((name, f))
         _kill_group(p) if group else p.kill()
         p.wait()

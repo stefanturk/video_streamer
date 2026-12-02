@@ -1144,6 +1144,12 @@ class App:
         try:
             self._stop_show_state()
         finally:
+            try:
+                warn = self._pi_record_state().get("warn")       # before the recorder closes: its counters are still there
+                if warn:
+                    self.log("pi_frames_lost", warn=warn)
+            except Exception:
+                pass
             self.finish_recordings()              # slow, and a hung drive must not freeze every phone and the iPad: outside the lock
         if self.multitrack is not None:
             self._desk_names_soon()               # a channel renamed during the set counts
@@ -2665,7 +2671,8 @@ class App:
             why = f"{p[:1].upper()}{p[1:]}: nothing is being saved right now. It carries on in new files when the drive is fine again."
         elif not why and st.get("failed"):
             why = f"Not saving {', '.join(st['failed'][:4])}{' and more' if len(st['failed']) > 4 else ''}: it carries on when the drive is fine again."
-        out = {"on": bool(st.get("recording")), "why": why, "sources": st.get("sources", {}), "failed": list(st.get("failed") or [])}
+        out = {"on": bool(st.get("recording")), "why": why, "sources": st.get("sources", {}), "failed": list(st.get("failed") or []),
+               "warn": self._lost_warning(st.get("sources") or {})}
         if self.multitrack is not None:
             ms = self.multitrack.status()
             out["multitrack"] = ms
@@ -2674,6 +2681,16 @@ class App:
             v = self.drives.view()
             out.update(drive=v["banner"], level=v["level"])
         return out
+
+    def _lost_warning(self, sources: dict) -> str:
+        """Frames that never reached the recorder (the camera's buffer overflowed while the Pi was busy): its own counters stay 0."""
+        bits = []
+        for n, s in sources.items():
+            lost = int(s.get("lost") or 0)
+            if lost > 0:
+                label = (self.s["angles"].get(n) or {}).get("name") or n
+                bits.append(f"{label} lost {lost} frames (worst gap {float(s.get('worst_gap_s') or 0):g} s)")
+        return ("; ".join(bits) + ": the Pi was too busy to keep up.") if bits else ""
 
     def _storage_badge(self) -> dict:
         n, b = 0, 0

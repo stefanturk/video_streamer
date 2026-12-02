@@ -39,6 +39,19 @@ class RecorderTests(unittest.TestCase):
         self.assertEqual((940, 940), (m["sources"]["horns"]["bytes"], m["sources"]["ana"]["bytes"]))
         self.assertEqual("horns.ts", m["sources"]["horns"]["file"]); self.assertIsNone(m.get("stopped"))
 
+    def test_frames_lost_before_the_recorder_are_counted_per_source_and_written_in_the_manifest(self):
+        """2026-12-01: when the camera's own buffer overflows, nothing reaches tap() so gaps/drops stay 0; the reader reports it instead."""
+        r = self.rec(); r.start("s1")
+        r.tap("usb", b"a" * 188)
+        r.note_lost("usb", 4, 0.17); r.note_lost("usb", 30, 1.0); r.note_lost("usb", 2, 0.07)
+        r.note_lost("nobody", 5, 9.0)                                    # a source that is not recording: ignored
+        st = r.status()["sources"]["usb"]
+        self.assertEqual((36, 1.0), (st["lost"], st["worst_gap_s"]))
+        r.stop()
+        m = self.manifest()["sources"]["usb"]
+        self.assertEqual((36, 1.0), (m["lost"], m["worst_gap_s"]))
+        self.assertEqual((0, 0), (m["gaps"], m["drops"]))
+
     def test_what_is_written_is_pushed_to_the_disk_every_few_seconds_not_left_in_the_os_cache(self):
         from unittest import mock
         import vsswitch.record as rec

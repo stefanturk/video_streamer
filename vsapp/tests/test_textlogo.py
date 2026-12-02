@@ -5,6 +5,7 @@ import shutil
 import subprocess
 import tempfile
 import unittest
+from unittest import mock
 
 from vsapp import textlogo
 from vsapp.assets import scan_all
@@ -36,6 +37,21 @@ class MakeTests(unittest.TestCase):
         self.assertEqual("", textlogo.make("The Extraordinarily Long Named Band Of Tonight", self.d, FFMPEG, seconds=1))
         self.assertEqual(2, len(scan_all([self.d])))
 
+
+
+class NoBFramesTests(unittest.TestCase):
+    """2026-12-01: a made title card with B-frames made the iPad's program preview say "Program Connecting" (MediaMTX's WebRTC
+    refuses B-frames) for as long as the card was on air. Every card must be made with -bf 0."""
+
+    def test_the_title_card_is_encoded_without_b_frames(self):
+        calls = []
+        d = tempfile.mkdtemp(); self.addCleanup(shutil.rmtree, d)
+        with mock.patch.object(textlogo, "_run", lambda argv, cwd: calls.append(argv) or ""):
+            textlogo.make("Rourke", d, "ffmpeg", seconds=1)
+        card = [a for a in calls if "libx264" in a]
+        self.assertEqual(1, len(card))
+        i = card[0].index("-bf")
+        self.assertEqual("0", card[0][i + 1])
 
 
 class NoFfmpegTests(unittest.TestCase):

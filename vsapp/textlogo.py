@@ -66,7 +66,7 @@ def make(band: str, out_dir: str, ffmpeg: str = "ffmpeg", seconds: int = 10) -> 
         why = _run([ffmpeg, "-v", "error", "-y", "-f", "lavfi", "-i", f"color=c=0x0d0d12:s=1920x1080:r=30:d={seconds}",
                     "-vf", "vignette=PI/4," + f"drawtext=fontfile=font.ttf:textfile=name.txt:fontsize={fs}:fontcolor=white:"
                            "x=(w-tw)/2:y=(h-th)/2:alpha='0.82+0.18*sin(2*PI*t/5)':shadowcolor=black@0.6:shadowx=6:shadowy=6",
-                    "-c:v", "libx264", "-preset", "veryfast", "-crf", "20", "-g", "30", "-pix_fmt", "yuv420p", "-f", "mpegts", ts], work)
+                    "-c:v", "libx264", "-preset", "veryfast", "-crf", "20", "-g", "30", "-bf", "0", "-pix_fmt", "yuv420p", "-f", "mpegts", ts], work)
         if why:
             return why
         why = _run([ffmpeg, "-v", "error", "-y", "-ss", "1", "-i", ts, "-frames:v", "1", "-vf", "scale=640:-2",

@@ -467,6 +467,8 @@ class Filer:
             except OSError as ex:
                 self.log("could not file", src, ex)
         for (_, dst), sides in mixes.items():
+            if "M" in sides:                                # a one-channel show mix (2026-12-02): it is both sides
+                sides = {"L": sides["M"], "R": sides["M"]}
             if "L" not in sides or "R" not in sides:
                 for tok, r in sides.values():
                     if os.path.isfile(dst):                 # sent again after the Full Show was made (the Pi had not heard "filed"): it is in there
@@ -485,9 +487,9 @@ class Filer:
             if why:
                 self.log("full show:", why); self.problems[dst] = why
                 continue
-            for r in (rl, rr):
+            for r in ([rl] if rl is rr else [rl, rr]):
                 os.remove(r["dest"]); r.update(dest=final, filed=True, filed_size=os.path.getsize(final)); r.pop("waiting", None)
-            n += 2
+                n += 1
         n += self._retry_ts(recs, shows)
         self._desk_sound(recs, shows)
         return n

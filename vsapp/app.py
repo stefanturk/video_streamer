@@ -23,6 +23,7 @@ from . import deskmux as deskmux_mod
 from . import retention
 from . import setnames
 from . import showfile as showfile_mod
+from . import audio_map as audio_map_mod
 from .collect import Collector
 from .trash import Trash
 from vsswitch.durable import write_atomic
@@ -90,7 +91,7 @@ DEFAULTS = {"show": False, "live": False, "record_only": False, "audio_on_mac": 
             "deleted_sets": {},         # 2026-11-30: show id -> {from, to, t, title}: a deleted set; a phone that comes back with its files is cleaned quietly
             "archive": {},              # 2026-11-30: show id -> {title, when, length_s, files, channels} of shows fully On Computer (the Files archive)
             "desk_names": {},           # USB channel -> the desk's name, last read
-            # the owner's channel list (2026-11-25), used where the desk gives no name (it was on its Default show): USB 11-32
+            # the owner's channel list (2026-11-25). Not read since 2026-12-02: the shared channel list (vsapp/audio_map.py) holds the names now
             "channel_names": dict(zip(map(str, range(11, 33)), ["Guit1", "Guit2", "Guit3", "Guit4", "Bass", "Trump", "Sax", "Keys", "Keys",
                                   "Tom F", "Vox F", "Vox L", "Vox R", "Vox B", "Kick", "Snare", "OH L", "OH R", "Tom L", "Tom R", "Ipod L", "Ipod R"])),
             "keep_recordings": True,    # kept for old settings files: Stop show never deletes anything any more
@@ -154,6 +155,8 @@ class App:
         self._snoozed: set = set()                # (phone, kind) prompts the operator put off with 'Not now'
         self.multitrack = None                    # vsswitch.multitrack.MultitrackRecorder (the desk's channels, one WAV each) or None
         self.desk_names = None                    # () -> {desk input: name} | None (vsapp.deskname.read_names on the Pi): names the set's WAVs
+        self.audio_map_path = None                # the shared channel list (vsapp/audio_map.py; __main__ sets its file). None: the usual channels
+        self._audio_map_said = ""
         self._desk_threads = []
         self._mt_why = ""
         self._send: dict = {}                     # the show being sent to the Mac right now (or the last one's outcome)
@@ -1023,7 +1026,8 @@ class App:
             self.s.setdefault("sets", {})[setnames.stamp(t0)] = {
                 "audio_on_mac": bool(self.s.get("audio_on_mac")),     # 2026-12-02: the desk is recorded straight to the Mac (Ableton): nothing of it to move
                 "start": t0, "stop": None, "band": nxt.get("band") or "", "where": nxt.get("where") or "",
-                "cameras": {aid: a.get("name") or aid for aid, a in self.s["angles"].items()}}
+                "cameras": {aid: a.get("name") or aid for aid, a in self.s["angles"].items()},
+                "audio": self._audio_of(self.audio_map())}           # 2026-12-02: the set keeps the channel list it was recorded with
             self._save()
             self._pi_rec_why = ""
             rs = getattr(self.engine, "record_start", None)
@@ -1229,6 +1233,30 @@ class App:
                     stop()
                 except Exception as e:                    # a drive that went away: say so, carry on closing
                     self.log("finish_recordings_failed", error=str(e)[:200])
+
+    def audio_map(self) -> dict:
+        """The shared channel list (2026-12-02), read fresh each time (the lights may have changed it). A broken file is said once in the
+        log and the usual channels are used; this never raises and never writes."""
+        if not self.audio_map_path:
+            return audio_map_mod.defaults()
+        m, problems = audio_map_mod.load(self.audio_map_path)
+        said = "; ".join(problems)
+        if said != self._audio_map_said:
+            self._audio_map_said = said
+            if said:
+                self.log("audio_map_problems", why=said[:300])
+        return m
+
+    def _audio_of(self, m: dict) -> dict:
+        """What a set keeps of the shared list: its show mix, its desk inputs and the channels' names."""
+        return {"stream": audio_map_mod.stream_channels(m), "inputs": sorted(m["groups"]["inputs"]), "names": dict(m["names"])}
+
+    def set_audio(self, show: str) -> dict:
+        """The channels a set was recorded with ({stream, inputs, names}). A set recorded before the shared list (or never seen) keeps the
+        usual ones: 7+8, 11-32, the owner's names, which is what it was recorded with."""
+        with self.lock:
+            a = ((self.s.get("sets") or {}).get(show) or {}).get("audio")
+        return dict(a) if a else self._audio_of(audio_map_mod.defaults())
 
     def refresh_desk_names(self) -> bool:
         """Ask the desk for its channel names (2026-11-25: the set's WAVs say "11 KICK.wav"). The last good names stay when the desk
@@ -2240,7 +2268,6 @@ class App:
             sets = {k: dict(v) for k, v in (self.s.get("sets") or {}).items()}
             angles = {aid: a.get("name") or aid for aid, a in self.s["angles"].items()}
             desk_now = dict(self.s.get("desk_names") or {})
-            chan_list = dict(self.s.get("channel_names") or {})
         info = {}
         for show in shows:
             if show.startswith("Other "):
@@ -2264,10 +2291,12 @@ class App:
                 band, where = st.get("band") or "", st.get("where") or ""
                 shows_folder, set_name = names.get(show) or (setnames.UNNAMED_FOLDER, f"{show} {setnames.UNNAMED_SET}")
             cams = dict(angles, **(st.get("cameras") or {}))
+            aud = self.set_audio(show)                 # 2026-12-02: the set's own channel list; the desk's names win over its names
             data = showfile_mod.build(show, folder, band=band, where=where, shows_folder=shows_folder, set_name=set_name,
-                                      cameras=cams, desk=dict(chan_list, **{k: v for k, v in (st.get("desk") or desk_now).items() if v}),
+                                      cameras=cams, desk=dict(aud["names"], **{k: v for k, v in (st.get("desk") or desk_now).items() if v}),
                                       start=st.get("start"), stop=st.get("stop"),
-                                      extras=extras_by_show.get(show, {}), direct=direct.get(show, []), gone=list(sent.get(show, {})))
+                                      extras=extras_by_show.get(show, {}), direct=direct.get(show, []), gone=list(sent.get(show, {})),
+                                      mix=aud["stream"], inputs=aud["inputs"])
             old = showfile_mod.read(folder)
             data = showfile_mod.keep_sent(old, data)
             if old != data:
@@ -2345,7 +2374,8 @@ class App:
         if self._deskmux_busy == show:
             return True
         try:
-            return bool(deskmux_mod.pending(os.path.join(root, show), set(self._sent_record().get(show) or {}), "ffprobe", self._deskmux_skip))
+            return bool(deskmux_mod.pending(os.path.join(root, show), set(self._sent_record().get(show) or {}), "ffprobe", self._deskmux_skip,
+                                            tuple(self.set_audio(show)["stream"])))
         except Exception:
             return False
 
@@ -2363,7 +2393,8 @@ class App:
             sent = set(rec.get(show) or {})
             try:
                 deskmux_mod.clean_stale(os.path.join(root, show))       # a half-made .mp4 from a power cut (no run is going: _deskmux_busy is empty)
-                if not deskmux_mod.pending(os.path.join(root, show), sent, "ffprobe", self._deskmux_skip):
+                mix = tuple(self.set_audio(show)["stream"])            # 2026-12-02: the set's own show mix
+                if not deskmux_mod.pending(os.path.join(root, show), sent, "ffprobe", self._deskmux_skip, mix):
                     continue
             except Exception as e:
                 self.log("deskmux_error", error=str(e)[:200]); return False
@@ -2371,9 +2402,10 @@ class App:
                 if self.s["show"] or self._deskmux_busy or self._send.get("running"):
                     return False                                # a send may have started while the folder was being looked at
                 self._deskmux_busy = show
-            def run(show=show, sent=sent):
+            def run(show=show, sent=sent, mix=mix):
                 try:
-                    deskmux_mod.process(os.path.join(root, show), sent, "ffmpeg", "ffprobe", log=self.log, stop=lambda: bool(self.s["show"]), skip=self._deskmux_skip)
+                    deskmux_mod.process(os.path.join(root, show), sent, "ffmpeg", "ffprobe", log=self.log, stop=lambda: bool(self.s["show"]),
+                                        skip=self._deskmux_skip, mix=mix)
                 except Exception as e:                      # never let a thread die silently
                     self.log("deskmux_error", error=str(e)[:200])
                 finally:

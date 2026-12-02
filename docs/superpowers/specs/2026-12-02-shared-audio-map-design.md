@@ -50,8 +50,15 @@ writes. Defaults: groups 1-10 / 11-32 / drums [20,25-30], the owner's names for 
    Deploy: pi_offline_deploy.sh and deploy.sh ship audio_map.py; with pideploy.sh send it in a SECOND run after the parts and
    hub (an older rig's /deploy refuses the name). Test note: about ten lights tests start the real app with the real home
    folder, so running them makes ~/.config/steezy/audio_map.json on the Mac (from the Mac's settings; harmless).
-3. Video reads it: show mix for filing and usb.mp4 (`MIX_USB`, `deskmux.MIX`), inputs range, names (instead of `channel_names`).
-   Shows already recorded keep what their show.json says.
+3. DONE (video reads it). At Record the set keeps `audio: {stream, inputs, names}` from the map (read fresh; a broken map is logged
+   once and the usual channels are used). show.json's Full Show pair, which WAVs go in the multitrack vs "More channels", and the
+   names where the desk gives none all come from the set's own copy, so a later map change never renames an older set. Sets from
+   before the map have no copy and keep 7+8 / 11-32 / the owner's names (what they were recorded with). usb.mp4 (deskmux) uses the
+   set's show mix. A one-channel show mix is side "M" in show.json: the Mac filer makes it both sides of the Full Show, deskmux puts
+   it on both sides of usb.mp4. The multitrack's 50 dB check protects the map's show mix as found at start. Settings
+   `channel_names` is no longer read (left in old files). My calls: the desk-input numbering for the desk's own names (USB 11 = input
+   1, deskname.py, setnames.input_of) stays fixed, as that is how the desk's USB is wired, not a label; tools/repair_recording.py
+   keeps 7+8 (a one-off repair tool).
 4. UI in both apps: three expandable groups, tap to move, device picker. Video's edits go to the lights' endpoint when it runs,
    else to the file directly.
 5. Early-start photos + instrument labels ride on the names and drums.

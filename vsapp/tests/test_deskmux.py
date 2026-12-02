@@ -129,6 +129,22 @@ class DeskMuxTests(unittest.TestCase):
         self.assertEqual([], deskmux.pending(self.show))                                # still recording
         self.assertTrue(os.path.exists(self.ts))
 
+    def test_the_show_mix_can_be_other_channels(self):
+        """2026-12-02: the set's show mix comes from the shared channel list (here 9+10), not always 7+8."""
+        write_wav(os.path.join(self.adir, "Ch09.wav"), 6, 1.0); write_wav(os.path.join(self.adir, "Ch10.wav"), 6, None); self.manifest(0.0)
+        self.assertEqual([], deskmux.pending(self.show))                                # 7 and 8 are not there
+        [(_, _, left, right, _)] = deskmux.pending(self.show, mix=(9, 10))
+        self.assertEqual(("Ch09.wav", "Ch10.wav"), (os.path.basename(left), os.path.basename(right)))
+        self.assertEqual(1, deskmux.process(self.show, mix=(9, 10)))
+        self.assertAlmostEqual(1.0, self.first_loud_s(os.path.join(self.show, "usb.mp4")), delta=0.1)
+
+    def test_a_one_channel_show_mix_is_heard_on_both_sides(self):
+        write_wav(os.path.join(self.adir, "Ch07.wav"), 6, 1.0); self.manifest(0.0)
+        self.assertEqual(1, deskmux.process(self.show, mix=(7,)))
+        raw = subprocess.run([FFMPEG, "-v", "error", "-i", os.path.join(self.show, "usb.mp4"), "-map", "0:a", "-f", "s16le", "-ac", "2", "-ar", "48000", "-"], capture_output=True).stdout
+        vals = struct.unpack("<%dh" % (len(raw) // 2), raw)
+        self.assertGreater(max(abs(v) for v in vals[0::2]), 3000); self.assertGreater(max(abs(v) for v in vals[1::2]), 3000)
+
     def test_a_show_already_sent_to_the_mac_is_never_changed(self):
         self.wavs(); self.manifest(0.0)
         self.assertEqual([], deskmux.pending(self.show, sent={"usb.ts"}))

@@ -109,6 +109,8 @@ def main(argv=None):
                     hls_dir=a.hls_dir or default_hls_dir(), webrtc_srt=a.webrtc_srt, show_audio=relay)
     engine.start()
     app = App(settings, engine, Registry(), audio, assets_dir=assets_dir, srt_base=a.srt_base if not a.sim else 9300)
+    from . import audio_map as _audio_map
+    app.audio_map_path = _audio_map.DEFAULT_PATH     # 2026-12-02: the desk's channel list shared with the lights (~/.config/steezy/audio_map.json)
     if relay is not None:
         relay.on_event = app.sound_pause             # each pause in the show sound is logged with the Pi's state at that moment
     from .turn import TurnClient, load_credentials
@@ -145,9 +147,9 @@ def main(argv=None):
         app.uploads.sweep()                    # stray .part files left by a restart
     if a.multitrack_port and a.record_dir:
         from vsswitch.multitrack import MultitrackRecorder
-        from .setnames import MIX_USB
+        _show_mix = tuple(_audio_map.stream_channels(app.audio_map()))          # the shared list's show mix, as this start found it
         app.multitrack = MultitrackRecorder(port=a.multitrack_port, floor_bytes=int(a.record_floor_gb * 1e9), allow_root=a.record_allow_root, log=print,
-                                            trash=app.trash_put, protect=MIX_USB)       # the 50 dB check: dead channels wait 24 h in the trash
+                                            trash=app.trash_put, protect=_show_mix)     # the 50 dB check: dead channels wait 24 h in the trash
         from .deskname import read_names
         app.desk_names = read_names            # the desk's channel names for the WAVs (listen only)
     from .textlogo import make as _make_text_logo

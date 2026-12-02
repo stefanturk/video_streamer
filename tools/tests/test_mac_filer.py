@@ -87,6 +87,20 @@ class FilerTests(unittest.TestCase):
         self.assertEqual((1000).to_bytes(3, "little", signed=True) + (-5).to_bytes(3, "little", signed=True), fr)
         self.assertFalse(os.path.exists(l)); self.assertTrue(self.recs[tl]["filed"]); self.assertEqual(out, self.recs[tl]["dest"])
 
+    def test_a_one_channel_show_mix_becomes_a_full_show_heard_on_both_sides(self):
+        """2026-12-02: the shared channel list allows a show mix of one channel; show.json then names it side "M"."""
+        j = json.loads(json.dumps(SHOW)); del j["files"]["A Audio/Ch08.wav"]; j["files"]["A Audio/Ch07.wav"]["side"] = "M"
+        self.show_json(j)
+        os.makedirs(os.path.join(self.inbox, "20261124-214024"), exist_ok=True)
+        m = os.path.join(self.inbox, "20261124-214024", "A_Audio__Ch07.wav"); mono(m, 1000)
+        t = self.receive("20261124-214024", "A_Audio__Ch07.wav", path=m)
+        self.f.file_all(self.recs)
+        out = self.at("2026-11-24 Venue A Full Show (desk).wav")
+        with wave.open(out) as w:
+            self.assertEqual(2, w.getnchannels()); fr = w.readframes(1)
+        self.assertEqual((1000).to_bytes(3, "little", signed=True) * 2, fr)
+        self.assertFalse(os.path.exists(m)); self.assertTrue(self.recs[t]["filed"]); self.assertEqual(out, self.recs[t]["dest"])
+
     def _pair(self, l_val=1000, r_val=-5):
         self.show_json()
         d = os.path.join(self.inbox, "20261124-214024"); os.makedirs(d, exist_ok=True)

@@ -36,9 +36,13 @@ def _camera_of(stem: str, cameras: Dict[str, str]) -> str:
 
 def build(show_id: str, show_dir: str, band: str, where: str, shows_folder: str, set_name: str, cameras: Dict[str, str],
           desk: Dict[str, str], start: Optional[float], stop: Optional[float], extras: Optional[Dict[str, str]] = None,
-          direct: Iterable[Tuple[str, str, float]] = (), gone: Iterable[str] = ()) -> dict:
+          direct: Iterable[Tuple[str, str, float]] = (), gone: Iterable[str] = (), mix: Optional[Iterable[int]] = None,
+          inputs: Optional[Iterable[int]] = None) -> dict:
     """The show.json of one set. `cameras` {camera id: name on the control panel}, `desk` {"11": "KICK"}, `extras` {rel: path} its
-    phones' files on PI RECORD, `direct` [(phone id, file name, start time)] its phone files already on the Mac."""
+    phones' files on PI RECORD, `direct` [(phone id, file name, start time)] its phone files already on the Mac. `mix` the set's show-mix
+    channels (one or two; default 7+8) and `inputs` its desk inputs (default 11-32), from the shared channel list it was recorded with."""
+    mix = list(mix or sn.MIX_USB)
+    inputs = set(inputs) if inputs is not None else set(range(sn.FIRST_INPUT_USB, sn.LAST_INPUT_USB + 1))
     files: Dict[str, dict] = {}
     videos: List[Tuple[str, str, float, str]] = []          # (key, camera name, time, extension) for setnames.video_names
     rels = [r for r in (files_of(show_dir) if os.path.isdir(show_dir) else []) if r != NAME]
@@ -49,9 +53,9 @@ def build(show_id: str, show_dir: str, band: str, where: str, shows_folder: str,
         m = _CHANNEL.match(rel)
         if m:
             usb, part = int(m.group(1)), int(m.group(2) or 1)
-            if usb in sn.MIX_USB:
-                files[rel] = {"to": sn.FULL_SHOW, "kind": "mix", "side": "L" if usb == sn.MIX_USB[0] else "R"}
-            elif sn.input_of(usb) is None:                  # not a desk input (main mix, the lights' beat feed): kept, out of the multitrack
+            if usb in mix:                                  # one channel: "M", the Mac makes it both sides of the Full Show
+                files[rel] = {"to": sn.FULL_SHOW, "kind": "mix", "side": "M" if len(mix) == 1 else "L" if usb == mix[0] else "R"}
+            elif usb not in inputs:                         # not a desk input (main mix, the lights' beat feed): kept, out of the multitrack
                 files[rel] = {"to": "Audio/More channels/" + sn.channel_name(usb, None, part), "kind": "extra", "usb": usb}
             else:
                 files[rel] = {"to": "Audio/" + sn.channel_name(usb, desk.get(str(usb)), part), "kind": "channel", "usb": usb}

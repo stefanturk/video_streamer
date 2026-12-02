@@ -794,6 +794,55 @@ class AppTests(unittest.TestCase):
         self.assertEqual("Audio/25 Kick.wav", f["x Audio/Ch25.wav"]["to"]); self.assertEqual("Audio/19 Keys.wav", f["x Audio/Ch19.wav"]["to"])
         self.assertEqual("Audio/32 PHONE.wav", f["x Audio/Ch32.wav"]["to"])
 
+    # --- 2026-12-02 (shared audio map, step 3): the video app reads the shared channel list ----------------------------------------
+    def _map_file(self, **parts):
+        from vsapp import audio_map
+        m = audio_map.defaults(); m.update(parts)
+        p = os.path.join(self.dir, "audio_map.json")
+        with open(p, "w") as fh:
+            json.dump(m, fh)
+        self.app.audio_map_path = p
+        return p
+
+    def test_with_no_shared_list_the_channels_are_as_before(self):
+        a = self.app.set_audio("20261124-212149")
+        self.assertEqual(([7, 8], list(range(11, 33)), "Kick"), (a["stream"], a["inputs"], a["names"]["25"]))
+
+    def test_record_notes_the_shared_channel_list_in_the_set(self):
+        self._map_file(roles={"stream": [9, 10], "beat": [25, 26]}, names={"25": "Bombo"},
+                       groups={"mixes": list(range(1, 11)), "inputs": list(range(11, 31)), "drums": [25]})
+        self.app.start_show()
+        st = self.app.s["sets"][setnames.stamp(self.app._show_t0)]
+        self.assertEqual({"stream": [9, 10], "inputs": list(range(11, 31)), "names": {"25": "Bombo"}}, st["audio"])
+
+    def test_a_broken_shared_list_records_with_the_usual_channels(self):
+        p = os.path.join(self.dir, "audio_map.json"); open(p, "w").write("{nope"); self.app.audio_map_path = p
+        self.app.start_show()
+        self.assertEqual([7, 8], self.app.s["sets"][setnames.stamp(self.app._show_t0)]["audio"]["stream"])
+
+    def test_a_set_is_filed_by_the_channel_list_it_was_recorded_with(self):
+        from vsapp import showfile
+        show = self._auto_setup()
+        for ch in (7, 9, 10, 25, 31):
+            os.makedirs(os.path.join(show, "x Audio"), exist_ok=True); open(os.path.join(show, "x Audio", "Ch%02d.wav" % ch), "wb").write(b"w")
+        self.app.s.setdefault("sets", {})["20261124-212149"] = {"start": autosend_mod.show_start("20261124-212149"), "stop": None, "band": "", "where": "", "cameras": {},
+                                                                 "audio": {"stream": [9, 10], "inputs": list(range(11, 31)), "names": {"25": "Bombo"}}}
+        self._map_file()                                   # the shared list says 7+8 now: the set keeps what it was recorded with
+        self.app.name_sets(["20261124-212149"], band="Rourke")
+        f = showfile.read(show)["files"]
+        self.assertEqual(("mix", "L"), (f["x Audio/Ch09.wav"]["kind"], f["x Audio/Ch09.wav"]["side"]))
+        self.assertEqual("Audio/More channels/07 USB 7.wav", f["x Audio/Ch07.wav"]["to"])
+        self.assertEqual("Audio/25 Bombo.wav", f["x Audio/Ch25.wav"]["to"])
+        self.assertEqual("extra", f["x Audio/Ch31.wav"]["kind"])                          # not one of that set's inputs
+
+    def test_a_set_recorded_before_the_shared_list_keeps_7_and_8(self):
+        from vsapp import showfile
+        show = self._auto_setup()
+        os.makedirs(os.path.join(show, "x Audio")); open(os.path.join(show, "x Audio", "Ch07.wav"), "wb").write(b"w")
+        self._map_file(roles={"stream": [9, 10], "beat": [25, 26]})
+        self.app.name_sets(["20261124-212149"], band="Rourke")
+        self.assertEqual("mix", showfile.read(show)["files"]["x Audio/Ch07.wav"]["kind"])
+
     def test_phone_files_that_went_straight_to_the_mac_before_kinds_were_kept_are_named_too(self):
         # 2026-11-25: the Moto's Venue A videos (2026-11-24) were recorded with no kind; their dest is on the Mac, not the Pi
         from vsapp import showfile
@@ -4469,9 +4518,10 @@ class DeskMuxWiringTests(unittest.TestCase):
         self.ran, self.gate = [], threading.Event()
         self.pending = [("x.ts", "x.mp4", "7", "8")]
         real_p, real_proc = deskmux_mod.pending, deskmux_mod.process
-        deskmux_mod.pending = lambda d, sent=None, ffprobe="ffprobe", skip=None: list(self.pending)
-        def process(d, sent=None, ffmpeg="ffmpeg", ffprobe="ffprobe", log=None, stop=None, skip=None):
-            self.ran.append((os.path.basename(d), sent)); self.gate.wait(5); return 1
+        self.mixes = []
+        deskmux_mod.pending = lambda d, sent=None, ffprobe="ffprobe", skip=None, mix=(7, 8): list(self.pending)
+        def process(d, sent=None, ffmpeg="ffmpeg", ffprobe="ffprobe", log=None, stop=None, skip=None, mix=(7, 8)):
+            self.ran.append((os.path.basename(d), sent)); self.mixes.append(tuple(mix)); self.gate.wait(5); return 1
         deskmux_mod.process = process
         self.addCleanup(setattr, deskmux_mod, "pending", real_p); self.addCleanup(setattr, deskmux_mod, "process", real_proc)
         self.gate.set()
@@ -4485,6 +4535,12 @@ class DeskMuxWiringTests(unittest.TestCase):
     def test_after_stop_the_show_with_a_sound_less_camera_file_is_processed_once_in_a_thread(self):
         self.assertTrue(self.app.deskmux_tick()); self.wait()
         self.assertEqual([(self.SET, set())], self.ran)
+
+    def test_the_camera_file_gets_the_show_mix_its_set_was_recorded_with(self):
+        """2026-12-02: a set's show mix comes from the channel list it was recorded with (here 9+10); older sets keep 7+8."""
+        self.app.s.setdefault("sets", {})[self.SET] = {"start": 0, "audio": {"stream": [9, 10], "inputs": [], "names": {}}}
+        self.assertTrue(self.app.deskmux_tick()); self.wait()
+        self.assertEqual([(9, 10)], self.mixes)
 
     def test_nothing_is_processed_during_a_show_or_while_sending_or_with_no_drive(self):
         self.app.s["show"] = True; self.assertFalse(self.app.deskmux_tick())

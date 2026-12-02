@@ -62,6 +62,28 @@ class BuildTests(unittest.TestCase):
         self.assertEqual("Audio/gaps.log", f["20261124-214024 Audio/gaps.log"]["to"])
         self.assertEqual({"to": "Audio/audio-dropped.json", "kind": "note"}, f["20261124-214024 Audio/audio-dropped.json"])      # which silent channels were left out, and why
 
+    # --- 2026-12-02 (shared audio map, step 3): the set says which channels were its show mix and its inputs ---------------------
+    def test_the_show_mix_is_the_channels_the_set_was_recorded_with(self):
+        for ch in (9, 10):
+            put(self.show, f"20261124-214024 Audio/Ch{ch:02d}.wav")
+        f = self.build(mix=[9, 10])["files"]
+        self.assertEqual({"to": "Full Show (desk).wav", "kind": "mix", "side": "L"}, f["20261124-214024 Audio/Ch09.wav"])
+        self.assertEqual({"to": "Full Show (desk).wav", "kind": "mix", "side": "R"}, f["20261124-214024 Audio/Ch10.wav"])
+        self.assertEqual({"to": "Audio/More channels/07 USB 7.wav", "kind": "extra", "usb": 7}, f["20261124-214024 Audio/Ch07.wav"])
+
+    def test_a_one_channel_show_mix_is_the_whole_full_show(self):
+        f = self.build(mix=[7])["files"]
+        self.assertEqual({"to": "Full Show (desk).wav", "kind": "mix", "side": "M"}, f["20261124-214024 Audio/Ch07.wav"])
+        self.assertEqual("extra", f["20261124-214024 Audio/Ch08.wav"]["kind"])
+
+    def test_only_the_sets_inputs_go_in_the_multitrack(self):
+        f = self.build(inputs=[11, 12])["files"]
+        self.assertEqual("channel", f["20261124-214024 Audio/Ch12.wav"]["kind"])
+        self.assertEqual({"to": "Audio/More channels/14 CH 4.wav", "kind": "extra", "usb": 14}, f["20261124-214024 Audio/Ch14.wav"])
+
+    def test_with_no_channel_list_given_it_is_as_before(self):
+        self.assertEqual(self.build(), self.build(mix=[7, 8], inputs=list(range(11, 33))))
+
     def test_the_pis_own_notes_go_out_of_sight(self):
         f = self.build()["files"]
         self.assertEqual(".video_streamer/vs-manifest.json", f["vs-manifest.json"]["to"])

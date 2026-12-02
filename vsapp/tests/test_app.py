@@ -167,6 +167,29 @@ class AppTests(unittest.TestCase):
         self.assertTrue(r["stream"]); self.assertTrue(r["record"])
         self.assertIn("record_start", [c[0] for c in self.eng.calls])
 
+    def test_record_only_records_every_phone_and_streams_nothing(self):
+        """2026-12-02: "Record only" is a whole-show mode: the show runs, every angle records, nothing is sent to viewers."""
+        self.app.set_mode("recordonly")
+        r = self.app.report(rep("a"), "1.2.3.4")
+        self.assertTrue(r["record"]); self.assertFalse(r["stream"]); self.assertFalse(r["live"])
+        self.assertIn("record_start", [c[0] for c in self.eng.calls])
+        st = self.app.state()
+        self.assertEqual((st["show"], st["live"], st["record_only"]), (True, False, True))
+        self.assertEqual(st["mode"], "record")                 # phones and the old UI know three modes: this is still "the show"
+
+    def test_record_only_ends_with_a_normal_stop_and_the_next_record_streams_again(self):
+        self.app.set_mode("recordonly"); self.app.stop_show()
+        self.assertEqual((self.app.state()["mode"], self.app.state()["record_only"]), ("logo", False))
+        self.app.set_mode("recordonly"); self.app.set_mode("record")
+        st = self.app.state()
+        self.assertEqual((st["show"], st["live"], st["record_only"]), (True, True, False))
+
+    def test_record_only_survives_a_restart(self):
+        self.app.set_mode("recordonly")
+        app2 = App(self.path, FakeEngine(), Registry(now=lambda: self.t[0]), FakeAudio(), assets_dir=os.path.join(self.dir, "assets"),
+                   now=lambda: self.t[0], srt_base=9000)
+        self.assertTrue(app2.state()["record_only"])
+
     def test_recording_to_streaming_stops_recording_but_keeps_streaming_and_logo_stops_both(self):
         self.app.set_mode("record"); self.app.report(rep("a"), "1.2.3.4")
         self.app.set_mode("stream")
@@ -2508,6 +2531,31 @@ class AudioCheckTests(unittest.TestCase):
 
     def test_nothing_is_said_when_no_show_is_on(self):
         self.assertIsNone(self.check())
+
+    def test_desk_audio_straight_to_the_mac_means_no_multitrack_here_and_no_missing_audio_warning(self):
+        """2026-12-02: recording the band to a click in Ableton on the Mac: the Pi only carries lights and stream sound for that show."""
+        self.app.set_audio_on_mac(True)
+        self.app.start_show()
+        self.assertEqual([], self.app.multitrack.__dict__.get("calls", []))
+        self.assertFalse(self.app.multitrack.running)                    # the Pi's own 32-channel recorder was never started
+        self.t[0] += 60
+        c = self.check()
+        self.assertNotIn("desk", c)                                      # no "No desk audio arriving"
+        self.assertIn("sound", c)                                        # the stream's sound is still checked
+        self.assertTrue(self.app.state()["audio_on_mac"])
+
+    def test_the_audio_on_the_mac_choice_belongs_to_the_show_that_started_with_it(self):
+        self.app.set_audio_on_mac(True); self.app.start_show()
+        sid = next(iter(self.app.s["sets"]))
+        self.assertTrue(self.app.s["sets"][sid]["audio_on_mac"])
+        self.app.stop_show(); self.app.set_audio_on_mac(False); self.t[0] += 600; self.app.start_show()
+        self.assertTrue(self.app.s["sets"][sid]["audio_on_mac"])         # the first show keeps its own answer
+        self.assertEqual(2, len(self.app.s["sets"]))
+        self.assertTrue(self.app.multitrack.running)                     # and the second one records the desk on the Pi as ever
+
+    def test_it_cannot_be_changed_in_the_middle_of_a_show(self):
+        self.app.start_show()
+        with self.assertRaises(ValueError): self.app.set_audio_on_mac(True)
 
     def test_desk_channels_arriving_is_one_green_line(self):
         self.app.start_show()

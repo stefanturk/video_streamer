@@ -46,7 +46,7 @@
   .feat { position: relative; overflow: hidden; border-radius: 16px; border: 0; background: var(--card); color: #ddd; padding: 14px 10px 18px;
           font: 800 18px/1.15 var(--font); display: none; touch-action: manipulation; }
   .feat small { display: block; font: 400 13px var(--font); opacity: .85; margin-top: 2px; }
-  .feat.on { background: var(--acc); color: #000; }
+  .feat.on, .feat.on:disabled { background: var(--acc); color: #000; }
   .feat:disabled { background: #202126; color: #666; }
   .feat .bar { position: absolute; left: 0; bottom: 0; height: 5px; width: 0; background: var(--air); transition: width .25s linear; }
   .sendlink { text-align: center; font: 600 14px var(--font); color: var(--dim); padding: 6px; }
@@ -74,8 +74,6 @@
   <div class="turn" id="turn"><b>📱</b>Turn your phone sideways<small style="color:var(--dim);font-weight:400">your camera is paused until you do: the show is wide, like a TV</small></div>
 </div>
 <div class="panel">
-  <div class="card warn" id="warn"></div>
-  <div class="card featbox" id="featbox">FEATURED</div>
   <div class="card livebar" id="livebar">● LIVE</div>
   <div class="msg" id="msg">Film the show with your phone. Press <b>★ Feature me</b> and your camera is on the big screen.</div>
   <input id="name" maxlength="40" placeholder="Your name" autocomplete="nickname">
@@ -429,14 +427,10 @@ function paint() {
   const turn = stream && !landscape(), contact = !!(stream && L.ok && !L.lost), onAir = contact && !!L.on_air;
   $("#turn").style.display = turn ? "flex" : "none";
   document.body.classList.toggle("air", onAir);
-  $("#featbox").style.display = onAir ? "block" : "none";
   $("#livebar").classList.toggle("on", !!stream && flowing());
-  const warn = $("#warn");
-  warn.style.display = stream && L.lost ? "block" : "none";
-  if (stream && L.lost) warn.innerHTML = "LOST THE SHOW<small>Still filming. Check your signal, or join the party Wi-Fi if you're at the venue.</small>";
   $("#dimmer").style.display = stream && sendState === "on" && stillLong() ? "block" : "none";
   const ml = $("#modeline"), mode = contact ? (L.mode || (L.show ? "stream" : "logo")) : "";
-  ml.textContent = mode === "record" ? "● The show is on: streaming and recording" : mode === "stream" ? "● The show is streaming" : mode === "logo" ? "Off air: wait for the show to begin" : "";
+  ml.textContent = L.record_only ? "● Recording only: nothing is streamed" : mode === "record" ? "● The show is on: streaming and recording" : mode === "stream" ? "● The show is streaming" : mode === "logo" ? "Off air: wait for the show to begin" : "";
   ml.className = "modeline " + mode;
   paintZoom();
   pill.className = "pill" + (onAir ? " air" : "");
@@ -448,8 +442,9 @@ function paint() {
   else if (!stream) why = "Film the show with your phone. Press <b>★ Feature me</b> and your camera is on the big screen.";
   else if (L.closed) why = "<b>Filming is closed for now.</b> Keep this page open: you join by yourself when the control room opens it.";
   else if (L.error === "code") why = "<b>This film link needs a code.</b> Scan the QR code on the iPad again.";
-  else if (L.lost) why = "";
+  else if (L.lost) why = "<b>Lost the show.</b> Still filming. Check your signal, or join the party Wi-Fi if you're at the venue.";   // in the message slot: nothing pops in and moves the buttons
   else if (L.full) why = "<b>The show is full</b> right now. Trying again…";
+  else if (!L.show && L.record_only) why = "<b>Recording only tonight:</b> nothing is streamed, so guest cameras are off.";
   else if (!L.show) why = "<b>Wait for the show to begin.</b> Keep this page open.";
   else if (L.blocked) why = "The director has <b>turned your camera off</b> for now.";
   else if (sendState !== "on") why = "Connecting your camera…";
@@ -462,9 +457,11 @@ function paint() {
   else why = L.unlimited ? "Point at the stage, then press <b>★ Feature me</b>. <b>You can stay on the big screen as long as you like.</b>" : "Point at the stage, then press <b>★ Feature me</b> for " + Math.round(L.interval || 6) + " seconds on the big screen.";
   msg.innerHTML = why; msg.style.display = why ? "block" : "none";
   const off = !stream || !L.ok || !L.show || L.blocked || L.lost || sendState !== "on" || turn || (!L.featured && again > 0) || (!!L.backdrop && !L.featured);
-  feat.disabled = off && !L.featured;
-  feat.classList.toggle("on", !!L.featured);
-  if (L.featured) { label = "★ FEATURED"; sub = L.unlimited ? "tap to stop" : "tap to stop · " + Math.ceil(left) + " s"; }
+  const here = !!L.featured || onAir;            // already on the big screen, whoever put it there: the button says so, in its own place
+  feat.disabled = (off && !L.featured) || (onAir && !L.featured);
+  feat.classList.toggle("on", here);
+  if (onAir && !L.featured) { label = "★ FEATURED"; sub = "you're on the big screen"; }
+  else if (L.featured) { label = "★ FEATURED"; sub = L.unlimited ? "tap to stop" : "tap to stop · " + Math.ceil(left) + " s"; }
   else if (again > 0) sub = "again in " + again + " s";
   else if (turn) sub = "turn sideways";
   else if (L.backdrop) sub = "not during the backdrop";

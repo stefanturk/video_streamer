@@ -74,7 +74,7 @@ WATCHERS_MAX = 200
 WATCHER_ID = re.compile(r"w-[a-z0-9]{6,16}")
 AWAY_HIDE_S = 120.0       # a phone from last time that has not come this long after power-up leaves the strip, without a word
 MISSED_SHOWS_FORGET = 3   # shows in a row without a phone, then it is forgotten
-DEFAULTS = {"show": False, "live": False, "show_started": None, "output": "hdmi", "control": "auto", "band": None, "interval": 6.0, "silence_s": 4.0, "snapshot_every": 30,
+DEFAULTS = {"show": False, "live": False, "record_only": False, "audio_on_mac": False, "show_started": None, "output": "hdmi", "control": "auto", "band": None, "interval": 6.0, "silence_s": 4.0, "snapshot_every": 30,
             "size": "1080p", "angles": {}, "backdrop_set": {}, "auto_backdrop": True, "logo_on": {}, "watch_access": "off", "audio_delay_ms": 0, "hdmi_force": False, "hdmi_mode": "auto", "usb_cam_port": None, "quiet_mute": True, "film_code": "", "film_no_code": False, "guests_open": True, "public_open": False, "film_open": False,
             "copy_paused": False,       # the Pause button for copying (2026-11-24)
             "sync_until": None,         # 2026-11-30: "Start syncing" was pressed at this time: sets that began before it may copy (None = nothing copies)
@@ -531,7 +531,7 @@ class App:
         a, t = self.s["angles"][aid], self.now()
         feat = self._featured(aid)
         line = self.director.featured()
-        return {"ok": True, "guest": True, "screen": bool(a.get("screen")), "show": self._streaming(), "featured": feat,
+        return {"ok": True, "guest": True, "screen": bool(a.get("screen")), "show": self._streaming(), "record_only": bool(self.s.get("record_only")) and bool(self.s["show"]), "featured": feat,
                 "backdrop": self._streaming() and self.director.backdrop_rule(),   # Feature me is refused meanwhile
                 "air_s": int(self._airtime.get(aid, 0.0)),               # seconds on the big screen this show: the thank-you
                 "ahead": line.index(aid) if aid in line else None,      # how many others pressed Feature me before this guest
@@ -705,7 +705,7 @@ class App:
 
     def _streaming(self) -> bool:
         """Phones and guests stream: while recording (the show) or in the stream-only mode. Recording is `show` alone."""
-        return bool(self.s["show"]) or bool(self.s.get("live"))
+        return (bool(self.s["show"]) and not self.s.get("record_only")) or bool(self.s.get("live"))
 
     def _may_stream(self, aid: str, a: dict) -> bool:
         return self._streaming() and self.s["output"] != "neither" and not self._rec_only(a)
@@ -1021,6 +1021,7 @@ class App:
             nxt = self.s.get("next_set") or {}
             self._nudge = self._nudge_for(t0, nxt.get("band") or "")
             self.s.setdefault("sets", {})[setnames.stamp(t0)] = {
+                "audio_on_mac": bool(self.s.get("audio_on_mac")),     # 2026-12-02: the desk is recorded straight to the Mac (Ableton): nothing of it to move
                 "start": t0, "stop": None, "band": nxt.get("band") or "", "where": nxt.get("where") or "",
                 "cameras": {aid: a.get("name") or aid for aid, a in self.s["angles"].items()}}
             self._save()
@@ -1035,10 +1036,24 @@ class App:
             self._decide()
             self.changed.notify_all()                 # every phone hears record=true now, not at its next poll
 
+    def _audio_on_mac_now(self) -> bool:
+        """This show's desk audio goes straight to the Mac: the Pi records no multitrack and does not complain about missing desk audio."""
+        st = (self.s.get("sets") or {}).get(setnames.stamp(self._show_t0)) if self._show_t0 is not None else None
+        return bool(st.get("audio_on_mac")) if st else bool(self.s.get("audio_on_mac"))
+
+    def set_audio_on_mac(self, on: bool):
+        """The next show's desk audio is recorded straight to the Mac (Ableton) and the Pi's aux USB only feeds the lights and the stream.
+        Between shows only: a show keeps the answer it started with."""
+        with self.lock:
+            if self.s["show"]:
+                raise ValueError("stop the show first: this is decided when it starts")
+            self.s["audio_on_mac"] = bool(on); self._save()
+            self.log("audio_on_mac", on=bool(on))
+
     def _start_multitrack(self):
         """The desk's channels go beside the video, in "<show> Audio" of the show being recorded. Also the way back after a restart."""
         self._mt_why = ""
-        if self.multitrack is not None:
+        if self.multitrack is not None and not self._audio_on_mac_now():
             rec = getattr(self.engine, "recorder", None)
             base = getattr(rec, "dir", None) if getattr(rec, "show", None) else None     # the folder of THIS show, never an old one
             if base:
@@ -1091,15 +1106,20 @@ class App:
     def set_mode(self, mode: str):
         """The three-way switch: "logo" (nothing streams), "stream" (phones and guests stream, nothing records anywhere), "record" (the
         show: streams and records). Leaving "record" is a normal Stop show, so the report and the phones' last files behave as ever."""
-        if mode not in ("logo", "stream", "record"):
+        if mode not in ("logo", "stream", "record", "recordonly"):
             raise ValueError("bad mode")
         if mode != "logo" and self._mode() == "logo":
             self.director.unpin_logo()                # Off Air to Stream or Record: a camera comes up, in manual mode too
-        if mode == "record":
+        if mode in ("record", "recordonly"):
             with self.lock:
-                self.s["live"] = False; self._save()
+                # "recordonly" (2026-12-02): the whole show records, nothing is streamed. The mode string phones hear stays "record".
+                was = bool(self.s.get("record_only"))
+                self.s["live"] = False; self.s["record_only"] = mode == "recordonly"; self._save()
             if not self.s["show"]:
                 self.start_show()
+            elif was != (mode == "recordonly"):
+                with self.lock:
+                    self._leveled = set(); self._decide(); self.changed.notify_all()      # a running show switched between streaming and not
             return
         if self.s["show"]:
             self.stop_show()
@@ -1161,7 +1181,7 @@ class App:
         with self.lock:
             if self.s["show"]:
                 self._count_missed_shows()
-            self.s["show"] = False; self._save()
+            self.s["show"] = False; self.s["record_only"] = False; self._save()
             if self._show_t0 is not None and self._show_t1 is None:
                 self._show_t1 = self.now()
                 self._keep_show()
@@ -2043,7 +2063,7 @@ class App:
             cards.append({"id": show, "length_s": round(longest, 1) if longest else None, "lengths_differ": differs,
                           "send_held": show in (self.s.get("send_hold") or []),
                           "title": title, "when": setnames.title(t0) if t0 else show, "band": band, "where": where,
-                          "set": folder_name, "video": video, "audio": audio, "status": status,
+                          "set": folder_name, "video": video, "audio": audio, "audio_on_mac": bool(st.get("audio_on_mac")), "status": status,
                           "state": state, "allowed": level > 0, "first": level == 2})
             if n_seen >= limit and state == "done":
                 cards[-1]["archive_only"] = True      # old and all on the computer: only the archive line shows it (files_view splits these off)
@@ -3331,7 +3351,7 @@ class App:
         ac = getattr(self, "_ac", None) or {"rx": None, "rx_at": now, "peaks": []}
         self._ac = ac
         out = {}
-        mt = self.multitrack
+        mt = self.multitrack if not self._audio_on_mac_now() else None        # desk audio goes to the Mac this show: nothing to look for here
         if mt is not None:
             st = mt.status()
             if st.get("received") != ac["rx"]:
@@ -3590,7 +3610,7 @@ class App:
                                "away": away, "hidden": away and self.now() - self._boot_t >= AWAY_HIDE_S})
             levels, no_signal = self._last_audio
             q = self._quiet()
-            return {"show": self.s["show"], "live": self._streaming(), "mode": self._mode(), "output": self.s["output"], "control": self.s["control"], "band": self.s["band"], "bands": sorted(self.assets), "naming": self._safe(self.naming_view) or {},
+            return {"show": self.s["show"], "audio_on_mac": bool(self.s.get("audio_on_mac")), "live": self._streaming(), "record_only": bool(self.s.get("record_only")) and bool(self.s["show"]), "mode": self._mode(), "output": self.s["output"], "control": self.s["control"], "band": self.s["band"], "bands": sorted(self.assets), "naming": self._safe(self.naming_view) or {},
                     "has_logo": self._quiet() is not None, "angles": angles,
                     "sources": [{"id": x["id"], "kind": x["kind"], "name": x["name"], "quiet": x["id"] == (q or {}).get("id"),
                                  "in_set": x["id"] in self._backdrop_set()} for x in assets_mod.sources(self.assets, self.s["band"])],

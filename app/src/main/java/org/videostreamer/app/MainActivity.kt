@@ -43,7 +43,6 @@ class MainActivity : Activity() {
     private lateinit var status: TextView
     private lateinit var liveBar: TextView
     private lateinit var featureBtn: Button
-    private lateinit var featuredBox: TextView
     private lateinit var warnCard: TextView
     private lateinit var nudgeCard: TextView
     private lateinit var root: LinearLayout
@@ -109,11 +108,6 @@ class MainActivity : Activity() {
             textSize = 20f; setTextColor(Color.BLACK); gravity = Gravity.CENTER; setPadding(16, 18, 16, 18)
             setTypeface(typeface, android.graphics.Typeface.BOLD); background = rounded(Color.rgb(255, 190, 40)); visibility = View.GONE
         }
-        // Green box: this camera is on the TVs right now, whoever put it there. Sits above LIVE.
-        featuredBox = TextView(this).apply {
-            text = "FEATURED"; textSize = 24f; setTextColor(Color.WHITE); gravity = Gravity.CENTER; setPadding(0, 16, 0, 16)
-            setTypeface(typeface, android.graphics.Typeface.BOLD); background = rounded(Color.rgb(30, 160, 70)); visibility = View.GONE
-        }
         liveBar = TextView(this).apply {
             text = "LIVE"; textSize = 20f; setTextColor(Color.WHITE); gravity = Gravity.CENTER; setPadding(0, 10, 0, 10)
             setTypeface(typeface, android.graphics.Typeface.BOLD); background = rounded(Color.RED); visibility = View.INVISIBLE
@@ -141,16 +135,16 @@ class MainActivity : Activity() {
             setOnLongClickListener { chooseRole(); true }
         }
         val side = LinearLayout(this).apply {
-            orientation = LinearLayout.VERTICAL; gravity = Gravity.CENTER; setPadding(14, 60, 14, 24)
+            // 2026-12-02: the buttons stay where they are (top-aligned, not centred) and cards come and go BELOW them, so nothing moves
+            orientation = LinearLayout.VERTICAL; gravity = Gravity.TOP; setPadding(14, 60, 14, 24)
             background = rounded(Color.rgb(18, 18, 18), 0f)
-            addView(warnCard, LinearLayout.LayoutParams(-1, -2).apply { bottomMargin = 14 })
-            addView(nudgeCard, LinearLayout.LayoutParams(-1, -2).apply { bottomMargin = 14 })
-            addView(featuredBox, LinearLayout.LayoutParams(-1, -2).apply { bottomMargin = 10 })
             addView(liveBar, LinearLayout.LayoutParams(-1, -2))
             addView(status, LinearLayout.LayoutParams(-1, -2).apply { topMargin = 10; bottomMargin = 10 })
             addView(zoomRow, LinearLayout.LayoutParams(-1, -2))
             addView(featureBtn, LinearLayout.LayoutParams(-1, -2).apply { topMargin = 24 })
             addView(controlBtn, LinearLayout.LayoutParams(-1, -2).apply { topMargin = 24 })
+            addView(warnCard, LinearLayout.LayoutParams(-1, -2).apply { topMargin = 24 })
+            addView(nudgeCard, LinearLayout.LayoutParams(-1, -2).apply { topMargin = 14 })
         }
         root = LinearLayout(this).apply {
             orientation = LinearLayout.HORIZONTAL; setBackgroundColor(Color.BLACK)
@@ -332,7 +326,6 @@ class MainActivity : Activity() {
         flipCard.visibility = if (upsideDownNow) View.VISIBLE else View.GONE
         warnCard.visibility = if (warn != null) View.VISIBLE else View.GONE
         warn?.let { warnCard.text = it }
-        featuredBox.visibility = if (connected && RigHub.onAir.value) View.VISIBLE else View.GONE
         // the Control room button only where there is none on this Wi-Fi to reach (a phone that is the control room keeps it to open it)
         controlBtn.visibility = if (role().hosts || !connected) View.VISIBLE else View.GONE
         // tally: a red frame round the whole screen while this camera is on the TVs (visible from across the room)
@@ -353,14 +346,16 @@ class MainActivity : Activity() {
         window.attributes = window.attributes.also { it.screenBrightness = screenBrightnessFor(still, needsAttention) }
         val feat = RigHub.featured.value
         val canFeature = featureAvailable(connected, RigHub.showOn.value, feat, RigHub.liveOn.value)
-        featureBtn.isEnabled = canFeature
+        val onTheTvs = connected && RigHub.onAir.value          // on the big screen, whoever put it there (the iPad, or this phone's own press)
+        featureBtn.isEnabled = canFeature && !(onTheTvs && !feat)
         featureBtn.text = when {
             feat -> "★ FEATURED\ntap to stop"
+            onTheTvs -> "★ FEATURED\nyou're already on the big screen"
             !canFeature -> "★ Feature me\n" + if (!connected) "not connected" else "waiting for the show"
             else -> "★ Feature me"
         }
-        featureBtn.background = rounded(if (feat) Color.rgb(255, 215, 122) else if (canFeature) Color.rgb(60, 60, 60) else Color.rgb(32, 32, 32))
-        featureBtn.setTextColor(if (feat) Color.BLACK else if (canFeature) Color.WHITE else Color.rgb(110, 110, 110))
+        featureBtn.background = rounded(if (feat || onTheTvs) Color.rgb(255, 215, 122) else if (canFeature) Color.rgb(60, 60, 60) else Color.rgb(32, 32, 32))
+        featureBtn.setTextColor(if (feat || onTheTvs) Color.BLACK else if (canFeature) Color.WHITE else Color.rgb(110, 110, 110))
         // light the lens the camera is really at (it may have been changed from the iPad), hide steps it doesn't have
         val lit = ZoomPolicy.litPreset(RigHub.camera?.zoomRatio() ?: RigHub.zoom)
         val range = RigHub.camera?.zoomRange()

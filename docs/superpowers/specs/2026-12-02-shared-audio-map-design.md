@@ -59,6 +59,22 @@ writes. Defaults: groups 1-10 / 11-32 / drums [20,25-30], the owner's names for 
    `channel_names` is no longer read (left in old files). My calls: the desk-input numbering for the desk's own names (USB 11 = input
    1, deskname.py, setnames.input_of) stays fixed, as that is how the desk's USB is wired, not a label; tools/repair_recording.py
    keeps 7+8 (a one-off repair tool).
-4. UI in both apps: three expandable groups, tap to move, device picker. Video's edits go to the lights' endpoint when it runs,
-   else to the file directly.
+4. DONE (video c2ee5aa, 75d62f1; lights 203d1de, 408d88e, 47241e4, a40c38c). the owner: a real card picker (option B); each
+   card keeps its own labels; only cards plugged in now can be picked; the pick is the PREFERRED card (wins when several are
+   plugged in; plugged in late, the lights switch to it within 15 s; until then the Ui24 desk, as today).
+   - Map: optional `in_use` (the card the top level belongs to), `channels`, `cards` {name: labels}; card_name/same_card
+     (ALSA's "(hw:N,0)" ignored, "" = a Ui24), fresh_labels (1-2 ch = mixes; more = 1+2 mixes, rest inputs; a Ui24 = the
+     desk defaults), switch_card. The top level is unchanged, so step 3 reads the same.
+   - Lights: parts/21d_sound_cards.py lists cards without opening them (/proc/asound on the Pi; a 4 s helper process on
+     the Mac), chooses preferred > desk > no change, switches with ONE capture command (set_card: card + its kick/snare +
+     stream = one rebuild), a 15 s watch, GET /audio_devices. POST /audio_map refuses a card not plugged in and keeps
+     in_use/channels/cards from the file. Only kick/snare must fit a card (desk mic slots past a small card hear silence).
+     The picked card is never taken for an aux dongle. A pick switches the desk input on.
+   - Screen: one JS block (channels-ui) identical in both pages (tests check): three groups, tap a channel for its
+     buttons (Move first, Drum, Stream L/R, Kick, Snare, Rename), each saves at once with the rev; 409 reloads and says
+     so; a stream change asks first (video: only while live). Lights: Audio > Channels; their page's names follow the
+     map. Video: Sound > Channels; through the lights when they answer, else the file (no card change there).
+   My calls: tap shows buttons instead of moving at once (no accidental moves); the parent decides which card the
+   child opens (the child only falls back as today), so /state was not changed; mixes 1-10 have no default names
+   (old sets' fallback names stay exactly as recorded); a mono stream cannot be set from the screen (L/R only).
 5. Early-start photos + instrument labels ride on the names and drums.

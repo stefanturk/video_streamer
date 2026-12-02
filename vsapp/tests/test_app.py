@@ -964,6 +964,44 @@ class AppTests(unittest.TestCase):
         self.assertTrue(all(v["mac"] == "2tb" and not v["pi"] for v in card["video"]))   # moved: listed from the record
         self.assertEqual("2tb", card["audio"]["mac"]); self.assertEqual("safe", card["status"])
 
+    def test_a_phone_file_with_no_set_time_lands_in_the_last_show_and_says_so(self):
+        """2026-12-02 (the owner): a file that matches no set (a guest upload, no VS_ time) goes in the last show recorded, never vanishes."""
+        self._auto_setup(archive=True)
+        self.app.report(rep("a", recording=False, files=[{"id": 9, "name": "IMG_0042.mp4", "size": 30_000_000, "t": 1}]), "1.2.3.4")
+        card = self.app.shows_view()[0]
+        mine = [v for v in card["video"] if v["name"] == "IMG_0042.mp4"]
+        self.assertEqual(1, len(mine))
+        self.assertTrue(mine[0]["phone"]); self.assertTrue(mine[0].get("placed"))      # the card says where we put it
+
+    def test_a_set_that_is_not_done_stays_listed_however_many_newer_sets_there_are(self):
+        """2026-12-02 (the owner): keep showing every file until ALL are on the computer, even if it takes days."""
+        self._auto_setup(archive=True)
+        for i in range(10):
+            d = os.path.join(self.rec_root, f"202612{i + 1:02d}-100000"); os.makedirs(d)
+            open(os.path.join(d, "Front.ts"), "wb").write(b"x" * 1000)
+        ids = [c["id"] for c in self.app.shows_view()]
+        self.assertIn("20261124-212149", ids)                                          # old, still on the Pi: stays
+
+    def test_the_archive_lists_the_phone_angles_as_well_as_the_pi_files(self):
+        """2026-12-02 (the owner): the archive showed only the USB camera mp4s, none of the phone angles."""
+        self._auto_setup(archive=True)
+        self.app.auto_send_tick(); self._wait_send()
+        card = self.app.shows_view()[0]
+        self.assertEqual("done", card["state"])
+        arch = self.app.files_view()["archive"]
+        files = {f for a in arch for f in a["files"]}
+        self.assertIn("VS_20261124_212152.mp4", files); self.assertIn("Front.ts", files)
+
+    def test_an_old_set_that_finishes_moving_enters_the_archive_instead_of_vanishing(self):
+        self._auto_setup(archive=True)
+        for i in range(10):
+            d = os.path.join(self.rec_root, f"202612{i + 1:02d}-100000"); os.makedirs(d)
+            open(os.path.join(d, "Front.ts"), "wb").write(b"x" * 1000)
+        self.app.auto_send_tick(); self._wait_send()
+        fv = self.app.files_view()
+        self.assertNotIn("20261124-212149", [c["id"] for c in fv["shows"]])
+        self.assertIn("20261124-212149", [a["id"] for a in fv["archive"]])
+
     def _sparse(self, path, nbytes):
         with open(path, "wb") as fh:
             fh.seek(nbytes - 1); fh.write(b"\0")

@@ -1924,12 +1924,16 @@ class App:
         got.update(other)
         on_phone: Dict[str, list] = {}
         for x in self._phone_items():
-            shows = sorted(set(self._shows_on_drive()) | set(rec), key=lambda n: autosend_mod.show_start(n) or 0)
+            shows = sorted((set(self._shows_on_drive()) | set(rec)) - set(self.s.get("deleted_sets") or {}), key=lambda n: autosend_mod.show_start(n) or 0)
             home = None
             for sh in shows:
                 st = autosend_mod.show_start(sh)
                 if st is not None and st - autosend_mod.EARLY_S <= x["t"] <= st + autosend_mod.LONGEST_S:
                     home = sh
+            if not home and shows and x["t"]:
+                # 2026-12-02 (the owner): a file that matches no set (a guest's upload, no VS_ time) goes in the show running now, else the last one.
+                home = self.show_tag() if self.s["show"] and self.show_tag() in shows else shows[-1]
+                x = dict(x, placed=True)
             if home:
                 on_phone.setdefault(home, []).append(x)
         direct: Dict[str, list] = {}
@@ -1955,7 +1959,11 @@ class App:
                 set_info[n] = {"start": autosend_mod.show_start(n), "band": "", "where": ""}
         set_names = showfile_mod.set_names({k: v for k, v in set_info.items() if v.get("start")}, self._shows_folder_of)
         cards = []
-        for show in sorted(names, key=lambda n: (autosend_mod.show_start(n) or 0, n), reverse=True)[:limit]:
+        with self.lock:
+            archived = set(self.s.get("archive") or {})
+        for n_seen, show in enumerate(sorted(names, key=lambda n: (autosend_mod.show_start(n) or 0, n), reverse=True)):
+            if n_seen >= limit and show in archived:
+                continue                       # old and fully on the computer: the archive line covers it (a not-done set always stays listed)
             folder = os.path.join(root, show) if root else ""
             r = rec.get(show, {})
             def place(rel):
@@ -1994,7 +2002,7 @@ class App:
                     src = (self.s["angles"].get(src) or {}).get("name") or ("USB camera" if src.startswith("usb") else src)
                     video.append({"source": src, "name": os.path.basename(rel), "size_gb": round(size / 1e9, 2), "phone": False,
                                   "pi": here, "mac": place(rel) if (not here or rel in r) else None,
-                                  "dur_s": self._length_of(path) if here and not live_show else None})
+                                  "dur_s": self._length_of(path) if here and not live_show and n_seen < limit else None})
             for x in direct.get(show, []):                 # went straight from the phone to a Mac (not through the Pi's drive)
                 if not any(v["name"] == x["name"] for v in video):
                     video.append(x)
@@ -2002,7 +2010,8 @@ class App:
                 if not any(v["name"] == x["name"] for v in video):
                     video.append({"source": x["source"], "name": x["name"], "size_gb": round(x["size"] / 1e9, 2), "phone": True,
                                   "pi": False, "mac": None, "state": x["state"],
-                                  "pct": round(100 * (x["size"] - x["left"]) / x["size"]) if x["size"] else 0})
+                                  "pct": round(100 * (x["size"] - x["left"]) / x["size"]) if x["size"] else 0,
+                                  **({"placed": True} if x.get("placed") else {})})
             audio = None
             sd = self._send
             moving = bool(sd.get("running") and sd.get("show") == show)
@@ -2036,6 +2045,8 @@ class App:
                           "title": title, "when": setnames.title(t0) if t0 else show, "band": band, "where": where,
                           "set": folder_name, "video": video, "audio": audio, "status": status,
                           "state": state, "allowed": level > 0, "first": level == 2})
+            if n_seen >= limit and state == "done":
+                cards[-1]["archive_only"] = True      # old and all on the computer: only the archive line shows it (files_view splits these off)
         return cards
 
     # --- 2026-11-25: set names (band and where) and show.json --------------------------------------------------------------
@@ -2637,7 +2648,7 @@ class App:
                     "show": bool(self.s["show"]),
                     "guest_videos": guest_videos, "sending": self.send_view(),
                     "drives": self.drives_view(),
-                    "pi_record": self._pi_record_state(), "shows": shows, "archive": self._archive_view(shows), "deleted": self.deleted_view(),
+                    "pi_record": self._pi_record_state(), "shows": [c for c in shows if not c.get("archive_only")], "archive": self._archive_view(shows), "deleted": self.deleted_view(),
                     "activity": self.activity_view(), "auto_copy": bool(self.s.get("auto_copy")), "now": self._now_view(shows), "naming": self.naming_view()}
 
     ARCHIVE_KEEP = 300                               # shows the archive remembers (a line each: title, date, length, file names)

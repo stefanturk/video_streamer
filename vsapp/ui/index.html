@@ -1153,7 +1153,7 @@ function videoGroups(sh){
     else if (vs.some(v => !v.mac)) chip = `<span class="fchip queued">on PI RECORD</span>`;
     else chip = vs.every(v => v.mac === "2tb") ? `<span class="fchip safe">On Computer ✓</span>` : `<span class="fchip queued">On Computer</span>`;
     const secs = vs.every(v => v.dur_s) ? fmtLen(vs.reduce((a, v) => a + v.dur_s, 0)) : "";       // a camera's length, when every piece of it is measured
-    return `<div class="frow"><span class="fn">${esc(src)} · ${vs.length} video${vs.length === 1 ? "" : "s"} · ${gbs.toFixed(gbs >= 10 ? 0 : 1)} GB${secs ? " · " + secs : ""}</span>${chip}</div>`;
+    return `<div class="frow"><span class="fn">${esc(src)} · ${vs.length} video${vs.length === 1 ? "" : "s"} · ${gbs.toFixed(gbs >= 10 ? 0 : 1)} GB${secs ? " · " + secs : ""}${vs.some(v => v.placed) ? " · put here: it matched no set" : ""}</span>${chip}</div>`;
   }).join("");
 }
 // 2026-11-30 (the owner): a set that is fully On Computer leaves the list; the archive keeps what we did and the file names, folded.

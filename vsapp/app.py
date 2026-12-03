@@ -148,7 +148,7 @@ class App:
         # 2026-11-25: text logos made for typed bands live beside the settings, not in assets/ (pi_install.sh replaces that folder)
         self.made_logos_dir = os.path.join(os.path.dirname(os.path.abspath(settings_path)), "band_logos")
         self.corner_logo_ok = True                # False on the Pi (set in __main__): the overlay re-encodes the program, ~1 core, and lags the show
-        self.make_text_logo = None                # (band, out_dir) -> '' | why  (vsapp.textlogo.make on the Pi); None = no text logos
+        self.make_text_logo = None                # (band, out_dir, size=) -> '' | why  (vsapp.textlogo.make on the Pi); None = no text logos
         self._logo_threads, self._logo_waiting = [], set()
         self.log_path = log_path or os.path.join(os.path.dirname(os.path.abspath(settings_path)), "showlog.jsonl")
         self.lock = threading.RLock()
@@ -2244,6 +2244,15 @@ class App:
             self.changed.notify_all()
         return {"ok": True, "removed_files": removed}
 
+    def text_logos_check(self):
+        """At start: every made text logo is looked at once (a card with B-frames, or not the show's size, is made again, in the
+        background and never during a set). A good one costs one ffprobe."""
+        if self.make_text_logo is None or not os.path.isdir(self.made_logos_dir):
+            return
+        for band in sorted(os.listdir(self.made_logos_dir)):
+            if not band.startswith(".") and os.path.isdir(os.path.join(self.made_logos_dir, band)):
+                self._text_logo_soon(band)
+
     def _text_logo_soon(self, band: str):
         """Make a typed band's text logo in the background, never while a set records (it would take CPU from the cameras)."""
         if self.make_text_logo is None:
@@ -2252,7 +2261,7 @@ class App:
             self._logo_waiting.add(band); return
         def run():
             try:
-                why = self.make_text_logo(band, self.made_logos_dir)
+                why = self.make_text_logo(band, self.made_logos_dir, size=self.s.get("size") or "1080p")
             except Exception as e:
                 why = str(e)
             if why:

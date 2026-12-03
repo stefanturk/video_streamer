@@ -311,6 +311,68 @@ def run_sound(check):
     return r.returncode, r.stderr
 
 
+# Block 4 (2026-12-03): "Program Connecting". WebRTC that connects but never brings a picture used to loop forever (a connected
+# peer reset the failure count); three such tries now count as failures, so the player falls back to HLS.
+STALL = r"""
+const fs = require("fs");
+const ints = {}, urls = [];
+global.setInterval = (f, ms) => { ints[ms] = f; return 1; };
+global.document = {addEventListener() {}};
+global.location = {hostname: "pi.lan"};
+class FakePC {
+  constructor() { this.iceGatheringState = "complete"; this.localDescription = {sdp: "o"}; this.connectionState = "new"; }
+  addTransceiver() {} async createOffer() { return {}; } async setLocalDescription() {} close() {}
+  async setRemoteDescription() { this.connectionState = "connected"; if (this.onconnectionstatechange) this.onconnectionstatechange(); }
+}
+global.RTCPeerConnection = FakePC; global.window = {RTCPeerConnection: FakePC};
+global.fetch = async (u) => { urls.push(u); return {ok: true, status: 200, text: async () => (u.includes("whep") ? "answer" : "#EXTINF\nseg.ts")}; };
+eval(fs.readFileSync(process.argv[1], "utf8"));
+const v = {muted: true, paused: true, currentTime: 0, play() { return Promise.resolve(); }, addEventListener() {}, removeAttribute() {}, load() {}};
+const p = window.ProgramPlayer(v, {webrtc: () => true, silent: true});
+const tick = () => new Promise(r => setTimeout(r, 0));
+const settle = async () => { for (let i = 0; i < 12; i++) await tick(); };
+const stall = async () => { for (let i = 0; i < 6; i++) ints[1000](); await settle(); };      // 6 s of a picture that does not move
+const wheps = () => urls.filter(u => u.includes("whep")).length;
+const must = (ok, what) => { if (!ok) throw new Error(what + " " + JSON.stringify({mode: p.mode, wheps: wheps(), urls})); };
+(async () => {
+  CHECK
+  process.exit(0);
+})().catch(e => { console.error(e.message); process.exit(1); });
+"""
+
+
+def run_stall(check):
+    node = shutil.which("node")
+    if not node:
+        raise unittest.SkipTest("node is not installed")
+    js = os.path.join(os.path.dirname(PAGE), "vendor", "program.js")
+    r = subprocess.run([node, "-e", STALL.replace("CHECK", check), js], capture_output=True, text=True, timeout=20)
+    return r.returncode, r.stderr
+
+
+class ProgramConnectingTests(unittest.TestCase):
+    def check(self, js):
+        rc, err = run_stall(js)
+        self.assertEqual(0, rc, err)
+
+    def test_webrtc_that_connects_but_shows_no_picture_three_times_falls_back_to_hls(self):
+        self.check(r"""
+            await p.start(); await settle(); must(p.mode === "webrtc" && wheps() === 1, "first try is WebRTC");
+            await stall(); must(p.mode === "webrtc" && wheps() === 2, "second try is WebRTC");
+            await stall(); must(p.mode === "webrtc" && wheps() === 3, "third try is WebRTC");
+            await stall(); must(p.mode === "hls" && wheps() === 3, "after three silent tries it plays HLS");
+        """)
+
+    def test_a_picture_that_moves_clears_the_count(self):
+        self.check(r"""
+            await p.start(); await settle();
+            await stall(); await stall();
+            v.currentTime = 1; ints[1000]();                  // the picture moved: WebRTC works
+            await stall(); await stall();
+            must(p.mode === "webrtc" && wheps() === 5, "two more silent tries are still WebRTC");
+        """)
+
+
 class ViewerSoundTests(unittest.TestCase):
     def check(self, js):
         rc, err = run_sound(js)

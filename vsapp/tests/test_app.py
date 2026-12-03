@@ -928,7 +928,8 @@ class AppTests(unittest.TestCase):
         self.app.name_sets(["20261120-210000"], band="Pabsy")                       # renaming an old set never touches the screen
         self.assertEqual("Band AeBungus", self.app.s["band"])
 
-    def _fake_logo(self, band, out_dir):
+    def _fake_logo(self, band, out_dir, size="1080p"):
+        self.sizes = getattr(self, "sizes", []) + [size]
         b = os.path.join(out_dir, band); os.makedirs(os.path.join(b, "logos"), exist_ok=True)
         open(os.path.join(b, "corner-logo.png"), "wb").write(b"png"); open(os.path.join(b, "logos", band + ".ts"), "wb").write(b"ts")
         self.made.append(band); return ""
@@ -946,6 +947,12 @@ class AppTests(unittest.TestCase):
         self.assertNotIn("Rourke", self.app.state()["naming"]["bands_typed"])        # it has a logo now: listed with those
         self.app.set_next(band="Rourke"); self._wait_logos()
         self.assertEqual(["Rourke"], self.made)                                     # made once
+
+    def test_made_cards_are_checked_at_start_at_the_show_size(self):
+        self._made_band("Rourke"); self._made_band("Pabsy"); self.app.s["size"] = "720p"
+        self.made = []; self.sizes = []; self.app.make_text_logo = self._fake_logo
+        self.app.text_logos_check(); self._wait_logos()
+        self.assertEqual(["Pabsy", "Rourke"], sorted(self.made)); self.assertEqual(["720p", "720p"], self.sizes)
 
     def test_while_recording_the_text_logo_waits_for_stop(self):
         self.made = []; self.app.make_text_logo = self._fake_logo

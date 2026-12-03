@@ -156,6 +156,7 @@ def main(argv=None):
     app.corner_logo_ok = not sys.platform.startswith("linux")     # the Pi: the corner logo overlay lags the show (program ffmpeg at a full core); the Mac keeps it
     app._sync_corner_logo()                      # a saved 'on' from before does nothing on the Pi
     app.make_text_logo = _make_text_logo         # a typed band without a logo gets its name as one (needs ffmpeg with drawtext)
+    app.text_logos_check()                       # a made card with B-frames or the wrong size is made again
     from .health import HealthMonitor
     tele_dir = os.path.join(os.path.dirname(os.path.abspath(settings)), "telemetry")
     app.health = HealthMonitor(engine, None if a.sim else tele_dir, app.read_rig, mtx_api=a.mtx_api)

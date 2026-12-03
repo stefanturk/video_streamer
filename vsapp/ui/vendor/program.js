@@ -1,6 +1,6 @@
 // The program player shared by the control room (index.html) and /watch (watch.html), so the two can't drift apart.
 // WebRTC first (WHEP from MediaMTX on :8889, ~0.3-0.5 s behind); HLS (/program/index.m3u8, 2-3 s) when there is no
-// MediaMTX or WebRTC fails 3 times in a row (WebRTC is tried again 30 s later). Keeps trying forever: a page left open
+// MediaMTX or WebRTC fails 3 times in a row, which includes connecting without ever showing a picture (WebRTC is tried again 30 s later). Keeps trying forever: a page left open
 // before the show starts picks the program up by itself, and a stalled picture (6 s without moving) starts over.
 //   const p = ProgramPlayer(videoEl, {webrtc: () => bool | Promise<bool>, status: text => {}});  p.start(); p.stop();
 // status(text) says what to show over the picture ("waiting for the show…", "connecting…"); status(null) = it's playing.
@@ -29,7 +29,7 @@
 
   window.ProgramPlayer = function (v, opts) {
     const status = opts.status || (() => {});
-    let hls = null, pc = null, retry = null, wanted = false, fails = 0, gen = 0;
+    let hls = null, pc = null, retry = null, wanted = false, fails = 0, noPicture = 0, gen = 0;
     const self = {mode: null, delay: null, lag: null};
     // Sound is on at full volume by default (the device's volume is the control). Browsers refuse unmuted autoplay until the page
     // has been touched (iPhone/iPad always), so a refused play() falls back to muted, says so (sound().blocked, for a "Tap for
@@ -90,7 +90,7 @@
       let rtc = false;
       try { rtc = !!(await opts.webrtc()); } catch (e) {}
       if (my !== gen) return;
-      if (rtc && window.RTCPeerConnection && fails < 3) {
+      if (rtc && window.RTCPeerConnection && fails < 3 && noPicture < 3) {
         status("connecting…");
         try { await whep(my); return; }
         catch (e) {
@@ -101,7 +101,7 @@
       }
       if (!(await hlsReady())) { if (my === gen) { status("waiting for the show…"); again(2000); } return; }
       if (my !== gen) return;
-      if (fails >= 3) setTimeout(() => { fails = 0; }, 30000);      // try WebRTC again on the next restart after 30 s
+      if (fails >= 3 || noPicture >= 3) setTimeout(() => { fails = 0; noPicture = 0; }, 30000);      // try WebRTC again on the next restart after 30 s
       status("connecting…");
       if (window.Hls && Hls.isSupported()) {
         hls = new Hls({liveSyncDurationCount: 2, liveMaxLatencyDurationCount: 5, maxLiveSyncPlaybackRate: 1.15,
@@ -119,7 +119,8 @@
     setInterval(() => {
       if (!wanted || !self.mode) { still = 0; return; }   // nothing loaded yet: start() is already retrying
       if (v.paused && !v.ended && (v.srcObject || v.src)) v.play().catch(() => {});
-      if (v.currentTime === last) { if (++still >= 6) { still = 0; start(); } } else { still = 0; last = v.currentTime; }
+      if (v.currentTime === last) { if (++still >= 6) { still = 0; if (self.mode === "webrtc") noPicture++; start(); } }      // WebRTC connected, no picture: a failure
+      else { still = 0; last = v.currentTime; if (self.mode === "webrtc") noPicture = 0; }
     }, 1000);
 
     // self.delay: how much picture the PLAYER holds back right now (s, null = unknown). self.lag: how far behind the Pi's clock the

@@ -27,24 +27,24 @@ body{display:grid;grid-template-columns:clamp(150px,15vw,210px) minmax(0,1fr) cl
 .side{min-height:0;overflow:hidden;display:flex;flex-direction:column;gap:6px}      /* 2026-11-23: the bars never scroll: they are sized to fit */
 .side.left{grid-area:left}.side.right{grid-area:right}
 .side .slabel{font-size:10.5px;font-weight:800;letter-spacing:1.2px;text-transform:uppercase;color:var(--dim);margin-top:4px}
-.side .slabel .gear{float:right;font-size:26px;line-height:18px;background:none;border:0;color:var(--text,#ddd);cursor:pointer;padding:0 2px;margin-top:-4px}
+.side .slabel .gear{float:right;font-size:19px;line-height:14px;background:none;border:0;color:var(--text,#ddd);cursor:pointer;padding:0 2px;margin-top:-3px}
 .side .slabel:first-child{margin-top:0}
 .side .btn{width:100%;min-height:38px}
 .seg.vert{display:flex;flex-direction:column}
 .seg.vert button{min-height:36px;width:100%}
-#modeseg button{min-height:64px}                                  /* Off Air / Stream / Record: tall, so the right one is easy to hit (2026-11-29) */
+#modeseg button{min-height:56px}                                  /* Off Air / Stream / Record: tall, so the right one is easy to hit (2026-11-29) */
 .side .every{display:flex}.side .every b{flex:1;min-width:0}
 .side .pill{white-space:normal;line-height:1.25}
 #offline{position:fixed;left:50%;top:8px;transform:translateX(-50%);z-index:8}
 /* a short window (a small iPad, a laptop): tighter again, still no scrolling */
-@media (max-height:720px){.side{gap:4px}.side .btn{min-height:32px}.seg.vert button{min-height:30px}#modeseg button{min-height:54px}.side .slabel{margin-top:2px}}
+@media (max-height:720px){.side{gap:4px}.side .btn{min-height:32px}.seg.vert button{min-height:30px}#modeseg button{min-height:48px}.side .slabel{margin-top:2px}}
 /* a phone, or an iPad held upright: everything stacks and the page scrolls */
 @media (max-width:760px),(orientation:portrait){
   html,body{overflow:auto}
   body{display:flex;flex-direction:column}
   .side{flex-direction:row;flex-wrap:wrap;overflow:visible;align-items:center}
   .side .slabel{display:none}
-  .side .btn,.seg.vert{width:auto}.seg.vert{flex-direction:row}.seg.vert button{width:auto}#modeseg button{min-height:52px}
+  .side .btn,.seg.vert{width:auto}.seg.vert{flex-direction:row}.seg.vert button{width:auto}#modeseg button{min-height:46px}
   .side .omtr{width:110px}
   .prog{order:2;height:calc((100vw - 24px) * 9 / 16);flex:none}.side.right{order:1}.side.left{order:3}.strip{order:4}
 }
@@ -251,10 +251,10 @@ body{display:grid;grid-template-columns:clamp(150px,15vw,210px) minmax(0,1fr) cl
   <div class="every" id="every"><button data-d="-1" aria-label="faster">−</button><b id="everytxt">every 6 s</b><button data-d="1" aria-label="slower">+</button></div>
   <div class="slabel">Backdrop</div>
   <button class="btn" id="abbtn" title="Auto backdrop: the backdrop comes on by itself when the band goes quiet, like the lights' Auto Dim">Auto backdrop</button>
-  <div class="slabel">Sound in <button class="gear" id="sndgear" aria-label="Sound and inputs settings" title="Sound and inputs settings">⚙</button></div>
+  <div class="slabel">Sound in</div>
   <div class="omtr" id="omtr" title="The sound coming in, against the quiet line. Tap for the sound settings."><i id="ol"></i><u id="olv"></u><em id="qline"></em><s style="left:50%"></s><s style="left:66.7%"></s><s style="left:83.3%"></s><span id="otxt"></span></div>
-  <div class="slabel">Sound out</div>
-  <div class="omtr" id="omtr2" title="The sound going out to the TVs and viewers, after the auto gain. It should peak near 0 dB. Tap for the sound settings."><i id="ol2"></i><u id="olv2"></u><s style="left:50%"></s><s style="left:66.7%"></s><s style="left:83.3%"></s><em id="zline" style="right:0;left:auto"></em><span id="otxt2"></span></div>
+  <div class="slabel">Sound out <button class="gear" id="sndgear" aria-label="Sound and inputs settings" title="Sound and inputs settings">⚙</button></div>
+  <div class="omtr" id="omtr2" title="The sound going out to the TVs and viewers, after the auto gain. It should peak near 0 dB (the right edge). Tap for the sound settings."><i id="ol2"></i><u id="olv2"></u><s style="left:50%"></s><s style="left:66.7%"></s><s style="left:83.3%"></s><span id="otxt2"></span></div>
   <div class="acheck" id="acheck" hidden></div>
   <div class="nudge" id="nudge" hidden></div>
 </aside>

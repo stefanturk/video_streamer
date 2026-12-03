@@ -3431,12 +3431,12 @@ class App:
             base["level"] = int(st.get("level_raw") or 0)
         else:
             # what the quiet line is judged on: the held peak (one 8 ms block reads far too low) lifted by the lights' input gain or our
-            # auto gain, whichever is more; drawn METER_OFFSET_DB lower because the desk's signal is meant to be quiet and amplified
+            # auto gain, whichever is more; drawn METER_OFFSET_DB off it. 0 since 2026-12-03: the bar crosses the quiet line exactly when it trips
             gain = max(float(st.get("gain_db") or 0.0), float(getattr(relay, "LIGHTS_GAIN_DB", 20.0)))
             base["level"] = int(peak * 10 ** ((gain + self.METER_OFFSET_DB) / 20.0))
         return base
 
-    METER_OFFSET_DB = -20.0    # Sound in is drawn this much lower than the level the quiet line judges
+    METER_OFFSET_DB = 0.0      # Sound in is the level the quiet line judges (it was drawn 20 dB lower: the line seemed to trip without being crossed)
     DESK_QUIET_S = 5.0          # no desk packets this long during a show: the mixer's USB is out (or the lights' audio stopped)
     LOW_WINDOW_S = 10.0         # the show sound's loudest peak over this long...
     LOW_MARGIN = 2.0            # ...under this many times the quiet line (+6 dB) = too low: it keeps going "quiet"

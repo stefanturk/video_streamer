@@ -220,3 +220,8 @@ class FilmPageUsesTheLadderTests(unittest.TestCase):
     def test_the_stats_read_accepts_the_older_mediaType_name(self):
         page = open(os.path.join(os.path.dirname(JS), "..", "film.html"), encoding="utf-8").read()
         self.assertIn('r.mediaType === "video"', page)
+
+    def test_the_page_notes_camera_preview_and_encoder_rates_to_the_log(self):
+        page = open(os.path.join(os.path.dirname(JS), "..", "film.html"), encoding="utf-8").read()
+        self.assertIn('vsLog("diag"', page)
+        self.assertIn("getVideoPlaybackQuality", page)

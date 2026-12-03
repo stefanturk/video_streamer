@@ -348,10 +348,26 @@ setInterval(async () => {
     if (!statKeysSent) { statKeysSent = true; vsLog("stats", "outbound-rtp has: " + Object.keys(r).join(",")); }     // so the Pi's log shows what this browser can report
   } } } catch (e) { if (!statKeysSent) { statKeysSent = true; vsLog("stats", "getStats failed: " + e); } }
   if (!statKeysSent && ++statMisses >= 3) { statKeysSent = true; vsLog("stats", "no video outbound-rtp; the browser reports: " + seen.join(" ")); }
+  diagnose(fps);
   const move = ladder.feed(fps, performance.now());
   if (move) resize(move, fps);
   paint();
 }, 1000);
+// Where does a slow phone lose its frames: the camera, the preview, or the encoder? Noted twice to the Pi's log (15 s and 40 s after it starts).
+let diagAt = 0, diagN = 0, pvFrames = null, pvAt = 0, pvFps = null;
+function diagnose(encFps) {
+  const now = performance.now();
+  try {
+    const q = v.getVideoPlaybackQuality && v.getVideoPlaybackQuality();
+    if (q) { if (pvFrames !== null && now > pvAt) pvFps = (q.totalVideoFrames - pvFrames) / ((now - pvAt) / 1000); pvFrames = q.totalVideoFrames; pvAt = now; }
+  } catch (e) {}
+  if (!diagAt) diagAt = now;
+  if (!((diagN === 0 && now - diagAt > 15000) || (diagN === 1 && now - diagAt > 40000))) return;
+  diagN++;
+  const st = camTrack && camTrack.getSettings ? camTrack.getSettings() : {}, r1 = x => typeof x === "number" ? Math.round(x * 10) / 10 : "n/a";
+  vsLog("diag", "camera says " + (st.width || "?") + "x" + (st.height || "?") + " @" + r1(st.frameRate) + " fps; preview shows " + r1(pvFps) +
+    " fps; encoder made " + r1(encFps) + " fps; zoom canvas " + (cvTrack ? "on" : "off") + "; page hidden " + document.hidden);
+}
 // An old phone that cannot encode 1080p in real time gets 720p while it struggles; the ladder tries 1080p again later (filmcam.js).
 const ladder = new FilmCam.QualityLadder();
 async function resize(move, fps) {

@@ -104,6 +104,10 @@ body{display:grid;grid-template-columns:clamp(150px,15vw,210px) minmax(0,1fr) cl
 .omtr span{position:relative;font-size:12px;line-height:28px;padding-left:7px;color:#cfd3dc;white-space:nowrap}
 .omtr.muted{border-color:#6a3a8a;background:#2e1a3a}.omtr.dead{opacity:.4}
 .omtr em{position:absolute;top:0;bottom:0;width:2px;background:#f2b84b}.omtr.quiet{border-color:#f2b84b}
+.omtr u{position:absolute;left:0;top:0;bottom:0;background:#2bb3a0;opacity:.85;transition:width .1s;text-decoration:none}.omtr.muted u,.omtr.dead u{display:none}
+.omtr s{position:absolute;bottom:0;width:1px;height:6px;background:#8a93a6;text-decoration:none}
+.qbar u{position:absolute;left:0;top:0;bottom:0;background:#2bb3a0;opacity:.85;text-decoration:none}.qbar s{position:absolute;bottom:0;width:1px;height:6px;background:#8a93a6}
+.qbar b.tk{position:absolute;top:1px;width:0;font-size:8px;font-weight:400;color:#8a93a6;transform:translateX(3px)}
 /* armed / active, the lights' grammar: purple = on and waiting, green = doing it right now, red = on but it cannot do anything */
 .btn.armed,.seg button.on.armed{background:#2e1a3a;border-color:#6a3a8a;color:#dcbcff}
 .btn.active,.seg button.on.active{background:#1a3a22;border-color:#2a8a4a;color:#a6f0bb}
@@ -248,9 +252,9 @@ body{display:grid;grid-template-columns:clamp(150px,15vw,210px) minmax(0,1fr) cl
   <div class="slabel">Backdrop</div>
   <button class="btn" id="abbtn" title="Auto backdrop: the backdrop comes on by itself when the band goes quiet, like the lights' Auto Dim">Auto backdrop</button>
   <div class="slabel">Sound in <button class="gear" id="sndgear" aria-label="Sound and inputs settings" title="Sound and inputs settings">⚙</button></div>
-  <div class="omtr" id="omtr" title="The sound coming in, against the quiet line. Tap for the sound settings."><i id="ol"></i><em id="qline"></em><span id="otxt"></span></div>
+  <div class="omtr" id="omtr" title="The sound coming in, against the quiet line. Tap for the sound settings."><i id="ol"></i><u id="olv"></u><em id="qline"></em><s style="left:50%"></s><s style="left:66.7%"></s><s style="left:83.3%"></s><span id="otxt"></span></div>
   <div class="slabel">Sound out</div>
-  <div class="omtr" id="omtr2" title="The sound going out to the TVs and viewers, after the auto gain. It should peak near 0 dB. Tap for the sound settings."><i id="ol2"></i><em id="zline" style="right:0;left:auto"></em><span id="otxt2"></span></div>
+  <div class="omtr" id="omtr2" title="The sound going out to the TVs and viewers, after the auto gain. It should peak near 0 dB. Tap for the sound settings."><i id="ol2"></i><u id="olv2"></u><s style="left:50%"></s><s style="left:66.7%"></s><s style="left:83.3%"></s><em id="zline" style="right:0;left:auto"></em><span id="otxt2"></span></div>
   <div class="acheck" id="acheck" hidden></div>
   <div class="nudge" id="nudge" hidden></div>
 </aside>
@@ -756,34 +760,51 @@ function openBackdrops(){
   if (lg) lg.onclick = e => { const b = e.target.closest("button"); if (b) api("/api/logo_on", {on: b.dataset.v === "1"}).then(() => lg.querySelectorAll("button").forEach(x => x.classList.toggle("on", x === b))).catch(() => toast("This band has no corner logo")); };
   $("#bands").onclick = e => { const b = e.target.closest("button"); if (b) api("/api/band", {band: b.dataset.b}).then(closeSheet); };
 }
-// ── the Sound meter (2026-11-23): the show's own sound (desk 7+8) against the quiet line, which is also the lights' (one threshold).
-function renderMeter(){
-  const m = S.audio && S.audio.meter, big = $("#qbig"); if (!big) return;
-  if (!m) { $("#qbnow").textContent = "no sound level arriving"; $("#qbk").style.width = "0"; return; }
-  const pc = v => Math.max(0, Math.min(100, v / m.max * 100)) + "%", lv = meterLevel(m);
-  $("#qbk").style.width = pc(lv); $("#qbline").style.left = pc(m.floor);
-  $("#qbnow").textContent = "now " + lv + " · quiet below " + m.floor + (S.audio.silent ? " · QUIET" : "");
+// ── the Sound meters (2026-11-23; Block 3, 2026-12-03): both bars read dB below full scale (-60..0), the lights' way: a fill held 3 s, the live
+// level over it, ticks at -30/-20/-10. The quiet line is the lights' own number, drawn on the same dB scale.
+function levelDb(v){ return (typeof v === "number" && v > 0) ? Math.min(0, 20 * Math.log10(v / 32767)) : -120; }
+function dbPct(db){ return Math.max(0, Math.min(100, (db + 60) / 60 * 100)); }
+function holdPeak(key, db, now){
+  const all = holdPeak.s || (holdPeak.s = {}), h = all[key] || (all[key] = {v: -120, t: 0});
+  if (db >= h.v || now - h.t > 3000) { h.v = db; h.t = now; }
+  return h.v;
 }
-const meterLevel = m => m.level != null ? m.level : Math.max(m.kick || 0, m.snare || 0);
+function meterLevel(m){ return m.level != null ? m.level : Math.max(m.kick || 0, m.snare || 0); }
+function inLook(m, silent){
+  if (!m) return {w: 0, live: 0, line: 0, text: "no sound level arriving"};
+  const db = levelDb(meterLevel(m)), fdb = levelDb(m.floor);
+  const held = holdPeak("in", db, Date.now());
+  return {w: dbPct(held), live: dbPct(db), line: dbPct(fdb), db, text: (db <= -60 ? "silence" : Math.round(db) + " dB") + " · quiet below " + (fdb <= -60 ? "silence" : Math.round(fdb) + " dB") + (silent ? " · QUIET" : "")};
+}
+function renderMeter(){
+  const big = $("#qbig"); if (!big) return;
+  const L = inLook(S.audio && S.audio.meter, S.audio && S.audio.silent);
+  $("#qbnow").textContent = L.text;
+  $("#qbk").style.width = L.w + "%"; $("#qbv").style.width = L.live + "%"; $("#qbline").style.left = L.line + "%";
+}
 // ── the sound going out (after the slow auto gain and the quiet mute), the same sound the TVs and viewers hear
 function outLook(x){
   if (!x || !x.on) return {cls: "dead", w: 0, text: "off"};
   if (!x.source) return {cls: "dead", w: 0, text: "nothing coming in"};
   if (x.muted) return {cls: "muted", w: 0, text: "muted · quiet"};
   const db = x.out_db == null ? -120 : x.out_db;
-  return {cls: db > -3 ? "hot" : "", w: Math.round(Math.max(0, Math.min(100, (db + 60) / 60 * 100))), text: db <= -60 ? "silence" : Math.round(db) + " dB"};
+  return {cls: db > -3 ? "hot" : "", w: Math.round(dbPct(db)), db, text: db <= -60 ? "silence" : Math.round(db) + " dB"};
 }
 function renderOut(){
   const el = $("#omtr"); if (!el) return;
-  const L = outLook(S.sound);
-  const m = S.audio && S.audio.meter;
-  el.className = "omtr" + (L.cls ? " " + L.cls : "") + (S.audio && S.audio.silent ? " quiet" : "");
-  const pc = v => Math.max(0, Math.min(100, v / m.max * 100)) + "%";
-  $("#ol").style.width = m ? pc(meterLevel(m)) : L.w + "%"; $("#qline").style.display = m ? "" : "none"; if (m) $("#qline").style.left = pc(m.floor);
-  $("#otxt").textContent = m ? (S.audio && S.audio.silent ? "quiet" : "playing") : L.text;
+  const m = S.audio && S.audio.meter, L = inLook(m, S.audio && S.audio.silent);
+  el.className = "omtr" + (S.audio && S.audio.silent ? " quiet" : "");
+  $("#ol").style.width = L.w + "%"; $("#olv").style.width = L.live + "%";
+  $("#qline").style.display = m ? "" : "none"; if (m) $("#qline").style.left = L.line + "%";
+  $("#otxt").textContent = m ? (S.audio && S.audio.silent ? "quiet" : (L.db <= -60 ? "silence" : Math.round(L.db) + " dB")) : "no level";
   const o = outLook(S.sound), el2 = $("#omtr2");               // Sound out: the level after the gain, 0 dB at the right edge
-  if (el2) { el2.className = "omtr" + (o.cls ? " " + o.cls : ""); $("#ol2").style.width = o.w + "%"; $("#otxt2").textContent = o.text + (S.sound && S.sound.gain_db ? " · gain +" + Math.round(S.sound.gain_db) + " dB" : ""); }
-  el.title = m ? "Sound in " + meterLevel(m) + " · quiet below " + m.floor + ". Tap for the sound settings." : "Tap for the sound settings.";
+  if (el2) {
+    el2.className = "omtr" + (o.cls ? " " + o.cls : "");
+    const live = o.w, held = o.db == null ? 0 : dbPct(holdPeak("out", o.db, Date.now()));
+    $("#ol2").style.width = (o.db == null ? 0 : held) + "%"; $("#olv2").style.width = live + "%";
+    $("#otxt2").textContent = o.text + (S.sound && S.sound.gain_db ? " · gain +" + Math.round(S.sound.gain_db) + " dB" : "");
+  }
+  el.title = m ? "Sound in " + L.text + ". Bar: -60 to 0 dB, ticks at -30, -20, -10. Tap for the sound settings." : "Tap for the sound settings.";
 }
 // ==== channels-ui: the same block in video_streamer vsapp/ui/index.html and stage_lighting ui/index.html (a test checks) ====
 // Inputs (group 3 step 4; test feedback 2026-12-02): the shared audio map as two groups you open with a tap (Mixes,
@@ -1009,7 +1030,7 @@ function openSound(){
     <label style="margin-top:12px">Auto backdrop</label>
     <div class="hint">The backdrop comes on when the show's sound goes quiet, the same moment the lights dim. Quiet means the sound is under the amber line. The line is shared with the lights: moving it here moves it there.</div>
     <div class="seg" id="abseg" style="display:flex;margin-top:10px"><button data-v="1" class="${S.auto_backdrop ? "on" : ""}">Auto backdrop on</button><button data-v="0" class="${S.auto_backdrop ? "" : "on"}">Off</button></div>
-    <div id="qbig" style="margin-top:14px"><div class="qrow"><b>Sound</b><div class="qbar"><i id="qbk"></i><em id="qbline"></em></div></div>
+    <div id="qbig" style="margin-top:14px"><div class="qrow"><b>Sound</b><div class="qbar"><i id="qbk"></i><u id="qbv"></u><em id="qbline"></em><s style="left:50%"></s><b class="tk" style="left:50%">-30</b><s style="left:66.7%"></s><b class="tk" style="left:66.7%">-20</b><s style="left:83.3%"></s><b class="tk" style="left:83.3%">-10</b></div></div>
       <div class="hint" id="qbnow"></div></div>
     <label style="margin-top:12px">Quiet below</label><input type="range" id="qslider" min="1" max="1000" value="${thToSlider(m.floor)}" style="width:100%">
     ${x.on ? `<div class="row" style="align-items:center;gap:10px;margin-top:14px"><span style="width:110px">In the quiet</span><div class="seg" id="qmute" style="display:flex;flex:1"><button data-v="1" class="${x.quiet_mute ? "on" : ""}">Mute</button><button data-v="0" class="${x.quiet_mute ? "" : "on"}">Keep playing</button></div></div>

@@ -504,7 +504,7 @@ class SoundOutMeterTests(unittest.TestCase):
     """Session 3: the control room shows the level actually going to the TVs and viewers (after the auto gain and the quiet gate)."""
 
     def check(self, js):
-        rc, err = run_fns(["outLook"], js)
+        rc, err = run_fns(["outLook", "dbPct"], js)
         self.assertEqual(0, rc, err)
 
     def test_the_bar_reads_the_level_going_out_and_says_when_it_is_muted_or_missing(self):
@@ -535,6 +535,43 @@ class SoundOutMeterTests(unittest.TestCase):
         self.assertNotIn('id="meters"', page)                          # the 32 channel bars are gone
         stream = page.split("function streamHtml")[1].split("async function openWatch")[0]
         self.assertNotIn("snddelay", stream); self.assertNotIn("qmute", stream)   # the sound settings moved to the Sound menu
+
+
+class MeterScaleTests(unittest.TestCase):
+    """Block 3 (2026-12-03): Sound in and Sound out are drawn the lights' way, from dB: a held fill (3 s), the live bar, ticks at -30/-20/-10."""
+
+    def check(self, js):
+        rc, err = run_fns(["levelDb", "dbPct", "holdPeak", "inLook", "meterLevel", "outLook"], js)
+        self.assertEqual(0, rc, err)
+
+    def test_raw_levels_become_db_below_clipping_and_a_percent_of_a_minus_60_to_0_bar(self):
+        self.check(r"""
+            must(levelDb(32767) === 0, "full scale is 0 dB");
+            must(Math.abs(levelDb(3277) + 20) < 0.1, "a tenth is -20 dB");
+            must(levelDb(0) === -120 && levelDb(null) === -120 && levelDb(-5) === -120, "nothing is -120");
+            must(levelDb(99999) === 0, "over full scale stays at 0");
+            must(dbPct(0) === 100 && dbPct(-60) === 0 && dbPct(-30) === 50 && dbPct(-120) === 0 && dbPct(6) === 100, "the bar runs -60..0");
+        """)
+
+    def test_287_when_loud_is_gone_the_in_bar_reads_db(self):
+        self.check(r"""
+            const m = {level: 3277, floor: 1000, max: 20000};
+            const L = inLook(m, false);
+            must(Math.abs(L.w - 66.7) < 0.2, "-20 dB sits two thirds along: " + L.w);
+            must(Math.abs(L.line - dbPct(levelDb(1000))) < 0.01, "the quiet line is on the same dB scale");
+            must(/-20 dB/.test(L.text) && !/3277/.test(L.text), "text is in dB, not the raw number: " + L.text);
+            must(inLook(m, true).text.indexOf("quiet") >= 0, "says quiet when quiet");
+            must(inLook(null, false).w === 0, "no meter: empty bar");
+        """)
+
+    def test_the_held_fill_keeps_the_peak_for_three_seconds_then_falls_to_the_live_level(self):
+        self.check(r"""
+            let h = holdPeak("t1", -20, 1000); must(h === -20, "first value");
+            h = holdPeak("t1", -40, 2500); must(h === -20, "held 1.5 s later: " + h);
+            h = holdPeak("t1", -40, 4100); must(h === -40, "3 s later it drops to the live level: " + h);
+            h = holdPeak("t1", -10, 4200); must(h === -10, "a new peak takes over at once");
+            h = holdPeak("t2", -50, 4200); must(h === -50, "each bar keeps its own peak");
+        """)
 
 
 class UprightGuestTests(unittest.TestCase):

@@ -216,3 +216,7 @@ class FilmPageUsesTheLadderTests(unittest.TestCase):
         self.assertIn("ladder.size()", page)
         self.assertIn("ladder.feed(", page)
         self.assertNotIn("ideal: 1920", page)                      # no hard-coded 1080p any more
+
+    def test_the_stats_read_accepts_the_older_mediaType_name(self):
+        page = open(os.path.join(os.path.dirname(JS), "..", "film.html"), encoding="utf-8").read()
+        self.assertIn('r.mediaType === "video"', page)

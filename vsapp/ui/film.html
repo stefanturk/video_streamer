@@ -333,17 +333,21 @@ async function publish() {
 }
 
 // --- LIVE bar: only while video really leaves this phone (bytes sent keep growing), not just a connected socket ---
-let flowAt = 0, sentBytes = 0, encFrames = null, encAt = 0, statKeysSent = false;
+let flowAt = 0, sentBytes = 0, encFrames = null, encAt = 0, statKeysSent = false, statMisses = 0;
+// Safari 12 (iOS 12) names the report's media "mediaType", newer browsers "kind"
+function isVideoOut(r) { return r.type === "outbound-rtp" && (r.kind === "video" || r.mediaType === "video"); }
 setInterval(async () => {
   if (!sender || sendState !== "on") return;
   let fps = null;
-  try { for (const r of (await sender.getStats()).values()) if (r.type === "outbound-rtp" && r.kind === "video") {
+  let seen = [];
+  try { for (const r of (await sender.getStats()).values()) { seen.push(r.type + "/" + (r.kind || r.mediaType || "?")); if (isVideoOut(r)) {
     if (r.bytesSent > sentBytes) flowAt = performance.now(); sentBytes = r.bytesSent;
     const n = typeof r.framesEncoded === "number" ? r.framesEncoded : typeof r.framesSent === "number" ? r.framesSent : null, now = performance.now();
     if (n !== null && encFrames !== null && now > encAt) fps = (n - encFrames) / ((now - encAt) / 1000);
     if (n !== null) { encFrames = n; encAt = now; } else if (typeof r.framesPerSecond === "number") fps = r.framesPerSecond;
     if (!statKeysSent) { statKeysSent = true; vsLog("stats", "outbound-rtp has: " + Object.keys(r).join(",")); }     // so the Pi's log shows what this browser can report
-  } } catch (e) {}
+  } } } catch (e) { if (!statKeysSent) { statKeysSent = true; vsLog("stats", "getStats failed: " + e); } }
+  if (!statKeysSent && ++statMisses >= 3) { statKeysSent = true; vsLog("stats", "no video outbound-rtp; the browser reports: " + seen.join(" ")); }
   const move = ladder.feed(fps, performance.now());
   if (move) resize(move, fps);
   paint();

@@ -3486,8 +3486,10 @@ class App:
             n = ch if isinstance(ch, int) else len(ch)
             if st.get("stopped"):
                 out["desk"] = {"ok": False, "text": f"mixer channels stopped: {st['stopped']}"}
-            elif now - ac["rx_at"] >= self.DESK_QUIET_S or not st.get("received"):
-                out["desk"] = {"ok": False, "text": "No mixer channels arriving: is its USB plugged into the Pi?"}
+            elif not st.get("received"):
+                pass                      # nothing has ever arrived: nothing is plugged in, which is not a fault to shout about (2026-12-03)
+            elif now - ac["rx_at"] >= self.DESK_QUIET_S:
+                out["desk"] = {"ok": False, "text": "mixer channels stopped arriving: is its USB still plugged into the Pi?"}
             else:
                 gaps = st.get("gaps") or 0
                 out["desk"] = {"ok": True, "text": f"mixer: {n} channels recording" + (f" ({gaps} tiny gaps)" if gaps else "")}

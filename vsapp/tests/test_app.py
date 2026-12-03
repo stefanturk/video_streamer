@@ -2642,9 +2642,17 @@ class AudioCheckTests(unittest.TestCase):
         c = self.check()
         self.assertTrue(c["desk"]["ok"]); self.assertIn("32", c["desk"]["text"])
 
-    def test_no_desk_audio_for_5_s_is_red_and_says_what_to_check(self):
+    def test_nothing_ever_arriving_says_nothing(self):
+        """2026-12-03 (the owner): nothing plugged in is not a fault, so no "No mixer channels arriving" alarm."""
         self.app.start_show()
-        self.check(); self.t[0] += 6
+        self.check(); self.t[0] += 60
+        c = self.check()
+        self.assertNotIn("desk", c)
+
+    def test_channels_that_were_arriving_and_then_stop_for_5_s_are_red_and_say_what_to_check(self):
+        self.app.start_show()
+        self.app.multitrack.received = 500; self.t[0] += 1; self.check()
+        self.t[0] += 6
         c = self.check()
         self.assertFalse(c["desk"]["ok"]); self.assertIn("mixer", c["desk"]["text"])
 
@@ -2660,7 +2668,8 @@ class AudioCheckTests(unittest.TestCase):
 
     def test_the_words_never_say_desk_and_name_the_mixers_stream_pair(self):
         self.app.start_show()
-        self.check(); self.t[0] += 6
+        self.app.multitrack.received = 500; self.t[0] += 1; self.check()
+        self.t[0] += 6
         c = self.check()
         self.eng.show_audio.level_raw = 200
         for _ in range(12):

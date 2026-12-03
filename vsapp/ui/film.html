@@ -185,7 +185,8 @@ async function findUltra() {
   } catch (e) { ultraId = null; }
 }
 async function camera(opt) {
-  const video = {width: {ideal: 1920}, height: {ideal: 1080}, frameRate: {ideal: 30}};
+  const sz = ladder.size();
+  const video = {width: {ideal: sz.width}, height: {ideal: sz.height}, frameRate: {ideal: 30}};
   if (opt && opt.deviceId) video.deviceId = {exact: opt.deviceId}; else video.facingMode = {ideal: facing};
   const s = await navigator.mediaDevices.getUserMedia({audio: false, video});
   if (stream) stream.getTracks().forEach(t => t.stop());
@@ -332,12 +333,31 @@ async function publish() {
 }
 
 // --- LIVE bar: only while video really leaves this phone (bytes sent keep growing), not just a connected socket ---
-let flowAt = 0, sentBytes = 0;
+let flowAt = 0, sentBytes = 0, encFrames = null, encAt = 0, statKeysSent = false;
 setInterval(async () => {
   if (!sender || sendState !== "on") return;
-  try { for (const r of (await sender.getStats()).values()) if (r.type === "outbound-rtp" && r.kind === "video") { if (r.bytesSent > sentBytes) flowAt = performance.now(); sentBytes = r.bytesSent; } } catch (e) {}
+  let fps = null;
+  try { for (const r of (await sender.getStats()).values()) if (r.type === "outbound-rtp" && r.kind === "video") {
+    if (r.bytesSent > sentBytes) flowAt = performance.now(); sentBytes = r.bytesSent;
+    const n = typeof r.framesEncoded === "number" ? r.framesEncoded : typeof r.framesSent === "number" ? r.framesSent : null, now = performance.now();
+    if (n !== null && encFrames !== null && now > encAt) fps = (n - encFrames) / ((now - encAt) / 1000);
+    if (n !== null) { encFrames = n; encAt = now; } else if (typeof r.framesPerSecond === "number") fps = r.framesPerSecond;
+    if (!statKeysSent) { statKeysSent = true; vsLog("stats", "outbound-rtp has: " + Object.keys(r).join(",")); }     // so the Pi's log shows what this browser can report
+  } } catch (e) {}
+  const move = ladder.feed(fps, performance.now());
+  if (move) resize(move, fps);
   paint();
 }, 1000);
+// An old phone that cannot encode 1080p in real time gets 720p while it struggles; the ladder tries 1080p again later (filmcam.js).
+const ladder = new FilmCam.QualityLadder();
+async function resize(move, fps) {
+  const sz = ladder.size();
+  vsLog("quality", move + " to " + sz.height + "p (encoder made " + Math.round(fps) + " fps)");
+  try {
+    if (camTrack) await camTrack.applyConstraints({width: {ideal: sz.width}, height: {ideal: sz.height}, frameRate: {ideal: 30}});
+    if (cvTrack) { stopCanvas(); syncCanvas(); }                       // the zoom canvas is drawn at the camera's size
+  } catch (e) { vsLog("quality", "could not change the camera size: " + e); }
+}
 const flowing = () => sendState === "on" && performance.now() - flowAt < 2500;
 
 // --- closing the page takes this guest off the control room straight away (no "didn't start" tile left behind) ---

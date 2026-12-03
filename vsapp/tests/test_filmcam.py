@@ -162,3 +162,57 @@ class GuestRelayTests(unittest.TestCase):
     def test_a_refused_or_broken_answer_means_no_relay_not_a_dead_page(self):
         self.assertEqual([], relay_run("live.steezysound.com", "{ok: false}")["servers"])
         self.assertEqual([], relay_run("live.steezysound.com", "(() => { throw new Error('x'); })()")["servers"])
+
+
+@unittest.skipUnless(NODE, "node is not installed")
+class QualityLadderTests(unittest.TestCase):
+    """2026-12-03: an iPhone with iOS 12 was asked for 1080p30 and sent about 2 fps. A phone now starts at 1080p, drops to 720p only
+    while it is really struggling, and tries 1080p again later. Times are in ms; one reading of frames per second per second."""
+
+    def play(self, script):
+        # script: list of [seconds, fps]; returns [[t_seconds, "down"|"up"], ...] and the final size
+        return run("""(()=>{const q=new F.QualityLadder(),ev=[];let t=0;
+          for(const [secs,fps] of %s){for(let i=0;i<secs;i++){t+=1000;const r=q.feed(fps,t);if(r)ev.push([t/1000,r]);}}
+          return {ev,height:q.size().height,width:q.size().width};})()""" % json.dumps(script))
+
+    def test_a_healthy_phone_stays_at_1080p(self):
+        r = self.play([[300, 30]])
+        self.assertEqual([], r["ev"]); self.assertEqual((1920, 1080), (r["width"], r["height"]))
+
+    def test_a_phone_stuck_at_two_fps_drops_to_720p_once(self):
+        r = self.play([[60, 2]])
+        self.assertEqual(1, len(r["ev"])); self.assertEqual("down", r["ev"][0][1]); self.assertEqual((1280, 720), (r["width"], r["height"]))
+
+    def test_a_short_dip_does_not_drop_it(self):
+        self.assertEqual([], self.play([[20, 30], [4, 8], [60, 30]])["ev"])
+
+    def test_the_first_seconds_after_starting_do_not_count(self):
+        self.assertEqual([], self.play([[5, 2], [60, 30]])["ev"])
+
+    def test_missing_readings_never_drop_it(self):
+        self.assertEqual([], run("(()=>{const q=new F.QualityLadder();const o=[];for(let t=1000;t<120000;t+=1000)o.push(q.feed(null,t));return o.filter(Boolean)})()"))
+
+    def test_it_tries_1080p_again_only_after_a_minute_of_smooth_720p(self):
+        r = self.play([[20, 2], [200, 30]])
+        downs = [e for e in r["ev"] if e[1] == "down"]; ups = [e for e in r["ev"] if e[1] == "up"]
+        self.assertEqual(1, len(downs)); self.assertEqual(1, len(ups))
+        self.assertGreaterEqual(ups[0][0] - downs[0][0], 60); self.assertLess(ups[0][0] - downs[0][0], 70)
+        self.assertEqual(1080, r["height"])
+
+    def test_a_failed_try_waits_twice_as_long_before_the_next(self):
+        r = self.play([[20, 2], [65, 30], [40, 2], [300, 30]])
+        ups = [e[0] for e in r["ev"] if e[1] == "up"]; downs = [e[0] for e in r["ev"] if e[1] == "down"]
+        self.assertEqual(2, len(downs)); self.assertGreaterEqual(len(ups), 2)
+        self.assertGreaterEqual(ups[1] - downs[1], 120)
+
+    def test_it_never_goes_below_720p(self):
+        r = self.play([[600, 1]])
+        self.assertEqual(1, len(r["ev"])); self.assertEqual(720, r["height"])
+
+
+class FilmPageUsesTheLadderTests(unittest.TestCase):
+    def test_the_guest_page_asks_for_the_ladders_size_and_feeds_it_the_encoder_rate(self):
+        page = open(os.path.join(os.path.dirname(JS), "..", "film.html"), encoding="utf-8").read()
+        self.assertIn("ladder.size()", page)
+        self.assertIn("ladder.feed(", page)
+        self.assertNotIn("ideal: 1920", page)                      # no hard-coded 1080p any more

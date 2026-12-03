@@ -67,5 +67,36 @@
     return out;
   }
 
-  return {MAX_SCALE, tiltDegrees, batteryFields, PRESETS, STEP_SLACK, cropWindow, ease, Animator, availablePresets, litPreset};
+  // How sharp a guest's picture is. An old phone (an iPhone 6 on iOS 12 sent about 2 fps of 1080p) cannot encode 1080p in real time, so the
+  // page starts at 1080p, steps down to 720p only while the frame rate stays low, and tries 1080p again after a quiet minute. A try that
+  // fails soon after doubles the wait before the next one (up to 10 minutes), so a phone that truly cannot cope is not bounced every minute.
+  // feed(fps, nowMs) is called about once a second with the frames per second the encoder produced; it returns "down", "up" or null.
+  const TIERS = [{width: 1920, height: 1080}, {width: 1280, height: 720}];
+  class QualityLadder {
+    constructor() { this.tier = 0; this.since = 0; this.lowSince = null; this.goodSince = null; this.wait = 60000; this.probeUntil = 0; }
+    size() { return TIERS[this.tier]; }
+    feed(fps, now) {
+      if (!this.since) this.since = now - 1000;
+      if (typeof fps !== "number" || !Number.isFinite(fps)) { this.lowSince = this.goodSince = null; return null; }
+      if (now - this.since < 5000) return null;                       // a new picture size needs a few seconds to settle
+      if (fps < 20) {
+        this.goodSince = null;
+        if (this.lowSince === null) this.lowSince = now;
+        if (now - this.lowSince >= 6000 && this.tier < TIERS.length - 1) {
+          if (now < this.probeUntil) this.wait = Math.min(this.wait * 2, 600000);
+          this.tier++; this.since = now; this.lowSince = null; return "down";
+        }
+        return null;
+      }
+      this.lowSince = null;
+      if (fps < 25) { this.goodSince = null; return null; }
+      if (this.goodSince === null) this.goodSince = now;
+      if (this.tier > 0 && now - this.since >= this.wait && now - this.goodSince >= 5000) {
+        this.tier--; this.since = now; this.goodSince = null; this.probeUntil = now + 30000; return "up";
+      }
+      return null;
+    }
+  }
+
+  return {MAX_SCALE, tiltDegrees, batteryFields, PRESETS, STEP_SLACK, cropWindow, ease, Animator, availablePresets, litPreset, QualityLadder};
 });

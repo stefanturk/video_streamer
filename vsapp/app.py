@@ -193,6 +193,7 @@ class App:
         self.silence = SilenceDetector(self.s["silence_s"])
         self.autodim = AutoDim()
         self._sf_at = None                          # when the lights last gave an Auto Dim reading
+        self._rq_at = None                          # when the relay's held peak last passed the quiet line (judged before our auto gain)
         self.picker: Optional[SmartPicker] = None
         self._smart_pick: Optional[str] = None
         self._last_audio = ([], None)
@@ -3406,40 +3407,62 @@ class App:
         if relay is not None and hasattr(relay, "set_quiet"):
             relay.set_quiet(bool(self.silence.silent) and bool(self.s.get("quiet_mute", True)))
 
+    LIGHTS_GAIN_DB = 20.0       # the lights' fixed input gain, applied before their quiet line is judged (the same number showaudio assumes)
+
     def _relay_quiet(self) -> Optional[float]:
         """Seconds since the show's incoming sound last passed the quiet line, from the show-sound relay (None: no sound arriving, or no relay).
-        Also hands the relay the line: the lights' sound_floor when they say it, else the last one it was given."""
+        Also hands the relay the line: the lights' sound_floor when they say it, else the last one it was given.
+        2026-12-03 (the owner: the threshold has to be PRE gain, the varying gain would mess it up): the line is judged HERE on the raw held peak
+        lifted by the lights' fixed gain only, never by the auto gain; the relay's own clock (which still follows the auto gain) is only
+        the fallback for a relay that does not report its held peak. The held peak is a 1 s window, so the quiet starts up to 1 s late."""
         relay = getattr(self.engine, "show_audio", None)
         if relay is None or not hasattr(relay, "silent_for"):
             return None
         m = getattr(self.audio, "meter", None) or {}
         if m.get("floor") is not None:
             relay.floor = float(m["floor"])
-        return relay.silent_for()
+        own = relay.silent_for()
+        peak = relay.status().get("level_peak") if hasattr(relay, "status") else None
+        if own is None or peak is None:
+            self._rq_at = None
+            return own
+        now = self.now()
+        if self._rq_at is None or peak * 10 ** (self.LIGHTS_GAIN_DB / 20.0) > float(getattr(relay, "floor", 0) or 0):
+            self._rq_at = now
+        return max(0.0, now - self._rq_at)
 
     def _meter_state(self) -> Optional[dict]:
-        """The quiet meter the control room draws: the show sound's level against the quiet line. The lights' kick/snare numbers ride along
+        """The quiet meter the control room draws. Sound in is the RAW input (no gain at all), and the quiet line is drawn on that same raw
+        scale: raw_db and line_db in dBFS. `level` and `floor` stay in the lights' units (the shared slider and the line it moves): level is
+        the raw held peak lifted by the lights' fixed gain, the number the quiet line is judged on. The lights' kick/snare numbers ride along
         when they are there; with no lights at all the relay's level and line are enough."""
         m = getattr(self.audio, "meter", None)
         relay = getattr(self.engine, "show_audio", None)
         st = relay.status() if relay is not None and hasattr(relay, "status") else {}
         if st.get("silent_for") is None:
-            return m
+            return self._with_raw_db(m, None)
         base = dict(m) if m else {"kick": 0, "snare": 0, "max": 20000, "floor": int(getattr(relay, "floor", 5000))}
         peak = st.get("level_peak")
         if peak is None:
-            base["level"] = int(st.get("level_raw") or 0)
-        else:
-            # what the quiet line is judged on: the held peak (one 8 ms block reads far too low) lifted by the lights' input gain or our
-            # auto gain, whichever is more; drawn METER_OFFSET_DB off it. 0 since 2026-12-03: the bar crosses the quiet line exactly when it trips
-            gain = max(float(st.get("gain_db") or 0.0), float(getattr(relay, "LIGHTS_GAIN_DB", 20.0)))
-            base["level"] = int(peak * 10 ** ((gain + self.METER_OFFSET_DB) / 20.0))
-        return base
+            peak = int(st.get("level_raw") or 0)
+        base["level"] = int(peak * 10 ** (self.LIGHTS_GAIN_DB / 20.0))
+        return self._with_raw_db(base, peak)
 
-    METER_OFFSET_DB = 0.0      # Sound in is the level the quiet line judges (it was drawn 20 dB lower: the line seemed to trip without being crossed)
+    def _with_raw_db(self, m, raw_peak):
+        if m is None:
+            return None
+        out = dict(m)
+        g = self.LIGHTS_GAIN_DB
+        def db(v):
+            return round(20 * math.log10(v / 32767.0), 1) if isinstance(v, (int, float)) and v > 0 else -120.0
+        lights = out["level"] if out.get("level") is not None else max(out.get("kick") or 0, out.get("snare") or 0)
+        out["raw_db"] = db(raw_peak) if raw_peak is not None else (db(lights) - g if lights else -120.0)
+        out["line_db"] = db(out.get("floor")) - g if out.get("floor") else -120.0
+        return out
+
     DESK_QUIET_S = 5.0          # no desk packets this long during a show: the mixer's USB is out (or the lights' audio stopped)
     LOW_WINDOW_S = 10.0         # the show sound's loudest peak over this long...
-    LOW_MARGIN = 2.0            # ...under this many times the quiet line (+6 dB) = too low: it keeps going "quiet"
+    LOW_MARGIN = 2.0            # ...under this many times the quiet line (+6 dB, both after the lights' fixed gain) = too low: it keeps going "quiet"
 
     def audio_check(self) -> Optional[dict]:
         """During a show: are the desk's channels arriving, and is the show sound loud enough? Plain words for the main screen
@@ -3478,7 +3501,7 @@ class App:
             full = now - ac["peaks"][0][0] >= self.LOW_WINDOW_S - 1
             if not rs.get("source"):
                 out["sound"] = {"ok": False, "db": db, "text": "No show sound in the video (the audio interface's sound is not reaching it)"}
-            elif full and floor and pk < floor * self.LOW_MARGIN:
+            elif full and floor and pk * 10 ** (self.LIGHTS_GAIN_DB / 20.0) < floor * self.LOW_MARGIN:      # judged like the quiet line: after the lights' fixed gain (2026-12-03)
                 if card and width <= 2:
                     what = f"turn up what goes into {card}"
                 else:

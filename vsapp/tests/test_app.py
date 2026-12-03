@@ -2403,21 +2403,37 @@ class AppTests(unittest.TestCase):
     def test_the_meter_shows_the_show_sound_level_even_without_the_lights(self):
         self._relay(0.0, level=4321)
         m = self.app.state()["audio"]["meter"]
-        self.assertEqual(m["level"], 4321)
+        self.assertEqual(m["level"], 43210)                                      # judged: the raw 4321 after the lights' fixed +20 dB
+        self.assertAlmostEqual(-17.6, m["raw_db"], delta=0.1)                    # the raw input
         self.assertEqual(m["floor"], 5000)
 
-    def test_the_meter_reads_the_held_peak_at_the_lights_gain_the_level_the_line_judges(self):
-        # the gate judges the held peak lifted by the lights' +20 dB; the meter draws exactly that, so it crosses the line when it trips (2026-12-03)
+    def test_the_meter_reads_the_raw_held_peak_and_the_line_on_the_same_raw_scale(self):
+        """2026-12-03 (the owner): Sound in is the raw input, never lifted by our auto gain; the line is the lights' floor less their fixed +20 dB."""
         r = self._relay(0.0, level=50)
         st = r.status
-        r.status = lambda: dict(st(), level_peak=1000, gain_db=5.0)
-        self.assertEqual(self.app.state()["audio"]["meter"]["level"], 10000)
+        for gain in (0.0, 30.0):
+            r.status = lambda g=gain: dict(st(), level_peak=1000, gain_db=g)
+            m = self.app.state()["audio"]["meter"]
+            self.assertAlmostEqual(-30.3, m["raw_db"], delta=0.1)                   # 1000 of 32767, whatever the auto gain does
+            self.assertAlmostEqual(-36.3, m["line_db"], delta=0.1)                  # 5000 = -16.3 dB judged, -20 dB lights gain
+            self.assertEqual(10000, m["level"])                                     # the judged level, in the lights' units like floor
 
-    def test_the_meter_follows_a_bigger_auto_gain(self):
-        r = self._relay(0.0, level=50)
-        st = r.status
-        r.status = lambda: dict(st(), level_peak=1000, gain_db=26.0)
-        self.assertEqual(self.app.state()["audio"]["meter"]["level"], 19952)
+    def test_without_the_relay_the_lights_levels_are_lowered_by_their_gain_to_be_raw(self):
+        self.audio.meter = {"kick": 3277, "snare": 100, "floor": 3277, "max": 20000}        # -20 dB in the lights' units
+        m = self.app.state()["audio"]["meter"]
+        self.assertAlmostEqual(-40.0, m["raw_db"], delta=0.1); self.assertAlmostEqual(-40.0, m["line_db"], delta=0.1)
+
+    def test_the_quiet_is_judged_on_the_raw_peak_before_any_auto_gain(self):
+        """2026-12-03 (the owner): "the threshold for auto backdrop has to be PRE gain because the varying gain would mess that up"."""
+        r = self._relay(0.0)
+        peak, gain = [400], [0.0]
+        r.status = lambda: {"silent_for": 0.0, "level_raw": 0, "level_peak": peak[0], "gain_db": gain[0], "out_db": -20.0, "muted": False, "source": "desk"}
+        for g in (0.0, 10.0, 30.0):
+            gain[0] = g; self.app._rq_at = None; peak[0] = 400
+            self.app._relay_quiet(); self.t[0] += 3
+            self.assertGreaterEqual(self.app._relay_quiet(), 2.9, "400 x 10 = 4000 is under the 5000 line at auto gain +%s" % g)
+            peak[0] = 600; self.t[0] += 0.2
+            self.assertEqual(0.0, self.app._relay_quiet(), "600 x 10 = 6000 is over it at auto gain +%s" % g)
 
     def _sf_quiet(self):
         self._logo(); self.app.reload_assets(); self.app.set_band("Band A")
@@ -2634,7 +2650,7 @@ class AudioCheckTests(unittest.TestCase):
 
     def test_a_show_sound_that_never_gets_well_over_the_quiet_line_says_turn_it_up(self):
         self.app.start_show()
-        self.eng.show_audio.level_raw = 2000                       # -24 dBFS peaks: just over the 1525 line
+        self.eng.show_audio.level_raw = 200                        # -44 dBFS peaks, +20 dB lights gain: still under twice the 1525 line
         for _ in range(12):
             self.t[0] += 1; c = self.check()
         self.assertFalse(c["sound"]["ok"]); self.assertIn("turn up", c["sound"]["text"])
@@ -2646,7 +2662,7 @@ class AudioCheckTests(unittest.TestCase):
         self.app.start_show()
         self.check(); self.t[0] += 6
         c = self.check()
-        self.eng.show_audio.level_raw = 2000
+        self.eng.show_audio.level_raw = 200
         for _ in range(12):
             self.t[0] += 1; c = self.check()
         self.assertNotIn("desk", (c["desk"]["text"] + c["sound"]["text"]).lower())
@@ -2657,7 +2673,7 @@ class AudioCheckTests(unittest.TestCase):
         self.app.audio.meter = {"kick": 0, "snare": 0, "floor": 1525, "max": 20000, "card": "USB Aux", "card_channels": 2}
         self.app.start_show()
         self.check(); self.t[0] += 6
-        self.eng.show_audio.level_raw = 2000
+        self.eng.show_audio.level_raw = 200
         for _ in range(12):
             self.t[0] += 1; c = self.check()
         self.assertNotIn("desk", c)

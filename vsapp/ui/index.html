@@ -252,7 +252,7 @@ body{display:grid;grid-template-columns:clamp(150px,15vw,210px) minmax(0,1fr) cl
   <div class="slabel">Backdrop</div>
   <button class="btn" id="abbtn" title="Auto backdrop: the backdrop comes on by itself when the band goes quiet, like the lights' Auto Dim">Auto backdrop</button>
   <div class="slabel">Sound in</div>
-  <div class="omtr" id="omtr" title="The sound coming in, against the quiet line. Tap for the sound settings."><i id="ol"></i><u id="olv"></u><em id="qline"></em><s style="left:50%"></s><s style="left:66.7%"></s><s style="left:83.3%"></s><span id="otxt"></span></div>
+  <div class="omtr" id="omtr" title="The sound coming in, before any gain, against the quiet line. Tap for the sound settings."><i id="ol"></i><u id="olv"></u><em id="qline"></em><s style="left:40%"></s><s style="left:60%"></s><s style="left:80%"></s><span id="otxt"></span></div>
   <div class="slabel">Sound out <button class="gear" id="sndgear" aria-label="Sound and inputs settings" title="Sound and inputs settings">⚙</button></div>
   <div class="omtr" id="omtr2" title="The sound going out to the TVs and viewers, after the auto gain. It should peak near 0 dB (the right edge). Tap for the sound settings."><i id="ol2"></i><u id="olv2"></u><s style="left:50%"></s><s style="left:66.7%"></s><s style="left:83.3%"></s><span id="otxt2"></span></div>
   <div class="acheck" id="acheck" hidden></div>
@@ -769,12 +769,16 @@ function holdPeak(key, db, now){
   if (db >= h.v || now - h.t > 3000) { h.v = db; h.t = now; }
   return h.v;
 }
+// Sound in is the RAW input (no gain at all), -60..-10 dB, so -10 dB is the top: that is where people should stay under (2026-12-03)
+function inPct(db){ return Math.max(0, Math.min(100, (db + 60) / 50 * 100)); }
 function meterLevel(m){ return m.level != null ? m.level : Math.max(m.kick || 0, m.snare || 0); }
 function inLook(m, silent){
-  if (!m) return {w: 0, live: 0, line: 0, text: "no sound level arriving"};
-  const db = levelDb(meterLevel(m)), fdb = levelDb(m.floor);
+  if (!m) return {w: 0, live: 0, line: 0, hot: false, text: "no sound level arriving"};
+  const db = m.raw_db != null ? m.raw_db : (meterLevel(m) > 0 ? levelDb(meterLevel(m)) - 20 : -120);      // an older server: the lights' units, less their +20 dB
+  const fdb = m.line_db != null ? m.line_db : (m.floor > 0 ? levelDb(m.floor) - 20 : -120);
   const held = holdPeak("in", db, Date.now());
-  return {w: dbPct(held), live: dbPct(db), line: dbPct(fdb), db, text: (db <= -60 ? "silence" : Math.round(db) + " dB") + " · quiet below " + (fdb <= -60 ? "silence" : Math.round(fdb) + " dB") + (silent ? " · QUIET" : "")};
+  return {w: inPct(held), live: inPct(db), line: inPct(fdb), db, hot: db >= -10,
+          text: (db <= -60 ? "silence" : Math.round(db) + " dB") + " · quiet below " + (fdb <= -60 ? "silence" : Math.round(fdb) + " dB") + (silent ? " · QUIET" : "")};
 }
 function renderMeter(){
   const big = $("#qbig"); if (!big) return;
@@ -793,7 +797,7 @@ function outLook(x){
 function renderOut(){
   const el = $("#omtr"); if (!el) return;
   const m = S.audio && S.audio.meter, L = inLook(m, S.audio && S.audio.silent);
-  el.className = "omtr" + (S.audio && S.audio.silent ? " quiet" : "");
+  el.className = "omtr" + (S.audio && S.audio.silent ? " quiet" : "") + (L.hot ? " hot" : "");
   $("#ol").style.width = L.w + "%"; $("#olv").style.width = L.live + "%";
   $("#qline").style.display = m ? "" : "none"; if (m) $("#qline").style.left = L.line + "%";
   $("#otxt").textContent = m ? (S.audio && S.audio.silent ? "quiet" : (L.db <= -60 ? "silence" : Math.round(L.db) + " dB")) : "no level";
@@ -804,7 +808,7 @@ function renderOut(){
     $("#ol2").style.width = (o.db == null ? 0 : held) + "%"; $("#olv2").style.width = live + "%";
     $("#otxt2").textContent = o.text + (S.sound && S.sound.gain_db ? " · gain +" + Math.round(S.sound.gain_db) + " dB" : "");
   }
-  el.title = m ? "Sound in " + L.text + ". Bar: -60 to 0 dB, ticks at -30, -20, -10. Tap for the sound settings." : "Tap for the sound settings.";
+  el.title = m ? "Sound in " + L.text + ". Bar: -60 to -10 dB, ticks at -40, -30, -20; full at -10, keep it under. Tap for the sound settings." : "Tap for the sound settings.";
 }
 // ==== channels-ui: the same block in video_streamer vsapp/ui/index.html and stage_lighting ui/index.html (a test checks) ====
 // Inputs (group 3 step 4; test feedback 2026-12-02): the shared audio map as two groups you open with a tap (Mixes,
@@ -1030,7 +1034,7 @@ function openSound(){
     <label style="margin-top:12px">Auto backdrop</label>
     <div class="hint">The backdrop comes on when the show's sound goes quiet, the same moment the lights dim. Quiet means the sound is under the amber line. The line is shared with the lights: moving it here moves it there.</div>
     <div class="seg" id="abseg" style="display:flex;margin-top:10px"><button data-v="1" class="${S.auto_backdrop ? "on" : ""}">Auto backdrop on</button><button data-v="0" class="${S.auto_backdrop ? "" : "on"}">Off</button></div>
-    <div id="qbig" style="margin-top:14px"><div class="qrow"><b>Sound</b><div class="qbar"><i id="qbk"></i><u id="qbv"></u><em id="qbline"></em><s style="left:50%"></s><b class="tk" style="left:50%">-30</b><s style="left:66.7%"></s><b class="tk" style="left:66.7%">-20</b><s style="left:83.3%"></s><b class="tk" style="left:83.3%">-10</b></div></div>
+    <div id="qbig" style="margin-top:14px"><div class="qrow"><b>Sound</b><div class="qbar"><i id="qbk"></i><u id="qbv"></u><em id="qbline"></em><s style="left:40%"></s><b class="tk" style="left:40%">-40</b><s style="left:60%"></s><b class="tk" style="left:60%">-30</b><s style="left:80%"></s><b class="tk" style="left:80%">-20</b></div></div>
       <div class="hint" id="qbnow"></div></div>
     <label style="margin-top:12px">Quiet below</label><input type="range" id="qslider" min="1" max="1000" value="${thToSlider(m.floor)}" style="width:100%">
     ${x.on ? `<div class="row" style="align-items:center;gap:10px;margin-top:14px"><span style="width:110px">In the quiet</span><div class="seg" id="qmute" style="display:flex;flex:1"><button data-v="1" class="${x.quiet_mute ? "on" : ""}">Mute</button><button data-v="0" class="${x.quiet_mute ? "" : "on"}">Keep playing</button></div></div>

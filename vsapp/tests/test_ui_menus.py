@@ -603,7 +603,7 @@ class MeterScaleTests(unittest.TestCase):
     """Block 3 (2026-12-03): Sound in and Sound out are drawn the lights' way, from dB: a held fill (3 s), the live bar, ticks at -30/-20/-10."""
 
     def check(self, js):
-        rc, err = run_fns(["levelDb", "dbPct", "holdPeak", "inLook", "meterLevel", "outLook"], js)
+        rc, err = run_fns(["levelDb", "dbPct", "inPct", "holdPeak", "inLook", "meterLevel", "outLook"], js)
         self.assertEqual(0, rc, err)
 
     def test_raw_levels_become_db_below_clipping_and_a_percent_of_a_minus_60_to_0_bar(self):
@@ -615,15 +615,25 @@ class MeterScaleTests(unittest.TestCase):
             must(dbPct(0) === 100 && dbPct(-60) === 0 && dbPct(-30) === 50 && dbPct(-120) === 0 && dbPct(6) === 100, "the bar runs -60..0");
         """)
 
-    def test_287_when_loud_is_gone_the_in_bar_reads_db(self):
+    def test_the_in_bar_is_the_raw_input_full_at_minus_10_db(self):
+        """2026-12-03 (the owner): Sound in shows the raw input, scaled so -10 dB is the top ("where we want people to stay under")."""
         self.check(r"""
-            const m = {level: 3277, floor: 1000, max: 20000};
+            must(inPct(-10) === 100 && inPct(-60) === 0 && inPct(-35) === 50 && inPct(0) === 100 && inPct(-120) === 0, "the in bar runs -60..-10");
+            const m = {raw_db: -30, line_db: -45, level: 3277, floor: 1000, max: 20000};
             const L = inLook(m, false);
-            must(Math.abs(L.w - 66.7) < 0.2, "-20 dB sits two thirds along: " + L.w);
-            must(Math.abs(L.line - dbPct(levelDb(1000))) < 0.01, "the quiet line is on the same dB scale");
-            must(/-20 dB/.test(L.text) && !/3277/.test(L.text), "text is in dB, not the raw number: " + L.text);
-            must(inLook(m, true).text.indexOf("quiet") >= 0, "says quiet when quiet");
+            must(Math.abs(L.live - 60) < 0.01 && Math.abs(L.w - 60) < 0.01, "-30 dB sits 60% along: " + L.live);
+            must(Math.abs(L.line - 30) < 0.01, "the line (-45 dB raw) is 30% along, on the same scale: " + L.line);
+            must(/-30 dB/.test(L.text) && /quiet below -45 dB/.test(L.text) && !/3277/.test(L.text), "text is in raw dB: " + L.text);
+            must(!L.hot && inLook({raw_db: -9, line_db: -45}, false).hot && inLook({raw_db: -10, line_db: -45}, false).hot, "hot from -10 dB up");
+            must(inLook(m, true).text.indexOf("QUIET") >= 0, "says quiet when quiet");
             must(inLook(null, false).w === 0, "no meter: empty bar");
+        """)
+
+    def test_an_older_server_without_raw_db_is_lowered_by_the_lights_gain(self):
+        self.check(r"""
+            const L = inLook({level: 3277, floor: 328, max: 20000}, false);          // -20 dB and -40 dB in the lights' units
+            must(Math.abs(L.db + 40) < 0.2 && Math.abs(L.line - inPct(levelDb(328) - 20)) < 0.01, "the line falls back the same way");
+            must(Math.abs(L.live - inPct(-40)) < 0.2, "-20 dB lights = -40 dB raw: " + L.live);
         """)
 
     def test_the_held_fill_keeps_the_peak_for_three_seconds_then_falls_to_the_live_level(self):

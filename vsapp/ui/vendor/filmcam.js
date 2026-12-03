@@ -73,9 +73,10 @@
   // feed(fps, nowMs) is called about once a second with the frames per second the encoder produced; it returns "down", "up" or null.
   const TIERS = [{width: 1920, height: 1080}, {width: 1280, height: 720}];
   class QualityLadder {
-    constructor() { this.tier = 0; this.since = 0; this.lowSince = null; this.goodSince = null; this.wait = 60000; this.probeUntil = 0; }
-    size() { return TIERS[this.tier]; }
+    constructor(fixed) { this.fixed = fixed || null; this.tier = 0; this.since = 0; this.lowSince = null; this.goodSince = null; this.wait = 60000; this.probeUntil = 0; }
+    size() { return this.fixed || TIERS[this.tier]; }
     feed(fps, now) {
+      if (this.fixed) return null;                                    // a test pinned the size: no moves
       if (!this.since) this.since = now - 1000;
       if (typeof fps !== "number" || !Number.isFinite(fps)) { this.lowSince = this.goodSince = null; return null; }
       if (now - this.since < 5000) return null;                       // a new picture size needs a few seconds to settle

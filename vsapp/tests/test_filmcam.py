@@ -225,3 +225,11 @@ class FilmPageUsesTheLadderTests(unittest.TestCase):
         page = open(os.path.join(os.path.dirname(JS), "..", "film.html"), encoding="utf-8").read()
         self.assertIn('vsLog("diag"', page)
         self.assertIn("getVideoPlaybackQuality", page)
+
+
+@unittest.skipUnless(NODE, "node is not installed")
+class PinnedSizeTests(unittest.TestCase):
+    def test_a_pinned_size_never_moves_whatever_the_frame_rate(self):
+        r = run("""(()=>{const q=new F.QualityLadder({width:854,height:480});let ev=[];
+          for(let t=1000;t<300000;t+=1000){const m=q.feed(t<100000?1:30,t);if(m)ev.push(m);}return {ev,h:q.size().height};})()""")
+        self.assertEqual({"ev": [], "h": 480}, r)

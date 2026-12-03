@@ -311,7 +311,9 @@ async function publish() {
   sender = tx.sender;
   if (!outTrack()) sender.replaceTrack(null).catch(() => {});          // upright: the connection is made, the picture waits
   const h264 = (RTCRtpSender.getCapabilities("video") || {codecs: []}).codecs.filter(c => /h264/i.test(c.mimeType));
-  if (h264.length && tx.setCodecPreferences) tx.setCodecPreferences(h264);
+  const baseOnly = testX === "base" ? h264.filter(c => /profile-level-id=42/i.test(c.sdpFmtpLine || "")) : [];
+  if (testX === "base") vsLog("test", "baseline profiles offered: " + baseOnly.length + " of " + h264.length);
+  if ((baseOnly.length || h264.length) && tx.setCodecPreferences) tx.setCodecPreferences(baseOnly.length ? baseOnly : h264);
   my.onconnectionstatechange = () => {
     if (my !== pc) return;
     sendState = my.connectionState === "connected" ? "on" : my.connectionState;
@@ -369,7 +371,10 @@ function diagnose(encFps) {
     " fps; encoder made " + r1(encFps) + " fps; zoom canvas " + (cvTrack ? "on" : "off") + "; page hidden " + document.hidden);
 }
 // An old phone that cannot encode 1080p in real time gets 720p while it struggles; the ladder tries 1080p again later (filmcam.js).
-const ladder = new FilmCam.QualityLadder();
+// Test switches for a phone that struggles (2026-12-03): /film?x=base asks for the simple Baseline H.264 profile only, /film?x=480 pins 480p.
+const testX = (location.search.match(/[?&]x=([a-z0-9]+)/) || [])[1] || "";
+const ladder = new FilmCam.QualityLadder(testX === "480" ? {width: 854, height: 480} : null);
+if (testX) vsLog("test", "switch x=" + testX);
 async function resize(move, fps) {
   const sz = ladder.size();
   vsLog("quality", move + " to " + sz.height + "p (encoder made " + Math.round(fps) + " fps)");

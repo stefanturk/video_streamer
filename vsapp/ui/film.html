@@ -92,6 +92,10 @@
 // where it has one, everything else (and hold-to-zoom) is a digital crop drawn onto a canvas, with the phone app's maths.
 const $ = s => document.querySelector(s);
 const v = $("#v"), msg = $("#msg"), pill = $("#pill"), feat = $("#feat"), bar = $("#bar");
+if (typeof FilmCam === "undefined") {          // filmcam.js did not load or parse (an old Safari): say so on the page and in the Pi's log, not nothing
+  msg.innerHTML = "<b>This page could not load all of itself.</b> Update the phone's browser, or reload the page."; msg.style.display = "block";
+  if (window.vsLog) vsLog("load", "FilmCam is missing: filmcam.js did not load or did not parse");
+}
 
 function store(k, val) { try { if (val === undefined) return localStorage.getItem(k); localStorage.setItem(k, val); } catch (e) { return null; } }
 let id = store("vs_guest_id");

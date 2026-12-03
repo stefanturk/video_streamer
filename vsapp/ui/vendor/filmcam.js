@@ -45,7 +45,7 @@
   // The lens steps shown: cameras stop just short of a step (the Pixel ultrawide is 0.53), so a step that close is shown.
   const availablePresets = (min, max) => PRESETS.filter(z => z >= min - STEP_SLACK && z <= max + STEP_SLACK);
   // The step to light for the camera's actual ratio (a browser may report 1.998 for 2), or null between steps.
-  const litPreset = actual => Number.isFinite(actual) ? (PRESETS.find(z => Math.abs(z - actual) < 0.05) ?? null) : null;
+  const litPreset = actual => Number.isFinite(actual) ? (PRESETS.find(z => Math.abs(z - actual) < 0.05) || null) : null;    // not the nullish operator: Safari 12 (iOS 12) cannot parse it
 
   // Angle between the gravity vector when the phone was set up and now (degrees), or null if a reading is unusable (UplinkProtocol.kt).
   function tiltDegrees(ref, cur) {

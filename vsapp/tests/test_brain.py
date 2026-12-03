@@ -132,6 +132,11 @@ class MeterFromLightsTests(unittest.TestCase):
                               "audio_gate": 5000, "audio_source": "mixer", "audio_silent_for": 2.5})
         self.assertEqual({"kick": 1200, "snare": 800, "floor": 5000, "source": "mixer", "silent_for": 2.5, "max": 20000}, m)
 
+    def test_the_input_in_use_comes_through_when_the_lights_say_it(self):
+        from vsapp.brain import meter_from_state
+        m = meter_from_state({"audio_kick_level_raw": 1, "audio_sound_floor": 5000, "audio_card": "USB Aux", "audio_channels": 2})
+        self.assertEqual((m["card"], m["card_channels"]), ("USB Aux", 2))
+
     def test_an_old_or_broken_lights_state_gives_none(self):
         from vsapp.brain import meter_from_state
         self.assertIsNone(meter_from_state({}))

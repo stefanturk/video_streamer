@@ -2629,6 +2629,27 @@ class AudioCheckTests(unittest.TestCase):
         self.t[0] += 1
         self.assertTrue(self.check()["sound"]["ok"])
 
+    def test_the_words_never_say_desk_and_name_the_mixers_stream_pair(self):
+        self.app.start_show()
+        self.check(); self.t[0] += 6
+        c = self.check()
+        self.eng.show_audio.level_raw = 2000
+        for _ in range(12):
+            self.t[0] += 1; c = self.check()
+        self.assertNotIn("desk", (c["desk"]["text"] + c["sound"]["text"]).lower())
+        self.assertIn("USB 7-8", c["sound"]["text"])
+
+    def test_a_2_channel_input_has_no_multitrack_to_miss_and_is_named_when_low(self):
+        """2026-12-02: on USB Aux (or any 2-channel input) there are no mixer channels to wait for."""
+        self.app.audio.meter = {"kick": 0, "snare": 0, "floor": 1525, "max": 20000, "card": "USB Aux", "card_channels": 2}
+        self.app.start_show()
+        self.check(); self.t[0] += 6
+        self.eng.show_audio.level_raw = 2000
+        for _ in range(12):
+            self.t[0] += 1; c = self.check()
+        self.assertNotIn("desk", c)
+        self.assertIn("USB Aux", c["sound"]["text"])
+
 
 if __name__ == "__main__":
     unittest.main()

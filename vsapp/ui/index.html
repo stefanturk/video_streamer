@@ -27,6 +27,7 @@ body{display:grid;grid-template-columns:clamp(150px,15vw,210px) minmax(0,1fr) cl
 .side{min-height:0;overflow:hidden;display:flex;flex-direction:column;gap:6px}      /* 2026-11-23: the bars never scroll: they are sized to fit */
 .side.left{grid-area:left}.side.right{grid-area:right}
 .side .slabel{font-size:10.5px;font-weight:800;letter-spacing:1.2px;text-transform:uppercase;color:var(--dim);margin-top:4px}
+.side .slabel .gear{float:right;font-size:26px;line-height:18px;background:none;border:0;color:var(--text,#ddd);cursor:pointer;padding:0 2px;margin-top:-4px}
 .side .slabel:first-child{margin-top:0}
 .side .btn{width:100%;min-height:38px}
 .seg.vert{display:flex;flex-direction:column}
@@ -246,7 +247,7 @@ body{display:grid;grid-template-columns:clamp(150px,15vw,210px) minmax(0,1fr) cl
   <div class="every" id="every"><button data-d="-1" aria-label="faster">−</button><b id="everytxt">every 6 s</b><button data-d="1" aria-label="slower">+</button></div>
   <div class="slabel">Backdrop</div>
   <button class="btn" id="abbtn" title="Auto backdrop: the backdrop comes on by itself when the band goes quiet, like the lights' Auto Dim">Auto backdrop</button>
-  <div class="slabel">Sound in</div>
+  <div class="slabel">Sound in <button class="gear" id="sndgear" aria-label="Sound and inputs settings" title="Sound and inputs settings">⚙</button></div>
   <div class="omtr" id="omtr" title="The sound coming in, against the quiet line. Tap for the sound settings."><i id="ol"></i><em id="qline"></em><span id="otxt"></span></div>
   <div class="slabel">Sound out</div>
   <div class="omtr" id="omtr2" title="The sound going out to the TVs and viewers, after the auto gain. It should peak near 0 dB. Tap for the sound settings."><i id="ol2"></i><em id="zline" style="right:0;left:auto"></em><span id="otxt2"></span></div>
@@ -437,7 +438,7 @@ $("#modeseg").onclick = e => {
   api("/api/mode", {mode: m}).then(() => toast(MODE_TOAST[m]));
 };
 $("#abbtn").onclick = () => api("/api/auto_backdrop", {on: !S.auto_backdrop}).then(() => toast(S.auto_backdrop ? "Auto backdrop off" : "Auto backdrop on: the backdrop comes on in the quiet"));
-$("#omtr").onclick = () => openSound(); $("#omtr2").onclick = () => openSound();
+$("#omtr").onclick = () => openSound(); $("#omtr2").onclick = () => openSound(); $("#sndgear").onclick = () => openSound();
 $("#ctl").onclick = e => { const b = e.target.closest("button"); if (b && !b.disabled) api("/api/control", {mode:b.dataset.v}); };
 $("#every").onclick = e => {
   const b = e.target.closest("button"); if (!b || !S) return;
@@ -790,11 +791,12 @@ function renderOut(){
   el.title = m ? "Sound in " + meterLevel(m) + " · quiet below " + m.floor + ". Tap for the sound settings." : "Tap for the sound settings.";
 }
 // ==== channels-ui: the same block in video_streamer vsapp/ui/index.html and stage_lighting ui/index.html (a test checks) ====
-// The desk's channels (group 3, step 4; the owner 2026-12-02): the shared audio map as three groups you open with a tap
-// (Mixes, Inputs, Drums), a tap on a channel shows what you can do with it (move it to the other group first), and the
-// sound card in use with the cards plugged in now (only those can be picked; the pick is the preferred card).
+// Inputs (group 3 step 4; test feedback 2026-12-02): the shared audio map as two groups you open with a tap (Mixes,
+// Instruments; drums, kick and snare are tags on a channel), a tap on a channel shows what you can do with it (move it to
+// the other group first), and the audio input in use with the ones plugged in now (only those can be picked; the pick is
+// the preferred one). A 2-channel input and an interface it does not know each get one line saying so.
 // ChannelsUI.mount(el, {load, save, confirmStream, onSaved}):
-//   load() -> {map, problems, note, devices: null | {listed, cards: [{name, channels, preferred, in_use}], preferred}}
+//   load() -> {map, problems, note, devices: null | {listed, cards: [{name, label?, channels, guessed?, preferred, in_use}], preferred}}
 //   save(map, rev) -> {status, body}   (200 {map}, 409 {map, error}, 400 {problems}, else {error})
 //   confirmStream() -> true to go on with a change to what viewers hear;  onSaved(map) after every save.
 const ChannelsUI = (() => {
@@ -815,6 +817,7 @@ background:#1f1f1f;color:#e0e0e0;border:1px solid #3a3a3a;border-radius:8px;padd
 .chui .chacts input{font:inherit;background:#111;color:#e0e0e0;border:1px solid #3a3a3a;border-radius:8px;padding:6px 8px;width:150px}
 .chui .chmsg{min-height:18px;font-size:12px;color:#8c8;margin-top:8px}`;
   let styled = false;
+  const ABOUT = "Configure audio interface monitor mix and/or input channels to be used for beat detection and auto-dim, mic light, and video too. Tap a channel to change how its treated";
 
   function mount(el, io) {
     if (!styled) { const st = document.createElement("style"); st.textContent = CSS; document.head.appendChild(st); styled = true; }
@@ -832,25 +835,25 @@ background:#1f1f1f;color:#e0e0e0;border:1px solid #3a3a3a;border-radius:8px;padd
     }
 
     function cardLine(d) {
-      const m = d.map, dv = d.devices, inUse = m.in_use || "the desk (Ui24)";
+      const m = d.map, dv = d.devices, inUse = m.in_use || "mixer Ui24";
       const count = m.channels ? ` · ${m.channels} channels` : "";
       if (!dv || !dv.listed) {
-        return `<div class="chcard"><span>Sound card: <b>${esc(inUse)}</b>${esc(count)}</span></div>` +
-          `<div class="chnote">${esc(dv ? "The sound cards cannot be listed here." : "The card is picked in the lights app (open it to change the card).")}</div>`;
+        return `<div class="chcard"><span>Audio Inputs: <b>${esc(inUse)}</b>${esc(count)}</span></div>` +
+          `<div class="chnote">${esc(dv ? "The audio inputs cannot be listed here." : "The input is picked in the lights app (open it to change it).")}</div>`;
       }
       const opts = dv.cards.map((c, i) => `<option value="${i}" ${c.preferred || (!dv.cards.some(x => x.preferred) && c.in_use) ? "selected" : ""}>${esc(c.label || c.name)}${c.label ? "" : " · " + c.channels + " ch"}${c.in_use ? " (in use)" : ""}</option>`).join("");
       const missing = m.device && !dv.cards.some(c => c.preferred);
-      return `<div class="chcard"><span>Sound card</span><select data-card>${opts || "<option>none plugged in</option>"}</select></div>` +
+      return `<div class="chcard"><span>Audio Inputs</span><select data-card>${opts || "<option>none plugged in</option>"}</select></div>` +
         (missing ? `<div class="chnote chwarn">Picked ${esc(m.device)}, not plugged in: using ${esc(inUse)}. It switches over by itself when plugged in.</div>`
-                 : `<div class="chnote">In use: ${esc(inUse)}${esc(count)}. Only cards plugged in now are listed.</div>`);
+                 : `<div class="chnote">In use: ${esc(inUse)}${esc(count)}. Only inputs plugged in now are listed.</div>`);
     }
 
     function rowHtml(m, ch, group) {
       const tags = [];
       const s = m.roles.stream.indexOf(ch), b = m.roles.beat.indexOf(ch);
-      if (s >= 0) tags.push(`<span class="chtag">${m.roles.stream.length === 1 ? "stream" : s ? "stream R" : "stream L"}</span>`);
-      if (b >= 0) tags.push(`<span class="chtag k">${m.roles.beat.length === 1 ? "beat" : b ? "snare" : "kick"}</span>`);
-      if (group !== "drums" && m.groups.drums.includes(ch)) tags.push(`<span class="chtag d">drum</span>`);
+      if (s >= 0) tags.push(`<span class="chtag">${m.roles.stream.length === 1 ? "STREAM" : s ? "STREAM R" : "STREAM L"}</span>`);
+      if (b >= 0) tags.push(`<span class="chtag k">${m.roles.beat.length === 1 ? "BEAT" : b ? "SNARE" : "KICK"}</span>`);
+      if (m.groups.drums.includes(ch)) tags.push(`<span class="chtag d">DRUM</span>`);
       const sel = st.sel && st.sel.ch === ch && st.sel.group === group;
       let html = `<button class="chrow${sel ? " sel" : ""}" data-ch="${ch}" data-group="${group}"><b>${ch}</b><span style="flex:1">${esc(nameOf(m, ch)) || "<span style='color:#666'>no name</span>"}</span>${tags.join("")}</button>`;
       if (sel) html += actsHtml(m, ch);
@@ -863,7 +866,7 @@ background:#1f1f1f;color:#e0e0e0;border:1px solid #3a3a3a;border-radius:8px;padd
       if (st.renaming) {
         return `<div class="chacts"><input data-name value="${esc(nameOf(m, ch))}" maxlength="40" placeholder="name"><button data-act="name-save">Save name</button><button data-act="name-cancel">Cancel</button></div>`;
       }
-      const b = [`<button class="first" data-act="move">Move to ${mix ? "Inputs" : "Mixes"}</button>`];
+      const b = [`<button class="first" data-act="move">Move to ${mix ? "Instruments" : "Mixes"}</button>`];
       if (mix) {
         b.push(`<button data-act="streamL" class="${on(m.roles.stream[0] === ch)}">Stream L</button>`);
         b.push(`<button data-act="streamR" class="${on(m.roles.stream[1] === ch)}">Stream R</button>`);
@@ -880,20 +883,34 @@ background:#1f1f1f;color:#e0e0e0;border:1px solid #3a3a3a;border-radius:8px;padd
       const d = st.data;
       if (!d || !d.map) { el.innerHTML = `<div class="chmsg chbad">${esc(st.msg || "No channels to show.")}</div>`; return; }
       const m = d.map;
-      const groups = [["mixes", "Mixes", m.groups.mixes], ["inputs", "Inputs", m.groups.inputs], ["drums", "Drums", m.groups.drums]];
-      let html = cardLine(d);
+      const groups = [["mixes", "Mixes", m.groups.mixes], ["inputs", "Instruments", m.groups.inputs]];
+      let html = `<div class="chnote">${esc(ABOUT)}</div>` + cardLine(d);
       html += `<div class="chroles">Stream ${esc(joinCh(m.roles.stream))} · Kick/snare ${esc(joinCh(m.roles.beat))}</div>`;
+      const small = hint(d);
+      if (small) html += `<div class="chnote chwarn">${esc(small)}</div>`;
       if (m.channels === 2) html += `<div class="chacts"><button data-act="swap">Swap left/right</button></div>`;   // a 2-channel input: stream sides and kick/snare together
       if (d.problems && d.problems.length) html += `<div class="chnote chbad">The saved list has problems, so the usual channels are used: ${esc(d.problems.join("; "))}</div>`;
       for (const [key, title, chans] of groups) {
         const open = !!st.open[key];
-        html += `<button class="chgrp" data-grp="${key}"><span>${open ? "▾" : "▸"} ${title} (${chans.length})</span><i>${key === "drums" ? "inside Inputs" : esc(chans.length ? chans[0] + "–" + chans[chans.length - 1] : "none")}</i></button>`;
+        html += `<button class="chgrp" data-grp="${key}"><span>${open ? "▾" : "▸"} ${title} (${chans.length})</span><i>${esc(chans.length ? chans[0] + "–" + chans[chans.length - 1] : "none")}</i></button>`;
         if (open) html += `<div class="chlist">${chans.map(ch => rowHtml(m, ch, key)).join("") || "<div class='chnote'>none</div>"}</div>`;
       }
+      html += `<div class="chnote">Kick and Snare: beat detection · Drum: video angle choices</div>`;
       html += `<div class="chmsg ${st.bad ? "chbad" : ""}">${esc(st.msg)}</div>`;
       el.innerHTML = html;
       const inp = el.querySelector("[data-name]");
       if (inp) { inp.focus(); inp.select(); inp.onkeydown = e => { if (e.key === "Enter") act("name-save"); if (e.key === "Escape") act("name-cancel"); }; }
+    }
+
+    // One line when the input in use leaves most of this screen empty or was guessed at (2026-12-02).
+    function hint(d) {
+      const m = d.map, cards = (d.devices && d.devices.cards) || [];
+      const using = cards.find(c => c.in_use) || {};
+      const name = using.label || m.in_use || "mixer Ui24";
+      if (m.channels === 2) return `Using a 2-channel input (${name}): it feeds the stream and beat detection (${m.roles.beat[0] === 2 ? "kick right, snare left" : "kick left, snare right"}).`;
+      if (m.channels === 1) return `Using a 1-channel input (${name}): it feeds the stream and beat detection.`;
+      if (using.guessed) return "Unknown interface: 1+2 guessed as the mix. Tap a channel to fix.";
+      return "";
     }
 
     async function commit(m, okMsg) {
@@ -936,7 +953,7 @@ background:#1f1f1f;color:#e0e0e0;border:1px solid #3a3a3a;border-radius:8px;padd
         if (mix) { g.mixes = g.mixes.filter(c => c !== ch); g.inputs = [...g.inputs, ch].sort((a, b) => a - b); }
         else { g.inputs = g.inputs.filter(c => c !== ch); g.drums = g.drums.filter(c => c !== ch); g.mixes = [...g.mixes, ch].sort((a, b) => a - b); }
         st.sel = {ch, group: mix ? "inputs" : "mixes"}; st.open[st.sel.group] = true;
-        return commit(m, `${ch} moved to ${mix ? "Inputs" : "Mixes"}.`);
+        return commit(m, `${ch} moved to ${mix ? "Instruments" : "Mixes"}.`);
       }
       if (what === "drum") {
         g.drums = g.drums.includes(ch) ? g.drums.filter(c => c !== ch) : [...g.drums, ch].sort((a, b) => a - b);
@@ -1002,8 +1019,8 @@ function openSound(){
     <label style="margin-top:12px">Quiet below</label><input type="range" id="qslider" min="1" max="1000" value="${thToSlider(m.floor)}" style="width:100%">
     ${x.on ? `<div class="row" style="align-items:center;gap:10px;margin-top:14px"><span style="width:110px">In the quiet</span><div class="seg" id="qmute" style="display:flex;flex:1"><button data-v="1" class="${x.quiet_mute ? "on" : ""}">Mute</button><button data-v="0" class="${x.quiet_mute ? "" : "on"}">Keep playing</button></div></div>
     <div class="hint">Mute: the sound fades out when the band goes quiet (the same moment as the backdrop), so viewers don't hear the room turned up between songs, and comes back the moment they play. Keep playing: for a band that talks between songs.</div>` : ""}
-    <label style="margin-top:18px">Channels</label>
-    <div class="hint">The desk's channels, shared with the lights: which are mixes and inputs (and drums), their names, the stream pair (what viewers hear and what goes in the USB camera's file) and kick/snare. A set keeps the channels it was recorded with.</div>
+    <label style="margin-top:18px" id="inputs">Inputs</label>
+    <div class="hint">Shared with the lights. The stream pair is what viewers hear and what goes in the USB camera's file. A set keeps the channels it was recorded with.</div>
     <div id="chui" style="margin-top:8px"></div>
     <div class="row" style="margin-top:14px"><button class="btn" style="margin-left:auto" onclick="closeSheet()">Done</button></div>`);
   ChannelsUI.mount($("#chui"), {
@@ -1013,6 +1030,7 @@ function openSound(){
       return {status: r.status, body: await r.json().catch(() => ({}))};
     },
     confirmStream: () => !(S && S.live) || confirm("This changes what viewers hear, straight away. Go on?"),
+    onSaved: map => { _chNames = map; },
   });
   $("#abseg").onclick = e => { const b = e.target.closest("button"); if (b) api("/api/auto_backdrop", {on: b.dataset.v === "1"}).then(() => $("#abseg").querySelectorAll("button").forEach(x => x.classList.toggle("on", x === b))); };
   let t = 0;
@@ -1158,11 +1176,15 @@ function qrSvg(url){
 function qrCard(title, sub, url){
   return `<div class="qrcard"><div class="qrtitle">${esc(title)}</div><div class="qr">${qrSvg(url)}</div><div class="qrurl">${esc(url)}</div><div class="hint">${sub}</div></div>`;
 }
+// The shared channel list's names for the angle sheet's mixer channels: read once, again when the Sound sheet saves.
+let _chNames = null;
+function loadChNames(){ fetch("/api/audio_map", {cache: "no-store"}).then(r => r.json()).then(v => { _chNames = v.map || null; }).catch(() => {}); }
+loadChNames();
 function soundLine(){
   const x = S.sound || {};
-  if (!x.on) return "Off: the program has no sound (start vsapp with --show-audio to mux the desk in).";
-  if (!x.source) return "On, but nothing is arriving from the lights: check the mixer's USB (or the aux) on the Pi. Silence goes out meanwhile.";
-  return "On: " + (x.source === "desk" ? "mixer channels 7+8" : "the aux input") + ", slow auto gain at " + (x.gain_db >= 0 ? "+" : "") + x.gain_db + " dB. It plays on the TVs and to everyone watching.";
+  if (!x.on) return "Off: the program has no sound (start vsapp with --show-audio to mux the audio interface in).";
+  if (!x.source) return "On, but nothing is arriving from the lights: check the audio interface's USB on the Pi. Silence goes out meanwhile.";
+  return "On: " + esc(x.input || (x.source === "desk" ? "mixer channels 7+8" : "USB Aux")) + ", slow auto gain at " + (x.gain_db >= 0 ? "+" : "") + x.gain_db + " dB. It plays on the TVs and to everyone watching.";
 }
 // What the internet guests' relay (Cloudflare) is doing: the month's estimated use against the allowance, or why the door closed itself.
 function relayLine(S){
@@ -1402,7 +1424,7 @@ function showCardsHtml(shows){
     const tick = sh.id && !String(sh.id).startsWith("Other ") ? `<button class="tick ${ticked.has(sh.id) ? "on" : ""}" data-tick="${esc(sh.id)}" title="Tick to give it a band or where">${ticked.has(sh.id) ? "✓" : ""}</button>` : "";
     const key = "set:" + sh.id, open = foldOpen[key] ?? false;                      // 2026-11-30 (the owner): every set starts folded
     const body = open ? `${sh.set ? `<div class="fsum" style="margin:2px 0 4px">📁 ${esc(sh.set)}</div>` : ""}${sh.state === "mac" ? `<div class="fsum" style="margin:2px 0 4px">On the Mac's disk (the 2TB is not plugged in)</div>` : ""}<div class="sub">VIDEO</div>${vids}<div class="sub">AUDIO</div>${au}${String(sh.id).startsWith("Other ") ? "" : `<div class="row" style="margin-top:8px"><button class="btn" style="margin-left:auto;color:var(--bad)" data-delset="${esc(sh.id)}">Delete set…</button></div>`}` : "";
-    return `<div class="fcard setcard ${sh.state === "done" ? "safe" : ""}"><div class="fhead">${tick}<button class="linkbtn setname" data-fold="${esc(key)}"><b>${open ? "▾" : "▸"} ${esc(sh.title)}</b></button><span class="fsum">${esc(sh.when || "")}</span>${fmtLen(sh.length_s) ? `<span class="fsum" title="How long the set ran">⏱ ${fmtLen(sh.length_s)}</span>` : ""}${sh.lengths_differ ? `<span class="fchip todo" title="A phone, the USB camera or the desk audio is much shorter than the rest">lengths differ</span>` : ""}${sh.send_held ? `<span class="fchip todo" title="You stopped this send. Prioritize or Start syncing sends it again.">send stopped</span>` : ""}${chip}${prio}</div>${body}</div>`;
+    return `<div class="fcard setcard ${sh.state === "done" ? "safe" : ""}"><div class="fhead">${tick}<button class="linkbtn setname" data-fold="${esc(key)}"><b>${open ? "▾" : "▸"} ${esc(sh.title)}</b></button><span class="fsum">${esc(sh.when || "")}</span>${fmtLen(sh.length_s) ? `<span class="fsum" title="How long the set ran">⏱ ${fmtLen(sh.length_s)}</span>` : ""}${sh.lengths_differ ? `<span class="fchip todo" title="A phone, the USB camera or the recording mixer's audio is much shorter than the rest">lengths differ</span>` : ""}${sh.send_held ? `<span class="fchip todo" title="You stopped this send. Prioritize or Start syncing sends it again.">send stopped</span>` : ""}${chip}${prio}</div>${body}</div>`;
   }).join("") || `<div class="hint">No sets recorded yet.</div>`;
 }
 // The Pi's drives in the Files sheet: the "Recording to ..." chip, one line per drive, and a card for each new guest drive that waits
@@ -1687,15 +1709,16 @@ function updateSheetLive(force){
   if ($("#s_enable")) $("#s_enable").textContent = a.screen ? (a.enabled ? "Block this screen" : "Let this screen show again")
                              : a.guest ? (a.enabled ? "Block this guest" : "Let this guest feature again")
                                         : (a.enabled ? "Keep out of the Stream" : "Put back in the Stream");
-  // What is written on the mixer for each desk channel (index 0 = channel 1); the same list stage_lighting shows.
-  const DESK_NAMES = ["Main Left","Main Right","Mon1","Mon2","Mon3","Mon4","Mon5","Mon6","Mon7","Mon8",
-    "Guit1","Guit2","Guit3","Guit4","Bass","Trump","Sax","Keys","Keys","Tom F",
-    "Vox F","Vox L","Vox R","Vox B","Kick","Snare","OH L","OH R","Tom L","Tom R","Aux L","Aux R"];
+  // The channels' names are the shared list's (Sound > Inputs), the same names the lights show (2026-12-02).
+  const names = (_chNames && _chNames.names) || {};
   const lv = S.audio.levels || [], box = $("#s_chs");
   if (!box) return;                                   // a screen share has no mics to tie to it
   if (force || box.children.length !== lv.length) {
-    box.innerHTML = lv.map((_, i) => `<button class="ch" data-i="${i}"><i style="height:0"></i><span>${i + 1}<small>${DESK_NAMES[i] || ""}</small></span></button>`).join("") ||
-      `<div class="hint">Mixer levels are offline (or only the 2-track is connected): channels appear when stage_lighting sends multitrack levels.</div>`;
+    const mt = (S.audio && S.audio.meter) || {};
+    box.innerHTML = lv.map((_, i) => `<button class="ch" data-i="${i}"><i style="height:0"></i><span>${i + 1}<small>${esc(names[String(i + 1)] || "")}</small></span></button>`).join("") ||
+      (mt.card && mt.card_channels <= 2
+        ? `<div class="hint">Using a 2-channel input (${esc(mt.card)}): mixer channels need a multichannel interface like the mixer.</div>`
+        : `<div class="hint">Mixer levels are offline: channels appear when the lights hear a multichannel interface like the mixer.</div>`);
     box.onclick = e => {
       const b = e.target.closest(".ch"); if (!b) return;
       const cur = new Set(S.angles.find(x => x.id === sheetId).audio_channels), i = +b.dataset.i;

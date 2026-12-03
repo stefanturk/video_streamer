@@ -340,6 +340,23 @@ class Cards(unittest.TestCase):
         self.assertEqual(f["groups"], {"mixes": [1, 2], "inputs": [3, 4, 5, 6, 7, 8], "drums": []})
         self.assertEqual(f["roles"], {"stream": [1, 2], "beat": [1, 2]})
 
+    def test_fresh_labels_for_known_mixers_put_the_main_mix_where_it_is(self):
+        f = am.fresh_labels(18, "XR18")
+        self.assertEqual(f["groups"], {"mixes": [17, 18], "inputs": list(range(1, 17)), "drums": []})
+        self.assertEqual(f["roles"], {"stream": [17, 18], "beat": [17, 18]})
+        self.assertEqual(am.fresh_labels(18, "MIDAS MR18")["groups"]["mixes"], [17, 18])
+        f = am.fresh_labels(14, "ZOOM L-12")
+        self.assertEqual((f["groups"]["mixes"], f["groups"]["inputs"]), ([13, 14], list(range(1, 13))))
+        self.assertEqual(am.fresh_labels(22, "LiveTrak L-20")["roles"]["stream"], [21, 22])
+
+    def test_known_and_unknown_interfaces(self):
+        for name in ("mixer Ui24", "XR18", "ZOOM L-12", "Scarlett 18i20 USB", "MOTU 828", "USB Aux"):
+            self.assertTrue(am.known_interface(name), name)
+        for name in ("Mystery 16", "USB Audio Device", ""):
+            self.assertFalse(am.known_interface(name), name)
+        f = am.fresh_labels(18, "Scarlett 18i20 USB")                 # a plain interface: 1+2 stay the mix
+        self.assertEqual(f["groups"]["mixes"], [1, 2])
+
     def test_fresh_labels_for_a_ui24_are_stefans_desk(self):
         f = am.fresh_labels(32, "mixer Ui24")
         d = am.defaults()

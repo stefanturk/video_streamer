@@ -31,6 +31,23 @@ class SameBlock(unittest.TestCase):
         self.assertEqual(mine, block(LIGHTS_PAGE), "copy the channels-ui block between the two index.html files")
 
 
+class PageWords(unittest.TestCase):
+    """Test feedback 2026-12-02: a big gear by "Sound in" opens the Sound sheet; its section is called Inputs; no "desk" in the
+    words people read (the owner: say audio interface, mixer, 2-channel or recording mixer)."""
+    def test_the_gear_opens_the_sound_sheet_and_the_section_is_inputs(self):
+        html = open(VIDEO_PAGE, encoding="utf-8").read()
+        self.assertIn('id="sndgear"', html)
+        self.assertIn('$("#sndgear").onclick = () => openSound();', html)
+        self.assertIn('id="inputs">Inputs</label>', html)
+        self.assertNotIn("DESK_NAMES", html)
+
+    def test_the_sound_sheet_never_says_desk(self):
+        html = open(VIDEO_PAGE, encoding="utf-8").read()
+        start = html.index("function openSound(){")
+        sheet = html[start:html.index("ChannelsUI.mount", start)]
+        self.assertNotIn("desk", sheet.lower())
+
+
 HARNESS = """<!DOCTYPE html><html><head><meta charset="utf-8"></head><body><div id="ch"></div><script>
 %(block)s
 window.SRV = {map: %(map)s, devices: %(devices)s, saves: [], bumpBeforeSave: false, streamOk: true, confirmOk: true};
@@ -92,7 +109,8 @@ class Screen(unittest.TestCase):
 
     def test_three_closed_groups_with_their_counts_and_the_roles(self):
         p = self.open()
-        self.assertEqual(p.locator("#ch .chgrp span").all_inner_texts(), ["▸ Mixes (10)", "▸ Inputs (22)", "▸ Drums (7)"])
+        self.assertEqual(p.locator("#ch .chgrp span").all_inner_texts(), ["▸ Mixes (10)", "▸ Instruments (22)"])
+        self.assertIn("Kick and Snare: beat detection · Drum: video angle choices", p.inner_text("#ch"))
         self.assertIn("Stream 7+8 · Kick/snare 9+10", p.inner_text("#ch .chroles"))
         self.assertEqual(p.locator("#ch .chrow").count(), 0)
         self.tap(p, "[data-grp=inputs]")
@@ -109,7 +127,7 @@ class Screen(unittest.TestCase):
     def test_moving_an_input_to_the_mixes(self):
         p = self.open()
         self.tap(p, "[data-grp=inputs]")
-        self.tap(p, "[data-grp=drums]")
+        self.assertIn("DRUM", p.inner_text("#ch [data-ch='25']"))          # drums are a tag on the instrument now
         self.tap(p, ".chlist [data-ch='25'][data-group=inputs]")
         self.tap(p, "[data-act=move]")
         p.wait_for_function("SRV.saves.length === 1")
@@ -150,7 +168,7 @@ class Screen(unittest.TestCase):
         self.tap(p, "[data-act=snare]")
         p.wait_for_function("SRV.saves.length === 2")
         self.assertEqual(self.srv(p)["map"]["roles"]["beat"], [25, 26])
-        self.assertIn("kick", p.inner_text("#ch [data-ch='25']"))
+        self.assertIn("KICK", p.inner_text("#ch [data-ch='25']"))
 
     def test_drum_on_and_off(self):
         p = self.open()
@@ -215,6 +233,29 @@ class Screen(unittest.TestCase):
         self.tap(p, "[data-act=swap]")
         p.wait_for_function("SRV.saves.length === 1")
         self.assertEqual(self.srv(p)["map"]["roles"], {"stream": [2, 1], "beat": [2, 1]})
+
+    def test_a_two_channel_input_says_what_it_feeds(self):
+        m = dict(am.defaults(), rev=1, device="USB Aux", in_use="USB Aux", channels=2, names={},
+                 groups={"mixes": [1, 2], "inputs": [], "drums": []}, roles={"stream": [2, 1], "beat": [2, 1]})
+        p = self.open(devices={"listed": True, "preferred": "USB Aux", "cards": [
+            {"name": "USB Aux", "channels": 2, "label": "USB Aux (2 dongles, stereo)", "preferred": True, "in_use": True}]}, m=m)
+        self.assertIn("Using a 2-channel input (USB Aux (2 dongles, stereo)): it feeds the stream and beat detection "
+                      "(kick right, snare left).", p.inner_text("#ch"))
+
+    def test_an_unknown_interface_says_it_was_guessed(self):
+        m = dict(am.defaults(), rev=1, device="Mystery 16", in_use="Mystery 16", channels=16, names={},
+                 groups={"mixes": [1, 2], "inputs": list(range(3, 17)), "drums": []}, roles={"stream": [1, 2], "beat": [1, 2]})
+        p = self.open(devices={"listed": True, "preferred": "Mystery 16", "cards": [
+            {"name": "Mystery 16", "channels": 16, "guessed": True, "preferred": True, "in_use": True}]}, m=m)
+        self.assertIn("Unknown interface: 1+2 guessed as the mix. Tap a channel to fix.", p.inner_text("#ch"))
+
+    def test_the_description_and_no_hint_on_the_mixer(self):
+        p = self.open()
+        t = p.inner_text("#ch")
+        self.assertIn("Configure audio interface monitor mix and/or input channels to be used for beat detection and auto-dim, "
+                      "mic light, and video too. Tap a channel to change how its treated", t)
+        self.assertNotIn("Using a", t)
+        self.assertNotIn("desk", t.lower())
 
     def test_no_swap_on_the_mixer(self):
         p = self.open()

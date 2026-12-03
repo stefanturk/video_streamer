@@ -1065,7 +1065,7 @@ class App:
             if base:
                 self._mt_why = self.multitrack.start(os.path.join(base, f"{os.path.basename(base)} Audio")) or ""
             else:
-                self._mt_why = "no recording drive: the desk's channels are not being recorded"
+                self._mt_why = "no recording drive: the mixer's channels are not being recorded"
             if self._mt_why:
                 self.log("multitrack_off", why=self._mt_why)
             self._desk_names_soon()
@@ -2551,7 +2551,7 @@ class App:
             if not show or show != os.path.basename(show) or show.startswith("."):
                 raise ValueError("pick one of the shows on the recording drive")
             if self._deskmux_busy == show:
-                raise ValueError("this show's camera file is getting the desk's sound: try again in a minute")
+                raise ValueError("this show's camera file is getting the show's sound: try again in a minute")
             folder = os.path.join(self._rec_root(), show)
             if not os.path.isdir(folder):
                 raise ValueError("that show is not on the recording drive")
@@ -2805,7 +2805,7 @@ class App:
         if self.multitrack is not None:
             ms = self.multitrack.status()
             out["multitrack"] = ms
-            out["multitrack_why"] = self._mt_why or (f"Desk channels stopped: {ms['stopped']}" if ms.get("stopped") else "")
+            out["multitrack_why"] = self._mt_why or (f"mixer channels stopped: {ms['stopped']}" if ms.get("stopped") else "")
         if self.drives is not None:
             v = self.drives.view()
             out.update(drive=v["banner"], level=v["level"])
@@ -3450,6 +3450,9 @@ class App:
         self._ac = ac
         out = {}
         mt = self.multitrack if not self._audio_on_mac_now() else None        # desk audio goes to the Mac this show: nothing to look for here
+        card, width = self._input_in_use()
+        if card and width <= 2:
+            mt = None                     # a 2-channel input (USB Aux): no mixer channels to wait for (2026-12-02)
         if mt is not None:
             st = mt.status()
             if st.get("received") != ac["rx"]:
@@ -3457,12 +3460,12 @@ class App:
             ch = st.get("channels") or []
             n = ch if isinstance(ch, int) else len(ch)
             if st.get("stopped"):
-                out["desk"] = {"ok": False, "text": f"Desk channels stopped: {st['stopped']}"}
+                out["desk"] = {"ok": False, "text": f"mixer channels stopped: {st['stopped']}"}
             elif now - ac["rx_at"] >= self.DESK_QUIET_S or not st.get("received"):
-                out["desk"] = {"ok": False, "text": "No desk audio arriving: is the mixer's USB plugged into the Pi?"}
+                out["desk"] = {"ok": False, "text": "No mixer channels arriving: is its USB plugged into the Pi?"}
             else:
                 gaps = st.get("gaps") or 0
-                out["desk"] = {"ok": True, "text": f"Desk: {n} channels recording" + (f" ({gaps} tiny gaps)" if gaps else "")}
+                out["desk"] = {"ok": True, "text": f"mixer: {n} channels recording" + (f" ({gaps} tiny gaps)" if gaps else "")}
         relay = getattr(self.engine, "show_audio", None)
         if relay is not None:
             rs = relay.status()
@@ -3472,18 +3475,33 @@ class App:
             db = round(20 * math.log10(pk / 32767.0), 1) if pk > 0 else None
             full = now - ac["peaks"][0][0] >= self.LOW_WINDOW_S - 1
             if not rs.get("source"):
-                out["sound"] = {"ok": False, "db": db, "text": "No show sound in the video (the desk's sound is not reaching it)"}
+                out["sound"] = {"ok": False, "db": db, "text": "No show sound in the video (the audio interface's sound is not reaching it)"}
             elif full and floor and pk < floor * self.LOW_MARGIN:
-                out["sound"] = {"ok": False, "db": db, "text": f"Show sound very low ({db} dB): turn up what the desk sends to USB 7-8"}
+                if card and width <= 2:
+                    what = f"turn up what goes into {card}"
+                else:
+                    a = audio_map_mod.stream_channels(self.audio_map())
+                    what = f"turn up what {card or 'the mixer'} sends to USB {'-'.join(str(c) for c in a)}"
+                out["sound"] = {"ok": False, "db": db, "text": f"Show sound very low ({db} dB): {what}"}
             else:
                 out["sound"] = {"ok": True, "db": db, "text": "Show sound OK" + (f" ({db} dB)" if db is not None else "")}
         return out
+
+    def _input_in_use(self):
+        """(name, channels) of the audio input the lights listen to, from their /state; ("", 0) when they do not say."""
+        m = getattr(self.audio, "meter", None) or {}
+        return str(m.get("card") or ""), int(m.get("card_channels") or 0)
 
     def _sound_state(self) -> dict:
         relay = getattr(self.engine, "show_audio", None)
         if relay is None:
             return {"on": False, "delay_ms": self.s.get("audio_delay_ms", 0), "quiet_mute": bool(self.s.get("quiet_mute", True))}
         st = dict(relay.status(), on=True, quiet_mute=bool(self.s.get("quiet_mute", True)))
+        card, width = self._input_in_use()
+        if card and width <= 2:
+            st["input"] = card                    # what the Sound sheet names as the show's sound (2026-12-02)
+        else:
+            st["input"] = "%s channels %s" % (card or "mixer", "+".join(str(c) for c in audio_map_mod.stream_channels(self.audio_map())))
         mux = getattr(self.engine, "mux", None)
         if mux is not None and hasattr(mux, "status"):             # diagnostics (2026-11-29): where the program's sound is lost on its way out
             st["mux"] = mux.status()

@@ -40,8 +40,13 @@ def meter_from_state(obj) -> Optional[dict]:
             return None
         snare = obj.get("audio_snare_level_raw") or 0
         sf = silent_for_from_state(obj)
-        return {"kick": int(round(float(kick))), "snare": int(round(float(snare))), "floor": int(round(float(floor))),
-                "source": str(obj.get("audio_source") or ""), "silent_for": sf, "max": METER_MAX}
+        out = {"kick": int(round(float(kick))), "snare": int(round(float(snare))), "floor": int(round(float(floor))),
+               "source": str(obj.get("audio_source") or ""), "silent_for": sf, "max": METER_MAX}
+        if isinstance(obj.get("audio_card"), str):                # the input in use by its own name (lights 2026-12-02)
+            out["card"] = obj["audio_card"]
+            ch = obj.get("audio_channels")
+            out["card_channels"] = int(ch) if isinstance(ch, int) and not isinstance(ch, bool) else 0
+        return out
     except (TypeError, ValueError):
         return None
 

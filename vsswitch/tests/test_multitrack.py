@@ -120,6 +120,22 @@ class RecorderTests(unittest.TestCase):
     def path(self, name):
         return os.path.join(self.folder, name)
 
+    def test_a_show_where_nothing_arrived_leaves_no_empty_audio_folder(self):
+        """2026-12-03 (recording follows what is plugged in): no audio interface = no audio, and nothing left behind to explain."""
+        r = self.rec()
+        self.assertEqual("", r.start(self.folder))
+        self.assertTrue(os.path.isdir(self.folder))
+        r.stop()
+        self.assertFalse(os.path.exists(self.folder))
+
+    def test_a_folder_with_something_in_it_stays(self):
+        r = self.rec()
+        self.assertEqual("", r.start(self.folder))
+        self.sock.feed(pkt(0, 11, [lambda k: k]))
+        self.assertTrue(self.sock.drained())
+        r.stop()
+        self.assertTrue(os.path.isdir(self.folder))
+
     def test_one_mono_24_bit_wav_per_channel_renamed_from_part_on_stop(self):
         r = self.rec()
         self.assertEqual("", r.start(self.folder))

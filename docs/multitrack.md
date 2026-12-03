@@ -12,6 +12,20 @@ lights (ui24_audio.VideoTap.send_multitrack)  --UDP 127.0.0.1:9411, VST2-->  Mul
 The stereo show sound for the video (VST1 on port 9410, `vsapp/showaudio.py`) stays as it is. VST2 uses its own
 port because the stereo relay already owns 9410.
 
+## Recording follows what is plugged in (2026-12-03)
+
+There is no control for it. The recorder is always listening during a show and only makes files when audio arrives:
+
+- **mixer** (many channels): channels 1-32 as above, the show mix is 7+8, inputs 11-32.
+- **A 2-channel input (USB Aux)**: the lights send the same sound as VST2 channels 1+2 (`source` = 2, 384-frame packets,
+  `VideoTap._aux_record`), so it is recorded as `Ch01.wav` + `Ch02.wav`. That pair is the stream: it is filed as
+  `<set> Full Show Audio Stream.wav`, and the 50 dB dead-channel check protects it (`protect` = the map's stream pair).
+- **Nothing plugged in**: no packets, no files, an empty audio folder is removed at Stop, no warning.
+
+One copy of the stream: when the USB camera's file (`usb.mp4`, made by `vsapp/deskmux.py`) already carries the stream pair, `show.json`
+marks those channel files `carried` and the Mac filer keeps them out of sight under `.video_streamer/stream/` instead of making a
+visible Full Show file.
+
 ## Packet format (VST2)
 
 One 16-byte header, then the samples. All numbers are little-endian.

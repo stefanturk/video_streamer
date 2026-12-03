@@ -7,7 +7,7 @@ The Pi decides every name and sends it in the set's show.json (vsapp/showfile.py
 
     <root>/<shows_folder>/<set>/<set> Video/Front.mp4      ("Video/x"  in show.json)
     <root>/<shows_folder>/<set>/<set> Audio/11 KICK.wav    ("Audio/x")
-    <root>/<shows_folder>/<set>/<set> Full Show (desk).wav (a top-level "x"; USB 7+8 made into one stereo WAV)
+    <root>/<shows_folder>/<set>/<set> Full Show Audio Stream.wav (a top-level "x"; the stream pair made into one stereo WAV; none when the USB camera's .mp4 carries it)
     <root>/<shows_folder>/<set>/.video_streamer/...        (the Pi's own notes)
 
 - A file waits where it was received until its set's show.json is here.
@@ -522,7 +522,7 @@ class Filer:
         return done
 
     def _desk_sound(self, recs: Dict[str, dict], shows: Dict[str, dict]) -> None:
-        """A camera file with no sound of its own (the USB camera) gets its show's Full Show (desk) sound, once."""
+        """A camera file with no sound of its own (the USB camera) gets its show's Full Show Audio Stream sound, once."""
         wavs: Dict[int, str] = {}
         for r in recs.values():
             j, e = self._entry(r, shows)

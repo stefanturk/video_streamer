@@ -188,7 +188,7 @@ class FilesMenuTests(unittest.TestCase):
             mustNot(h, "Pi SD card ready"); mustNot(h, "clip1.mov");
             const none = files({mode: "logo"}, {shows: [{id: "s3", title: "x", state: "waiting", status: "on_pi", video: [], audio: null}]}, [],
                                Object.assign({}, OPEN, {"set:s3": true}));
-            must(none, "No multitrack audio recorded"); mustNot(none, "Start syncing");
+            must(none, "No audio recorded"); mustNot(none, "Start syncing");
         """)
 
     def test_the_length_of_a_set_sits_by_its_title_even_when_the_set_is_folded(self):

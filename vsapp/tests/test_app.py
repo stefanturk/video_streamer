@@ -2581,30 +2581,36 @@ class AudioCheckTests(unittest.TestCase):
     def test_nothing_is_said_when_no_show_is_on(self):
         self.assertIsNone(self.check())
 
-    def test_desk_audio_straight_to_the_mac_means_no_multitrack_here_and_no_missing_audio_warning(self):
-        """2026-12-02: recording the band to a click in Ableton on the Mac: the Pi only carries lights and stream sound for that show."""
-        self.app.set_audio_on_mac(True)
+    def test_there_is_no_audio_on_the_mac_choice_any_more(self):
+        """2026-12-03 (the owner: recording follows what is plugged in, "Nothing" for a control): the button, setting and endpoint are gone."""
+        self.assertFalse(hasattr(self.app, "set_audio_on_mac"))
+        self.assertNotIn("audio_on_mac", DEFAULTS)
+        self.assertNotIn("audio_on_mac", self.app.state())
         self.app.start_show()
-        self.assertEqual([], self.app.multitrack.__dict__.get("calls", []))
-        self.assertFalse(self.app.multitrack.running)                    # the Pi's own 32-channel recorder was never started
-        self.t[0] += 60
-        c = self.check()
-        self.assertNotIn("desk", c)                                      # no "No desk audio arriving"
-        self.assertIn("sound", c)                                        # the stream's sound is still checked
-        self.assertTrue(self.app.state()["audio_on_mac"])
+        self.assertNotIn("audio_on_mac", next(iter(self.app.s["sets"].values())))
 
-    def test_the_audio_on_the_mac_choice_belongs_to_the_show_that_started_with_it(self):
-        self.app.set_audio_on_mac(True); self.app.start_show()
-        sid = next(iter(self.app.s["sets"]))
-        self.assertTrue(self.app.s["sets"][sid]["audio_on_mac"])
-        self.app.stop_show(); self.app.set_audio_on_mac(False); self.t[0] += 600; self.app.start_show()
-        self.assertTrue(self.app.s["sets"][sid]["audio_on_mac"])         # the first show keeps its own answer
-        self.assertEqual(2, len(self.app.s["sets"]))
-        self.assertTrue(self.app.multitrack.running)                     # and the second one records the desk on the Pi as ever
-
-    def test_it_cannot_be_changed_in_the_middle_of_a_show(self):
+    def test_the_multitrack_always_starts_and_a_two_channel_input_is_recorded_by_it_too(self):
+        """The recorder only makes files when audio arrives: nothing plugged in = no files, no alarm of its own."""
         self.app.start_show()
-        with self.assertRaises(ValueError): self.app.set_audio_on_mac(True)
+        self.assertTrue(self.app.multitrack.running)
+
+    def test_the_dead_channel_check_protects_the_stream_pair_of_the_input_in_use_when_the_show_starts(self):
+        """2026-12-03: on USB Aux the stream is channels 1+2, which are the whole recording: the 50 dB check must never trash them."""
+        from vsapp import audio_map as am
+        self.app.audio_map = lambda: dict(am.defaults(), roles={"stream": [1, 2], "beat": [1, 2]})
+        self.app.start_show()
+        self.assertEqual((1, 2), tuple(self.app.multitrack.protect))
+        self.app.stop_show(); self.t[0] += 600
+        self.app.audio_map = lambda: am.defaults()
+        self.app.start_show()
+        self.assertEqual((7, 8), tuple(self.app.multitrack.protect))        # back on the mixer: its show mix
+
+    def test_a_set_from_before_that_said_audio_on_the_mac_still_explains_itself_in_files(self):
+        html = open(os.path.join(os.path.dirname(__file__), "..", "ui", "index.html"), encoding="utf-8").read()
+        self.assertNotIn("audiomacbtn", html)
+        self.assertNotIn("/api/audio_on_mac", html)
+        self.assertIn("recorded straight to the Mac", html)           # the old sets' Files line, reworded
+        self.assertNotIn("Desk audio", html)
 
     def test_desk_channels_arriving_is_one_green_line(self):
         self.app.start_show()

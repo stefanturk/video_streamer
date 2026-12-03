@@ -3,7 +3,7 @@
     <Band> Shows/<YYYY-MM-DD> <Where>/                    (no Where: the band's name; neither: "Unnamed set")
       <set> Video/   USB camera.mp4  Front.mp4  Front 2.mp4
       <set> Audio/   11 KICK.wav ... 32 ....wav
-      <set> Full Show (desk).wav                          (USB 7+8)
+      <set> Full Show Audio Stream.wav                    (the stream pair: USB 7+8 on the mixer, 1+2 on a 2-channel input)
 
 Why these names (checked 2026-11-25): movie_maker takes the band from "<Band> Shows" and the venue from the rest of the folder name;
 the Ableton loader drops a leading channel number and matches "kick". Times are always the Pacific wall clock, whatever the device says."""
@@ -20,7 +20,7 @@ UNNAMED_FOLDER = "Unnamed sets"      # not "... Shows": movie_maker must not tak
 FIRST_INPUT_USB = 11                 # USB 11-32 are the desk's inputs 1-22 (docs/multitrack.md)
 LAST_INPUT_USB = 32
 MIX_USB = (7, 8)                     # the show mix (also streamed with the video): one stereo Full Show file
-FULL_SHOW = "Full Show (desk).wav"
+FULL_SHOW = "Full Show Audio Stream.wav"   # "<set> Full Show Audio Stream.wav": what was streamed (2026-12-03: was "Full Show (desk).wav")
 
 _UNSAFE = re.compile(r"[/:\\\x00-\x1f]+")
 _SPACES = re.compile(r"\s+")

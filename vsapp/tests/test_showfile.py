@@ -57,7 +57,7 @@ class BuildTests(unittest.TestCase):
         self.assertEqual({"to": "Audio/11 KICK.wav", "kind": "channel", "usb": 11}, f["20261124-214024 Audio/Ch11.wav"])
         self.assertEqual("Audio/11 KICK 2.wav", f["20261124-214024 Audio/Ch11-2.wav"]["to"])
         self.assertEqual("Audio/14 CH 4.wav", f["20261124-214024 Audio/Ch14.wav"]["to"])
-        self.assertEqual({"to": "Full Show (desk).wav", "kind": "mix", "side": "L"}, f["20261124-214024 Audio/Ch07.wav"])
+        self.assertEqual({"to": "Full Show Audio Stream.wav", "kind": "mix", "side": "L"}, f["20261124-214024 Audio/Ch07.wav"])
         self.assertEqual("R", f["20261124-214024 Audio/Ch08.wav"]["side"])
         self.assertEqual("Audio/gaps.log", f["20261124-214024 Audio/gaps.log"]["to"])
         self.assertEqual({"to": "Audio/audio-dropped.json", "kind": "note"}, f["20261124-214024 Audio/audio-dropped.json"])      # which silent channels were left out, and why
@@ -67,14 +67,47 @@ class BuildTests(unittest.TestCase):
         for ch in (9, 10):
             put(self.show, f"20261124-214024 Audio/Ch{ch:02d}.wav")
         f = self.build(mix=[9, 10])["files"]
-        self.assertEqual({"to": "Full Show (desk).wav", "kind": "mix", "side": "L"}, f["20261124-214024 Audio/Ch09.wav"])
-        self.assertEqual({"to": "Full Show (desk).wav", "kind": "mix", "side": "R"}, f["20261124-214024 Audio/Ch10.wav"])
+        self.assertEqual({"to": "Full Show Audio Stream.wav", "kind": "mix", "side": "L"}, f["20261124-214024 Audio/Ch09.wav"])
+        self.assertEqual({"to": "Full Show Audio Stream.wav", "kind": "mix", "side": "R"}, f["20261124-214024 Audio/Ch10.wav"])
         self.assertEqual({"to": "Audio/More channels/07 USB 7.wav", "kind": "extra", "usb": 7}, f["20261124-214024 Audio/Ch07.wav"])
 
     def test_a_one_channel_show_mix_is_the_whole_full_show(self):
         f = self.build(mix=[7])["files"]
-        self.assertEqual({"to": "Full Show (desk).wav", "kind": "mix", "side": "M"}, f["20261124-214024 Audio/Ch07.wav"])
+        self.assertEqual({"to": "Full Show Audio Stream.wav", "kind": "mix", "side": "M"}, f["20261124-214024 Audio/Ch07.wav"])
         self.assertEqual("extra", f["20261124-214024 Audio/Ch08.wav"]["kind"])
+
+    # --- 2026-12-03 (the owner: one copy of the stream): the USB camera's mp4 carries it -> no separate Full Show file ----------------
+    def test_a_two_channel_input_files_its_pair_as_the_stream(self):
+        for ch in (1, 2):
+            put(self.show, f"20261124-214024 Audio/Ch{ch:02d}.wav")
+        f = self.build(mix=[1, 2], inputs=[])["files"]
+        self.assertEqual({"to": "Full Show Audio Stream.wav", "kind": "mix", "side": "L"}, f["20261124-214024 Audio/Ch01.wav"])
+        self.assertEqual("R", f["20261124-214024 Audio/Ch02.wav"]["side"])
+
+    def test_with_the_usb_camera_mp4_carrying_the_stream_there_is_no_full_show_file(self):
+        os.remove(os.path.join(self.show, "usb.ts")); os.remove(os.path.join(self.show, "usb-2.ts"))
+        put(self.show, "usb.mp4", mtime=100)                              # the Pi's deskmux made it, with the show mix inside
+        f = self.build()["files"]
+        for rel in ("20261124-214024 Audio/Ch07.wav", "20261124-214024 Audio/Ch08.wav"):
+            self.assertEqual("note", f[rel]["kind"], rel)                   # kept, out of sight, never a visible second copy
+            self.assertTrue(f[rel]["to"].startswith(showfile.HIDDEN + "stream/"), f[rel]["to"])
+            self.assertTrue(f[rel]["carried"])
+        self.assertFalse([v for v in f.values() if v["to"] == "Full Show Audio Stream.wav"])
+
+    def test_one_usb_clip_still_without_its_sound_means_the_full_show_is_filed(self):
+        os.remove(os.path.join(self.show, "usb.ts"))
+        put(self.show, "usb.mp4", mtime=100)                              # usb-2.ts is still a .ts: deskmux has not (or could not) done it
+        f = self.build()["files"]
+        self.assertEqual("mix", f["20261124-214024 Audio/Ch07.wav"]["kind"])
+
+    def test_the_usb_mp4_already_sent_and_cleared_still_counts_as_carrying_the_stream(self):
+        os.remove(os.path.join(self.show, "usb.ts")); os.remove(os.path.join(self.show, "usb-2.ts"))
+        f = self.build(gone=["usb.mp4"])["files"]
+        self.assertTrue(f["20261124-214024 Audio/Ch07.wav"].get("carried"))
+
+    def test_a_usb_camera_still_waiting_for_its_sound_leaves_the_full_show_to_be_filed(self):
+        f = self.build()["files"]                                          # usb.ts: no mp4 yet
+        self.assertEqual("mix", f["20261124-214024 Audio/Ch07.wav"]["kind"])
 
     def test_only_the_sets_inputs_go_in_the_multitrack(self):
         f = self.build(inputs=[11, 12])["files"]

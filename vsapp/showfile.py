@@ -23,6 +23,8 @@ VIDEO_EXT = (".ts", ".mp4", ".mov", ".m4v", ".mkv")
 _CHANNEL = re.compile(r"^[^/]* Audio/Ch(\d{2})(?:-(\d+))?\.wav$")
 _AUDIO_NOTE = re.compile(r"^[^/]* Audio/(gaps\.log|audio-dropped\.json)$")
 _PHONE = re.compile(r"^Phones/([^/]+)/([^/]+)$")
+_USB_ANY = re.compile(r"^usb\d*(?:-\d+)?\.(?:ts|mp4|mov|m4v|mkv)$")
+_USB_MP4 = re.compile(r"^usb\d*(?:-\d+)?\.mp4$")             # a USB camera's file after the Pi's deskmux: the show mix is inside it
 _SUFFIX = re.compile(r"(?:-recovered(?:-\d+)?|-p\d+|-\d+)+$")
 
 
@@ -49,11 +51,17 @@ def build(show_id: str, show_dir: str, band: str, where: str, shows_folder: str,
     gone = [r for r in gone if r not in rels and r not in (NAME, MANIFEST)]       # sent and cleared from the Pi: still named
     extras = dict(extras or {}, **{r: "" for r in gone if r.startswith("Phones/")})
     rels += [r for r in gone if not r.startswith("Phones/")]
+    # 2026-12-03, one copy of the stream: every USB camera file of the set is an .mp4 (deskmux put the stream pair in it), sent
+    # and cleared ones included: then there is no separate Full Show file. One clip still a .ts = the Full Show stays.
+    usb_video = [r for r in rels if _USB_ANY.match(r)]
+    carried = bool(usb_video) and all(_USB_MP4.match(r) for r in usb_video)
     for rel in rels:
         m = _CHANNEL.match(rel)
         if m:
             usb, part = int(m.group(1)), int(m.group(2) or 1)
-            if usb in mix:                                  # one channel: "M", the Mac makes it both sides of the Full Show
+            if usb in mix and carried:                      # the USB camera's .mp4 carries the stream: these two stay, out of sight, not a 2nd copy
+                files[rel] = {"to": HIDDEN + "stream/" + os.path.basename(rel), "kind": "note", "carried": True}
+            elif usb in mix:                                # one channel: "M", the Mac makes it both sides of the Full Show
                 files[rel] = {"to": sn.FULL_SHOW, "kind": "mix", "side": "M" if len(mix) == 1 else "L" if usb == mix[0] else "R"}
             elif usb not in inputs:                         # not a desk input (main mix, the lights' beat feed): kept, out of the multitrack
                 files[rel] = {"to": "Audio/More channels/" + sn.channel_name(usb, None, part), "kind": "extra", "usb": usb}

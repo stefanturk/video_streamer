@@ -76,8 +76,8 @@ class HelperTests(unittest.TestCase):
         root = os.path.join(self.root, "2TB"); os.makedirs(root)
         self.h.archive = True; self.h.filer = mac_filer.Filer(root, os.path.join(self.root, "state")); self.h.start_filer()
         show = {"v": 1, "id": "S1", "set": "2026-11-24 Venue A", "shows_folder": "Rourke Shows", "direct": {},
-                "files": {"A Audio/Ch07.wav": {"to": "Full Show (desk).wav", "kind": "mix", "side": "L"},
-                          "A Audio/Ch08.wav": {"to": "Full Show (desk).wav", "kind": "mix", "side": "R"}}}
+                "files": {"A Audio/Ch07.wav": {"to": "Full Show Audio Stream.wav", "kind": "mix", "side": "L"},
+                          "A Audio/Ch08.wav": {"to": "Full Show Audio Stream.wav", "kind": "mix", "side": "R"}}}
         body = json.dumps(show).encode(); tok2 = "s" * 24
         self.pi("POST", "/announce", {"token": tok2, "pid": "S1", "id": 1, "name": "show.json", "size": len(body)})
         self.req("PUT", f"/put/{tok2}?offset=0", body, {"X-Sha256": hashlib.sha256(body).hexdigest()})

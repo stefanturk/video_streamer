@@ -258,7 +258,6 @@ body{display:grid;grid-template-columns:clamp(150px,15vw,210px) minmax(0,1fr) cl
 <aside class="side right">
   <div class="slabel">Show</div>
   <div class="seg vert" id="modeseg"><button data-m="logo">Off Air</button><button data-m="stream">Stream</button><button data-m="record">Stream + Record</button><button data-m="recordonly">Record only</button></div>
-  <button class="btn" id="audiomacbtn" title="Where the desk's channels are recorded for the next show">Desk audio: on the Pi</button>
   <button class="btn" id="watchbtn">Stream<span class="fbadge" id="watchers" title="watching now"></span></button>
   <button class="btn" id="filesbtn" title="Video files on the phones, and where they go">Files<span class="fbadge" id="filesbadge"></span></button>
   <button class="actcard" id="actcard" hidden title="Copying: tap for what is next"><span id="actline"></span><span class="abar"><i id="actfill"></i></span></button>
@@ -445,10 +444,6 @@ $("#every").onclick = e => {
   let i = STEPS.findIndex(s => s >= S.interval); if (i < 0) i = STEPS.length - 1;
   const v = STEPS[Math.max(0, Math.min(STEPS.length - 1, i + +b.dataset.d))];
   api("/api/interval", {seconds:v});
-};
-$("#audiomacbtn").onclick = () => {
-  if (!S || S.show) { toast("Change this before the show starts"); return; }
-  api("/api/audio_on_mac", {on: !S.audio_on_mac}).then(() => toast(S.audio_on_mac ? "Desk audio: recorded on the Pi again" : "Desk audio: recorded straight to the Mac (Ableton). The Pi keeps no desk channels for this show."));
 };
 $("#watchbtn").onclick = openWatch;
 // Keyboard (a laptop running the show): 1-9 = cut to that camera, B = back, L = logo now, M / A / S = manual / auto / smart. Ignored while typing
@@ -1086,7 +1081,6 @@ function render(){
   const d = S.director || {};
   // top bar
   for (const b of document.querySelectorAll("#modeseg button")) b.classList.toggle("on", b.dataset.m === modeNow());
-  { const ab = $("#audiomacbtn"); ab.textContent = S.audio_on_mac ? "Desk audio: straight to the Mac" : "Desk audio: on the Pi"; ab.classList.toggle("on", !!S.audio_on_mac); ab.disabled = !!S.show; }
   for (const b of $("#ctl").children) b.classList.toggle("on", b.dataset.v === S.control);
   const smart = $("#smartbtn"); smart.disabled = !S.smart_ok && S.control !== "smart";
   smart.title = S.smart_ok ? "follow whoever is playing (mixer channels)" : "needs the mixer multitrack levels and mixer channels set on the angles";
@@ -1416,8 +1410,8 @@ function showCardsHtml(shows){
     const vids = videoGroups(sh) || `<div class="frow"><span class="fn" style="color:var(--dim)">No video</span></div>`;
     const au = sh.audio
       ? `<div class="frow"><span class="fn">Multitrack audio package · ${sh.audio.channels} channels · ${sh.audio.size_gb} GB${sh.audio.gaps ? ` · <span class="warnred">${sh.audio.gaps} tiny gaps</span>` : ""}</span>${sh.audio.mac === "2tb" ? `<span class="fchip safe">On Computer ✓</span>` : sh.state === "copying" && sh.audio.pct ? `<span class="fchip copying">${sh.audio.pct}%</span>` : sh.audio.mac ? `<span class="fchip queued">On Computer</span>` : `<span class="fchip queued">on PI RECORD</span>`}</div>`
-      : sh.audio_on_mac ? `<div class="frow"><span class="fn" style="color:var(--dim)">Desk audio was recorded straight to the Mac (Ableton): nothing to move</span></div>`
-      : `<div class="frow"><span class="fn" style="color:var(--dim)">No multitrack audio recorded</span></div>`;
+      : sh.audio_on_mac ? `<div class="frow"><span class="fn" style="color:var(--dim)">This set\u2019s audio was recorded straight to the Mac: nothing to move</span></div>`
+      : `<div class="frow"><span class="fn" style="color:var(--dim)">No audio recorded: no audio interface sent any sound</span></div>`;
     const chip = {done: `<span class="fchip safe">On Computer ✓</span>`, copying: `<span class="fchip copying">${sh.first ? "going first" : "copying"}</span>`,
                   waiting: `<span class="fchip queued">${sh.first ? "next" : "waiting"}</span>`, mac: `<span class="fchip queued">On Computer</span>`, held: `<span class="fchip todo">not started</span>`}[sh.state] || "";
     const prio = sh.state !== "done" && sh.state !== "mac" && !(sh.first && sh.state === "copying") ? `<button class="btn go" data-prio="${esc(sh.id)}">Prioritize</button>` : "";

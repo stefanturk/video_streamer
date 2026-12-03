@@ -279,6 +279,11 @@ class MultitrackRecorder:
                 self._prune()
             except OSError as e:
                 self.log("multitrack: could not check for dead channels:", e)
+            try:
+                if self.folder:
+                    os.rmdir(self.folder)                  # only an EMPTY folder goes: no audio arrived, so there is nothing to keep or explain
+            except OSError:
+                pass
 
     def _prune(self):
         """After a NORMAL stop only (never a recording that stopped by itself or had a write error): channels nothing was plugged into go to

@@ -77,7 +77,7 @@ WATCHERS_MAX = 200
 WATCHER_ID = re.compile(r"w-[a-z0-9]{6,16}")
 AWAY_HIDE_S = 120.0       # a phone from last time that has not come this long after power-up leaves the strip, without a word
 MISSED_SHOWS_FORGET = 3   # shows in a row without a phone, then it is forgotten
-DEFAULTS = {"show": False, "live": False, "record_only": False, "audio_on_mac": False, "show_started": None, "output": "hdmi", "control": "auto", "band": None, "interval": 6.0, "silence_s": 4.0, "snapshot_every": 30,
+DEFAULTS = {"show": False, "live": False, "record_only": False, "show_started": None, "output": "hdmi", "control": "auto", "band": None, "interval": 6.0, "silence_s": 4.0, "snapshot_every": 30,
             "size": "1080p", "angles": {}, "backdrop_set": {}, "auto_backdrop": True, "logo_on": {}, "watch_access": "off", "audio_delay_ms": 0, "hdmi_force": False, "hdmi_mode": "auto", "usb_cam_port": None, "quiet_mute": True, "film_code": "", "film_no_code": False, "guests_open": True, "public_open": False, "film_open": False,
             "copy_paused": False,       # the Pause button for copying (2026-11-24)
             "sync_until": None,         # 2026-11-30: "Start syncing" was pressed at this time: sets that began before it may copy (None = nothing copies)
@@ -1026,7 +1026,6 @@ class App:
             nxt = self.s.get("next_set") or {}
             self._nudge = self._nudge_for(t0, nxt.get("band") or "")
             self.s.setdefault("sets", {})[setnames.stamp(t0)] = {
-                "audio_on_mac": bool(self.s.get("audio_on_mac")),     # 2026-12-02: the desk is recorded straight to the Mac (Ableton): nothing of it to move
                 "start": t0, "stop": None, "band": nxt.get("band") or "", "where": nxt.get("where") or "",
                 "cameras": {aid: a.get("name") or aid for aid, a in self.s["angles"].items()},
                 "audio": self._audio_of(self.audio_map())}           # 2026-12-02: the set keeps the channel list it was recorded with
@@ -1042,24 +1041,16 @@ class App:
             self._decide()
             self.changed.notify_all()                 # every phone hears record=true now, not at its next poll
 
-    def _audio_on_mac_now(self) -> bool:
-        """This show's desk audio goes straight to the Mac: the Pi records no multitrack and does not complain about missing desk audio."""
-        st = (self.s.get("sets") or {}).get(setnames.stamp(self._show_t0)) if self._show_t0 is not None else None
-        return bool(st.get("audio_on_mac")) if st else bool(self.s.get("audio_on_mac"))
-
-    def set_audio_on_mac(self, on: bool):
-        """The next show's desk audio is recorded straight to the Mac (Ableton) and the Pi's aux USB only feeds the lights and the stream.
-        Between shows only: a show keeps the answer it started with."""
-        with self.lock:
-            if self.s["show"]:
-                raise ValueError("stop the show first: this is decided when it starts")
-            self.s["audio_on_mac"] = bool(on); self._save()
-            self.log("audio_on_mac", on=bool(on))
-
     def _start_multitrack(self):
-        """The desk's channels go beside the video, in "<show> Audio" of the show being recorded. Also the way back after a restart."""
+        """The audio interface's channels go beside the video, in "<show> Audio" of the show being recorded. Also the way back after a
+        restart. Always started: it only makes files when audio arrives (the mixer's channels, or a 2-channel input's pair), so with
+        nothing plugged in there is nothing to record and nothing to complain about (2026-12-03, the owner: recording follows what is plugged in)."""
         self._mt_why = ""
-        if self.multitrack is not None and not self._audio_on_mac_now():
+        if self.multitrack is not None:
+            try:
+                self.multitrack.protect = tuple(audio_map_mod.stream_channels(self.audio_map()))     # the 50 dB check never trashes the stream pair
+            except Exception:
+                pass
             rec = getattr(self.engine, "recorder", None)
             base = getattr(rec, "dir", None) if getattr(rec, "show", None) else None     # the folder of THIS show, never an old one
             if base:
@@ -2157,7 +2148,9 @@ class App:
             cards.append({"id": show, "length_s": round(longest, 1) if longest else None, "lengths_differ": differs,
                           "send_held": show in (self.s.get("send_hold") or []),
                           "title": title, "when": setnames.title(t0) if t0 else show, "band": band, "where": where,
-                          "set": folder_name, "video": video, "audio": audio, "audio_on_mac": bool(st.get("audio_on_mac")), "status": status,
+                          "set": folder_name, "video": video, "audio": audio, "status": status,
+                          "audio_on_mac": bool(st.get("audio_on_mac")),     # only sets recorded before 2026-12-03 have it: their Files line says so
+
                           "state": state, "allowed": level > 0, "first": level == 2})
             if n_seen >= limit and state == "done":
                 cards[-1]["archive_only"] = True      # old and all on the computer: only the archive line shows it (files_view splits these off)
@@ -3449,7 +3442,7 @@ class App:
         ac = getattr(self, "_ac", None) or {"rx": None, "rx_at": now, "peaks": []}
         self._ac = ac
         out = {}
-        mt = self.multitrack if not self._audio_on_mac_now() else None        # desk audio goes to the Mac this show: nothing to look for here
+        mt = self.multitrack
         card, width = self._input_in_use()
         if card and width <= 2:
             mt = None                     # a 2-channel input (USB Aux): no mixer channels to wait for (2026-12-02)
@@ -3726,7 +3719,7 @@ class App:
                                "away": away, "hidden": away and self.now() - self._boot_t >= AWAY_HIDE_S})
             levels, no_signal = self._last_audio
             q = self._quiet()
-            return {"show": self.s["show"], "audio_on_mac": bool(self.s.get("audio_on_mac")), "live": self._streaming(), "record_only": bool(self.s.get("record_only")) and bool(self.s["show"]), "mode": self._mode(), "output": self.s["output"], "control": self.s["control"], "band": self.s["band"], "bands": sorted(self.assets), "naming": self._safe(self.naming_view) or {},
+            return {"show": self.s["show"], "live": self._streaming(), "record_only": bool(self.s.get("record_only")) and bool(self.s["show"]), "mode": self._mode(), "output": self.s["output"], "control": self.s["control"], "band": self.s["band"], "bands": sorted(self.assets), "naming": self._safe(self.naming_view) or {},
                     "has_logo": self._quiet() is not None, "angles": angles,
                     "sources": [{"id": x["id"], "kind": x["kind"], "name": x["name"], "quiet": x["id"] == (q or {}).get("id"),
                                  "in_set": x["id"] in self._backdrop_set()} for x in assets_mod.sources(self.assets, self.s["band"])],

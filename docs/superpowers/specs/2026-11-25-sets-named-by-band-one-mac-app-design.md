@@ -46,7 +46,7 @@ is updated to match this plan as step 0.
 2TB Storage/Band A Shows/2026-11-24 Venue A/              <Band> Shows / <date> <Where>
   2026-11-24 Venue A Video/   USB Camera.mp4  Front.mp4  Moto.mp4  (Front 2.mp4 for a second clip)
   2026-11-24 Venue A Audio/   11 KICK.wav … 32 ….wav  gaps.log
-  2026-11-24 Venue A Full Show (desk).wav                  USB 7+8, one stereo 24-bit WAV
+  2026-11-24 Venue A Full Show Audio Stream.wav            the stream pair (2026-12-03: was "Full Show (desk).wav"), one stereo 24-bit WAV
   show.json
 ```
 **The set folder:**

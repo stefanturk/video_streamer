@@ -18,8 +18,8 @@ SHOW = {"v": 1, "id": "20261124-214024", "set": "2026-11-24 Venue A", "band": "R
         "files": {"usb.ts": {"to": "Video/USB camera.mp4", "kind": "camera", "remux": True},
                   "Phones/pixel-8a/VS_1.mp4": {"to": "Video/Front.mp4", "kind": "phone"},
                   "A Audio/Ch11.wav": {"to": "Audio/11 KICK.wav", "kind": "channel", "usb": 11},
-                  "A Audio/Ch07.wav": {"to": "Full Show (desk).wav", "kind": "mix", "side": "L"},
-                  "A Audio/Ch08.wav": {"to": "Full Show (desk).wav", "kind": "mix", "side": "R"},
+                  "A Audio/Ch07.wav": {"to": "Full Show Audio Stream.wav", "kind": "mix", "side": "L"},
+                  "A Audio/Ch08.wav": {"to": "Full Show Audio Stream.wav", "kind": "mix", "side": "R"},
                   "vs-manifest.json": {"to": ".video_streamer/vs-manifest.json", "kind": "note"}},
         "direct": {"moto/VS_2.mp4": {"to": "Video/Moto.mp4", "kind": "phone"}}}
 
@@ -80,12 +80,27 @@ class FilerTests(unittest.TestCase):
         r = os.path.join(self.inbox, "20261124-214024", "A_Audio__Ch08.wav"); mono(r, -5)
         self.receive("20261124-214024", "A_Audio__Ch08.wav", path=r)
         self.f.file_all(self.recs)
-        out = self.at("2026-11-24 Venue A Full Show (desk).wav")
+        out = self.at("2026-11-24 Venue A Full Show Audio Stream.wav")
         with wave.open(out) as w:
             self.assertEqual((2, 3, 48000, 1000), (w.getnchannels(), w.getsampwidth(), w.getframerate(), w.getnframes()))
             fr = w.readframes(1)
         self.assertEqual((1000).to_bytes(3, "little", signed=True) + (-5).to_bytes(3, "little", signed=True), fr)
         self.assertFalse(os.path.exists(l)); self.assertTrue(self.recs[tl]["filed"]); self.assertEqual(out, self.recs[tl]["dest"])
+
+    def test_stream_channels_the_usb_camera_already_carries_are_kept_out_of_sight_and_make_no_full_show(self):
+        """2026-12-03 (one copy of the stream): show.json marks them carried; they go under .video_streamer/stream, no Full Show file."""
+        j = json.loads(json.dumps(SHOW))
+        for ch in ("07", "08"):
+            j["files"][f"A Audio/Ch{ch}.wav"] = {"to": f".video_streamer/stream/Ch{ch}.wav", "kind": "note", "carried": True}
+        self.show_json(j)
+        os.makedirs(os.path.join(self.inbox, "20261124-214024"), exist_ok=True)
+        for ch in ("07", "08"):
+            p = os.path.join(self.inbox, "20261124-214024", f"A_Audio__Ch{ch}.wav"); mono(p, 7)
+            self.receive("20261124-214024", f"A_Audio__Ch{ch}.wav", path=p)
+        self.f.file_all(self.recs)
+        self.assertTrue(os.path.isfile(self.at(".video_streamer", "stream", "Ch07.wav")))
+        self.assertTrue(os.path.isfile(self.at(".video_streamer", "stream", "Ch08.wav")))
+        self.assertFalse(os.path.exists(self.at("2026-11-24 Venue A Full Show Audio Stream.wav")))
 
     def test_a_one_channel_show_mix_becomes_a_full_show_heard_on_both_sides(self):
         """2026-12-02: the shared channel list allows a show mix of one channel; show.json then names it side "M"."""
@@ -95,7 +110,7 @@ class FilerTests(unittest.TestCase):
         m = os.path.join(self.inbox, "20261124-214024", "A_Audio__Ch07.wav"); mono(m, 1000)
         t = self.receive("20261124-214024", "A_Audio__Ch07.wav", path=m)
         self.f.file_all(self.recs)
-        out = self.at("2026-11-24 Venue A Full Show (desk).wav")
+        out = self.at("2026-11-24 Venue A Full Show Audio Stream.wav")
         with wave.open(out) as w:
             self.assertEqual(2, w.getnchannels()); fr = w.readframes(1)
         self.assertEqual((1000).to_bytes(3, "little", signed=True) * 2, fr)
@@ -120,7 +135,7 @@ class FilerTests(unittest.TestCase):
         tl = self.receive("20261124-214024", "A_Audio__Ch07.wav", path=os.path.join(d, "A_Audio__Ch07.wav"))
         self.receive("20261124-214024", "A_Audio__Ch08.wav", path=os.path.join(d, "A_Audio__Ch08.wav"))
         self.f.file_all(self.recs)
-        out = self.at("2026-11-24 Venue A Full Show (desk).wav"); self.assertTrue(os.path.isfile(out))
+        out = self.at("2026-11-24 Venue A Full Show Audio Stream.wav"); self.assertTrue(os.path.isfile(out))
         again = os.path.join(d, "A_Audio__Ch07.wav"); mono(again, 1000)
         t2 = self.receive("20261124-214024", "A_Audio__Ch07.wav", path=again)
         self.f.file_all(self.recs)
@@ -376,7 +391,7 @@ class AgreesWithThePiTests(unittest.TestCase):
         names = ["11 KICK", "12 SNARE", "13 OH L", "14 OH R", "15 BASS DI", "16 CH 6"]
         for n in names:
             mono(os.path.join(s, "2026-11-24 Venue A Audio", n + ".wav"), 1, frames=48000)
-        with wave.open(os.path.join(s, "2026-11-24 Venue A Full Show (desk).wav"), "wb") as w:
+        with wave.open(os.path.join(s, "2026-11-24 Venue A Full Show Audio Stream.wav"), "wb") as w:
             w.setnchannels(2); w.setsampwidth(3); w.setframerate(48000); w.writeframes(b"\0" * 6 * 48000)
         code = ("import json,sys; sys.path.insert(0, sys.argv[1]); from fcpkit.project import discover_show_folder as d; r=d(sys.argv[2]);"
                 "print(json.dumps({k: r[k] for k in ('video_dir','stem_dir','northstar')} | {'videos': len(r['videos']), 'stems': len(r['stems'])}))")
@@ -385,7 +400,7 @@ class AgreesWithThePiTests(unittest.TestCase):
         got = json.loads(r.stdout.strip().splitlines()[-1])
         self.assertTrue(got["video_dir"].endswith("2026-11-24 Venue A Video")); self.assertEqual(3, got["videos"])
         self.assertTrue(got["stem_dir"].endswith("2026-11-24 Venue A Audio")); self.assertEqual(len(names), got["stems"])
-        self.assertTrue(got["northstar"].endswith("Full Show (desk).wav"))
+        self.assertTrue(got["northstar"].endswith("Full Show Audio Stream.wav"))
         code = "import sys; sys.path.insert(0, sys.argv[1]); from matching import normalize; print('|'.join(normalize(n) for n in sys.argv[2:]))"
         r = subprocess.run([sys.executable, "-c", code, os.path.abspath(al)] + [n + ".wav" for n in names], capture_output=True, text=True, timeout=60)
         self.assertEqual("kick|snare|oh l|oh r|bass di|ch 6", r.stdout.strip(), r.stderr[-300:])

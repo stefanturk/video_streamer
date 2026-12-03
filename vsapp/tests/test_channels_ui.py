@@ -200,6 +200,26 @@ class Screen(unittest.TestCase):
         p.wait_for_function("SRV.saves.length === 1")
         self.assertEqual(self.srv(p)["saves"][0]["device"], "Scarlett 2i2 USB")
 
+    def test_swap_left_right_on_a_two_channel_input(self):
+        m = dict(am.defaults(), rev=1, device="USB Aux", in_use="USB Aux", channels=2, names={},
+                 groups={"mixes": [1, 2], "inputs": [], "drums": []}, roles={"stream": [1, 2], "beat": [1, 2]})
+        aux = {"listed": True, "preferred": "USB Aux", "cards": [
+            DEVICES["cards"][0], {"name": "USB Aux", "channels": 2, "dongles": 2, "label": "USB Aux (2 dongles, stereo)",
+                                  "preferred": True, "in_use": True}]}
+        p = self.open(devices=aux, m=m)
+        self.assertIn("USB Aux (2 dongles, stereo)", p.inner_text("#ch [data-card]"))
+        p.evaluate("SRV.streamOk = false")
+        self.tap(p, "[data-act=swap]")
+        self.assertEqual(self.srv(p)["saves"], [])                       # it changes what viewers hear: asks first
+        p.evaluate("SRV.streamOk = true")
+        self.tap(p, "[data-act=swap]")
+        p.wait_for_function("SRV.saves.length === 1")
+        self.assertEqual(self.srv(p)["map"]["roles"], {"stream": [2, 1], "beat": [2, 1]})
+
+    def test_no_swap_on_the_mixer(self):
+        p = self.open()
+        self.assertEqual(p.locator("#ch [data-act=swap]").count(), 0)
+
     def test_a_picked_card_that_is_away_is_said(self):
         m = dict(am.defaults(), rev=1, device="Scarlett 2i2 USB")
         p = self.open(devices={"listed": True, "preferred": "Scarlett 2i2 USB", "cards": [DEVICES["cards"][0]]}, m=m)

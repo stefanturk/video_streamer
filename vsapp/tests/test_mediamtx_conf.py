@@ -41,6 +41,23 @@ class RenderTests(unittest.TestCase):
         self.assertIn('password: "p\\"w"', out)
         self.assertTrue(out.startswith("a: 1\nwebrtcICEServers2:\n- url")); self.assertTrue(out.endswith("authInternalUsers:\n- user: any\n"))
 
+    LIST = "x: 1\nwebrtcIPsFromInterfacesList: [eth0, wlan0]\ny: 2\n"
+
+    def test_with_a_cable_up_the_picture_goes_over_the_cable_only(self):
+        # 2026-12-03: a viewer whose browser has a second address on the Wi-Fi network was routed over the Pi's own Wi-Fi radio, which
+        # could not carry ~10 Mbps per viewer ("reader is too slow, discarding 80 frames" every second, choppy picture and sound)
+        r = load_render()
+        self.assertEqual("x: 1\nwebrtcIPsFromInterfacesList: [eth0]\ny: 2\n", r.prefer_cable(self.LIST, True))
+
+    def test_without_a_cable_the_wifi_stays_offered(self):
+        r = load_render()                                                   # a Pi on Wi-Fi alone has no other way to be reached
+        self.assertEqual(self.LIST, r.prefer_cable(self.LIST, False))
+        self.assertEqual("nothing here\n", r.prefer_cable("nothing here\n", True))
+
+    def test_the_cable_check_never_raises(self):
+        r = load_render()
+        self.assertIn(r.cable_up("no-such-interface"), (False,))
+
     def test_no_servers_leaves_the_file_alone(self):
         self.assertEqual(self.BASE, load_render().render(self.BASE, []))
 

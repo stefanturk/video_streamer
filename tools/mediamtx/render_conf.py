@@ -25,9 +25,28 @@ def render(base: str, servers: list) -> str:
     return base.replace(MARK, "\n".join(lines), 1)
 
 
+LIST = "webrtcIPsFromInterfacesList: [eth0, wlan0]"
+
+
+def cable_up(iface: str = "eth0") -> bool:
+    """True when this machine's Ethernet has a link (never raises: a machine without that interface just has no cable)."""
+    try:
+        with open(f"/sys/class/net/{iface}/carrier") as f:
+            return f.read().strip() == "1"
+    except Exception:
+        return False
+
+
+def prefer_cable(base: str, cable: bool) -> str:
+    """With a cable up, offer viewers only the Ethernet address. 2026-12-03: a browser with a second address on the Wi-Fi network was
+    routed over the Pi's own Wi-Fi radio, which could not carry ~10 Mbps a viewer (MediaMTX: "reader is too slow, discarding 80 frames"
+    every second: choppy picture and sound). A Pi without a cable keeps Wi-Fi: it is its only way to be reached."""
+    return base.replace(LIST, "webrtcIPsFromInterfacesList: [eth0]", 1) if cable and LIST in base else base
+
+
 def main(argv) -> int:
     base_path, out_path = argv[1], argv[2]
-    base = open(base_path).read()
+    base = prefer_cable(open(base_path).read(), cable_up())
     text = base
     try:
         cred = turn.load_credentials()

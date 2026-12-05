@@ -199,6 +199,16 @@ class BackgroundTests(unittest.TestCase):
         self.assertTrue(launcher.new_viewer(W("http://host.local/"), create=make))
         self.assertEqual("http://host.local/watch", made[0][1]["url"]); self.assertNotIn("js_api", made[0][1])
 
+    def test_share_camera_and_screen_open_the_control_rooms_guest_pages_in_safari(self):
+        class W:
+            def __init__(self, u): self.u = u
+            def get_current_url(self): return self.u
+        ran = []
+        self.assertFalse(launcher.share_in_safari(W(None), "/film", run=ran.append)); self.assertEqual([], ran)
+        self.assertTrue(launcher.share_in_safari(W("http://host.local/"), "/film", run=ran.append))
+        self.assertTrue(launcher.share_in_safari(W("http://host.local/"), "/share", run=ran.append))
+        self.assertEqual([["open", "-a", "Safari", "http://host.local/film"], ["open", "-a", "Safari", "http://host.local/share"]], ran)
+
     def test_the_window_does_not_start_a_second_receiver_when_one_answers(self):
         started = []
         s = launcher.Services(tempfile.mkdtemp(), popen=lambda cmd, **k: started.append(cmd) or type("P", (), {"poll": lambda self: 0})(),

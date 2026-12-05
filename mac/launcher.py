@@ -468,28 +468,46 @@ def make_start(run_here, opener=urllib.request.urlopen):
                    lambda url: P.looks_like(url, P.video_state, opener=opener), run_here, "the show")
 
 
-def viewer_url(current) -> str:
-    """The Viewer page (/watch) of the control room this window is showing: same address, plain http. "" while the window is
-    still on the start page (nothing to watch yet) or on anything that is not the control room."""
+def page_url(current, path: str) -> str:
+    """`path` on the control room this window is showing (same address, same scheme). "" while the window is still on the
+    start page (no control room yet) or on anything that is not one."""
     try:
         u = urllib.parse.urlsplit(str(current or ""))
     except ValueError:
         return ""
     if u.scheme not in ("http", "https") or not u.netloc:
         return ""
-    return "%s://%s/watch" % (u.scheme, u.netloc)
+    return "%s://%s%s" % (u.scheme, u.netloc, path)
+
+
+def viewer_url(current) -> str:
+    return page_url(current, "/watch")
+
+
+def _current(window) -> str:
+    try:
+        return window.get_current_url()
+    except Exception:
+        return ""
 
 
 def new_viewer(window, create=None) -> bool:
     """Window menu > New Viewer Window: another app window on /watch, for a second monitor. No js_api: the page gets no bridge into the app."""
     import webview
-    try:
-        url = viewer_url(window.get_current_url())
-    except Exception:
-        url = ""
+    url = viewer_url(_current(window))
     if not url:
         return False
     (create or webview.create_window)(APP_NAME + " Viewer", url=url, width=1280, height=720, min_size=(480, 270))
+    return True
+
+
+def share_in_safari(window, path: str, run=None) -> bool:
+    """Window menu > Share This Mac's Camera / Screen: the control room's guest page (/film or /share) in Safari. The page needs a real
+    browser: Safari asks for the camera or screen itself, and it is the one that works with the show's own certificate."""
+    url = page_url(_current(window), path)
+    if not url:
+        return False
+    (run or subprocess.Popen)(["open", "-a", "Safari", url])
     return True
 
 
@@ -517,7 +535,10 @@ def main(argv: list) -> int:
         win = webview.create_window(APP_NAME, html=_shared().page(APP_NAME), js_api=start, width=1280, height=860, min_size=(800, 560))
         start.attach(win)
         from webview.menu import Menu, MenuAction
-        webview.start(menu=[Menu("Window", [MenuAction("New Viewer Window", lambda: new_viewer(win))])])
+        webview.start(menu=[Menu("Window", [
+            MenuAction("New Viewer Window", lambda: new_viewer(win)),
+            MenuAction("Share This Mac's Camera (Safari)", lambda: share_in_safari(win, "/film")),
+            MenuAction("Share This Mac's Screen (Safari)", lambda: share_in_safari(win, "/share"))])])
     finally:
         local.stop()
     return 0

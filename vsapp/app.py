@@ -616,7 +616,14 @@ class App:
         return bool(self.s["show"])
 
     def _kept_out(self) -> set:
-        return {aid for aid, a in self.s["angles"].items() if not a.get("enabled", True) or a.get("guest") or self._either_now(a)}   # guests: never auto
+        # guests are never picked by auto unless the iPad put them "in rotation" (a guest who props the phone somewhere steady)
+        return {aid for aid, a in self.s["angles"].items() if not a.get("enabled", True) or (a.get("guest") and not self._in_rotation(a)) or self._either_now(a)}
+
+    @staticmethod
+    def _in_rotation(a: dict) -> bool:
+        """A guest the director may pick on its own. Tagged with an instrument (a["instruments"], set by the people tagging, not built yet)
+        puts them in, and that cannot be switched off while anyone is tagged."""
+        return bool(a.get("guest")) and (bool(a.get("in_rotation")) or bool(a.get("instruments")))
 
     def _reply(self, aid: str, server_ip: str, cmds: List[dict]) -> dict:
         a = self.s["angles"][aid]
@@ -809,6 +816,9 @@ class App:
                 a["screen_role"] = fields["screen_role"]
             if "unlimited" in fields and a.get("guest"):
                 a["unlimited"] = bool(fields["unlimited"])  # a guest the director lets stay on the big screen as long as they like
+            if "in_rotation" in fields and a.get("guest"):
+                a["in_rotation"] = bool(fields["in_rotation"])     # a guest the director may pick on its own (not Feature me, not unlimited time)
+                self.director.set_kept_out(self._kept_out())
             if "stream_mode" in fields and not a.get("guest") and not a.get("screen"):
                 if fields["stream_mode"] not in STREAM_MODES:
                     raise ValueError("stream_mode must be both, either or record_only")
@@ -3754,6 +3764,7 @@ class App:
                 away = v is None and not a.get("guest") and not a.get("usb")     # a phone from last time, not here (yet) this power-up
                 angles.append({"id": aid, "name": a["name"], "kind": "guest" if a.get("guest") else "usb" if a.get("usb") else "phone", "port": a["port"],
                                "guest": bool(a.get("guest")), "remote": bool(a.get("remote")), "unlimited": bool(a.get("unlimited")),
+                               "in_rotation": self._in_rotation(a), "rotation_locked": bool(a.get("guest")) and bool(a.get("instruments")),
                                "screen": bool(a.get("screen")), "screen_role": a.get("screen_role") if a.get("screen") else None,
                                "rec_only": self._rec_only(a),
                                "audio_channels": a["audio_channels"], "enabled": a.get("enabled", True), "stream_mode": a.get("stream_mode") or ("both" if a.get("enabled", True) else "record_only"),

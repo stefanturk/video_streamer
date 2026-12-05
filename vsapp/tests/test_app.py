@@ -3013,6 +3013,24 @@ class GuestTests(unittest.TestCase):
         self.app.set_angle("guest-zz99", {"unlimited": False})
         self.assertFalse(self.app.report(guest("guest-zz99", model="Bo"), "1.2.3.4")["unlimited"])
 
+    def test_a_guest_is_kept_out_of_auto_until_put_in_rotation_and_that_is_separate_from_unlimited(self):
+        self.app.report(guest(), "1.2.3.4")
+        self.assertIn("guest-ab12", self.app._kept_out())
+        self.app.set_angle("guest-ab12", {"in_rotation": True})
+        self.assertNotIn("guest-ab12", self.app._kept_out())
+        ang = {x["id"]: x for x in self.app.state()["angles"]}["guest-ab12"]
+        self.assertEqual((True, False, False), (ang["in_rotation"], ang["unlimited"], ang["rotation_locked"]))
+        self.app.set_angle("guest-ab12", {"unlimited": True, "in_rotation": False})
+        self.assertIn("guest-ab12", self.app._kept_out()); self.assertTrue(self.app.report(guest(), "1.2.3.4")["unlimited"])
+
+    def test_a_guest_tagged_with_an_instrument_is_in_rotation_and_cannot_be_switched_out(self):
+        self.app.report(guest(), "1.2.3.4")
+        self.app.s["angles"]["guest-ab12"]["instruments"] = ["drums"]
+        self.app.set_angle("guest-ab12", {"in_rotation": False})
+        self.assertNotIn("guest-ab12", self.app._kept_out())
+        ang = {x["id"]: x for x in self.app.state()["angles"]}["guest-ab12"]
+        self.assertEqual((True, True), (ang["in_rotation"], ang["rotation_locked"]))
+
     def test_an_unlimited_guest_is_still_cut_when_the_ipad_cuts_away_and_then_waits_nothing(self):
         self.app.report(guest(), "1.2.3.4"); self.app.set_angle("guest-ab12", {"unlimited": True})
         self.app.report(guest(feature=True), "1.2.3.4"); self.app.pick("a")

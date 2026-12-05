@@ -188,7 +188,7 @@ body{display:grid;grid-template-columns:clamp(150px,15vw,210px) minmax(0,1fr) cl
 .qrtitle{font-weight:700;font-size:18px;margin-bottom:10px}
 .qr{background:#fff;border-radius:8px;width:100%;max-width:260px;margin:0 auto;aspect-ratio:1}
 .qr svg{display:block;width:100%;height:100%}
-.qrurl{font:600 15px ui-monospace,Menlo,monospace;margin:10px 0 4px;word-break:break-all;-webkit-user-select:all;user-select:all}
+.qrurl{display:block;font:600 15px -apple-system,system-ui,sans-serif;margin:10px 0 4px;color:inherit;text-decoration:underline}
 .addr{font:700 20px ui-monospace,Menlo,monospace;padding:10px 12px;background:var(--panel2);border-radius:10px;margin-top:8px;-webkit-user-select:all;user-select:all}
 /* 2026-11-30: the Files sheet: what is copying now, then the sets */
 .folder{margin:16px 0 4px;font-weight:800;font-size:12px;letter-spacing:.08em;color:var(--dim)}
@@ -1193,7 +1193,7 @@ function qrSvg(url){
   try { const q = qrcode(0, "M"); q.addData(url); q.make(); return q.createSvgTag({cellSize: 6, margin: 4, scalable: true}); } catch (e) { return ""; }
 }
 function qrCard(title, sub, url){
-  return `<div class="qrcard"><div class="qrtitle">${esc(title)}</div><div class="qr">${qrSvg(url)}</div><div class="qrurl">${esc(url)}</div><div class="hint">${sub}</div></div>`;
+  return `<div class="qrcard"><div class="qrtitle">${esc(title)}</div><div class="qr">${qrSvg(url)}</div><a class="qrurl" href="${esc(url)}" target="_blank" rel="noopener">Play on this device</a><div class="hint">${sub}</div></div>`;
 }
 // The shared channel list's names for the angle sheet's mixer channels: read once, again when the Sound sheet saves.
 let _chNames = null;
@@ -1279,7 +1279,7 @@ async function openWatch(){
       const go = n ? n.video : ((r.video || [])[0] || r.watch[0]);
       const tabs = nets.length > 1 ? `<div class="seg" id="nettabs" style="display:flex;margin-bottom:8px">${nets.map((x, i) => `<button data-i="${i}" class="${i === cur ? "on" : ""}">${esc(x.name)}</button>`).join("")}</div>
         <div class="hint" style="margin-bottom:6px">The Pi is on ${nets.length} networks. Pick the one the phone is on.</div>` : "";
-      $("#qrs").innerHTML = tabs + qrCard(n && nets.length > 1 ? `Scan to film or watch on ${n.name}` : "Scan to film or watch", hint, go);
+      $("#qrs").innerHTML = tabs + qrCard(n && n.name && n.name !== "This network" ? `Scan to film or watch on ${n.name}` : "Scan to film or watch", hint, go);
       const t = $("#nettabs"); if (t) t.onclick = e => { const b = e.target.closest("button[data-i]"); if (!b) return; cur = +b.dataset.i; try { sessionStorage.setItem("vs_net", cur); } catch (x) {} draw(); };
     };
     draw();

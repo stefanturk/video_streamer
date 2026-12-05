@@ -416,6 +416,16 @@ class AppTests(unittest.TestCase):
         self.assertEqual("safe", next(f for f in self._view()["files"] if f["id"] == 1)["state"])
         self.assertEqual((2, 10.0), (self.app.files_view()["unsafe_files"], self.app.files_view()["unsafe_gb"]))
 
+    def test_files_view_fast_skips_the_scan_and_says_sets_are_still_loading_then_reuses_the_last_scan(self):
+        calls = []
+        real = self.app.shows_view
+        self.app.shows_view = lambda *a, **k: calls.append(1) or real(*a, **k)
+        j = self.app.files_view(fast=True)
+        self.assertEqual(([], True, 0), (j["shows"], j["shows_pending"], len(calls)))          # nothing scanned yet: empty, flagged
+        self.app.files_view()                                                                # the full look scans once
+        j = self.app.files_view(fast=True)
+        self.assertEqual((False, 1), (j["shows_pending"], len(calls)))                       # the fast look reuses it and does not scan
+
     def test_files_view_says_how_many_guest_videos_came_in_for_this_show(self):
         self.assertEqual({"count": 0, "show": None}, self.app.files_view()["guest_videos"])         # no drive, no show: quietly nothing
         class U:

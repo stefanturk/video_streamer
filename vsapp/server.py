@@ -355,7 +355,7 @@ def make_handler(app):
                 code, obj = up.status((q.get("token") or [""])[0], self._ip())
                 return self._send(code, obj)
             if path == "/api/files":
-                return self._send(200, app.files_view())
+                return self._send(200, app.files_view(fast=urllib.parse.parse_qs(self.path.partition("?")[2]).get("fast") == ["1"]))
             if path == "/api/shows":
                 return self._send(200, {"shows": app.past_shows()})
             if path == "/api/audio_map":              # the Channels screen (group 3 step 4): the shared list, through the lights if they run

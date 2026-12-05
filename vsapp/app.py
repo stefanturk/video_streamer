@@ -2742,13 +2742,22 @@ class App:
                         "pct": pct or 0, "bps": getattr(self, "_mac_bps", None), "eta_s": None, "file": f"file {sd.get('n')} of {sd.get('of')}"})
         return out
 
-    def files_view(self) -> dict:
-        """Everything the Files sheet and the Show over checklist need: per phone, each file with where it is, and what blocks it."""
+    def files_view(self, fast: bool = False) -> dict:
+        """Everything the Files sheet and the Show over checklist need: per phone, each file with where it is, and what blocks it.
+        fast=True (the sheet's first look): skips the slow scan of every recorded file and uses the last scan's sets, or none yet
+        ("shows_pending": true); the sheet then asks again without it."""
         guest_videos = self._guest_videos()                   # a directory listing on the USB drive: never while holding the lock
-        try:
-            shows = self.shows_view()
-        except Exception as e:                                # the cards must never break the Files sheet
-            print("shows_view error:", e, flush=True); shows = []
+        pending = False
+        if fast:
+            shows = getattr(self, "_shows_last", None)
+            pending = shows is None
+            shows = shows or []
+        else:
+            try:
+                shows = self.shows_view()
+                self._shows_last = shows
+            except Exception as e:                            # the cards must never break the Files sheet
+                print("shows_view error:", e, flush=True); shows = []
         with self.lock:
             phones, n_unsafe, b_unsafe = [], 0, 0
             for aid, a in sorted(self.s["angles"].items(), key=lambda kv: kv[1].get("order", 0)):
@@ -2769,8 +2778,9 @@ class App:
                     "show": bool(self.s["show"]),
                     "guest_videos": guest_videos, "sending": self.send_view(),
                     "drives": self.drives_view(),
-                    "pi_record": self._pi_record_state(), "shows": [c for c in shows if not c.get("archive_only")], "archive": self._archive_view(shows), "deleted": self.deleted_view(),
-                    "activity": self.activity_view(), "auto_copy": bool(self.s.get("auto_copy")), "now": self._now_view(shows), "naming": self.naming_view()}
+                    "pi_record": self._pi_record_state(), "shows": [c for c in shows if not c.get("archive_only")], "archive": (self._archive_view(shows) if not fast else [dict(v) for k, v in sorted(self.s.get("archive", {}).items(), reverse=True)]), "deleted": self.deleted_view(),
+                    "activity": self.activity_view(), "auto_copy": bool(self.s.get("auto_copy")), "now": self._now_view(shows), "naming": self.naming_view(),
+                    "shows_pending": pending}
 
     ARCHIVE_KEEP = 300                               # shows the archive remembers (a line each: title, date, length, file names)
 

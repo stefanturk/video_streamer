@@ -202,9 +202,18 @@ def share_key(state: str = HELPER_STATE) -> str:
     return k
 
 
+BG_REL = os.path.join("Contents", "Library", "LoginItems", APP_NAME + " Background.app")
+
+
+def background_app(app: str) -> str:
+    """The small receiver app inside the bundle (its own bundle id, so the Dock icon still opens a window); the app itself on an old build."""
+    h = os.path.join(app, BG_REL)
+    return h if os.path.isdir(h) else app
+
+
 def login_plist(app: str) -> str:
-    """The login agent: it opens the real app (in the background, a new instance) so macOS asks the APP for the 2TB, once."""
-    args = ["/usr/bin/open", "-n", "-g", "-j", "-a", app, "--args", "--background"]
+    """The login agent: it opens the background receiver app (a new instance, no window) so macOS asks an APP for the 2TB, once."""
+    args = ["/usr/bin/open", "-n", "-g", "-j", "-a", background_app(app), "--args", "--background"]
     arr = "".join(f"<string>{a}</string>" for a in args)
     return ('<?xml version="1.0" encoding="UTF-8"?>\n<!DOCTYPE plist PUBLIC "-//Apple//DTD PLIST 1.0//EN" '
             '"http://www.apple.com/DTDs/PropertyList-1.0.dtd">\n<plist version="1.0"><dict>\n'

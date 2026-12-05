@@ -175,6 +175,13 @@ class BackgroundTests(unittest.TestCase):
         self.assertIn("<string>/Applications/Video Streamer.app</string>", p); self.assertIn("<string>--background</string>", p)
         self.assertIn("<key>RunAtLoad</key><true/>", p)
 
+    def test_the_login_agent_opens_the_background_app_inside_the_bundle_not_the_main_app(self):
+        app = tempfile.mkdtemp() + "/Video Streamer.app"
+        bg = os.path.join(app, launcher.BG_REL); os.makedirs(bg)
+        self.assertIn("<string>%s</string>" % bg, launcher.login_plist(app))
+        self.assertNotIn("<string>%s</string>" % app, launcher.login_plist(app))      # same bundle id as the window app = no window on a Dock click
+        self.assertIn("<string>/x/Video Streamer.app</string>", launcher.login_plist("/x/Video Streamer.app"))   # old build: falls back
+
     def test_the_window_does_not_start_a_second_receiver_when_one_answers(self):
         started = []
         s = launcher.Services(tempfile.mkdtemp(), popen=lambda cmd, **k: started.append(cmd) or type("P", (), {"poll": lambda self: 0})(),

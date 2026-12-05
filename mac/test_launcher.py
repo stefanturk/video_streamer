@@ -170,9 +170,10 @@ class BackgroundTests(unittest.TestCase):
             self.assertEqual(k, open(os.path.join(d, sub, "key")).read().strip())
 
     def test_the_login_agent_opens_the_real_app_so_macos_asks_the_app_for_the_2tb(self):
-        p = launcher.login_plist("/Applications/Video Streamer.app")
+        app = tempfile.mkdtemp() + "/Video Streamer.app"                   # an old build: no background app inside, so the agent opens the app itself
+        p = launcher.login_plist(app)
         self.assertIn("<string>/usr/bin/open</string>", p); self.assertIn("<string>-n</string>", p)
-        self.assertIn("<string>/Applications/Video Streamer.app</string>", p); self.assertIn("<string>--background</string>", p)
+        self.assertIn("<string>%s</string>" % app, p); self.assertIn("<string>--background</string>", p)
         self.assertIn("<key>RunAtLoad</key><true/>", p)
 
     def test_the_login_agent_opens_the_background_app_inside_the_bundle_not_the_main_app(self):
@@ -181,6 +182,22 @@ class BackgroundTests(unittest.TestCase):
         self.assertIn("<string>%s</string>" % bg, launcher.login_plist(app))
         self.assertNotIn("<string>%s</string>" % app, launcher.login_plist(app))      # same bundle id as the window app = no window on a Dock click
         self.assertIn("<string>/x/Video Streamer.app</string>", launcher.login_plist("/x/Video Streamer.app"))   # old build: falls back
+
+    def test_the_viewer_window_opens_the_watch_page_of_the_control_room_in_view(self):
+        self.assertEqual("http://host.local/watch", launcher.viewer_url("http://host.local/"))
+        self.assertEqual("http://192.168.8.161:9200/watch", launcher.viewer_url("http://192.168.8.161:9200/anything?x=1"))
+        for nothing in (None, "", "about:blank", "data:text/html,hi", "file:///x"):
+            self.assertEqual("", launcher.viewer_url(nothing))             # still on the start page: nothing to watch yet
+
+    def test_new_viewer_makes_a_window_with_no_bridge_only_when_there_is_a_control_room(self):
+        made = []
+        class W:
+            def __init__(self, u): self.u = u
+            def get_current_url(self): return self.u
+        make = lambda *a, **k: made.append((a, k))
+        self.assertFalse(launcher.new_viewer(W(None), create=make)); self.assertEqual([], made)
+        self.assertTrue(launcher.new_viewer(W("http://host.local/"), create=make))
+        self.assertEqual("http://host.local/watch", made[0][1]["url"]); self.assertNotIn("js_api", made[0][1])
 
     def test_the_window_does_not_start_a_second_receiver_when_one_answers(self):
         started = []

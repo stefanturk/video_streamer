@@ -22,13 +22,13 @@ object RigHub {
     @Volatile var recSince = 0L
     /** Camera capture to the network, per frame, while streaming (null when not). */
     @Volatile var sendMeter: org.videostreamer.app.stream.LatencyMeter? = null
-    /** Epoch ms of the last answer from host.local; the screen says "connected" for 10 s after it. */
+    /** Epoch ms of the last answer from the Video Streamer server; the screen says "connected" for 10 s after it. */
     @Volatile var lastContactMs = 0L
     @Volatile var everConnected = false
     @Volatile var zoom = 1f
     /** Feature me is on (as the Pi sees it, or just pressed). */
     val featured = MutableStateFlow(false)
-    /** This camera is on the TVs right now (host.local says so), whoever put it there. */
+    /** This camera is on the TVs right now (the Video Streamer server says so), whoever put it there. */
     val onAir = MutableStateFlow(false)
     /** The Pi says a show is on (its record wish follows the show). null = not heard yet, or an old server. */
     val showOn = MutableStateFlow<Boolean?>(null)

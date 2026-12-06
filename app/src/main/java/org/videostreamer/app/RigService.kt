@@ -94,7 +94,7 @@ class RigService : LifecycleService() {
         val prefs = getSharedPreferences("vs", MODE_PRIVATE)
         val nsd = NsdFinder(this).also { it.start() }; finder = nsd
         uplink = Uplink(this, host, { prefs.getString("server", DEFAULT_SERVER) ?: DEFAULT_SERVER },
-            // no host.local (phones only, on a hotspot): a control room found by NSD, or the hotspot phone itself (the Wi-Fi gateway)
+            // no the Video Streamer server (phones only, on a hotspot): a control room found by NSD, or the hotspot phone itself (the Wi-Fi gateway)
             discovered = { nsd.found() + listOfNotNull(gatewayUrl()) },
             pinned = { if (Role.parse(prefs.getString(Role.PREF, null)) == Role.BOTH) "http://127.0.0.1:$HUB_PORT" else null },
         ).also { it.start() }
@@ -162,7 +162,7 @@ class RigService : LifecycleService() {
 
     /**
      * Send everything over wifi, even when that wifi has no internet (the venue). Otherwise Android routes our traffic to
-     * mobile data or a "better" network and host.local is never found.
+     * mobile data or a "better" network and the Video Streamer server is never found.
      */
     private fun useWifi() {
         if (wifiCallback != null) return
@@ -232,8 +232,8 @@ class RigService : LifecycleService() {
                     Action.StopStream -> { Log.w(TAG, "policy: stop stream $c"); RigHub.notice.value = "stream stopped (heat or battery)"; stopStream() }
                     Action.StopRecording -> { Log.w(TAG, "policy: stop recording $c"); RigHub.notice.value = "recording stopped (storage, heat or battery)"; recordLatch.tripped(); recorder?.stop() }
                 }
-                // host.local lost (walked off the Wi-Fi, Pi gone): keep recording. Someone will gather the phone and stop it by hand.
-                // Only a person stops a recording: swipe the app away (onTaskRemoved) or an explicit record=false from host.local.
+                // the Video Streamer server lost (walked off the Wi-Fi, Pi gone): keep recording. Someone will gather the phone and stop it by hand.
+                // Only a person stops a recording: swipe the app away (onTaskRemoved) or an explicit record=false from the Video Streamer server.
                 main.postDelayed(this, 5000)
             }
         }, 5000)
@@ -296,7 +296,7 @@ class RigService : LifecycleService() {
 
     /**
      * Swiping the app away ends the rig: stop the stream, close the 4K file, and only then stop the service (onDestroy
-     * releases the camera, which must outlive the file's finalize). host.local sees the phone go quiet and drops it.
+     * releases the camera, which must outlive the file's finalize). the Video Streamer server sees the phone go quiet and drops it.
      */
     override fun onTaskRemoved(rootIntent: Intent?) {
         super.onTaskRemoved(rootIntent)

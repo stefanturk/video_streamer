@@ -98,7 +98,7 @@ class MainActivity : Activity() {
             textSize = 20f; setTextColor(Color.WHITE); gravity = Gravity.CENTER; setPadding(16, 18, 16, 18)
             setOnLongClickListener { editDestination(); true }   // the only setting: where to send the stream
         }
-        // Red card, only when host.local cannot be reached: the one thing that needs a person to act
+        // Red card, only when the Video Streamer server cannot be reached: the one thing that needs a person to act
         warnCard = TextView(this).apply {
             textSize = 20f; setTextColor(Color.WHITE); gravity = Gravity.CENTER; setPadding(16, 22, 16, 22)
             setTypeface(typeface, android.graphics.Typeface.BOLD); background = rounded(Color.rgb(190, 20, 30)); visibility = View.GONE
@@ -237,8 +237,8 @@ class MainActivity : Activity() {
         getSystemService(android.hardware.SensorManager::class.java).unregisterListener(motion)
         scope?.cancel(); scope = null
         handler.removeCallbacks(tick)
-        // The rig keeps running when the app is left or the screen locks, so host.local can always reach the phone and Start Show
-        // starts it (0.15 turned the camera off here, and a locked phone dropped off host.local). Swipe the app away to end it.
+        // The rig keeps running when the app is left or the screen locks, so the Video Streamer server can always reach the phone and Start Show
+        // starts it (0.15 turned the camera off here, and a locked phone dropped off the Video Streamer server). Swipe the app away to end it.
     }
 
     /** Start and stop the camera and the control room for what this phone does (Camera / Control room / Both). */

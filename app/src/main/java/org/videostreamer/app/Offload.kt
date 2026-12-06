@@ -10,7 +10,7 @@ import java.net.HttpURLConnection
 import java.net.URL
 import java.security.MessageDigest
 
-/** One of our 4K files as reported to host.local. [sha] is known once we have hashed it; [pending] = still being written / unfinished. */
+/** One of our 4K files as reported to the Video Streamer server. [sha] is known once we have hashed it; [pending] = still being written / unfinished. */
 data class FileInfo(val id: Long, val name: String, val size: Long, val t: Long, val sha: String?, val pending: Boolean)
 data class UploadInfo(val id: Long, val name: String, val sent: Long, val size: Long, val state: String)
 /** What the Pi wants uploaded now: this file, to this url, with this single-use token. */

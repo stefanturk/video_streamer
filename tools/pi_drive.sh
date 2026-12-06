@@ -1,6 +1,6 @@
 #!/bin/bash
 # The Pi's recording drives: PI RECORD (a dedicated exFAT SSD, mounted by UUID with nofail) and drives lent by a guest.
-# RUNS ON THE PI. host.local calls it through sudo (one sudoers line, installed by `setup --apply`); the owner can run it by hand.
+# RUNS ON THE PI. the Video Streamer server calls it through sudo (one sudoers line, installed by `setup --apply`); the owner can run it by hand.
 # It never touches the SD card, the drive the Pi boots from, a Mac-format drive (the 2TB) or anything that is not on USB.
 #
 #   pi_drive.sh setup [--apply] [--user stefan]   print the fstab line for PI RECORD, the mkdir/mount commands and the sudoers line;
@@ -14,7 +14,7 @@
 #                                                 the confirmation the app makes from the drive's own UUID (checked again here)
 #   --dry-run (anywhere)                          print what it would do, change nothing
 #
-# The last line of every run is one line of JSON for host.local: {"ok": true, ...} or {"ok": false, "error": "..."}.
+# The last line of every run is one line of JSON for the Video Streamer server: {"ok": true, ...} or {"ok": false, "error": "..."}.
 # Tests: VS_FIXTURE_DIR=<dir> answers every question about the Pi from files in <dir> and always means --dry-run
 # (sudo drops the environment, so this cannot be used to fool a real run).
 set -euo pipefail

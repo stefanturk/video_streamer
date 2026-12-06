@@ -41,11 +41,11 @@ class AssetTests(unittest.TestCase):
         self.assertEqual(sum(f.key for f in fr), 4)
 
     def test_scan_and_logo_for(self):
-        out = assets.make_clip(self.png(200, 200), os.path.join(self.dir, "assets", "Band A", "logos", "a.ts"), seconds=1)
+        out = assets.make_clip(self.png(200, 200), os.path.join(self.dir, "assets", "The Band", "logos", "a.ts"), seconds=1)
         os.makedirs(os.path.join(self.dir, "assets", "Other"))
         a = assets.scan(os.path.join(self.dir, "assets"))
-        self.assertEqual(sorted(a), ["Band A", "Other"])
-        self.assertEqual(assets.logo_for(a, "Band A"), out)
+        self.assertEqual(sorted(a), ["The Band", "Other"])
+        self.assertEqual(assets.logo_for(a, "The Band"), out)
         self.assertIsNone(assets.logo_for(a, "Other"))
         self.assertIsNone(assets.logo_for(a, None))
         self.assertEqual(assets.scan(os.path.join(self.dir, "missing")), {})

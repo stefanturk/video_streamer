@@ -49,18 +49,18 @@ if __name__ == "__main__":
 
 
 class BounceIsOptInTests(unittest.TestCase):
-    """2026-11-19: only the loops named get forward-then-backward (Band A first); the rest play as they are."""
+    """2026-11-19: only the loops named get forward-then-backward (The Band first); the rest play as they are."""
     def test_only_named_loops_are_bounced(self):
         import tempfile
         d = tempfile.mkdtemp(); loops = os.path.join(d, "loops"); os.makedirs(loops)
-        for n in ("Band A Video Backdrop.ts", "Other.ts"):
+        for n in ("The Band Video Backdrop.ts", "Other.ts"):
             open(os.path.join(loops, n), "wb").write(b"x")
         done = []
         orig = sa.A.boomerang
         sa.A.boomerang = lambda p, ffmpeg="ffmpeg": done.append(os.path.basename(p)) or True
         try:
-            sa.bounce_loops(d, ["Band A"])
+            sa.bounce_loops(d, ["The Band"])
             sa.bounce_loops(d, [])
         finally:
             sa.A.boomerang = orig
-        self.assertEqual(["Band A Video Backdrop.ts"], done)
+        self.assertEqual(["The Band Video Backdrop.ts"], done)

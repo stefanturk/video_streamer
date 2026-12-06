@@ -19,7 +19,7 @@ interface SrtTransport {
     fun close()
 }
 
-/** srtdroid transport: SRT caller, live mode, LAN latency (from host.local, 200 ms default), 1316-byte payloads, no passphrase. */
+/** srtdroid transport: SRT caller, live mode, LAN latency (from the Video Streamer server, 200 ms default), 1316-byte payloads, no passphrase. */
 class RealSrtTransport(private val latencyMs: Int = org.videostreamer.app.DEFAULT_SRT_LATENCY_MS) : SrtTransport {
     private var socket: SrtSocket? = null
 

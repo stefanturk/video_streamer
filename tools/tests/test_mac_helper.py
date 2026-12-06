@@ -75,7 +75,7 @@ class HelperTests(unittest.TestCase):
         import mac_filer, time as _t
         root = os.path.join(self.root, "2TB"); os.makedirs(root)
         self.h.archive = True; self.h.filer = mac_filer.Filer(root, os.path.join(self.root, "state")); self.h.start_filer()
-        show = {"v": 1, "id": "S1", "set": "2026-11-24 Venue A", "shows_folder": "Rourke Shows", "direct": {},
+        show = {"v": 1, "id": "S1", "set": "2026-11-24 Boom Boom Room", "shows_folder": "Other Band Shows", "direct": {},
                 "files": {"A Audio/Ch07.wav": {"to": "Full Show Audio Stream.wav", "kind": "mix", "side": "L"},
                           "A Audio/Ch08.wav": {"to": "Full Show Audio Stream.wav", "kind": "mix", "side": "R"}}}
         body = json.dumps(show).encode(); tok2 = "s" * 24
@@ -94,7 +94,7 @@ class HelperTests(unittest.TestCase):
         import mac_filer, time as _t
         root = os.path.join(self.root, "2TB"); os.makedirs(root)
         self.h.archive = True; self.h.filer = mac_filer.Filer(root, os.path.join(self.root, "state")); self.h.start_filer()
-        show = {"v": 1, "id": "S1", "set": "2026-11-24 Venue A", "shows_folder": "Rourke Shows",
+        show = {"v": 1, "id": "S1", "set": "2026-11-24 Boom Boom Room", "shows_folder": "Other Band Shows",
                 "files": {"Phones/pixel-7a/VS_1.mp4": {"to": "Video/Front.mp4", "kind": "phone"}}, "direct": {}}
         self.announce(pid="S1", name="Phones__pixel-7a__VS_1.mp4"); self.put(DATA, 0, sha=hashlib.sha256(DATA).hexdigest())
         r = self.req("HEAD", f"/put/{TOKEN}")[2]
@@ -108,8 +108,8 @@ class HelperTests(unittest.TestCase):
                 break
             _t.sleep(0.05)
         self.assertEqual(("1", None), (r.getheader("X-Archive"), r.getheader("X-Filing")))
-        self.assertTrue(os.path.isfile(os.path.join(root, "Rourke Shows", "2026-11-24 Venue A", "2026-11-24 Venue A Video", "Front.mp4")))
-        self.assertEqual({"Rourke Shows/2026-11-24 Venue A"}, {os.path.relpath(v, root) for v in self.h.status()["filer"]["sets"].values()})
+        self.assertTrue(os.path.isfile(os.path.join(root, "Other Band Shows", "2026-11-24 Boom Boom Room", "2026-11-24 Boom Boom Room Video", "Front.mp4")))
+        self.assertEqual({"Other Band Shows/2026-11-24 Boom Boom Room"}, {os.path.relpath(v, root) for v in self.h.status()["filer"]["sets"].values()})
 
     def test_files_received_before_the_filer_existed_are_filed_too(self):
         """2026-11-25: last night's sets were received before the filer: their records knew only where each file is."""
@@ -117,27 +117,27 @@ class HelperTests(unittest.TestCase):
         root = os.path.join(self.root, "2TB"); os.makedirs(root)
         old = os.path.join(self.h.dest, "S1", "Phones__pixel-7a__VS_1.mp4"); os.makedirs(os.path.dirname(old)); open(old, "wb").write(b"v" * 10)
         sj = os.path.join(self.h.dest, "S1", "show.json")
-        open(sj, "w").write(json.dumps({"v": 1, "id": "S1", "set": "2026-11-24 Venue A", "shows_folder": "Rourke Shows",
+        open(sj, "w").write(json.dumps({"v": 1, "id": "S1", "set": "2026-11-24 Boom Boom Room", "shows_folder": "Other Band Shows",
                                         "files": {"Phones/pixel-7a/VS_1.mp4": {"to": "Video/Front.mp4", "kind": "phone"}}, "direct": {}}))
         self.h.done = {"o" * 24: {"size": 10, "sha": "x", "t": 1, "dest": old}, "j" * 24: {"size": os.path.getsize(sj), "sha": "y", "t": 2, "dest": sj}}
         self.h.archive = True; self.h.filer = mac_filer.Filer(root, os.path.join(self.root, "state"))
         self.h.file_now()
-        self.assertTrue(os.path.isfile(os.path.join(root, "Rourke Shows", "2026-11-24 Venue A", "2026-11-24 Venue A Video", "Front.mp4")))
+        self.assertTrue(os.path.isfile(os.path.join(root, "Other Band Shows", "2026-11-24 Boom Boom Room", "2026-11-24 Boom Boom Room Video", "Front.mp4")))
         self.assertTrue(self.h.done["o" * 24]["filed"])
 
     def test_a_file_in_the_receiving_folder_with_no_record_is_filed_when_a_show_json_names_it(self):
-        """2026-11-25: the Moto's Venue A videos came to the Mac through another receiver run; this one had no record of them."""
+        """2026-11-25: the Moto's Boom Boom Room videos came to the Mac through another receiver run; this one had no record of them."""
         import mac_filer
         root = os.path.join(self.root, "2TB"); os.makedirs(root)
         v = os.path.join(self.h.dest, "moto", "VS_2.mp4"); os.makedirs(os.path.dirname(v)); open(v, "wb").write(b"m" * 10)
         stray = os.path.join(self.h.dest, "moto", "VS_9.mp4"); open(stray, "wb").write(b"s")
         sj = os.path.join(self.h.dest, "S1", "show.json"); os.makedirs(os.path.dirname(sj))
-        open(sj, "w").write(json.dumps({"v": 1, "id": "S1", "set": "2026-11-24 Venue A", "shows_folder": "Rourke Shows", "files": {},
+        open(sj, "w").write(json.dumps({"v": 1, "id": "S1", "set": "2026-11-24 Boom Boom Room", "shows_folder": "Other Band Shows", "files": {},
                                         "direct": {"moto/VS_2.mp4": {"to": "Video/Moto.mp4", "kind": "phone"}}}))
         self.h.done = {"j" * 24: {"size": os.path.getsize(sj), "sha": "y", "t": 2, "dest": sj, "pid": "S1", "name": "show.json"}}
         self.h.archive = True; self.h.filer = mac_filer.Filer(root, os.path.join(self.root, "state"))
         self.h.file_now()
-        self.assertTrue(os.path.isfile(os.path.join(root, "Rourke Shows", "2026-11-24 Venue A", "2026-11-24 Venue A Video", "Moto.mp4")))
+        self.assertTrue(os.path.isfile(os.path.join(root, "Other Band Shows", "2026-11-24 Boom Boom Room", "2026-11-24 Boom Boom Room Video", "Moto.mp4")))
         self.assertTrue(os.path.isfile(stray))                                       # named by no show.json: left alone
 
     def test_a_file_that_arrived_under_one_token_ends_its_stale_twins(self):
@@ -430,7 +430,7 @@ class AdoptTests(unittest.TestCase):
             os.makedirs(d)
         self.h = mh.Helper(os.path.join(self.new_root, "video_streamer", "inbox"), os.path.join(self.root, "state-2tb"), label="2TB", archive=True)
 
-    def old_record(self, rel="Rourke Shows/s1/s1 Video/Pixel 7a.mp4", size=100, filed=90, token="t" * 24, moved=True, pid="20261124-210637", name="Pixel_7a.mp4"):
+    def old_record(self, rel="Other Band Shows/s1/s1 Video/Pixel 7a.mp4", size=100, filed=90, token="t" * 24, moved=True, pid="20261124-210637", name="Pixel_7a.mp4"):
         old = os.path.join(self.old_root, rel); new = os.path.join(self.new_root, rel)
         if moved:
             os.makedirs(os.path.dirname(new), exist_ok=True); open(new, "wb").write(b"x" * filed)
@@ -451,7 +451,7 @@ class AdoptTests(unittest.TestCase):
 
     def test_a_file_not_moved_yet_or_a_different_size_is_not_taken(self):
         self.old_record(moved=False)
-        t2, new2 = self.old_record(rel="Rourke Shows/s1/s1 Video/b.mp4", token="u" * 24, filed=90)
+        t2, new2 = self.old_record(rel="Other Band Shows/s1/s1 Video/b.mp4", token="u" * 24, filed=90)
         open(new2, "wb").write(b"y" * 5)                                                       # something else with that name
         self.assertEqual(0, self.h.adopt(self.old_state, self.old_root, self.new_root))
         self.assertEqual({}, self.h.done)
@@ -488,7 +488,7 @@ class AdoptTests(unittest.TestCase):
         q = [{"pid": "20261124-210637", "name": "Pixel_7a.mp4", "size": 100}]
         os.remove(new)
         self.assertEqual([False], [x["have"] for x in self.h.have(q)])
-        t, new = self.old_record(token="v" * 24, rel="Rourke Shows/s1/s1 Video/c.mp4", name="c.mp4")
+        t, new = self.old_record(token="v" * 24, rel="Other Band Shows/s1/s1 Video/c.mp4", name="c.mp4")
         self.h.adopt(self.old_state, self.old_root, self.new_root)
         self.h.archive = False
         self.assertEqual([False], [x["have"] for x in self.h.have([{"pid": "20261124-210637", "name": "c.mp4", "size": 100}])])

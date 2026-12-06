@@ -23,12 +23,12 @@ class SenderTests(unittest.TestCase):
         self.srv = mh.serve(self.h, 0, "127.0.0.1")
         self.addCleanup(self.srv.shutdown)
         self.base = "http://127.0.0.1:%d" % self.srv.server_address[1]
-        self.show = os.path.join(self.root, "pirecord", "2026-11-21 Band A")
-        os.makedirs(os.path.join(self.show, "Band A Video"))
-        os.makedirs(os.path.join(self.show, "Band A Audio"))
-        self._put("Band A Video/Front.ts", DATA * 2)
-        self._put("Band A Audio/Ch01.wav", DATA)
-        self._put("show.json", b'{"band": "Band A"}')
+        self.show = os.path.join(self.root, "pirecord", "2026-11-21 The Band")
+        os.makedirs(os.path.join(self.show, "The Band Video"))
+        os.makedirs(os.path.join(self.show, "The Band Audio"))
+        self._put("The Band Video/Front.ts", DATA * 2)
+        self._put("The Band Audio/Ch01.wav", DATA)
+        self._put("show.json", b'{"band": "The Band"}')
 
     def _put(self, rel, data):
         with open(os.path.join(self.show, rel), "wb") as fh:
@@ -41,16 +41,16 @@ class SenderTests(unittest.TestCase):
     def test_every_file_arrives_verified_and_nothing_is_deleted_by_default(self):
         r = self._send()
         self.assertEqual([], r.failed); self.assertEqual(4, len(r.verified))          # three files and the manifest
-        self.assertTrue(os.path.exists(os.path.join(self.show, "Band A Video", "Front.ts")))
-        got = {n: open(os.path.join(self.dest, "2026-11-21_Band A_D", n), "rb").read() for n in os.listdir(os.path.join(self.dest, "2026-11-21_Band A_D"))}
+        self.assertTrue(os.path.exists(os.path.join(self.show, "The Band Video", "Front.ts")))
+        got = {n: open(os.path.join(self.dest, "2026-11-21_The_Band", n), "rb").read() for n in os.listdir(os.path.join(self.dest, "2026-11-21_The_Band"))}
         self.assertIn(DATA * 2, got.values())
 
     def test_the_manifest_says_where_each_received_file_belongs(self):
         self._send()
-        folder = os.path.join(self.dest, "2026-11-21_Band A_D")
+        folder = os.path.join(self.dest, "2026-11-21_The_Band")
         m = json.load(open(os.path.join(folder, "vs-manifest.json")))
-        self.assertEqual("2026-11-21 Band A", m["show"])
-        self.assertEqual({"Band A Video/Front.ts", "Band A Audio/Ch01.wav", "show.json"}, set(m["files"].values()))
+        self.assertEqual("2026-11-21 The Band", m["show"])
+        self.assertEqual({"The Band Video/Front.ts", "The Band Audio/Ch01.wav", "show.json"}, set(m["files"].values()))
         for sent, rel in m["files"].items():
             self.assertEqual(hashlib.sha256(open(os.path.join(self.show, rel), "rb").read()).hexdigest(),
                              hashlib.sha256(open(os.path.join(folder, sent), "rb").read()).hexdigest())
@@ -58,7 +58,7 @@ class SenderTests(unittest.TestCase):
     def test_only_with_delete_after_are_the_verified_files_removed(self):
         r = self._send(delete_after=True)
         self.assertEqual([], r.failed)
-        self.assertFalse(os.path.exists(os.path.join(self.show, "Band A Video", "Front.ts")))
+        self.assertFalse(os.path.exists(os.path.join(self.show, "The Band Video", "Front.ts")))
         self.assertTrue(os.path.exists(os.path.join(self.show, "vs-manifest.json")))   # the record of what went where stays
 
     def test_a_shows_phone_files_travel_with_it_and_the_manifest_says_where_they_belong(self):
@@ -69,7 +69,7 @@ class SenderTests(unittest.TestCase):
             fh.write(DATA)
         r = self._send(extras={"Phones/pixel-8a/VS_20261121_210000.mp4": vid}, delete_after=True)
         self.assertEqual([], r.failed)
-        folder = os.path.join(self.dest, "2026-11-21_Band A_D")
+        folder = os.path.join(self.dest, "2026-11-21_The_Band")
         m = json.load(open(os.path.join(folder, "vs-manifest.json")))
         self.assertIn("Phones/pixel-8a/VS_20261121_210000.mp4", m["files"].values())
         self.assertFalse(os.path.exists(vid))                                        # verified on the helper, so cleared here
@@ -87,12 +87,12 @@ class SenderTests(unittest.TestCase):
         self.h.archive = False
         r = self._send(delete_after=True)
         self.assertEqual([], r.deleted)
-        self.assertTrue(os.path.exists(os.path.join(self.show, "Band A Video", "Front.ts")))
+        self.assertTrue(os.path.exists(os.path.join(self.show, "The Band Video", "Front.ts")))
         self.assertTrue(all(v[2] is False for v in r.sent.values()))                  # recorded as NOT on the archive
         self.h.archive = True
         r = self._send(delete_after=True)
-        self.assertFalse(os.path.exists(os.path.join(self.show, "Band A Video", "Front.ts")))
-        self.assertTrue(r.sent["Band A Video/Front.ts"][2])
+        self.assertFalse(os.path.exists(os.path.join(self.show, "The Band Video", "Front.ts")))
+        self.assertTrue(r.sent["The Band Video/Front.ts"][2])
 
     def test_with_the_macs_filer_each_file_is_cleared_in_the_same_pass_once_it_is_at_its_final_place(self):
         """2026-11-25: the Mac answers "safe" only once a file is filed; the Pi waits for that instead of sending it again later."""
@@ -104,15 +104,15 @@ class SenderTests(unittest.TestCase):
         def file_all(recs):                                      # a big .ts takes the Mac a while: the Pi must wait for it
             import time; time.sleep(0.4); return real(recs)
         self.h.filer.file_all = file_all; self.h.start_filer()
-        j = showfile.build("2026-11-21 Band A", self.show, band="Band A", where="Kilowatt", shows_folder="Band A Shows",
+        j = showfile.build("2026-11-21 The Band", self.show, band="The Band", where="Kilowatt", shows_folder="The Band Shows",
                            set_name="2026-11-21 Kilowatt", cameras={}, desk={}, start=None, stop=None)
-        j["files"]["Band A Video/Front.ts"] = {"to": "Video/Front.ts", "kind": "camera"}          # a plain move (no ffmpeg needed here)
+        j["files"]["The Band Video/Front.ts"] = {"to": "Video/Front.ts", "kind": "camera"}          # a plain move (no ffmpeg needed here)
         showfile.write(self.show, j)
         r = self._send(delete_after=True)
         self.assertEqual([], r.failed)
-        self.assertFalse(os.path.exists(os.path.join(self.show, "Band A Video", "Front.ts")))      # cleared in this pass
+        self.assertFalse(os.path.exists(os.path.join(self.show, "The Band Video", "Front.ts")))      # cleared in this pass
         self.assertTrue(os.path.exists(os.path.join(self.show, "show.json")))                       # never cleared
-        self.assertTrue(os.path.isfile(os.path.join(root, "Band A Shows", "2026-11-21 Kilowatt", "2026-11-21 Kilowatt Video", "Front.ts")))
+        self.assertTrue(os.path.isfile(os.path.join(root, "The Band Shows", "2026-11-21 Kilowatt", "2026-11-21 Kilowatt Video", "Front.ts")))
 
     def test_each_sent_file_records_which_drive_holds_it(self):
         """2026-11-25 (the owner): the Pi may clear once a file is safely on the Mac, 2TB or not; the cards still say which."""
@@ -128,13 +128,13 @@ class SenderTests(unittest.TestCase):
 
     def test_an_interrupted_file_resumes_from_what_the_helper_already_holds(self):
         sha = hashlib.sha256(DATA).hexdigest()
-        tok = sender.token_for("s3cret", "2026-11-21 Band A", "Band A Audio/Ch01.wav", len(DATA), sha)
-        self.h.announce(tok, "2026-11-21 Band A", 1, "Band A_D_Audio__Ch01.wav", len(DATA), sha)
+        tok = sender.token_for("s3cret", "2026-11-21 The Band", "The Band Audio/Ch01.wav", len(DATA), sha)
+        self.h.announce(tok, "2026-11-21 The Band", 1, "The_Band_Audio__Ch01.wav", len(DATA), sha)
         os.makedirs(os.path.dirname(self.h.part_path(tok)), exist_ok=True)
         open(self.h.part_path(tok), "wb").write(DATA[:300000])
         r = self._send()
         self.assertEqual([], r.failed)
-        self.assertEqual(DATA, open(os.path.join(self.dest, "2026-11-21_Band A_D", "Band A_D_Audio__Ch01.wav"), "rb").read())
+        self.assertEqual(DATA, open(os.path.join(self.dest, "2026-11-21_The_Band", "The_Band_Audio__Ch01.wav"), "rb").read())
 
     def test_a_file_that_changes_while_it_is_sent_is_reported_and_kept(self):
         calls = []
@@ -142,7 +142,7 @@ class SenderTests(unittest.TestCase):
             if path.endswith("Ch01.wav") and not calls:
                 calls.append(1); open(path, "r+b").write(b"X")
         r = self._send(delete_after=True, _before_piece=sabotage)
-        self.assertTrue(os.path.exists(os.path.join(self.show, "Band A Audio", "Ch01.wav")))      # never deleted unverified
+        self.assertTrue(os.path.exists(os.path.join(self.show, "The Band Audio", "Ch01.wav")))      # never deleted unverified
         self.assertTrue(r.failed or r.verified)
 
     def test_a_helper_that_is_away_fails_clearly_and_deletes_nothing(self):
@@ -151,7 +151,7 @@ class SenderTests(unittest.TestCase):
         self.assertTrue(os.path.exists(os.path.join(self.show, "show.json")))
 
     def test_part_files_and_mac_junk_are_not_sent(self):
-        self._put("Band A Video/Back.ts.part", b"half"); self._put(".DS_Store", b"x"); self._put("._Front.ts", b"x")
+        self._put("The Band Video/Back.ts.part", b"half"); self._put(".DS_Store", b"x"); self._put("._Front.ts", b"x")
         r = self._send()
         self.assertEqual(4, len(r.verified))
 
@@ -168,7 +168,7 @@ class SenderTests(unittest.TestCase):
             return flag["n"] > 2
         r = self._send(delete_after=True, cancelled=stop)
         self.assertTrue(r.cancelled)
-        self.assertTrue(os.path.exists(os.path.join(self.show, "Band A Video", "Front.ts")))
+        self.assertTrue(os.path.exists(os.path.join(self.show, "The Band Video", "Front.ts")))
 
 
 if __name__ == "__main__":

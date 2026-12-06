@@ -14,7 +14,7 @@ sys.path.insert(0, os.path.join(HERE, "..", ".."))
 import mac_filer as mf
 
 FFMPEG = shutil.which("ffmpeg")
-SHOW = {"v": 1, "id": "20261124-214024", "set": "2026-11-24 Venue A", "band": "Rourke", "where": "Venue A", "shows_folder": "Rourke Shows",
+SHOW = {"v": 1, "id": "20261124-214024", "set": "2026-11-24 Boom Boom Room", "band": "Other Band", "where": "Boom Boom Room", "shows_folder": "Other Band Shows",
         "files": {"usb.ts": {"to": "Video/USB camera.mp4", "kind": "camera", "remux": True},
                   "Phones/pixel-8a/VS_1.mp4": {"to": "Video/Front.mp4", "kind": "phone"},
                   "A Audio/Ch11.wav": {"to": "Audio/11 KICK.wav", "kind": "channel", "usb": 11},
@@ -52,24 +52,24 @@ class FilerTests(unittest.TestCase):
         return self.receive("20261124-214024", "show.json", json.dumps(j or SHOW).encode())
 
     def at(self, *parts):
-        return os.path.join(self.root, "Rourke Shows", "2026-11-24 Venue A", *parts)
+        return os.path.join(self.root, "Other Band Shows", "2026-11-24 Boom Boom Room", *parts)
 
     def test_a_file_waits_for_its_sets_show_json_then_goes_to_its_final_name(self):
         t = self.receive("20261124-214024", "Phones__pixel-8a__VS_1.mp4")
         self.assertEqual(0, self.f.file_all(self.recs)); self.assertFalse(self.recs[t].get("filed"))
         self.show_json()
         self.assertEqual(2, self.f.file_all(self.recs))                       # the phone file and show.json itself
-        self.assertTrue(os.path.isfile(self.at("2026-11-24 Venue A Video", "Front.mp4")))
-        self.assertEqual(self.at("2026-11-24 Venue A Video", "Front.mp4"), self.recs[t]["dest"]); self.assertTrue(self.recs[t]["filed"])
+        self.assertTrue(os.path.isfile(self.at("2026-11-24 Boom Boom Room Video", "Front.mp4")))
+        self.assertEqual(self.at("2026-11-24 Boom Boom Room Video", "Front.mp4"), self.recs[t]["dest"]); self.assertTrue(self.recs[t]["filed"])
         self.assertTrue(os.path.isfile(self.at("show.json")))
 
     def test_channels_notes_and_a_phone_that_went_straight_to_the_mac(self):
         self.show_json()
         self.receive("20261124-214024", "A_Audio__Ch11.wav"); self.receive("20261124-214024", "vs-manifest.json"); self.receive("moto", "VS_2.mp4")
         self.f.file_all(self.recs)
-        self.assertTrue(os.path.isfile(self.at("2026-11-24 Venue A Audio", "11 KICK.wav")))
+        self.assertTrue(os.path.isfile(self.at("2026-11-24 Boom Boom Room Audio", "11 KICK.wav")))
         self.assertTrue(os.path.isfile(self.at(".video_streamer", "vs-manifest.json")))
-        self.assertTrue(os.path.isfile(self.at("2026-11-24 Venue A Video", "Moto.mp4")))
+        self.assertTrue(os.path.isfile(self.at("2026-11-24 Boom Boom Room Video", "Moto.mp4")))
 
     def test_the_show_mix_becomes_one_stereo_full_show_once_both_sides_are_here(self):
         self.show_json()
@@ -80,7 +80,7 @@ class FilerTests(unittest.TestCase):
         r = os.path.join(self.inbox, "20261124-214024", "A_Audio__Ch08.wav"); mono(r, -5)
         self.receive("20261124-214024", "A_Audio__Ch08.wav", path=r)
         self.f.file_all(self.recs)
-        out = self.at("2026-11-24 Venue A Full Show Audio Stream.wav")
+        out = self.at("2026-11-24 Boom Boom Room Full Show Audio Stream.wav")
         with wave.open(out) as w:
             self.assertEqual((2, 3, 48000, 1000), (w.getnchannels(), w.getsampwidth(), w.getframerate(), w.getnframes()))
             fr = w.readframes(1)
@@ -100,7 +100,7 @@ class FilerTests(unittest.TestCase):
         self.f.file_all(self.recs)
         self.assertTrue(os.path.isfile(self.at(".video_streamer", "stream", "Ch07.wav")))
         self.assertTrue(os.path.isfile(self.at(".video_streamer", "stream", "Ch08.wav")))
-        self.assertFalse(os.path.exists(self.at("2026-11-24 Venue A Full Show Audio Stream.wav")))
+        self.assertFalse(os.path.exists(self.at("2026-11-24 Boom Boom Room Full Show Audio Stream.wav")))
 
     def test_a_one_channel_show_mix_becomes_a_full_show_heard_on_both_sides(self):
         """2026-12-02: the shared channel list allows a show mix of one channel; show.json then names it side "M"."""
@@ -110,7 +110,7 @@ class FilerTests(unittest.TestCase):
         m = os.path.join(self.inbox, "20261124-214024", "A_Audio__Ch07.wav"); mono(m, 1000)
         t = self.receive("20261124-214024", "A_Audio__Ch07.wav", path=m)
         self.f.file_all(self.recs)
-        out = self.at("2026-11-24 Venue A Full Show Audio Stream.wav")
+        out = self.at("2026-11-24 Boom Boom Room Full Show Audio Stream.wav")
         with wave.open(out) as w:
             self.assertEqual(2, w.getnchannels()); fr = w.readframes(1)
         self.assertEqual((1000).to_bytes(3, "little", signed=True) * 2, fr)
@@ -135,7 +135,7 @@ class FilerTests(unittest.TestCase):
         tl = self.receive("20261124-214024", "A_Audio__Ch07.wav", path=os.path.join(d, "A_Audio__Ch07.wav"))
         self.receive("20261124-214024", "A_Audio__Ch08.wav", path=os.path.join(d, "A_Audio__Ch08.wav"))
         self.f.file_all(self.recs)
-        out = self.at("2026-11-24 Venue A Full Show Audio Stream.wav"); self.assertTrue(os.path.isfile(out))
+        out = self.at("2026-11-24 Boom Boom Room Full Show Audio Stream.wav"); self.assertTrue(os.path.isfile(out))
         again = os.path.join(d, "A_Audio__Ch07.wav"); mono(again, 1000)
         t2 = self.receive("20261124-214024", "A_Audio__Ch07.wav", path=again)
         self.f.file_all(self.recs)
@@ -150,7 +150,7 @@ class FilerTests(unittest.TestCase):
                         "-f", "mpegts", src], check=True)
         t = self.receive("20261124-214024", "usb.ts", path=src)
         self.f.file_all(self.recs)
-        out = self.at("2026-11-24 Venue A Video", "USB camera.mp4")
+        out = self.at("2026-11-24 Boom Boom Room Video", "USB camera.mp4")
         self.assertTrue(os.path.isfile(out)); self.assertFalse(os.path.exists(src)); self.assertEqual(out, self.recs[t]["dest"])
 
     def mid_gop_ts(self, path, lead=7, seconds=4):
@@ -161,7 +161,7 @@ class FilerTests(unittest.TestCase):
 
     @unittest.skipUnless(FFMPEG, "needs ffmpeg")
     def test_a_guest_ts_that_starts_before_its_first_keyframe_is_still_repackaged(self):
-        """Venue A 2026-11-29: 7 leading pictures meant .mp4 19460 vs .ts 19467 frames, over the 2 allowed: the guest stayed a .ts with no sound."""
+        """Boom Boom Room 2026-11-29: 7 leading pictures meant .mp4 19460 vs .ts 19467 frames, over the 2 allowed: the guest stayed a .ts with no sound."""
         d = tempfile.mkdtemp(); self.addCleanup(shutil.rmtree, d)
         src, dst = os.path.join(d, "g.ts"), os.path.join(d, "g.mp4")
         self.mid_gop_ts(src)
@@ -172,7 +172,7 @@ class FilerTests(unittest.TestCase):
 
     @unittest.skipUnless(FFMPEG, "needs ffmpeg")
     def test_a_ts_kept_for_want_of_ffmpeg_becomes_an_mp4_with_the_desk_sound_on_a_later_pass(self):
-        """Venue A 2026-11-29: the guest stayed `Mac.ts` with no sound. When the filer can repackage it later, it does, and lays the desk sound on."""
+        """Boom Boom Room 2026-11-29: the guest stayed `Mac.ts` with no sound. When the filer can repackage it later, it does, and lays the mixer sound on."""
         self.show_json()
         d = os.path.join(self.inbox, "20261124-214024"); os.makedirs(d, exist_ok=True)
         src = os.path.join(d, "usb.ts"); self.mid_gop_ts(src)
@@ -182,16 +182,16 @@ class FilerTests(unittest.TestCase):
             self.receive("20261124-214024", n, path=os.path.join(d, n))
         self.f.ffmpeg = "/nonexistent/ffmpeg"
         self.f.file_all(self.recs)
-        ts = self.at("2026-11-24 Venue A Video", "USB camera.ts")
+        ts = self.at("2026-11-24 Boom Boom Room Video", "USB camera.ts")
         self.assertEqual(ts, self.recs[t]["dest"]); self.assertTrue(os.path.isfile(ts))
         self.f.file_all(self.recs)
         self.assertEqual(ts, self.recs[t]["dest"])                                     # not again in the same run
         self.f = mf.Filer(self.root, os.path.join(self.d, "state"))                    # the helper starts again, now with ffmpeg
         self.f.file_all(self.recs)
-        mp4 = self.at("2026-11-24 Venue A Video", "USB camera.mp4")
+        mp4 = self.at("2026-11-24 Boom Boom Room Video", "USB camera.mp4")
         self.assertEqual(mp4, self.recs[t]["dest"]); self.assertEqual(os.path.getsize(mp4), self.recs[t]["filed_size"])
         self.assertFalse(os.path.exists(ts))                                           # the .ts goes only once the .mp4 is checked
-        self.assertEqual(["USB camera.mp4"], os.listdir(self.at("2026-11-24 Venue A Video")))
+        self.assertEqual(["USB camera.mp4"], os.listdir(self.at("2026-11-24 Boom Boom Room Video")))
         kinds = subprocess.run(["ffprobe", "-v", "error", "-show_entries", "stream=codec_type", "-of", "csv=p=0", mp4], capture_output=True, text=True).stdout.split()
         self.assertEqual(["video", "audio"], kinds)
 
@@ -222,7 +222,7 @@ class FilerTests(unittest.TestCase):
 
     @unittest.skipUnless(FFMPEG, "needs ffmpeg")
     def test_a_ts_with_broken_times_gets_steady_ones_and_keeps_its_original_out_of_sight(self):
-        """2026-11-25: the USB camera's .ts from the Venue A sets claimed 26 hours; ffmpeg refused to copy it into an .mp4."""
+        """2026-11-25: the USB camera's .ts from the Boom Boom Room sets claimed 26 hours; ffmpeg refused to copy it into an .mp4."""
         self.show_json()
         src = os.path.join(self.inbox, "20261124-214024", "usb.ts"); os.makedirs(os.path.dirname(src), exist_ok=True)
         subprocess.run([FFMPEG, "-v", "error", "-y", "-f", "lavfi", "-i", "testsrc=s=320x240:r=30", "-t", "2", "-c:v", "libx264",
@@ -235,7 +235,7 @@ class FilerTests(unittest.TestCase):
         mf.remux = first_fails; self.addCleanup(setattr, mf, "remux", real)
         t = self.receive("20261124-214024", "usb.ts", path=src)
         self.f.file_all(self.recs)
-        v = self.at("2026-11-24 Venue A Video")
+        v = self.at("2026-11-24 Boom Boom Room Video")
         self.assertEqual([False, True], calls)
         self.assertEqual(["USB camera.mp4"], os.listdir(v))                        # one video file, no .ts or " 2" beside it
         self.assertTrue(os.path.isfile(self.at(".video_streamer", "originals", "USB camera.ts")))
@@ -258,10 +258,10 @@ class FilerTests(unittest.TestCase):
             mono(os.path.join(d, n), 3000, frames=96000)
             self.receive("20261124-214024", n, path=os.path.join(d, n))
         self.f.file_all(self.recs)
-        out = self.at("2026-11-24 Venue A Video", "USB camera.mp4")
+        out = self.at("2026-11-24 Boom Boom Room Video", "USB camera.mp4")
         kinds = subprocess.run(["ffprobe", "-v", "error", "-show_entries", "stream=codec_type", "-of", "csv=p=0", out], capture_output=True, text=True).stdout.split()
         self.assertEqual(["video", "audio"], kinds)
-        self.assertEqual(["USB camera.mp4"], os.listdir(self.at("2026-11-24 Venue A Video")))
+        self.assertEqual(["USB camera.mp4"], os.listdir(self.at("2026-11-24 Boom Boom Room Video")))
         size = os.path.getsize(out); self.f.file_all(self.recs)
         self.assertEqual(size, os.path.getsize(out))                                  # not muxed a second time
 
@@ -322,32 +322,32 @@ class FilerTests(unittest.TestCase):
         self.f.ffmpeg = "/nonexistent/ffmpeg"
         self.show_json(); t = self.receive("20261124-214024", "usb.ts")
         self.f.file_all(self.recs)
-        self.assertEqual(self.at("2026-11-24 Venue A Video", "USB camera.ts"), self.recs[t]["dest"]); self.assertTrue(self.f.problems)
+        self.assertEqual(self.at("2026-11-24 Boom Boom Room Video", "USB camera.ts"), self.recs[t]["dest"]); self.assertTrue(self.f.problems)
 
     def test_never_overwrites_and_an_identical_file_is_not_stored_twice(self):
-        os.makedirs(self.at("2026-11-24 Venue A Video"))
-        open(self.at("2026-11-24 Venue A Video", "Front.mp4"), "wb").write(b"someone else's")
+        os.makedirs(self.at("2026-11-24 Boom Boom Room Video"))
+        open(self.at("2026-11-24 Boom Boom Room Video", "Front.mp4"), "wb").write(b"someone else's")
         self.show_json(); t = self.receive("20261124-214024", "Phones__pixel-8a__VS_1.mp4")
         self.f.file_all(self.recs)
-        self.assertEqual(self.at("2026-11-24 Venue A Video", "Front 2.mp4"), self.recs[t]["dest"])
-        self.assertEqual(b"someone else's", open(self.at("2026-11-24 Venue A Video", "Front.mp4"), "rb").read())
+        self.assertEqual(self.at("2026-11-24 Boom Boom Room Video", "Front 2.mp4"), self.recs[t]["dest"])
+        self.assertEqual(b"someone else's", open(self.at("2026-11-24 Boom Boom Room Video", "Front.mp4"), "rb").read())
 
     def test_a_rename_moves_the_whole_set_and_the_records_follow(self):
         self.show_json(); t = self.receive("20261124-214024", "Phones__pixel-8a__VS_1.mp4")
         self.f.file_all(self.recs)
-        self.show_json(dict(SHOW, set="2026-11-24 Basement", band="Pabsy", shows_folder="Pabsy Shows"))
+        self.show_json(dict(SHOW, set="2026-11-24 Basement", band="Another Band", shows_folder="Another Band Shows"))
         self.f.file_all(self.recs)
-        new = os.path.join(self.root, "Pabsy Shows", "2026-11-24 Basement", "2026-11-24 Basement Video", "Front.mp4")
+        new = os.path.join(self.root, "Another Band Shows", "2026-11-24 Basement", "2026-11-24 Basement Video", "Front.mp4")
         self.assertTrue(os.path.isfile(new)); self.assertEqual(new, self.recs[t]["dest"])
-        self.assertFalse(os.path.exists(os.path.join(self.root, "Rourke Shows")))      # the emptied band folder went too
+        self.assertFalse(os.path.exists(os.path.join(self.root, "Other Band Shows")))      # the emptied band folder went too
 
     def test_a_set_already_opened_in_an_app_is_not_moved(self):
         self.show_json(); self.receive("20261124-214024", "Phones__pixel-8a__VS_1.mp4")
         self.f.file_all(self.recs)
-        os.makedirs(self.at("2026-11-24 Venue A Project"))
+        os.makedirs(self.at("2026-11-24 Boom Boom Room Project"))
         self.show_json(dict(SHOW, set="2026-11-24 Basement"))
         self.f.file_all(self.recs)
-        self.assertTrue(os.path.isfile(self.at("2026-11-24 Venue A Video", "Front.mp4")))
+        self.assertTrue(os.path.isfile(self.at("2026-11-24 Boom Boom Room Video", "Front.mp4")))
         self.assertIn("20261124-214024", self.f.status()["refused"])
 
 
@@ -357,17 +357,17 @@ class MigrateTests(unittest.TestCase):
     def test_sets_move_across_checked_and_the_receiving_folder_stays(self):
         d = tempfile.mkdtemp(); self.addCleanup(shutil.rmtree, d)
         mac, tb = os.path.join(d, "mac"), os.path.join(d, "2TB")
-        for rel, data in (("Rourke Shows/2026-11-24 Venue A/2026-11-24 Venue A Video/Front.mp4", b"a" * 50),
-                          ("Rourke Shows/2026-11-24 Venue A/.video_streamer/vs-manifest.json", b"{}"),
+        for rel, data in (("Other Band Shows/2026-11-24 Boom Boom Room/2026-11-24 Boom Boom Room Video/Front.mp4", b"a" * 50),
+                          ("Other Band Shows/2026-11-24 Boom Boom Room/.video_streamer/vs-manifest.json", b"{}"),
                           ("inbox/S1/half.mp4", b"waiting")):
             p = os.path.join(mac, rel); os.makedirs(os.path.dirname(p), exist_ok=True); open(p, "wb").write(data)
-        os.makedirs(os.path.join(tb, "Rourke Shows", "2026-11-24 Venue A", "2026-11-24 Venue A Video"))
-        open(os.path.join(tb, "Rourke Shows", "2026-11-24 Venue A", "2026-11-24 Venue A Video", "Front.mp4"), "wb").write(b"different")
+        os.makedirs(os.path.join(tb, "Other Band Shows", "2026-11-24 Boom Boom Room", "2026-11-24 Boom Boom Room Video"))
+        open(os.path.join(tb, "Other Band Shows", "2026-11-24 Boom Boom Room", "2026-11-24 Boom Boom Room Video", "Front.mp4"), "wb").write(b"different")
         self.assertEqual(2, mf.migrate(mac, tb))
-        v = os.path.join(tb, "Rourke Shows", "2026-11-24 Venue A", "2026-11-24 Venue A Video")
+        v = os.path.join(tb, "Other Band Shows", "2026-11-24 Boom Boom Room", "2026-11-24 Boom Boom Room Video")
         self.assertEqual(b"different", open(os.path.join(v, "Front.mp4"), "rb").read())       # never overwritten
         self.assertEqual(b"a" * 50, open(os.path.join(v, "Front 2.mp4"), "rb").read())
-        self.assertFalse(os.path.exists(os.path.join(mac, "Rourke Shows")))
+        self.assertFalse(os.path.exists(os.path.join(mac, "Other Band Shows")))
         self.assertTrue(os.path.isfile(os.path.join(mac, "inbox", "S1", "half.mp4")))        # the receiving folder is not a set
         self.assertEqual(0, mf.migrate(mac, tb))
 
@@ -384,22 +384,22 @@ class AgreesWithThePiTests(unittest.TestCase):
         if not (os.path.isdir(mm) and os.path.isdir(al)):
             raise unittest.SkipTest("movie_maker and ableton_loader are not checked out beside video_streamer")
         d = tempfile.mkdtemp(); self.addCleanup(shutil.rmtree, d)
-        s = os.path.join(d, "Rourke Shows", "2026-11-24 Venue A")
-        os.makedirs(os.path.join(s, "2026-11-24 Venue A Video")); os.makedirs(os.path.join(s, "2026-11-24 Venue A Audio"))
+        s = os.path.join(d, "Other Band Shows", "2026-11-24 Boom Boom Room")
+        os.makedirs(os.path.join(s, "2026-11-24 Boom Boom Room Video")); os.makedirs(os.path.join(s, "2026-11-24 Boom Boom Room Audio"))
         for cam in ("USB camera", "Front", "Moto"):
-            open(os.path.join(s, "2026-11-24 Venue A Video", cam + ".mp4"), "wb").write(b"\0" * 10)
+            open(os.path.join(s, "2026-11-24 Boom Boom Room Video", cam + ".mp4"), "wb").write(b"\0" * 10)
         names = ["11 KICK", "12 SNARE", "13 OH L", "14 OH R", "15 BASS DI", "16 CH 6"]
         for n in names:
-            mono(os.path.join(s, "2026-11-24 Venue A Audio", n + ".wav"), 1, frames=48000)
-        with wave.open(os.path.join(s, "2026-11-24 Venue A Full Show Audio Stream.wav"), "wb") as w:
+            mono(os.path.join(s, "2026-11-24 Boom Boom Room Audio", n + ".wav"), 1, frames=48000)
+        with wave.open(os.path.join(s, "2026-11-24 Boom Boom Room Full Show Audio Stream.wav"), "wb") as w:
             w.setnchannels(2); w.setsampwidth(3); w.setframerate(48000); w.writeframes(b"\0" * 6 * 48000)
         code = ("import json,sys; sys.path.insert(0, sys.argv[1]); from fcpkit.project import discover_show_folder as d; r=d(sys.argv[2]);"
                 "print(json.dumps({k: r[k] for k in ('video_dir','stem_dir','northstar')} | {'videos': len(r['videos']), 'stems': len(r['stems'])}))")
         r = subprocess.run([sys.executable, "-c", code, os.path.abspath(mm), s], capture_output=True, text=True, timeout=120, cwd=mm)
         self.assertEqual(0, r.returncode, r.stderr[-500:])
         got = json.loads(r.stdout.strip().splitlines()[-1])
-        self.assertTrue(got["video_dir"].endswith("2026-11-24 Venue A Video")); self.assertEqual(3, got["videos"])
-        self.assertTrue(got["stem_dir"].endswith("2026-11-24 Venue A Audio")); self.assertEqual(len(names), got["stems"])
+        self.assertTrue(got["video_dir"].endswith("2026-11-24 Boom Boom Room Video")); self.assertEqual(3, got["videos"])
+        self.assertTrue(got["stem_dir"].endswith("2026-11-24 Boom Boom Room Audio")); self.assertEqual(len(names), got["stems"])
         self.assertTrue(got["northstar"].endswith("Full Show Audio Stream.wav"))
         code = "import sys; sys.path.insert(0, sys.argv[1]); from matching import normalize; print('|'.join(normalize(n) for n in sys.argv[2:]))"
         r = subprocess.run([sys.executable, "-c", code, os.path.abspath(al)] + [n + ".wav" for n in names], capture_output=True, text=True, timeout=60)

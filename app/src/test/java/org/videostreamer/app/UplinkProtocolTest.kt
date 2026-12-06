@@ -48,7 +48,7 @@ class UplinkProtocolTest {
 
     @Test fun featureMeIsOnlyOfferedWhenConnectedAndAShowIsOn() {
         assertTrue(featureAvailable(connected = true, showOn = true, featured = false))
-        assertFalse(featureAvailable(connected = false, showOn = true, featured = false))    // off the travel router Wi-Fi
+        assertFalse(featureAvailable(connected = false, showOn = true, featured = false))    // off the the rig's router Wi-Fi
         assertFalse(featureAvailable(connected = true, showOn = false, featured = false))    // no show yet
         assertTrue(featureAvailable(connected = true, showOn = null, featured = false))      // an old server says nothing: leave it
         assertTrue(featureAvailable(connected = false, showOn = false, featured = true))     // already featured: it can always be switched off
@@ -57,7 +57,7 @@ class UplinkProtocolTest {
     @Test fun featureMeWorksWhileStreamingOnlyEvenThoughNothingIsRecording() {
         assertTrue(featureAvailable(connected = true, showOn = false, featured = false, live = true))     // Streaming mode: no show, but live
         assertFalse(featureAvailable(connected = true, showOn = false, featured = false, live = false))   // Logo mode
-        assertFalse(featureAvailable(connected = false, showOn = false, featured = false, live = true))   // still needs the travel router Wi-Fi
+        assertFalse(featureAvailable(connected = false, showOn = false, featured = false, live = true))   // still needs the the rig's router Wi-Fi
     }
 
     @Test fun theReplyCarriesWhetherTheRigIsLive() {
@@ -285,7 +285,7 @@ class UplinkProtocolTest {
     }
 
     @Test fun phoneScreenSaysWhatItIsDoingAndWhyNot() {
-        // connected: nothing about host.local at all, just what the phone is doing
+        // connected: nothing about the Video Streamer server at all, just what the phone is doing
         assertEquals("● RECORDING  3:05", phoneStatus(true, 185, connected = true, everConnected = true, notice = null))
         assertEquals("Off air\nWaiting for the show", phoneStatus(false, 0, true, true, null))
         assertEquals("Off air\nWaiting for the show", phoneStatus(false, 0, true, true, null, live = false))
@@ -309,33 +309,33 @@ class UplinkProtocolTest {
 
     @Test fun wifiReasonSaysWhyThePiCannotBeReached() {
         // not on Wi-Fi at all
-        assertEquals("This phone is not on Wi-Fi. Join \"travel router\"", wifiReason(WifiNow(false, 0, null), WifiGood(gw1, "travel router")))
+        assertEquals("This phone is not on Wi-Fi. Join \"the rig's router\"", wifiReason(WifiNow(false, 0, null), WifiGood(gw1, "the rig's router")))
         assertEquals("This phone is not on Wi-Fi. Join the show's Wi-Fi", wifiReason(WifiNow(false, 0, null), null))
         // on a different network than where the Pi last answered (the router's address differs)
-        assertEquals("Wrong Wi-Fi: this phone is on \"Home\". Join \"travel router\"", wifiReason(WifiNow(true, gw2, "Home"), WifiGood(gw1, "travel router")))
-        assertEquals("Wrong Wi-Fi. Join \"travel router\"", wifiReason(WifiNow(true, gw2, null), WifiGood(gw1, "travel router")))
+        assertEquals("Wrong Wi-Fi: this phone is on \"Home\". Join \"the rig's router\"", wifiReason(WifiNow(true, gw2, "Home"), WifiGood(gw1, "the rig's router")))
+        assertEquals("Wrong Wi-Fi. Join \"the rig's router\"", wifiReason(WifiNow(true, gw2, null), WifiGood(gw1, "the rig's router")))
         assertEquals("Wrong Wi-Fi. Join the Wi-Fi the Pi is on", wifiReason(WifiNow(true, gw2, null), WifiGood(gw1, null)))
         // same network as before, still no answer: the Pi or the router
-        assertEquals("On Wi-Fi \"travel router\", but the Pi is not answering. Check the Pi and the router are on", wifiReason(WifiNow(true, gw1, "travel router"), WifiGood(gw1, "travel router")))
+        assertEquals("On Wi-Fi \"the rig's router\", but the Pi is not answering. Check the Pi and the router are on", wifiReason(WifiNow(true, gw1, "the rig's router"), WifiGood(gw1, "the rig's router")))
         assertEquals("On Wi-Fi, but the Pi is not answering. Check the Pi and the router are on", wifiReason(WifiNow(true, gw1, null), WifiGood(gw1, null)))
         // never been connected: nothing to compare with, no guessing about the network
         assertEquals("On Wi-Fi \"Home\", but the Pi is not answering. Check the Pi and the router are on", wifiReason(WifiNow(true, gw2, "Home"), null))
         // facts unknown: no reason
-        assertNull(wifiReason(null, WifiGood(gw1, "travel router")))
+        assertNull(wifiReason(null, WifiGood(gw1, "the rig's router")))
     }
 
     @Test fun theOsPlaceholderForAHiddenNetworkNameIsNotShown() {
         assertNull(cleanSsid("<unknown ssid>"))
         assertNull(cleanSsid("\"\""))
         assertNull(cleanSsid(null))
-        assertEquals("travel router", cleanSsid("\"travel router\""))
-        assertEquals("travel router", cleanSsid("travel router"))
+        assertEquals("the rig's router", cleanSsid("\"the rig's router\""))
+        assertEquals("the rig's router", cleanSsid("the rig's router"))
     }
 
     @Test fun theRedCardCarriesTheWifiReasonOnItsSecondLine() {
         val why = WifiNow(false, 0, null)
         assertEquals("NO CONTROL ROOM\nThis phone is not on Wi-Fi. Join the show's Wi-Fi", controlRoomWarning(false, false, false, why, null))
-        assertEquals("LOST THE CONTROL ROOM\nStill recording. This phone is not on Wi-Fi. Join \"travel router\"", controlRoomWarning(false, true, true, why, WifiGood(gw1, "travel router")))
+        assertEquals("LOST THE CONTROL ROOM\nStill recording. This phone is not on Wi-Fi. Join \"the rig's router\"", controlRoomWarning(false, true, true, why, WifiGood(gw1, "the rig's router")))
         assertNull(controlRoomWarning(true, true, true, why, null))                 // connected: nothing to say
         assertEquals("LOST THE CONTROL ROOM\nCheck this phone's Wi-Fi", controlRoomWarning(false, true, false))   // facts unknown: as before
     }

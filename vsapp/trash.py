@@ -1,6 +1,6 @@
 """A 24 hour trash on the recording drive (2026-11-30).
 
-Two things throw files away here: Delete set (the Pi's copy of a show) and the 50 dB check (desk channels nothing was plugged into). Both move
+Two things throw files away here: Delete set (the Pi's copy of a show) and the 50 dB check (mixer channels nothing was plugged into). Both move
 the files into `<drive>/video_streamer/.trash/<id>/` by a rename (same drive: instant, no extra space until it is purged) with a small
 manifest, so a mistaken tap can be undone for TRASH_HOURS. The trash lives beside `guests/` and `phones/`, so no list of shows, no send to the
 Mac and no free-space check ever sees it as a show.

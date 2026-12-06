@@ -3,7 +3,7 @@ pieces, whole-file SHA-256 on the last piece, 'verified'). Nothing here runs by 
 when `delete_after` is on AND the helper has said it holds a verified copy.
 
 The helper files each file as <show>/<name> (it flattens folders and turns odd characters into '_'), so every file goes under a
-name that carries its folder (`Band A Video/Front.ts` -> `Band A_D_Video__Front.ts`) and a `vs-manifest.json` says where each belongs;
+name that carries its folder (`The Band Video/Front.ts` -> `The_Band_Video__Front.ts`) and a `vs-manifest.json` says where each belongs;
 Show Mover reads it to put the files back where they were."""
 import hashlib
 import hmac

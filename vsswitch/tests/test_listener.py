@@ -60,7 +60,7 @@ class WebcamTests(unittest.TestCase):
 
     def test_it_reads_the_camera_with_four_buffers_and_copies_its_h264_on_the_wall_clock(self):
         # 2026-11-22, measured on the Pi: ffmpeg's own v4l2 reader takes every buffer the dongle offers, ~600 MB a camera. v4l2-ctl
-        # with 4 buffers: ~70 MB. Its raw H.264 has no times, so ffmpeg stamps it with the clock (the 4K file stays in step with the desk).
+        # with 4 buffers: ~70 MB. Its raw H.264 has no times, so ffmpeg stamps it with the clock (the 4K file stays in step with the mixer).
         import shlex
         from vsswitch.run import webcam_cmd
         argv = webcam_cmd(self.DEV, (3840, 2160), "ffmpeg")

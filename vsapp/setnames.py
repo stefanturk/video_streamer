@@ -20,7 +20,7 @@ UNNAMED_FOLDER = "Unnamed sets"      # not "... Shows": movie_maker must not tak
 FIRST_INPUT_USB = 11                 # USB 11-32 are the desk's inputs 1-22 (docs/multitrack.md)
 LAST_INPUT_USB = 32
 MIX_USB = (7, 8)                     # the show mix (also streamed with the video): one stereo Full Show file
-FULL_SHOW = "Full Show Audio Stream.wav"   # "<set> Full Show Audio Stream.wav": what was streamed (2026-12-03: was "Full Show (desk).wav")
+FULL_SHOW = "Full Show Audio Stream.wav"   # "<set> Full Show Audio Stream.wav": what was streamed (2026-12-03: was "Full Show (mixer).wav")
 
 _UNSAFE = re.compile(r"[/:\\\x00-\x1f]+")
 _SPACES = re.compile(r"\s+")
@@ -65,7 +65,7 @@ def safe(name: Optional[str]) -> str:
 
 
 def set_folder(t: float, band: Optional[str], where: Optional[str], taken: Iterable[str] = ()) -> str:
-    """'2026-11-24 Venue A', or '... Venue A 2' when that name is taken in the band's folder."""
+    """'2026-11-24 Boom Boom Room', or '... Boom Boom Room 2' when that name is taken in the band's folder."""
     base = f"{night_date(t)} {safe(where) or safe(band) or UNNAMED_SET}"
     taken = set(taken)
     if base not in taken:
@@ -77,7 +77,7 @@ def set_folder(t: float, band: Optional[str], where: Optional[str], taken: Itera
 
 
 def shows_folder(band: Optional[str], override: Optional[str] = None) -> str:
-    """The band's folder at the 2TB's root: '<Band> Shows', or the name the band's band.json gives ('Band A Shows')."""
+    """The band's folder at the 2TB's root: '<Band> Shows', or the name the band's band.json gives ('The Band Shows')."""
     if safe(override):
         return safe(override)
     return f"{safe(band)} Shows" if safe(band) else UNNAMED_FOLDER
@@ -100,13 +100,13 @@ def video_names(items: Iterable[Tuple[str, str, float, str]]) -> Dict[str, str]:
 
 
 def input_of(usb: int) -> Optional[int]:
-    """USB channel -> the desk input it carries (USB 11 = input 1), or None for the mix and the rest."""
+    """USB channel -> the mixer input it carries (USB 11 = input 1), or None for the mix and the rest."""
     return usb - FIRST_INPUT_USB + 1 if FIRST_INPUT_USB <= usb <= LAST_INPUT_USB else None
 
 
 def channel_name(usb: int, desk_name: Optional[str], part: int = 1) -> str:
     """'11 KICK.wav': the USB number first (the Ableton loader drops it, and it keeps two 'Vox' apart), then the desk's name. A
-    channel the desk left unnamed gets the desk's own default ('CH 4'). A WAV that rotated past 3.9 GB is '11 KICK 2.wav'."""
+    channel the mixer left unnamed gets the desk's own default ('CH 4'). A WAV that rotated past 3.9 GB is '11 KICK 2.wav'."""
     name = safe(desk_name)
     if not name:
         i = input_of(usb)

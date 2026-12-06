@@ -1,7 +1,7 @@
 #!/usr/bin/env python3
-"""Turn a band's logos and videos into host.local source tiles, on the Mac.
+"""Turn a band's logos and videos into the Video Streamer server source tiles, on the Mac.
 
-    python3 tools/sync_assets.py --band "Band AeBungus" FILE_OR_FOLDER [...]
+    python3 tools/sync_assets.py --band "The Band" FILE_OR_FOLDER [...]
     tools/pi_install.sh                      # then copy them to the Pi
 
 Images (png/jpg) become logo clips (centred on black, 10 s loop). Videos become short, small loops (first 60 s, 1080p,
@@ -90,7 +90,7 @@ def main():
 
 def bounce_loops(band_dir: str, names=(), ffmpeg: str = "ffmpeg") -> list:
     """The loops whose file name starts with one of `names` play forward then backward (2026-11-19: only some loops want it,
-    Band A first). Already-done ones carry a .bounce marker and are left alone."""
+    The Band first). Already-done ones carry a .bounce marker and are left alone."""
     loops = os.path.join(band_dir, "loops"); done = []
     for f in sorted(os.listdir(loops)) if os.path.isdir(loops) else []:
         p = os.path.join(loops, f)

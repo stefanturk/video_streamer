@@ -88,7 +88,7 @@ class NetworkListTests(unittest.TestCase):
     def test_networks_are_named_by_the_wifi_name_or_as_the_party_machine_when_wired_there(self):
         from vsapp.net import name_network
         self.assertEqual("HomeNet", name_network("wlan0", "192.168.68.77", lambda i: "HomeNet"))
-        self.assertEqual("travel router", name_network("eth0", "192.168.8.161", lambda i: ""))
+        self.assertEqual("the rig's router", name_network("eth0", "192.168.8.161", lambda i: ""))
         self.assertEqual("Wired", name_network("eth0", "10.0.0.5", lambda i: ""))
         self.assertEqual("wlan0", name_network("wlan0", "10.0.0.5", lambda i: ""))             # Wi-Fi with no name known: the interface
 

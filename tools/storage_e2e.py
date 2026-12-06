@@ -1,5 +1,5 @@
 #!/usr/bin/env python3
-"""End to end on this Mac, no phones: sim host.local + the Mac helper + a fake phone that "holds" a 40 MB video.
+"""End to end on this Mac, no phones: sim the Video Streamer server + the Mac helper + a fake phone that "holds" a 40 MB video.
 Collect it, kill the phone mid-file, restart it, check it resumes and the SHA-256 matches, then delete it with the PIN.
     python3 tools/storage_e2e.py"""
 import hashlib

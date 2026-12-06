@@ -1,13 +1,13 @@
 #!/bin/bash
 # Put the Wi-Fi-side firewall on the Pi. Run it yourself from the Mac's Terminal (it asks for the Pi's password once, for sudo).
 #   tools/pi_firewall.sh            test tools/pi_nftables.conf for 90 s; type  keep  to make it permanent, anything else (or nothing) undoes it
-#   tools/pi_firewall.sh remove     take it off again (works from HomeNet too, through the router hop)
-# Only wlan0 (HomeNet etc.) is filtered; the wired travel router side is never touched, so this can't lock you out of the Pi.
+#   tools/pi_firewall.sh remove     take it off again (works from the home network too, through the router hop)
+# Only wlan0 (the home network etc.) is filtered; the wired the rig's router side is never touched, so this can't lock you out of the Pi.
 set -eu
 HERE="$(cd "$(dirname "$0")" && pwd)"
 PI="${PI:-stefan@192.168.8.161}"
 PISSH="${PISSH:-$HOME/Desktop/Python/stage_lighting/scripts/pissh.sh}"
-# On the travel router Wi-Fi the Pi's wired address answers directly; from HomeNet go through the router hop
+# On the the rig's router Wi-Fi the Pi's wired address answers directly; from the home network go through the router hop
 # (pissh.sh). The hop has no terminal, which is fine: sudo needs no password on the Pi and "read" still reads the answer.
 on_pi() {
   if nc -z -G 3 "${PI#*@}" 22 >/dev/null 2>&1; then ssh -t "$PI" "$1"; else "$PISSH" "$1"; fi

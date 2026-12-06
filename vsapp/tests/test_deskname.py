@@ -52,7 +52,7 @@ class ParseTests(unittest.TestCase):
 
 class ReadTests(unittest.TestCase):
     def test_reads_the_names_after_the_handshake(self):
-        sock = FakeSock([b"HTTP/1.1 101 Switching Protocols\r\nUpgrade: websocket\r\n\r\n" + frame(DUMP[:DUMP.index(b"SETS^i.1")]), frame(DUMP[DUMP.index(b"SETS^i.1"):])])   # whole messages per frame, as the desk sends
+        sock = FakeSock([b"HTTP/1.1 101 Switching Protocols\r\nUpgrade: websocket\r\n\r\n" + frame(DUMP[:DUMP.index(b"SETS^i.1")]), frame(DUMP[DUMP.index(b"SETS^i.1"):])])   # whole messages per frame, as the mixer sends
         self.assertEqual({1: "KICK", 2: "SNARE", 5: "Vox/Lead"}, deskname.read_names("desk", connect=lambda *a, **k: sock, wait_s=0))
         self.assertIn(b"GET /socket.io/1/websocket HTTP/1.1", sock.sent)
 

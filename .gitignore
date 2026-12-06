@@ -15,3 +15,8 @@ tools/mediamtx/bin-mac/
 tls-*.pem
 tls-names.txt
 tls.cnf
+
+# Working notes, plans and demo output: kept on this Mac, not shared
+/docs/*
+!/docs/app_icon.svg
+/out/

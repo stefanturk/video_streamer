@@ -50,10 +50,10 @@ class CommandTests(unittest.TestCase):
 
     def test_a_band_without_a_corner_logo_file_has_none(self):
         d = tempfile.mkdtemp(); self.addCleanup(shutil.rmtree, d)
-        os.makedirs(os.path.join(d, "Band A"))
-        self.assertIsNone(corner_logo_path(d, "Band A")); self.assertIsNone(corner_logo_path(d, None))
-        open(os.path.join(d, "Band A", "corner-logo.png"), "wb").close()
-        self.assertEqual(os.path.join(d, "Band A", "corner-logo.png"), corner_logo_path(d, "Band A"))
+        os.makedirs(os.path.join(d, "The Band"))
+        self.assertIsNone(corner_logo_path(d, "The Band")); self.assertIsNone(corner_logo_path(d, None))
+        open(os.path.join(d, "The Band", "corner-logo.png"), "wb").close()
+        self.assertEqual(os.path.join(d, "The Band", "corner-logo.png"), corner_logo_path(d, "The Band"))
 
 
 @unittest.skipUnless(FFMPEG, "needs ffmpeg")

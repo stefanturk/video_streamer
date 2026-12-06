@@ -1,4 +1,4 @@
-"""python3 -m vsapp [--sim]   -> host.local on http://localhost:9200
+"""python3 -m vsapp [--sim]   -> the Video Streamer server on http://localhost:9200
 
 On the Pi:   python3 -m vsapp --settings /home/pi/video_streamer/settings.json --hdmi-cmd "mpv ..."
 On the Mac:  python3 -m vsapp --sim        (fake phones, fake band, no Pi needed)"""
@@ -24,7 +24,7 @@ HERE = os.path.dirname(os.path.dirname(os.path.abspath(__file__)))
 MPV_BASE = "mpv --no-terminal --really-quiet --profile=low-latency --untimed --no-cache --demuxer-lavf-o=fflags=+nobuffer --fs --keep-open=no"
 HDMI_PRESETS = {
     "mac": MPV_BASE + " -",
-    # the sound goes out of the same HDMI port, named outright: on "auto" mpv could pick the mixer's own USB playback
+    # the sound goes out of the same HDMI port, named outright: on "auto" mpv could pick the the mixer's own USB playback
     "pi": MPV_BASE + " --vo=gpu --gpu-context=drm --hwdec=v4l2m2m-copy --audio-device=alsa/hdmi:CARD=vc4hdmi0,DEV=0 --audio-buffer=0.15 -",
     "pi2": MPV_BASE + " --vo=gpu --gpu-context=drm --drm-connector=1 --hwdec=v4l2m2m-copy --audio-device=alsa/hdmi:CARD=vc4hdmi1,DEV=0 --audio-buffer=0.15 -",
 }

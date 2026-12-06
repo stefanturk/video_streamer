@@ -1,4 +1,4 @@
-"""A stand-in phone for testing the real network path without a Pixel: long-polls host.local like the app does and, when told
+"""A stand-in phone for testing the real network path without a Pixel: long-polls the Video Streamer server like the app does and, when told
 to stream, pushes a real SRT stream (ffmpeg test pattern, 1080p30, 1 s GOP) to the address it was given.
 
     python3 tools/fake_phone.py --server http://127.0.0.1:9200 --id fake-a --hue 0

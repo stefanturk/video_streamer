@@ -144,7 +144,7 @@ def remux(src: str, dst: str, ffmpeg: str = "ffmpeg", ffprobe: str = "ffprobe", 
     if retime:
         f = f"(1/({RETIME_FPS}*TB))"
         d1 = stale_first_stamp(src, ffprobe)
-        if d1 is not None:      # only the first frame's stamp is wrong: keep every other frame's real time (it stays in step with the desk)
+        if d1 is not None:      # only the first frame's stamp is wrong: keep every other frame's real time (it stays in step with the mixer)
             how = ["-fflags", "+genpts+igndts", "-copyts", "-i", src, "-map", "0:v", "-c", "copy",     # -copyts: ffmpeg must not "repair" the jump itself
                    "-bsf:v", f"setts=dts=if(eq(N\\,0)\\,-{f}\\,DTS-{d1}):pts=if(eq(N\\,0)\\,0\\,PTS-{d1})"]
         else:

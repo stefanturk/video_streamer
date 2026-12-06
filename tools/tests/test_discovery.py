@@ -1,5 +1,5 @@
 """The Pi announces itself on every network it is on (avahi), the same way a phone control room does, so camera phones find it where
-host.local does not resolve (HomeNet). The app's NsdFinder keeps only `_videostreamer._tcp` names starting "videostreamer-"
+the Video Streamer server does not resolve (the home network). The app's NsdFinder keeps only `_videostreamer._tcp` names starting "videostreamer-"
 (app/.../hub/ControlRoomLogic.kt NSD_TYPE / NSD_PREFIX) and uses the port it resolves (9200, HUB_PORT)."""
 import os
 import unittest

@@ -1,5 +1,5 @@
 #!/bin/bash
-# READ-ONLY check of the stage-lighting Pi (stagepi, 192.168.8.161) before host.local goes on it.
+# READ-ONLY check of the stage-lighting Pi (stagepi, 192.168.8.161) before the Video Streamer server goes on it.
 # It changes nothing: no installs, no restarts, no files written. It only reads what the Pi has.
 # It reaches the Pi through stage_lighting's own hop script (house network -> router -> Pi).
 #

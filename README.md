@@ -1,7 +1,6 @@
 # video_streamer
 
 Native Android (Kotlin) app: records 4K to the phone and, at the same time, sends an independent 720p SRT stream to a switcher.
-Design: `docs/superpowers/specs/`. Plan: `docs/superpowers/plans/`.
 
 | Do this | Command |
 |---|---|
@@ -20,14 +19,14 @@ Design: `docs/superpowers/specs/`. Plan: `docs/superpowers/plans/`.
 
 Needs: Docker Desktop (8 GB+ memory), adb with the phone paired (Settings -> Developer options -> Wireless debugging -> Pair device with pairing code, then `adb pair ip:port code`).
 
-## host.local: the control room and the show (`vsapp/`)
+## the Video Streamer server: the control room and the show (`vsapp/`)
 The app on the Pi (or the Mac) that receives every phone, cuts between them and serves the pages. Python standard library only.
 
 | Page | What it is |
 |---|---|
-| `http://host.local/` (Mac: `http://localhost:9200/`) | The control room (iPad): tiles, Start show, Auto / Smart / Manual, ready check, show report |
-| `http://host.local/watch` | The program in any browser (WebRTC about 0.5 s behind, HLS fallback) |
-| `https://host.local/film` | Guests film from a link (self-signed https; `/join` still redirects here). A QR code is on the Stream sheet |
+| `http://the Video Streamer server/` (Mac: `http://localhost:9200/`) | The control room (iPad): tiles, Start show, Auto / Smart / Manual, ready check, show report |
+| `http://the Video Streamer server/watch` | The program in any browser (WebRTC about 0.5 s behind, HLS fallback) |
+| `https://the Video Streamer server/film` | Guests film from a link (self-signed https; `/join` still redirects here). A QR code is on the Stream sheet |
 
 | Do this | Command |
 |---|---|
@@ -39,12 +38,9 @@ The app on the Pi (or the Mac) that receives every phone, cuts between them and 
 | 10-minute soak with 8 fake phones | `python3 tools/soak.py --minutes 10` |
 | Browser checks (headless Chrome, fake camera; need `tools/mac_show.sh` running) | `python3 tools/film_test.py`, `tools/coexist_test.py`, `tools/film_reconnect_test.py` |
 | Read-only look at the Pi before a deploy | `tools/pi_preflight.sh` |
-| Deploy to the Pi (restarts only video_streamer and video_mediamtx) | `tools/pi_install.sh`, steps in `docs/pi-deploy-0.20.md` |
-| From HomeNet (the house Wi-Fi): lights `http://192.168.68.53:9000`, mixer `http://192.168.68.53:8200` (the Pi relays it to 192.168.8.200) | relay: `tools/pi_mixer_relay.sh`; firewall: `tools/pi_firewall.sh` (type keep), check with `tools/pi_firewall_check.sh` |
+| Deploy to the Pi (restarts only video_streamer and video_mediamtx) | `tools/pi_install.sh` |
 
 Keys in the control room: 1-9 cut to that camera, B back, L logo now, M / A / S manual / auto / smart.
-More: `docs/ideas.md` (what else would help), `docs/big-plans.md` (real domains, security and what each route exposes),
-`docs/overnight-0.20.md` (what 0.20 changed and how it was checked).
 
 ## Notes
 - The Docker image is `linux/amd64` (Google ships no linux-arm64 aapt2). Gradle cache lives in the `videostreamer-gradle` Docker volume.

@@ -1,4 +1,4 @@
-"""The host.local hub: settings (angles, output, band), the phone registry, the engine, and the 1 Hz brain loop that turns audio
+"""The the Video Streamer server hub: settings (angles, output, band), the phone registry, the engine, and the 1 Hz brain loop that turns audio
 into 'show the logo' / 'show the loud angle'. HTTP lives in server.py; this file has no I/O besides settings.json."""
 import hashlib
 import hmac
@@ -56,7 +56,7 @@ ZOOM_MOVE_RAMP_S = 0.5 # holding to pan: each step glides to the next
 FEED_GAP_HOLD_S = 8.0  # the lights' feed stops mid-quiet (it reads as unknown 3 s in): the quiet holds this long after the last reading
 ZOOM_IDLE_S = 45.0     # zoomed and untouched this long: it eases back out by itself (a forgotten zoom must not freeze the show)
 APP_VERSION = "0.21"   # the phone app this server ships (dist/videostreamer-debug.apk); older ones are named in the ready check
-MAX_PHONES = 16        # real phones (host.local app); a new id beyond this is refused, known ones keep working
+MAX_PHONES = 16        # real phones (the Video Streamer server app); a new id beyond this is refused, known ones keep working
 GUEST_COMMANDS = ("zoom", "crop", "keyframe", "level")     # all a browser can do; never purge, delete or record
 GUEST_MAX_LOCAL = 8    # guests filming from the show's own Wi-Fi at once (they never touch the internet link)
 GUEST_MAX_REMOTE = 4   # guests filming from the internet (through the tunnel): each one uses the venue's internet link
@@ -86,7 +86,7 @@ DEFAULTS = {"show": False, "live": False, "record_only": False, "show_started": 
             "auto_copy": False,         # 2026-11-30: ON = every set may copy by itself (Start syncing for good); OFF = copying waits for a press
             "sync_first": "",           # the prioritized set: it goes first
             "next_set": {"band": "", "where": ""},      # 2026-11-25: who plays the next set, and where (picked in Files)
-            "sets": {},                 # set id -> {start, stop, band, where, cameras, desk}: what show.json names each set
+            "sets": {},                 # set id -> {start, stop, band, where, cameras, mixer}: what show.json names each set
             "send_hold": [],            # 2026-11-30: shows whose send you stopped: the automatic send leaves them until you start them again
             "alive_at": None,            # 2026-11-30: while a show is on, when the Pi was last seen working (a restart reads it)
             "ledger": {},               # 2026-11-30: phone id -> {files: {id: {name, size, t}}, seen}: files a phone still holds that are not On Computer (the registry is memory only)
@@ -116,7 +116,7 @@ PIN_FAILS, PIN_LOCK_S = 5, 60.0     # this many wrong PINs in a row and every gu
 
 
 def _read_rig() -> dict:
-    """Load and (on a Pi) the CPU temperature of the machine running host.local."""
+    """Load and (on a Pi) the CPU temperature of the machine running the Video Streamer server."""
     temp = None
     try:
         with open("/sys/class/thermal/thermal_zone0/temp") as fh:
@@ -156,7 +156,7 @@ class App:
         self._show_seen: set = set()              # phones heard from during the current show (missed-show count)
         self._snoozed: set = set()                # (phone, kind) prompts the operator put off with 'Not now'
         self.multitrack = None                    # vsswitch.multitrack.MultitrackRecorder (the desk's channels, one WAV each) or None
-        self.desk_names = None                    # () -> {desk input: name} | None (vsapp.deskname.read_names on the Pi): names the set's WAVs
+        self.desk_names = None                    # () -> {mixer input: name} | None (vsapp.deskname.read_names on the Pi): names the set's WAVs
         self.audio_map_path = None                # the shared channel list (vsapp/audio_map.py; __main__ sets its file). None: the usual channels
         self._audio_map_said = ""
         self._desk_threads = []
@@ -322,7 +322,7 @@ class App:
 
     def sound_pause(self, ev: dict):
         """A pause in the lights' sound feed (or our listener) over 200 ms (2026-11-29, the 2 s holes while jamming): one journal line and
-        a health event, with what the Pi looked like that second, so a pause can be told apart: desk/USB, power, Wi-Fi or load.
+        a health event, with what the Pi looked like that second, so a pause can be told apart: mixer/USB, power, Wi-Fi or load.
         Called on the listener thread: the slow bits (vcgencmd, dmesg) run on their own thread."""
         def work():
             ctx = {"kind": ev.get("kind"), "gap_ms": ev.get("gap_ms")}
@@ -450,7 +450,7 @@ class App:
             self._client_ip[aid] = str(ip)
 
     def filming_ip(self, ip: str) -> bool:
-        """Is this address a phone that is in the show right now (host.local app open, or a film page)? /watch refuses it."""
+        """Is this address a phone that is in the show right now (the Video Streamer server app open, or a film page)? /watch refuses it."""
         if not ip or ip.startswith("127.") or ip == "::1":
             return False
         with self.lock:
@@ -1054,7 +1054,7 @@ class App:
 
     def _start_multitrack(self):
         """The audio interface's channels go beside the video, in "<show> Audio" of the show being recorded. Also the way back after a
-        restart. Always started: it only makes files when audio arrives (the mixer's channels, or a 2-channel input's pair), so with
+        restart. Always started: it only makes files when audio arrives (the the mixer's channels, or a 2-channel input's pair), so with
         nothing plugged in there is nothing to record and nothing to complain about (2026-12-03, the owner: recording follows what is plugged in)."""
         self._mt_why = ""
         if self.multitrack is not None:
@@ -1067,7 +1067,7 @@ class App:
             if base:
                 self._mt_why = self.multitrack.start(os.path.join(base, f"{os.path.basename(base)} Audio")) or ""
             else:
-                self._mt_why = "no recording drive: the mixer's channels are not being recorded"
+                self._mt_why = "no recording drive: the the mixer's channels are not being recorded"
             if self._mt_why:
                 self.log("multitrack_off", why=self._mt_why)
             self._desk_names_soon()
@@ -1316,7 +1316,7 @@ class App:
         return 200, {"map": saved}
 
     def _audio_of(self, m: dict) -> dict:
-        """What a set keeps of the shared list: its show mix, its desk inputs and the channels' names."""
+        """What a set keeps of the shared list: its show mix, its mixer inputs and the channels' names."""
         return {"stream": audio_map_mod.stream_channels(m), "inputs": sorted(m["groups"]["inputs"]), "names": dict(m["names"])}
 
     def set_audio(self, show: str) -> dict:
@@ -1327,8 +1327,8 @@ class App:
         return dict(a) if a else self._audio_of(audio_map_mod.defaults())
 
     def refresh_desk_names(self) -> bool:
-        """Ask the desk for its channel names (2026-11-25: the set's WAVs say "11 KICK.wav"). The last good names stay when the desk
-        can't be reached. True when the desk answered."""
+        """Ask the mixer for its channel names (2026-11-25: the set's WAVs say "11 KICK.wav"). The last good names stay when the mixer
+        can't be reached. True when the mixer answered."""
         reader = self.desk_names
         got = reader() if reader is not None else None
         if got is None:
@@ -1344,7 +1344,7 @@ class App:
         return True
 
     def _desk_names_soon(self):
-        """In the background: the desk can take seconds to answer, and Record and Stop never wait for it."""
+        """In the background: the mixer can take seconds to answer, and Record and Stop never wait for it."""
         if self.desk_names is None:
             return
         def run():
@@ -2031,7 +2031,7 @@ class App:
         return self._len_cache[key]
 
     def shows_view(self, limit: int = 8) -> List[dict]:
-        """The Files menu: one card per show, newest first: its video (each camera, each phone) and its desk audio, and where each copy is
+        """The Files menu: one card per show, newest first: its video (each camera, each phone) and its mixer audio, and where each copy is
         (phone, PI RECORD, the 2TB or a Mac's own disk), from the recording drive, the phones' reports and the record of what was sent."""
         root = self._rec_root()
         self._probes_left = self.PROBES_PER_LOOK
@@ -2190,7 +2190,7 @@ class App:
             self.name_sets([live], band=band, where=where)
 
     def name_sets(self, ids, band: Optional[str] = None, where: Optional[str] = None) -> list:
-        """Give sets a band and/or a where (several at once: "these two were Pabsy"). Their show.json is written again now, so the
+        """Give sets a band and/or a where (several at once: "these two were Another Band"). Their show.json is written again now, so the
         Mac re-files them on the next send. Returns the ids changed."""
         changed = []
         with self.lock:
@@ -2211,7 +2211,7 @@ class App:
             self.refresh_show_files(got)
         return changed
 
-    NUDGE_S = 10.0          # the "Still Rourke?" line shows this long, never blocking anything
+    NUDGE_S = 10.0          # the "Still Other Band?" line shows this long, never blocking anything
     BACK_TO_BACK_S = 900.0  # a set starting this soon after the last one is the same band carrying on: no nudge
 
     def _nudge_for(self, t0: float, band: str) -> Optional[dict]:
@@ -2308,7 +2308,7 @@ class App:
         return out
 
     def _shows_folder_of(self, band: str) -> str:
-        """'<Band> Shows', or what assets/<band>/band.json says ({"shows_folder": "Band A Shows"})."""
+        """'<Band> Shows', or what assets/<band>/band.json says ({"shows_folder": "The Band Shows"})."""
         over = None
         if band:
             try:
@@ -3480,7 +3480,7 @@ class App:
         out["line_db"] = db(out.get("floor")) - g if out.get("floor") else -120.0
         return out
 
-    DESK_QUIET_S = 5.0          # no desk packets this long during a show: the mixer's USB is out (or the lights' audio stopped)
+    DESK_QUIET_S = 5.0          # no mixer packets this long during a show: the the mixer's USB is out (or the lights' audio stopped)
     LOW_WINDOW_S = 10.0         # the show sound's loudest peak over this long...
     LOW_MARGIN = 2.0            # ...under this many times the quiet line (+6 dB, both after the lights' fixed gain) = too low: it keeps going "quiet"
 
@@ -3548,7 +3548,7 @@ class App:
         if card and width <= 2:
             st["input"] = card                    # what the Sound sheet names as the show's sound (2026-12-02)
         else:
-            st["input"] = "%s channels %s" % (card or "mixer", "+".join(str(c) for c in audio_map_mod.stream_channels(self.audio_map())))
+            st["input"] = "%s channels %s" % (card or "Mixer", "+".join(str(c) for c in audio_map_mod.stream_channels(self.audio_map())))
         mux = getattr(self.engine, "mux", None)
         if mux is not None and hasattr(mux, "status"):             # diagnostics (2026-11-29): where the program's sound is lost on its way out
             st["mux"] = mux.status()
@@ -3666,7 +3666,7 @@ class App:
             self._last_audio = (levels, no_signal)
             sf = getattr(self.audio, "silent_for", None)
             rsf = self._relay_quiet()
-            if rsf is not None:                       # the show's own sound (desk 7+8) says when it is quiet: no need for the lights
+            if rsf is not None:                       # the show's own sound (mixer 7+8) says when it is quiet: no need for the lights
                 sf = rsf
             if sf is not None:                        # the lights publish their Auto Dim clock: follow it exactly
                 silent = self.silence.silent = self.autodim.update(sf, self.now())

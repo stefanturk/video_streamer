@@ -1,5 +1,5 @@
 #!/bin/bash
-# Install or update host.local on the stage-lighting Pi (stagepi, 192.168.8.161).
+# Install or update the Video Streamer server on the stage-lighting Pi (stagepi, 192.168.8.161).
 # CHANGES THE PI: copies the code to ~/video_streamer and (re)installs the video_streamer systemd service.
 # It never touches stage_lighting's files or service. Run it only with the owner's OK.
 #
@@ -90,7 +90,7 @@ Nice=5
 IOSchedulingClass=best-effort
 IOSchedulingPriority=6
 SupplementaryGroups=video render audio
-# Port 80 so bare http://host.local and http://watch.lan work (router DNS points both names at this Pi).
+# Port 80 so bare http://the Video Streamer server and http://watch.lan work (router DNS points both names at this Pi).
 AmbientCapabilities=CAP_NET_BIND_SERVICE CAP_SYS_NICE
 
 [Install]
@@ -197,7 +197,7 @@ if [ $START = 1 ]; then sudo systemctl restart video_streamer; sleep 3; fi
 echo \"helper_sd: \$(systemctl is-active video_helper_sd 2>/dev/null)  video_streamer: \$(systemctl is-active video_streamer)  mediamtx: \$(systemctl is-active video_mediamtx 2>/dev/null)  stage_lighting: \$(systemctl is-active stage_lighting)\"
 "
 
-# The mixer relay (HomeNet -> :8200 -> the mixer): its own small service, installed the same way every time.
+# The mixer relay (the home network -> :8200 -> the mixer): its own small service, installed the same way every time.
 if [ $START = 1 ]; then tools/pi_mixer_relay.sh || echo "warning: the mixer relay did not install (the show itself is fine)"; fi
 
 # This Mac's helper (tools/mac_helper.sh install): the Pi learns its name and key here, so the iPad never asks for them (2026-11-24).

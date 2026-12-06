@@ -1,4 +1,4 @@
-"""tools/mixer_relay.py: HomeNet reaches the mixer (192.168.8.200, travel router side only) through the Pi's :8200.
+"""tools/mixer_relay.py: the home network reaches the mixer (192.168.8.200, the rig's router side only) through the Pi's :8200.
 It pipes bytes both ways, so the mixer page's websocket works without the relay knowing anything about HTTP."""
 import os
 import socket

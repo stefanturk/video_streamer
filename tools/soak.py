@@ -1,4 +1,4 @@
-"""Soak test: run host.local with N phones for a while, drive it like a person (Auto, taps, holds, mode changes) and check that
+"""Soak test: run the Video Streamer server with N phones for a while, drive it like a person (Auto, taps, holds, mode changes) and check that
 nothing gets stuck, leaks or breaks. Exits 1 if any check fails.
 
     python3 tools/soak.py --minutes 10                    # 8 sim phones (no network video; Director/App/engine paths)

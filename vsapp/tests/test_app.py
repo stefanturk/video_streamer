@@ -142,7 +142,7 @@ class AppTests(unittest.TestCase):
         with self.assertRaises(ValueError): self.app.set_mode("party")
 
     def test_leaving_off_air_drops_a_pinned_backdrop_in_manual_mode_too(self):
-        self._logo(); self.app.reload_assets(); self.app.set_band("Band A")
+        self._logo(); self.app.reload_assets(); self.app.set_band("The Band")
         self.app.set_control("manual")
         self.app.set_mode("stream"); self.app.report(rep("a"), "1.2.3.4")
         self.app.pick("logo")
@@ -535,7 +535,7 @@ class AppTests(unittest.TestCase):
         self.assertEqual(("stop",), mt.calls[-1])
 
     def test_a_service_stop_during_a_show_finishes_the_recordings_first(self):
-        # 2026-11-29: SIGTERM mid-show left the 32 desk channels as .wav.part for good
+        # 2026-11-29: SIGTERM mid-show left the 32 mixer channels as .wav.part for good
         mt = self._MT(); self.app.multitrack = mt
         stopped = []; self.app.engine.record_stop = lambda: stopped.append(True)
         self.app.finish_recordings()
@@ -621,7 +621,7 @@ class AppTests(unittest.TestCase):
         self.assertEqual([], self.app._shows_on_drive() and [n for n in self.app._shows_on_drive() if n.startswith(".")])
 
     def test_the_desks_channel_names_are_read_and_the_last_good_ones_kept(self):
-        # 2026-11-25: a set's WAVs say "11 KICK.wav"; a desk that can't be reached keeps the names read before
+        # 2026-11-25: a set's WAVs say "11 KICK.wav"; a mixer that can't be reached keeps the names read before
         self.app.desk_names = lambda: {1: "KICK", 2: "SNARE"}
         self.assertTrue(self.app.refresh_desk_names())
         self.assertEqual({"11": "KICK", "12": "SNARE"}, self.app.s["desk_names"])
@@ -764,9 +764,9 @@ class AppTests(unittest.TestCase):
     def test_each_set_gets_a_show_json_that_goes_first_and_stays_on_the_pi(self):
         from vsapp import showfile
         show = self._auto_setup()
-        self.app.name_sets(["20261124-212149"], band="Rourke", where="Venue A")
+        self.app.name_sets(["20261124-212149"], band="Other Band", where="Boom Boom Room")
         j = showfile.read(show)
-        self.assertEqual(("Rourke", "Venue A", "2026-11-24 Venue A", "Rourke Shows"), (j["band"], j["where"], j["set"], j["shows_folder"]))
+        self.assertEqual(("Other Band", "Boom Boom Room", "2026-11-24 Boom Boom Room", "Other Band Shows"), (j["band"], j["where"], j["set"], j["shows_folder"]))
         self.assertEqual("phone", j["files"]["Phones/pixel-8a/VS_20261124_212152.mp4"]["kind"])
         self.assertTrue(self.app.auto_send_tick()); self._wait_send()
         self.assertTrue(any(f.endswith("show.json") for f in self._landed()))
@@ -778,7 +778,7 @@ class AppTests(unittest.TestCase):
         from vsapp import showfile
         show = self._auto_setup()
         bare = os.path.join(self.rec_root, "20261125-190000"); os.makedirs(bare)
-        self.app.name_sets(["20261124-212149", "20261125-190000"], band="Rourke")
+        self.app.name_sets(["20261124-212149", "20261125-190000"], band="Other Band")
         self.app.auto_send_tick()
         self.assertTrue(os.path.exists(os.path.join(show, "show.json")))             # recorded: has one
         self.assertFalse(os.path.exists(os.path.join(bare, "show.json")))            # streamed only: none
@@ -787,19 +787,19 @@ class AppTests(unittest.TestCase):
         show = self._auto_setup()
         self.assertTrue(self.app.auto_send_tick()); self._wait_send()
         self.assertFalse(self.app.auto_send_tick())
-        self.app.name_sets(["20261124-212149"], band="Pabsy")
+        self.app.name_sets(["20261124-212149"], band="Another Band")
         self.assertTrue(self.app.auto_send_tick()); self._wait_send()
         from vsapp import showfile
-        self.assertEqual("Pabsy", showfile.read(show)["band"])
+        self.assertEqual("Another Band", showfile.read(show)["band"])
 
     def test_stefans_channel_list_names_the_wavs_when_the_desk_has_no_names(self):
-        # 2026-11-25: the desk sat on its Default show (no names); the owner's list: USB 11 Guit1 ... 32 Ipod R. A desk name wins.
+        # 2026-11-25: the mixer sat on its Default show (no names); the owner's list: USB 11 Guit1 ... 32 Ipod R. A mixer name wins.
         from vsapp import showfile
         show = self._auto_setup()
         os.makedirs(os.path.join(show, "x Audio")); open(os.path.join(show, "x Audio", "Ch25.wav"), "wb").write(b"w")
         open(os.path.join(show, "x Audio", "Ch19.wav"), "wb").write(b"w"); open(os.path.join(show, "x Audio", "Ch32.wav"), "wb").write(b"w")
         self.app.s["desk_names"] = {"32": "PHONE"}
-        self.app.name_sets(["20261124-212149"], band="Rourke")
+        self.app.name_sets(["20261124-212149"], band="Other Band")
         f = showfile.read(show)["files"]
         self.assertEqual("Audio/25 Kick.wav", f["x Audio/Ch25.wav"]["to"]); self.assertEqual("Audio/19 Keys.wav", f["x Audio/Ch19.wav"]["to"])
         self.assertEqual("Audio/32 PHONE.wav", f["x Audio/Ch32.wav"]["to"])
@@ -838,7 +838,7 @@ class AppTests(unittest.TestCase):
         self.app.s.setdefault("sets", {})["20261124-212149"] = {"start": autosend_mod.show_start("20261124-212149"), "stop": None, "band": "", "where": "", "cameras": {},
                                                                  "audio": {"stream": [9, 10], "inputs": list(range(11, 31)), "names": {"25": "Bombo"}}}
         self._map_file()                                   # the shared list says 7+8 now: the set keeps what it was recorded with
-        self.app.name_sets(["20261124-212149"], band="Rourke")
+        self.app.name_sets(["20261124-212149"], band="Other Band")
         f = showfile.read(show)["files"]
         self.assertEqual(("mix", "L"), (f["x Audio/Ch09.wav"]["kind"], f["x Audio/Ch09.wav"]["side"]))
         self.assertEqual("Audio/More channels/07 USB 7.wav", f["x Audio/Ch07.wav"]["to"])
@@ -850,16 +850,16 @@ class AppTests(unittest.TestCase):
         show = self._auto_setup()
         os.makedirs(os.path.join(show, "x Audio")); open(os.path.join(show, "x Audio", "Ch07.wav"), "wb").write(b"w")
         self._map_file(roles={"stream": [9, 10], "beat": [25, 26]})
-        self.app.name_sets(["20261124-212149"], band="Rourke")
+        self.app.name_sets(["20261124-212149"], band="Other Band")
         self.assertEqual("mix", showfile.read(show)["files"]["x Audio/Ch07.wav"]["kind"])
 
     def test_phone_files_that_went_straight_to_the_mac_before_kinds_were_kept_are_named_too(self):
-        # 2026-11-25: the Moto's Venue A videos (2026-11-24) were recorded with no kind; their dest is on the Mac, not the Pi
+        # 2026-11-25: the Moto's Boom Boom Room videos (2026-11-24) were recorded with no kind; their dest is on the Mac, not the Pi
         from vsapp import showfile
         show = self._auto_setup()
         self.app.collector.verified("moto", 7, "VS_20261124_212150.mp4", 100, "a" * 64, dest="/Volumes/2TB Storage/video_streamer/inbox/moto/VS_20261124_212150.mp4")
         self.app.collector.verified("moto", 8, "VS_20261124_212151.mp4", 100, "b" * 64, dest="/mnt/vs/pirecord/video_streamer/phones/moto/VS_20261124_212151.mp4")
-        self.app.name_sets(["20261124-212149"], band="Rourke")
+        self.app.name_sets(["20261124-212149"], band="Other Band")
         d = showfile.read(show)["direct"]
         self.assertIn("moto/VS_20261124_212150.mp4", d); self.assertNotIn("moto/VS_20261124_212151.mp4", d)     # that one is on PI RECORD
 
@@ -871,72 +871,72 @@ class AppTests(unittest.TestCase):
 
     def test_record_takes_the_next_sets_band_and_where_and_the_cameras_names(self):
         self.app.report(rep("a"), server_ip="192.168.8.161")
-        self.app.set_next(band="Rourke", where="Venue A")
+        self.app.set_next(band="Other Band", where="Boom Boom Room")
         self.app.start_show()
         sid = self.app.show_tag()
         got = self.app.s["sets"][sid]
-        self.assertEqual(("Rourke", "Venue A"), (got["band"], got["where"]))
+        self.assertEqual(("Other Band", "Boom Boom Room"), (got["band"], got["where"]))
         self.assertIn("a", got["cameras"])
         self.app.stop_show()
         self.assertIsNotNone(self.app.s["sets"][sid]["stop"])
 
     def test_the_state_offers_known_bands_typed_bands_and_past_venues(self):
-        os.makedirs(os.path.join(self.dir, "assets", "Band AeBungus", "logos")); self.app.reload_assets()
-        self.app.name_sets(["20261120-210000"], band="Pabsy", where="Kilowatt")
-        self.app.set_next(band="Rourke", where="Venue A")
+        os.makedirs(os.path.join(self.dir, "assets", "The Band", "logos")); self.app.reload_assets()
+        self.app.name_sets(["20261120-210000"], band="Another Band", where="Kilowatt")
+        self.app.set_next(band="Other Band", where="Boom Boom Room")
         n = self.app.state()["naming"]
-        self.assertEqual({"band": "Rourke", "where": "Venue A"}, n["next"])
-        self.assertEqual(["Band AeBungus"], n["bands_with_logo"])
-        self.assertEqual(["Pabsy", "Rourke"], n["bands_typed"])
-        self.assertEqual(["Venue A", "Kilowatt"], n["venues"])
+        self.assertEqual({"band": "Other Band", "where": "Boom Boom Room"}, n["next"])
+        self.assertEqual(["The Band"], n["bands_with_logo"])
+        self.assertEqual(["Another Band", "Other Band"], n["bands_typed"])
+        self.assertEqual(["Boom Boom Room", "Kilowatt"], n["venues"])
 
     def test_a_band_with_a_logo_and_past_sets_is_listed_once_in_one_plain_list(self):
         """2026-11-30 (the owner): "the band plus a smaller logo text ... highlights both". A band in assets AND in a past set was in both lists."""
-        os.makedirs(os.path.join(self.dir, "assets", "Rourke", "logos")); self.app.reload_assets()
-        self.app.name_sets(["20261120-210000"], band="Rourke"); self.app.name_sets(["20261121-210000"], band="Pabsy")
+        os.makedirs(os.path.join(self.dir, "assets", "Other Band", "logos")); self.app.reload_assets()
+        self.app.name_sets(["20261120-210000"], band="Other Band"); self.app.name_sets(["20261121-210000"], band="Another Band")
         n = self.app.naming_view()
-        self.assertEqual(["Pabsy", "Rourke"], n["bands"])
-        self.assertEqual(["Rourke"], n["bands_with_logo"]); self.assertEqual(["Pabsy"], n["bands_typed"])     # the typed list no longer repeats it
+        self.assertEqual(["Another Band", "Other Band"], n["bands"])
+        self.assertEqual(["Other Band"], n["bands_with_logo"]); self.assertEqual(["Another Band"], n["bands_typed"])     # the typed list no longer repeats it
 
     def _made_band(self, band):
         self.made = []; self._fake_logo(band, self.app.made_logos_dir); self.app.reload_assets()
 
     def test_deleting_a_made_band_removes_its_text_logo_and_takes_it_off_the_list_but_not_the_past_sets(self):
-        self._made_band("Pabsy"); self.app.name_sets(["20261120-210000"], band="Pabsy"); self.app.set_next(band="Pabsy")
-        out = self.app.delete_band("Pabsy")
+        self._made_band("Another Band"); self.app.name_sets(["20261120-210000"], band="Another Band"); self.app.set_next(band="Another Band")
+        out = self.app.delete_band("Another Band")
         self.assertTrue(out["removed_files"])
-        self.assertFalse(os.path.exists(os.path.join(self.app.made_logos_dir, "Pabsy")))
-        self.assertNotIn("Pabsy", self.app.naming_view()["bands"]); self.assertEqual("", self.app.s["next_set"]["band"])
-        self.assertEqual("Pabsy", self.app.s["sets"]["20261120-210000"]["band"])               # history is not rewritten
-        self.app.set_next(band="Pabsy")                                                         # typing it again brings it back
-        self.assertIn("Pabsy", self.app.naming_view()["bands"])
+        self.assertFalse(os.path.exists(os.path.join(self.app.made_logos_dir, "Another Band")))
+        self.assertNotIn("Another Band", self.app.naming_view()["bands"]); self.assertEqual("", self.app.s["next_set"]["band"])
+        self.assertEqual("Another Band", self.app.s["sets"]["20261120-210000"]["band"])               # history is not rewritten
+        self.app.set_next(band="Another Band")                                                         # typing it again brings it back
+        self.assertIn("Another Band", self.app.naming_view()["bands"])
 
     def test_deleting_a_band_with_its_own_assets_folder_hides_it_and_never_deletes_the_files(self):
-        d = os.path.join(self.dir, "assets", "Band AeBungus", "logos"); os.makedirs(d)
+        d = os.path.join(self.dir, "assets", "The Band", "logos"); os.makedirs(d)
         open(os.path.join(d, "x.ts"), "wb").write(b"ts"); self.app.reload_assets()
-        out = self.app.delete_band("Band AeBungus")
+        out = self.app.delete_band("The Band")
         self.assertFalse(out["removed_files"]); self.assertTrue(os.path.isfile(os.path.join(d, "x.ts")))
-        self.assertNotIn("Band AeBungus", self.app.naming_view()["bands"])
+        self.assertNotIn("The Band", self.app.naming_view()["bands"])
 
     def test_a_band_cannot_be_deleted_while_its_set_records_and_nonsense_is_refused(self):
-        self._made_band("Pabsy"); self.app.set_next(band="Pabsy"); self.app.start_show()
-        with self.assertRaises(ValueError): self.app.delete_band("Pabsy")
-        self.assertTrue(os.path.isdir(os.path.join(self.app.made_logos_dir, "Pabsy")))
+        self._made_band("Another Band"); self.app.set_next(band="Another Band"); self.app.start_show()
+        with self.assertRaises(ValueError): self.app.delete_band("Another Band")
+        self.assertTrue(os.path.isdir(os.path.join(self.app.made_logos_dir, "Another Band")))
         self.app.stop_show()
         for bad in ("", "../x", "a/b", None, 5):
             with self.assertRaises(ValueError): self.app.delete_band(bad)
 
     def test_deleting_the_band_on_screen_switches_the_screen_to_no_band(self):
-        self._made_band("Pabsy"); self.app.set_band("Pabsy")
-        self.app.delete_band("Pabsy")
+        self._made_band("Another Band"); self.app.set_band("Another Band")
+        self.app.delete_band("Another Band")
         self.assertIsNone(self.app.s["band"])
 
     def test_picking_a_known_band_for_the_next_set_switches_its_logo_too(self):
-        os.makedirs(os.path.join(self.dir, "assets", "Band AeBungus", "logos")); self.app.reload_assets()
-        self.app.set_next(band="Band AeBungus")
-        self.assertEqual("Band AeBungus", self.app.s["band"])
-        self.app.name_sets(["20261120-210000"], band="Pabsy")                       # renaming an old set never touches the screen
-        self.assertEqual("Band AeBungus", self.app.s["band"])
+        os.makedirs(os.path.join(self.dir, "assets", "The Band", "logos")); self.app.reload_assets()
+        self.app.set_next(band="The Band")
+        self.assertEqual("The Band", self.app.s["band"])
+        self.app.name_sets(["20261120-210000"], band="Another Band")                       # renaming an old set never touches the screen
+        self.assertEqual("The Band", self.app.s["band"])
 
     def _fake_logo(self, band, out_dir, size="1080p"):
         self.sizes = getattr(self, "sizes", []) + [size]
@@ -950,40 +950,40 @@ class AppTests(unittest.TestCase):
 
     def test_a_new_band_gets_its_text_logo_and_the_screen_switches_to_it(self):
         self.made = []; self.app.make_text_logo = self._fake_logo
-        self.app.set_next(band="Rourke"); self._wait_logos()
-        self.assertEqual(["Rourke"], self.made)
-        self.assertEqual("Rourke", self.app.s["band"]); self.assertIn("Rourke", self.app.assets)
-        self.assertTrue(self.app.corner_logo().endswith(os.path.join("band_logos", "Rourke", "corner-logo.png")))
-        self.assertNotIn("Rourke", self.app.state()["naming"]["bands_typed"])        # it has a logo now: listed with those
-        self.app.set_next(band="Rourke"); self._wait_logos()
-        self.assertEqual(["Rourke"], self.made)                                     # made once
+        self.app.set_next(band="Other Band"); self._wait_logos()
+        self.assertEqual(["Other Band"], self.made)
+        self.assertEqual("Other Band", self.app.s["band"]); self.assertIn("Other Band", self.app.assets)
+        self.assertTrue(self.app.corner_logo().endswith(os.path.join("band_logos", "Other Band", "corner-logo.png")))
+        self.assertNotIn("Other Band", self.app.state()["naming"]["bands_typed"])        # it has a logo now: listed with those
+        self.app.set_next(band="Other Band"); self._wait_logos()
+        self.assertEqual(["Other Band"], self.made)                                     # made once
 
     def test_made_cards_are_checked_at_start_at_the_show_size(self):
-        self._made_band("Rourke"); self._made_band("Pabsy"); self.app.s["size"] = "720p"
+        self._made_band("Other Band"); self._made_band("Another Band"); self.app.s["size"] = "720p"
         self.made = []; self.sizes = []; self.app.make_text_logo = self._fake_logo
         self.app.text_logos_check(); self._wait_logos()
-        self.assertEqual(["Pabsy", "Rourke"], sorted(self.made)); self.assertEqual(["720p", "720p"], self.sizes)
+        self.assertEqual(["Another Band", "Other Band"], sorted(self.made)); self.assertEqual(["720p", "720p"], self.sizes)
 
     def test_while_recording_the_text_logo_waits_for_stop(self):
         self.made = []; self.app.make_text_logo = self._fake_logo
-        self.app.start_show(); self.app.set_next(band="Pabsy"); self._wait_logos()
+        self.app.start_show(); self.app.set_next(band="Another Band"); self._wait_logos()
         self.assertEqual([], self.made)                                             # never during a set: the Pi's CPU is busy
         self.app.stop_show(); self._wait_logos()
-        self.assertEqual(["Pabsy"], self.made)
+        self.assertEqual(["Another Band"], self.made)
 
     def test_show_cards_carry_the_band_where_and_a_readable_title(self):
         show = self._auto_setup()
-        self.app.name_sets(["20261124-212149"], band="Rourke", where="Venue A")
+        self.app.name_sets(["20261124-212149"], band="Other Band", where="Boom Boom Room")
         card = [c for c in self.app.shows_view() if c["id"] == "20261124-212149"][0]
-        self.assertEqual(("Rourke", "Venue A", "2026-11-24 Venue A"), (card["band"], card["where"], card["set"]))
-        self.assertEqual("Rourke at Venue A", card["title"]); self.assertEqual("Tue 24 Nov, 21:21", card["when"])
+        self.assertEqual(("Other Band", "Boom Boom Room", "2026-11-24 Boom Boom Room"), (card["band"], card["where"], card["set"]))
+        self.assertEqual("Other Band at Boom Boom Room", card["title"]); self.assertEqual("Tue 24 Nov, 21:21", card["when"])
 
     def test_record_with_the_same_band_as_the_last_set_nudges_quietly(self):
-        self.app.set_next(band="Rourke")
+        self.app.set_next(band="Other Band")
         self.app.start_show(); self.t[0] += 1800; self.app.stop_show()
         self.t[0] += 1200                                                           # 20 min later: maybe another band now
         self.app.start_show()
-        self.assertEqual("Rourke", (self.app.state()["naming"].get("nudge") or {}).get("band"))
+        self.assertEqual("Other Band", (self.app.state()["naming"].get("nudge") or {}).get("band"))
         self.t[0] += 11
         self.assertIsNone(self.app.state()["naming"].get("nudge"))                 # gone by itself after 10 s
         self.app.stop_show(); self.t[0] += 300; self.app.start_show()              # back to back (5 min): the same band, no nudge
@@ -1888,7 +1888,7 @@ class AppTests(unittest.TestCase):
         self.app.engine.show_audio = types.SimpleNamespace(status=lambda: dict(st))
         self._health(); self._warn()
         self.t[0] += 5.0; st["dry"] = 20
-        self.assertEqual([], self._warn())                                           # a dead feed is the desk check's job, not this chip's
+        self.assertEqual([], self._warn())                                           # a dead feed is the mixer check's job, not this chip's
 
     def test_throttling_now_is_a_chip_but_old_throttling_is_not(self):
         self._health(throttled=float(0x50005))
@@ -2225,12 +2225,12 @@ class AppTests(unittest.TestCase):
         with self.assertRaises(ValueError):
             self.app.set_output("projector")
 
-    def _logo(self, band="Band A"):
+    def _logo(self, band="The Band"):
         d = os.path.join(self.dir, "assets", band, "logos"); os.makedirs(d, exist_ok=True)
         p = os.path.join(d, "logo.ts"); open(p, "wb").write(b"x"); return p
 
     def test_silence_shows_the_band_logo_and_sound_brings_the_angles_back(self):
-        self._logo(); self.app.reload_assets(); self.app.set_band("Band A")
+        self._logo(); self.app.reload_assets(); self.app.set_band("The Band")
         self.assertEqual(self.eng.defined["logo"][0], "clip")
         self.audio.v = ([0.0] * 4, True)
         for _ in range(7):
@@ -2242,7 +2242,7 @@ class AppTests(unittest.TestCase):
         self.assertFalse(self.app.state()["audio"]["silent"])   # no phone yet: the logo stays (nothing else to show)
 
     def _quiet_with_a_phone(self):
-        self._logo(); self.app.reload_assets(); self.app.set_band("Band A")
+        self._logo(); self.app.reload_assets(); self.app.set_band("The Band")
         self.app.set_output("hdmi"); self.app.start_show()
         for pid in ("a", "b"):
             self.app.report(rep(pid), "1.2.3.4")
@@ -2252,12 +2252,12 @@ class AppTests(unittest.TestCase):
             self.t[0] += 1; self.app.report(rep("a"), "1.2.3.4"); self.app.report(rep("b"), "1.2.3.4"); self.app.tick()
         self.assertEqual(self.eng.last("override"), "logo")
 
-    def _video(self, band="Band A", name="backdrop.ts"):
+    def _video(self, band="The Band", name="backdrop.ts"):
         d = os.path.join(self.dir, "assets", band, "loops"); os.makedirs(d, exist_ok=True)
         p = os.path.join(d, name); open(p, "wb").write(b"v"); return p
 
     def test_logos_and_videos_are_listed_and_the_backdrop_set_starts_as_every_logo(self):
-        logo = self._logo(); self._video(); self.app.reload_assets(); self.app.set_band("Band A")
+        logo = self._logo(); self._video(); self.app.reload_assets(); self.app.set_band("The Band")
         st = self.app.state()
         self.assertEqual([("logos/logo.ts", "logo", True), ("loops/backdrop.ts", "video", False)],
                          [(x["id"], x["kind"], x["in_set"]) for x in st["sources"]])
@@ -2265,7 +2265,7 @@ class AppTests(unittest.TestCase):
         self.assertEqual(logo, self.eng.defined["logo"][2])
 
     def test_the_backdrop_set_is_chosen_per_band_needs_one_and_is_remembered(self):
-        self._logo(); vid = self._video(); self.app.reload_assets(); self.app.set_band("Band A")
+        self._logo(); vid = self._video(); self.app.reload_assets(); self.app.set_band("The Band")
         self.app.set_backdrop_set(["loops/backdrop.ts"])
         self.assertEqual(["loops/backdrop.ts"], self.app.state()["backdrop"]["set"])
         with self.assertRaises(ValueError):
@@ -2281,7 +2281,7 @@ class AppTests(unittest.TestCase):
             self.t[0] += 1; self.app.report(rep("a"), "1.2.3.4"); self.app.report(rep("b"), "1.2.3.4"); self.app.tick()
 
     def test_each_time_the_backdrop_comes_on_it_picks_one_from_the_set_and_stays_on_it(self):
-        logo = self._logo(); vid = self._video(); self._video(name="b2.ts"); self.app.reload_assets(); self.app.set_band("Band A")
+        logo = self._logo(); vid = self._video(); self._video(name="b2.ts"); self.app.reload_assets(); self.app.set_band("The Band")
         self.app.set_backdrop_set(["logos/logo.ts", "loops/backdrop.ts", "loops/b2.ts"])
         self._quiet_with_a_phone()
         picks = []
@@ -2296,7 +2296,7 @@ class AppTests(unittest.TestCase):
         self.assertGreaterEqual(len(set(picks)), 2)
 
     def test_tapping_the_backdrop_tile_puts_it_on_now(self):
-        self._logo(); self.app.reload_assets(); self.app.set_band("Band A")
+        self._logo(); self.app.reload_assets(); self.app.set_band("The Band")
         self.app.start_show()
         self.app.pick("logo")
         self.assertEqual("logo", self.eng.last("override"))
@@ -2309,12 +2309,12 @@ class AppTests(unittest.TestCase):
         app2 = App(self.path, self.eng, Registry(), self.audio, assets_dir=os.path.join(self.dir, "assets"), now=lambda: self.t[0])
         self.assertFalse(app2.state()["auto_backdrop"])
 
-    def _corner(self, band="Band A"):
+    def _corner(self, band="The Band"):
         d = os.path.join(self.dir, "assets", band); os.makedirs(d, exist_ok=True)
         p = os.path.join(d, "corner-logo.png"); open(p, "wb").write(b"png"); return p
 
     def test_corner_logo_is_off_by_default_and_not_offered_without_a_file(self):
-        self._logo(); self.app.reload_assets(); self.app.set_band("Band A")
+        self._logo(); self.app.reload_assets(); self.app.set_band("The Band")
         self.assertEqual({"available": False, "on": False}, self.app.state()["corner_logo"])
         with self.assertRaises(ValueError):
             self.app.set_logo_on(True)
@@ -2323,7 +2323,7 @@ class AppTests(unittest.TestCase):
         self.assertIsNone(self.eng.last("corner_logo"))
 
     def test_the_logo_switch_gives_the_engine_the_bands_file_and_off_takes_it_away(self):
-        self._logo(); p = self._corner(); self.app.reload_assets(); self.app.set_band("Band A")
+        self._logo(); p = self._corner(); self.app.reload_assets(); self.app.set_band("The Band")
         self.app.set_logo_on(True)
         self.assertEqual(p, self.eng.last("corner_logo"))
         self.assertTrue(self.app.state()["corner_logo"]["on"])
@@ -2344,7 +2344,7 @@ class AppTests(unittest.TestCase):
     def test_the_corner_logo_is_blocked_where_the_machine_cannot_afford_it(self):
         """The Pi: the logo overlay re-encodes the program (one core at 100%, dropped frames, lag), so there it is not offered and a saved
         'on' does nothing. The Mac keeps it."""
-        self._logo(); self._corner(); self.app.reload_assets(); self.app.set_band("Band A")
+        self._logo(); self._corner(); self.app.reload_assets(); self.app.set_band("The Band")
         self.app.set_logo_on(True)
         self.assertTrue(self.app.state()["corner_logo"]["on"])                       # saved on, the Mac would show it
         self.app.corner_logo_ok = False                                              # what __main__ sets on the Pi
@@ -2355,17 +2355,17 @@ class AppTests(unittest.TestCase):
             self.app.set_logo_on(True)
 
     def test_the_stream_size_sets_the_logo_width(self):
-        self._logo(); self._corner(); self.app.reload_assets(); self.app.set_band("Band A")
+        self._logo(); self._corner(); self.app.reload_assets(); self.app.set_band("The Band")
         self.app.set_logo_on(True)
         self.assertEqual(330, [c for c in self.eng.calls if c[0] == "corner_logo"][-1][2])
 
     def test_unknown_source_is_refused(self):
-        self._logo(); self.app.reload_assets(); self.app.set_band("Band A")
+        self._logo(); self.app.reload_assets(); self.app.set_band("The Band")
         with self.assertRaises(ValueError):
             self.app.set_backdrop_set(["loops/nope.ts"])
 
     def test_the_logo_follows_the_lights_silent_for_like_auto_dim(self):
-        self._logo(); self.app.reload_assets(); self.app.set_band("Band A")
+        self._logo(); self.app.reload_assets(); self.app.set_band("The Band")
         self.app.set_output("hdmi"); self.app.start_show()
         self.app.report(rep("a"), "1.2.3.4"); self.app.tick()
         self.audio.silent_for = 0.0; self.app.tick()
@@ -2387,19 +2387,19 @@ class AppTests(unittest.TestCase):
         r = R(); self.eng.show_audio = r; return r
 
     def test_the_quiet_follows_the_show_sound_relay_not_the_lights(self):
-        self._logo(); self.app.reload_assets(); self.app.set_band("Band A")
+        self._logo(); self.app.reload_assets(); self.app.set_band("The Band")
         self.app.set_output("hdmi"); self.app.start_show()
         self.app.report(rep("a"), "1.2.3.4")
         self.audio.silent_for = 0.0                            # the lights hear kick/snare playing...
-        self._relay(3.0)                                       # ...but desk 7+8 has been quiet for 3 s
+        self._relay(3.0)                                       # ...but mixer 7+8 has been quiet for 3 s
         self.app.tick(); self.t[0] += 0.1; self.app.report(rep("a"), "1.2.3.4"); self.app.tick()
         self.assertEqual(self.eng.last("override"), "logo")
 
     def test_no_relay_sound_falls_back_to_the_lights_clock(self):
-        self._logo(); self.app.reload_assets(); self.app.set_band("Band A")
+        self._logo(); self.app.reload_assets(); self.app.set_band("The Band")
         self.app.set_output("hdmi"); self.app.start_show()
         self.app.report(rep("a"), "1.2.3.4")
-        self._relay(None)                                      # nothing arriving from the desk
+        self._relay(None)                                      # nothing arriving from the mixer
         self.audio.silent_for = 3.0; self.app.tick()
         self.t[0] += 0.1; self.app.report(rep("a"), "1.2.3.4"); self.app.tick()
         self.assertEqual(self.eng.last("override"), "logo")
@@ -2446,7 +2446,7 @@ class AppTests(unittest.TestCase):
             self.assertEqual(0.0, self.app._relay_quiet(), "600 x 10 = 6000 is over it at auto gain +%s" % g)
 
     def _sf_quiet(self):
-        self._logo(); self.app.reload_assets(); self.app.set_band("Band A")
+        self._logo(); self.app.reload_assets(); self.app.set_band("The Band")
         self.app.set_output("hdmi"); self.app.start_show()
         for pid in ("a", "b"):
             self.app.report(rep(pid), "1.2.3.4")
@@ -2497,7 +2497,7 @@ class AppTests(unittest.TestCase):
         self.assertTrue(self.app.state()["auto_logo"])
 
     def test_tapping_the_logo_puts_it_on_even_with_music(self):
-        self._logo(); self.app.reload_assets(); self.app.set_band("Band A")
+        self._logo(); self.app.reload_assets(); self.app.set_band("The Band")
         self.app.pick("logo")
         self.assertEqual(self.eng.last("override"), "logo")
         self.t[0] += 1; self.app.tick()
@@ -2586,7 +2586,7 @@ class AppTests(unittest.TestCase):
 
 
 class AudioCheckTests(unittest.TestCase):
-    """2026-11-24: the mixer's USB was out for two shows and nothing said so; the show sound sat at -24 dBFS and kept going 'quiet'."""
+    """2026-11-24: the the mixer's USB was out for two shows and nothing said so; the show sound sat at -24 dBFS and kept going 'quiet'."""
     class MT:
         def __init__(self): self.received = 0; self.running = False
         def start(self, folder): self.running = True; return ""
@@ -2960,8 +2960,8 @@ class GuestTests(unittest.TestCase):
 
     def test_feature_me_is_refused_while_the_backdrop_shows_and_says_why_without_a_wait(self):
         # the owner, 2026-11-22: the backdrop on means no video, "definitely no random streamers"; the iPad can still pick anyone
-        d = os.path.join(self.dir, "assets", "Band A", "logos"); os.makedirs(d, exist_ok=True)
-        open(os.path.join(d, "logo.ts"), "wb").write(b"x"); self.app.reload_assets(); self.app.set_band("Band A")
+        d = os.path.join(self.dir, "assets", "The Band", "logos"); os.makedirs(d, exist_ok=True)
+        open(os.path.join(d, "logo.ts"), "wb").write(b"x"); self.app.reload_assets(); self.app.set_band("The Band")
         self.app.report(guest(), "1.2.3.4")
         self.app.pick("logo")
         r = self.app.report(guest(feature=True), "1.2.3.4")
@@ -3069,8 +3069,8 @@ class GuestTests(unittest.TestCase):
         self.assertFalse(r["featured"]); self.assertNotEqual("guest-ab12", self.eng.last("pick"))
 
     def test_the_ipads_logo_tap_ends_an_unlimited_guests_turn_and_puts_the_logo_on(self):
-        d = os.path.join(self.dir, "assets", "Band A", "logos"); os.makedirs(d, exist_ok=True); open(os.path.join(d, "logo.ts"), "wb").write(b"x")
-        self.app.reload_assets(); self.app.set_band("Band A")
+        d = os.path.join(self.dir, "assets", "The Band", "logos"); os.makedirs(d, exist_ok=True); open(os.path.join(d, "logo.ts"), "wb").write(b"x")
+        self.app.reload_assets(); self.app.set_band("The Band")
         self.app.report(guest(), "1.2.3.4"); self.app.set_angle("guest-ab12", {"unlimited": True})
         self.assertTrue(self.app.report(guest(feature=True), "1.2.3.4")["featured"])
         self.app.pick("logo"); self.later(0.5)
@@ -3604,7 +3604,7 @@ class SharedThresholdTests(unittest.TestCase):
     """The video's quiet threshold IS the lights' silence line: setting it here sets it on the lights."""
     def setUp(self):
         self.dir = tempfile.mkdtemp()
-        self.audio = FakeAudio(); self.audio.meter = {"kick": 900, "snare": 300, "floor": 5000, "source": "mixer", "silent_for": 0.0, "max": 20000}
+        self.audio = FakeAudio(); self.audio.meter = {"kick": 900, "snare": 300, "floor": 5000, "source": "Mixer", "silent_for": 0.0, "max": 20000}
         self.sent = []
         self.audio.set_floor = lambda v: (self.sent.append(v), float(v))[1]
         self.app = App(os.path.join(self.dir, "s.json"), FakeEngine(), Registry(), self.audio, assets_dir=self.dir)

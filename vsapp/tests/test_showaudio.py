@@ -60,7 +60,7 @@ class AgcTests(unittest.TestCase):
             out = agc.process(blk)
             self.assertLessEqual(peak(out), int(32767 * 0.98))
         self.assertGreater(agc.gain_db, -0.01)                         # already near full scale: left as it is
-        hot = tone(0, BLOCK)                                          # a desk that clips: only that is held back
+        hot = tone(0, BLOCK)                                          # a mixer that clips: only that is held back
         self.assertLessEqual(peak(agc.process(hot)), int(32767 * 0.98))
 
     def test_between_drum_hits_the_gain_does_not_creep_up(self):
@@ -199,7 +199,7 @@ class RelayTests(unittest.TestCase):
         r.feed(packet(1, 48000, 2, 1, tone(-40, BLOCK)))              # a quiet block right after a loud one
         st = r.status()
         self.assertLess(st["level_raw"], 500)                         # the bare block peak: the quiet one
-        self.assertAlmostEqual(-6, st["level_peak_db"], delta=0.5)    # the held peak: what the desk really sent
+        self.assertAlmostEqual(-6, st["level_peak_db"], delta=0.5)    # the held peak: what the mixer really sent
         t[0] += 2.5
         self.assertEqual(0, r.status()["level_peak"])                 # and it lets go after a couple of seconds
 
@@ -326,7 +326,7 @@ class QuietGateTests(unittest.TestCase):
                 written[0] += len(b)
         def feeder():
             i = 0
-            while not stop.is_set():                                   # the lights: 20 ms of desk sound every 20 ms
+            while not stop.is_set():                                   # the lights: 20 ms of mixer sound every 20 ms
                 due = int((time.monotonic() - t0) / 0.02)
                 while i < due:
                     r.feed(packet(i, 48000, 2, 1, tone(-6, BLOCK))); i += 1
@@ -350,7 +350,7 @@ class QuietGateTests(unittest.TestCase):
         self.assertGreaterEqual(n[0], 3.0 / 0.02 * 0.9)
 
     def test_a_weak_desk_lifts_itself_out_of_the_quiet_and_is_heard(self):
-        r = Relay(delay_ms=0); r.floor = 5000.0; self.i = 0           # the desk sends -35 dB: far under the quiet line, as on the owner's rig
+        r = Relay(delay_ms=0); r.floor = 5000.0; self.i = 0           # the mixer sends -35 dB: far under the quiet line, as on the owner's rig
         heard = 0
         for n in range(int(60 * RATE / BLOCK)):
             r.feed(packet(self.i, 48000, 2, 1, tone(-35, BLOCK))); self.i += 1
@@ -521,7 +521,7 @@ class AudioMuxTests(unittest.TestCase):
 
 
 class QuietClockTests(unittest.TestCase):
-    """2026-11-23: the quiet is measured on the sound coming in (desk 7+8), before the AGC and the gate, so the gate can't hide it."""
+    """2026-11-23: the quiet is measured on the sound coming in (mixer 7+8), before the AGC and the gate, so the gate can't hide it."""
     def setUp(self):
         self.t = [100.0]
         self.r = Relay(delay_ms=0, agc=False, clock=lambda: self.t[0])

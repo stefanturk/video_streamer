@@ -5,7 +5,7 @@ import org.json.JSONObject
 import kotlin.math.acos
 import kotlin.math.sqrt
 
-/** The phone's status as sent to host.local every few seconds. Unknown values are null (never a made-up zero). */
+/** The phone's status as sent to the Video Streamer server every few seconds. Unknown values are null (never a made-up zero). */
 data class StatusReport(
     val id: String, val model: String, val app: String,
     val batteryPct: Int, val charging: Boolean, val minutesLeft: Int?,
@@ -56,7 +56,7 @@ data class UplinkCommand(val cmd: String, val value: Double? = null, val seconds
 
 data class UplinkReply(
     val streamTo: String?, val stream: Boolean, val snapshotEvery: Int, val commands: List<UplinkCommand>,
-    /** "1080p" or "720p": what host.local wants; applied the next time the camera starts (never mid-recording). null = keep ours. */
+    /** "1080p" or "720p": what the Video Streamer server wants; applied the next time the camera starts (never mid-recording). null = keep ours. */
     val size: String? = null,
     /** SRT latency; the larger of both ends wins, so the phone must not ask for more than the LAN needs. */
     val srtLatencyMs: Int = DEFAULT_SRT_LATENCY_MS,
@@ -123,7 +123,7 @@ fun pollPath(waitS: Int) = "/api/phone/poll?wait=$waitS"
 /** Encoder bitrate for the live stream: 3 Mbps at 720p, 6 Mbps at 1080p (only one phone streams at a time). */
 fun streamBitrate(w: Int, h: Int): Int = if (w.toLong() * h >= 1920L * 1080) 6_000_000 else 3_000_000
 
-/** Preview (= stream source) size to ask CameraX for. 1080p unless host.local asked for 720p. */
+/** Preview (= stream source) size to ask CameraX for. 1080p unless the Video Streamer server asked for 720p. */
 fun previewTarget(size: String?): Pair<Int, Int> = if (size == "720p") 1280 to 720 else 1920 to 1080
 
 /** Reconnect quickly first (an on-demand start must not wait 5 s for a listener that was restarting), then back off. */
@@ -215,7 +215,7 @@ fun recordAction(want: Boolean?, recording: Boolean, cameraOn: Boolean, nowMs: L
     else -> RecordAction.None
 }
 
-/** What the phone is doing, in one or two lines. Nothing about host.local while it is there; its absence is the red warning card. */
+/** What the phone is doing, in one or two lines. Nothing about the Video Streamer server while it is there; its absence is the red warning card. */
 fun phoneStatus(recording: Boolean, recSeconds: Long, connected: Boolean, everConnected: Boolean, notice: String?, live: Boolean? = null): String {
     val streaming = connected && live == true && !recording
     val first = when {
@@ -255,7 +255,7 @@ fun wifiReason(now: WifiNow?, good: WifiGood?): String? {
     return "On Wi-Fi" + (now.ssid?.let { " \"$it\"" } ?: "") + ", but the Pi is not answering. Check the Pi and the router are on"
 }
 
-/** The urgent card shown only when host.local cannot be reached (null = fine, show nothing). With Wi-Fi facts, the second line says why. */
+/** The urgent card shown only when the Video Streamer server cannot be reached (null = fine, show nothing). With Wi-Fi facts, the second line says why. */
 fun controlRoomWarning(connected: Boolean, everConnected: Boolean, recording: Boolean, wifi: WifiNow? = null, good: WifiGood? = null): String? {
     if (connected) return null
     val head = if (!everConnected) "NO CONTROL ROOM" else "LOST THE CONTROL ROOM"

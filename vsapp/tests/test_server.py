@@ -189,10 +189,10 @@ class ServerTests(unittest.TestCase):
         self.js("/api/phone/report", {"id": "a", "model": "Pixel", "files": [{"id": 1, "name": "VS_1.mp4", "size": 9, "t": 1}]})
         code, r = self.js("/api/collect", {"id": "a"})                       # it queued itself on the report already (automatic copying)
         self.assertEqual((200, [], {"1": "already queued"}), (code, r["result"]["queued"], r["result"]["skipped"]))
-        self.assertEqual(200, self.js("/api/next", {"band": "Rourke", "where": "Venue A"})[0])          # 2026-11-25: Band and Where
-        self.assertEqual({"band": "Rourke", "where": "Venue A"}, self.app.s["next_set"])
-        self.assertEqual(200, self.js("/api/sets/name", {"ids": ["20261124-210637", "20261124-212149"], "band": "Pabsy"})[0])
-        self.assertEqual("Pabsy", self.app.s["sets"]["20261124-212149"]["band"])
+        self.assertEqual(200, self.js("/api/next", {"band": "Other Band", "where": "Boom Boom Room"})[0])          # 2026-11-25: Band and Where
+        self.assertEqual({"band": "Other Band", "where": "Boom Boom Room"}, self.app.s["next_set"])
+        self.assertEqual(200, self.js("/api/sets/name", {"ids": ["20261124-210637", "20261124-212149"], "band": "Another Band"})[0])
+        self.assertEqual("Another Band", self.app.s["sets"]["20261124-212149"]["band"])
         self.assertEqual(400, self.js("/api/sets/name", {"ids": "all", "band": "x"})[0])
         self.assertEqual(200, self.js("/api/copy/pause", {"on": True})[0]); self.assertTrue(self.app.collector.paused)
         self.assertEqual(200, self.js("/api/copy/pause", {"on": False})[0]); self.assertFalse(self.app.collector.paused)
@@ -225,9 +225,9 @@ class ServerTests(unittest.TestCase):
                 self.assertIn(title, r.read(), host)
 
     def test_source_tile_photo_and_tap(self):
-        d = os.path.join(self.dir, "Band A", "loops"); os.makedirs(d)
+        d = os.path.join(self.dir, "The Band", "loops"); os.makedirs(d)
         open(os.path.join(d, "backdrop.ts"), "wb").write(b"v"); open(os.path.join(d, "backdrop.jpg"), "wb").write(b"\xff\xd8jpg")
-        self.app.reload_assets(); self.app.set_band("Band A")
+        self.app.reload_assets(); self.app.set_band("The Band")
         code, body, h = self.call("/source/loops/backdrop.jpg")
         self.assertEqual((200, b"\xff\xd8jpg", "image/jpeg"), (code, body, h["Content-Type"]))
         self.assertEqual(404, self.call("/source/../../etc/passwd.jpg")[0])
@@ -597,12 +597,12 @@ class ServerTests(unittest.TestCase):
         self.app.tls_port = 443; self.app.public_port = 80; self.app.s["film_code"] = "ilovetone"
         old = net.networks
         try:
-            net.networks = lambda: [{"iface": "eth0", "ip": "192.168.8.161", "name": "travel router"},
+            net.networks = lambda: [{"iface": "eth0", "ip": "192.168.8.161", "name": "the rig's router"},
                                     {"iface": "wlan0", "ip": "192.168.68.53", "name": "HomeNet"}]
             nets = self.js("/api/addresses")[1]["networks"]
         finally:
             net.networks = old
-        self.assertEqual(["travel router", "HomeNet"], [n["name"] for n in nets])
+        self.assertEqual(["the rig's router", "HomeNet"], [n["name"] for n in nets])
         self.assertEqual("http://host.local/video?code=ilovetone", nets[0]["video"])                    # the router's name works there
         self.assertEqual("http://192.168.68.53/video?code=ilovetone", nets[1]["video"])                # nowhere else: the address itself
         self.assertEqual("https://192.168.68.53/film?code=ilovetone", nets[1]["join"])

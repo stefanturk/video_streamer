@@ -1,5 +1,5 @@
 #!/bin/bash
-# Run host.local on this Mac for a test with phones only (no Pi, no iPad), on any Wi-Fi (e.g. HomeNet):
+# Run the Video Streamer server on this Mac for a test with phones only (no Pi, no iPad), on any Wi-Fi (e.g. the home network):
 #   - phones stream SRT to this Mac on ports 9100+ (Docker ffmpeg; OBS keeps 9000/9001)
 #   - the control room opens at http://localhost:9200 on this Mac, /watch at http://localhost:9200/watch
 #   - MediaMTX (MAC=1 tools/fetch_mediamtx.sh) gives the near-live WebRTC program view; without it the page falls back to HLS

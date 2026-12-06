@@ -40,7 +40,7 @@
 <script src="/vendor/program.js"></script>
 <script>
 // Plays the program (the same picture as the HDMI out) with the control room's player (vendor/program.js): WebRTC
-// (~0.5 s behind) when host.local runs MediaMTX, else HLS. Keeps trying forever: a TV left on this page picks the show up.
+// (~0.5 s behind) when the Video Streamer server runs MediaMTX, else HLS. Keeps trying forever: a TV left on this page picks the show up.
 const v = document.getElementById("v"), msg = document.getElementById("msg");
 const embedded = new URLSearchParams(location.search).has("embed");
 if (embedded) document.getElementById("fs").style.display = "none";
@@ -83,7 +83,7 @@ function full() {
   (el.requestFullscreen || el.webkitRequestFullscreen || (() => v.webkitEnterFullscreen && v.webkitEnterFullscreen())).call(el);
 }
 document.addEventListener("touchstart", () => { document.body.classList.add("touched"); setTimeout(() => document.body.classList.remove("touched"), 3000); });
-// A phone that is filming does not also watch: it costs the camera. Paused while this client is a phone in the show (the host.local
+// A phone that is filming does not also watch: it costs the camera. Paused while this client is a phone in the show (the the Video Streamer server
 // app open, or a film page), and while a film tab of this same browser beats on the channel.
 let paused = false, filmTabAt = 0;
 let anyway = false; try { anyway = sessionStorage.getItem("vs_watch_anyway") === "1"; } catch (e) {}

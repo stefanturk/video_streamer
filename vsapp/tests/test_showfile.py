@@ -29,7 +29,7 @@ class BuildTests(unittest.TestCase):
         self.phone = put(self.d, "phones/pixel-8a-28ed/VS_20261124_214030.mp4")
 
     def build(self, **kw):
-        args = dict(band="Rourke", where="Venue A", shows_folder="Rourke Shows", set_name="2026-11-24 Venue A",
+        args = dict(band="Other Band", where="Boom Boom Room", shows_folder="Other Band Shows", set_name="2026-11-24 Boom Boom Room",
                     cameras={"usb": "USB camera", "guest-ab12": "Sam", "pixel-8a-28ed": "Front", "moto-x": "Moto"},
                     desk={"11": "KICK", "12": "SNARE"}, start=1795930824.0, stop=1795933410.0,
                     extras={"Phones/pixel-8a-28ed/VS_20261124_214030.mp4": self.phone},
@@ -39,8 +39,8 @@ class BuildTests(unittest.TestCase):
 
     def test_the_set_says_who_and_where(self):
         j = self.build()
-        self.assertEqual({"v": 1, "id": "20261124-214024", "set": "2026-11-24 Venue A", "band": "Rourke", "where": "Venue A",
-                          "shows_folder": "Rourke Shows"}, {k: j[k] for k in ("v", "id", "set", "band", "where", "shows_folder")})
+        self.assertEqual({"v": 1, "id": "20261124-214024", "set": "2026-11-24 Boom Boom Room", "band": "Other Band", "where": "Boom Boom Room",
+                          "shows_folder": "Other Band Shows"}, {k: j[k] for k in ("v", "id", "set", "band", "where", "shows_folder")})
 
     def test_cameras_by_name_with_ts_repackaged_as_mp4(self):
         f = self.build()["files"]
@@ -170,13 +170,13 @@ class SetNamesTests(unittest.TestCase):
         from datetime import datetime
         from zoneinfo import ZoneInfo
         t0 = datetime(2026, 11, 24, 21, 0, tzinfo=ZoneInfo("America/Los_Angeles")).timestamp() - 1795930000
-        sets = {"b": {"start": 200.0 + 1795930000 + t0, "band": "Rourke", "where": "Venue A"},
-                "a": {"start": 100.0 + 1795930000 + t0, "band": "Rourke", "where": "Venue A"},
-                "c": {"start": 300.0 + 1795930000 + t0, "band": "Pabsy", "where": "Venue A"}}
+        sets = {"b": {"start": 200.0 + 1795930000 + t0, "band": "Other Band", "where": "Boom Boom Room"},
+                "a": {"start": 100.0 + 1795930000 + t0, "band": "Other Band", "where": "Boom Boom Room"},
+                "c": {"start": 300.0 + 1795930000 + t0, "band": "Another Band", "where": "Boom Boom Room"}}
         got = showfile.set_names(sets, lambda band: f"{band} Shows")
-        self.assertEqual(("Rourke Shows", "2026-11-24 Venue A"), got["a"])
-        self.assertEqual(("Rourke Shows", "2026-11-24 Venue A 2"), got["b"])
-        self.assertEqual(("Pabsy Shows", "2026-11-24 Venue A"), got["c"])
+        self.assertEqual(("Other Band Shows", "2026-11-24 Boom Boom Room"), got["a"])
+        self.assertEqual(("Other Band Shows", "2026-11-24 Boom Boom Room 2"), got["b"])
+        self.assertEqual(("Another Band Shows", "2026-11-24 Boom Boom Room"), got["c"])
 
 
 if __name__ == "__main__":

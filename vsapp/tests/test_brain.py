@@ -129,8 +129,8 @@ class MeterFromLightsTests(unittest.TestCase):
     def test_kick_snare_and_the_threshold_come_through(self):
         from vsapp.brain import meter_from_state
         m = meter_from_state({"audio_kick_level_raw": 1200.4, "audio_snare_level_raw": 800, "audio_sound_floor": 5000,
-                              "audio_gate": 5000, "audio_source": "mixer", "audio_silent_for": 2.5})
-        self.assertEqual({"kick": 1200, "snare": 800, "floor": 5000, "source": "mixer", "silent_for": 2.5, "max": 20000}, m)
+                              "audio_gate": 5000, "audio_source": "Mixer", "audio_silent_for": 2.5})
+        self.assertEqual({"kick": 1200, "snare": 800, "floor": 5000, "source": "Mixer", "silent_for": 2.5, "max": 20000}, m)
 
     def test_the_input_in_use_comes_through_when_the_lights_say_it(self):
         from vsapp.brain import meter_from_state

@@ -855,7 +855,7 @@ background:#1f1f1f;color:#e0e0e0;border:1px solid #3a3a3a;border-radius:8px;padd
     }
 
     function cardLine(d) {
-      const m = d.map, dv = d.devices, inUse = m.in_use || "mixer Ui24";
+      const m = d.map, dv = d.devices, inUse = m.in_use || "Ui24";
       const count = m.channels ? ` · ${m.channels} channels` : "";
       if (!dv || !dv.listed) {
         return `<div class="chcard"><span>Audio Inputs: <b>${esc(inUse)}</b>${esc(count)}</span></div>` +
@@ -926,7 +926,7 @@ background:#1f1f1f;color:#e0e0e0;border:1px solid #3a3a3a;border-radius:8px;padd
     function hint(d) {
       const m = d.map, cards = (d.devices && d.devices.cards) || [];
       const using = cards.find(c => c.in_use) || {};
-      const name = using.label || m.in_use || "mixer Ui24";
+      const name = using.label || m.in_use || "Ui24";
       if (m.channels === 2) return `Using a 2-channel input (${name}): it feeds the stream and beat detection (${m.roles.beat[0] === 2 ? "kick right, snare left" : "kick left, snare right"}).`;
       if (m.channels === 1) return `Using a 1-channel input (${name}): it feeds the stream and beat detection.`;
       if (using.guessed) return "Unknown interface: 1+2 guessed as the mix. Tap a channel to fix.";
@@ -1387,7 +1387,7 @@ function nowHtml(j, syncBtn){
   if (!bars && !a.line && !syncBtn) return "";
   return `<div class="macbox act nowcard ${cls}"><span class="dot"></span><div style="flex:1;min-width:0">${bars}${line}</div>${syncBtn}${pause}</div>`;
 }
-// One card per show: each camera's and phone's video and the desk audio, and where each copy is now.
+// One card per show: each camera's and phone's video and the mixer audio, and where each copy is now.
 // 2026-11-25 (the owner): who plays and where, picked in Files with the logo; changeable before, during and after a set.
 let newBandOpen = false;
 const ticked = new Set();                              // set ids ticked for "give these a band / where"
@@ -1406,7 +1406,7 @@ function namingHtml(){
     ${delBandMode ? `<div class="hint" style="color:var(--bad)">Tap the band to delete. You will be asked to confirm.</div>` : ""}
     <div class="nrow"><span class="fsum" style="width:46px">Band</span>${bandChips(delBandMode ? null : nx.band, delBandMode ? "data-bd" : "data-nb")}<button class="nchip" id="nbnew">New band…</button><button class="nchip" id="nbdel">${delBandMode ? "Cancel" : "Delete band…"}</button></div>
     ${newBandOpen ? `<div class="nrow"><input type="text" id="nbname" placeholder="Band name" autocapitalize="words" autocorrect="off" spellcheck="false"><button class="btn go" id="nbok">Use</button></div>` : ""}
-    <div class="nrow"><span class="fsum" style="width:46px">Where</span><input type="text" id="nwhere" list="nvenues" placeholder="Venue (e.g. Venue A)" value="${esc(nx.where || "")}" autocapitalize="words" autocorrect="off" spellcheck="false"><datalist id="nvenues">${venues}</datalist></div>
+    <div class="nrow"><span class="fsum" style="width:46px">Where</span><input type="text" id="nwhere" list="nvenues" placeholder="Venue (e.g. Boom Boom Room)" value="${esc(nx.where || "")}" autocapitalize="words" autocorrect="off" spellcheck="false"><datalist id="nvenues">${venues}</datalist></div>
     <div class="nrow"><button class="linkbtn" id="nlogo">Logo and backdrop…</button><span class="fsum" style="margin-left:auto">${rec ? "Changing it renames this set too" : "Used when you press Record"}</span></div></div>`;
 }
 let renameBand = null;
@@ -1754,8 +1754,8 @@ function updateSheetLive(force){
     const mt = (S.audio && S.audio.meter) || {};
     box.innerHTML = lv.map((_, i) => `<button class="ch" data-i="${i}"><i style="height:0"></i><span>${i + 1}<small>${esc(names[String(i + 1)] || "")}</small></span></button>`).join("") ||
       (mt.card && mt.card_channels <= 2
-        ? `<div class="hint">Using a 2-channel input (${esc(mt.card)}): mixer channels need a multichannel interface like the mixer.</div>`
-        : `<div class="hint">Mixer levels are offline: channels appear when the lights hear a multichannel interface like the mixer.</div>`);
+        ? `<div class="hint">Using a 2-channel input (${esc(mt.card)}): mixer channels need a multichannel interface like a mixer.</div>`
+        : `<div class="hint">Mixer levels are offline: channels appear when the lights hear a multichannel interface like a mixer.</div>`);
     box.onclick = e => {
       const b = e.target.closest(".ch"); if (!b) return;
       const cur = new Set(S.angles.find(x => x.id === sheetId).audio_channels), i = +b.dataset.i;

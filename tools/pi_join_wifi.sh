@@ -1,12 +1,12 @@
 #!/bin/bash
 # Turn on the Pi's Wi-Fi and join a network, keeping the wired link as the Pi's way to the internet and the lights.
-# Run it yourself from the Mac while the Mac is on the travel router Wi-Fi. You type the Pi's password once (for sudo); nothing else is asked.
+# Run it yourself from the Mac while the Mac is on the the rig's router Wi-Fi. You type the Pi's password once (for sudo); nothing else is asked.
 #
-#   tools/pi_join_wifi.sh            joins HomeNet; its password is read from stage_lighting/secrets.local.json ("HomeNet_password")
+#   tools/pi_join_wifi.sh            joins the home network; its password is read from stage_lighting/secrets.local.json ("HomeNet_password")
 #   tools/pi_join_wifi.sh Other pw   joins another network, password given on the command line
 #
 # What it does on the Pi: sets the Wi-Fi country (US), unblocks the radio, adds a saved NetworkManager connection (autoconnect, and never the
-# default route, so eth0 stays the way out), brings it up, then prints the Pi's addresses. Undo: sudo nmcli connection delete HomeNet
+# default route, so eth0 stays the way out), brings it up, then prints the Pi's addresses. Undo: sudo nmcli connection delete the home network
 #
 # Wi-Fi power save is always off: on the Pi's Broadcom radio it bunches up packets, which makes live video to Wi-Fi viewers stutter.
 #   PREFER_BSSID=b0:19:21:e5:b9:4b tools/pi_join_wifi.sh
@@ -16,7 +16,7 @@
 set -eu
 PREFER_BSSID="${PREFER_BSSID:-}"
 SECRETS="$HOME/Desktop/Python/stage_lighting/secrets.local.json"
-SSID="${1:-HomeNet}"
+SSID="${1:-the home network}"
 PSK="${2:-$(jq -r '.HomeNet_password // empty' "$SECRETS")}"
 [ -n "$PSK" ] || { echo "No password: add \"HomeNet_password\": \"...\" to $SECRETS first." >&2; exit 1; }
 PI="${PI:-stefan@192.168.8.161}"

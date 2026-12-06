@@ -1,9 +1,9 @@
 #!/usr/bin/env python3
-"""Let HomeNet reach the mixer mixer, which only lives on the travel router side (192.168.8.200).
+"""Let the home network reach the mixer mixer, which only lives on the the rig's router side (192.168.8.200).
 
 Runs on the Pi as video_mixer_relay.service (installed by tools/pi_install.sh). The Pi has both networks, so
 http://<the Pi's Wi-Fi address>:8200 is the mixer's own page. It is a plain TCP relay: bytes go both ways untouched,
-so the mixer page's websocket (faders, meters) works the same as on the travel router Wi-Fi.
+so the mixer page's websocket (faders, meters) works the same as on the the rig's router Wi-Fi.
 
     python3 mixer_relay.py --listen 0.0.0.0:8200 --to 192.168.8.200:80
 """

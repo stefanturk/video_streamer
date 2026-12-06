@@ -1,6 +1,6 @@
 """The desk's channel names, so a set's WAVs say "11 KICK.wav" (2026-11-25).
 
-The mixer Ui24R's web page talks to the desk over a web socket at ws://<desk>/socket.io/1/websocket. On connecting the desk
+The Ui24R's web page talks to the mixer over a web socket at ws://<mixer>/socket.io/1/websocket. On connecting the mixer
 sends its whole state, one `SETS^<path>^<value>` or `SETD^...` per line; an input's name is `SETS^i.<n>.name^KICK` with n from 0
 (checked live from the Pi, 2026-11-25). This only listens for a few seconds and never sends a change. A channel nobody named comes
 as an empty value and is left out (setnames then uses the desk's own "CH 4")."""
@@ -38,7 +38,7 @@ def frames(buf: bytes) -> Tuple[List[bytes], bytes]:
 
 
 def parse_names(data: bytes) -> Dict[int, str]:
-    """{desk input (1-based): name} for every named input in `data`; the last value of each wins."""
+    """{mixer input (1-based): name} for every named input in `data`; the last value of each wins."""
     got: Dict[int, str] = {}
     for m in _NAME.finditer(data):
         n, v = int(m.group(1)) + 1, m.group(2).decode("utf-8", "replace").strip()
@@ -50,14 +50,14 @@ def parse_names(data: bytes) -> Dict[int, str]:
 
 
 def usb_names(inputs: Dict[int, str]) -> Dict[int, str]:
-    """{desk input: name} -> {USB channel: name} for the inputs the USB carries (USB 11-32 = inputs 1-22)."""
+    """{mixer input: name} -> {USB channel: name} for the inputs the USB carries (USB 11-32 = inputs 1-22)."""
     span = LAST_INPUT_USB - FIRST_INPUT_USB + 1
     return {FIRST_INPUT_USB + i - 1: v for i, v in inputs.items() if 1 <= i <= span}
 
 
 def read_names(host: str = DESK, connect: Callable = socket.create_connection, wait_s: float = LISTEN_S,
                timeout: float = 3.0) -> Optional[Dict[int, str]]:
-    """The desk's input names, or None when the desk can't be reached or isn't a Ui24 (never raises)."""
+    """The desk's input names, or None when the mixer can't be reached or isn't a Ui24 (never raises)."""
     try:
         s = connect((host, 80), timeout=timeout)
     except OSError:

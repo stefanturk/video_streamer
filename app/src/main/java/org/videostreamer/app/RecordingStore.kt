@@ -10,7 +10,7 @@ import android.util.Log
 data class SavedFile(val name: String, val pending: Boolean, val sizeBytes: Long, val durationMs: Long, val id: Long = 0, val modifiedS: Long = 0)
 
 /**
- * Prototype clean-up: host.local sends `purge` after a show; every finished recording of ours is deleted, but only one that is
+ * Prototype clean-up: the Video Streamer server sends `purge` after a show; every finished recording of ours is deleted, but only one that is
  * confirmed saved (not pending, has bytes and a duration) and never the file being written now.
  */
 object RecordingStore {

@@ -38,7 +38,7 @@ def make_snapshot(path: str, hue: float, tilted: bool = False):
     _ffmpeg("-f", "lavfi", "-i", vf, "-frames:v", "1", "-q:v", "6", path)
 
 
-def build(workdir: str, band: str = "Band AeBungus", logo_png: str = "", n: int = 3) -> Dict:
+def build(workdir: str, band: str = "The Band", logo_png: str = "", n: int = 3) -> Dict:
     """Generate the sim media once. Returns {angle_id: ts_path}; also creates assets/<band>/logos/logo.ts."""
     os.makedirs(workdir, exist_ok=True)
     files, snaps = {}, {}

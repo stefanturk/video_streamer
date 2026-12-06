@@ -1,7 +1,7 @@
 """The show's sound (2026-11-19): stage_lighting owns the desk's USB audio and hands channels 1+2 (or its aux dongle) to us as UDP
 packets on 127.0.0.1:9410. The Relay turns them into one steady 48 kHz stereo stream, paced by our clock, with silence when
 nothing comes (so the program never waits for sound), a delay to line the sound up with the cameras' lag, and a slow, turn-up-only AGC
-so its peaks sit near full scale whatever level the desk sends. Stdlib only: audioop does the per-sample work in C (fine on the Pi)."""
+so its peaks sit near full scale whatever level the mixer sends. Stdlib only: audioop does the per-sample work in C (fine on the Pi)."""
 import audioop
 import collections
 import math
@@ -232,9 +232,9 @@ class Relay:
         pk = audioop.max(pcm, 2) if pcm else 0
         self.level_raw = pk
         self.level_peak.add(pk)
-        # the quiet is judged AFTER the AGC's gain: a desk sending -35 dB would otherwise never pass the line, stay "quiet", get muted
+        # the quiet is judged AFTER the AGC's gain: a mixer sending -35 dB would otherwise never pass the line, stay "quiet", get muted
         # and (because the AGC stood still in the quiet) never be turned up: a lock that only "always play" broke (2026-11-26)
-        # and at least as loud as the lights hear it: they lift the desk by their input gain (+20 dB) before they judge it (2026-11-28)
+        # and at least as loud as the lights hear it: they lift the mixer by their input gain (+20 dB) before they judge it (2026-11-28)
         eff = pk * (10 ** (max(self.agc.gain_db, self.LIGHTS_GAIN_DB) / 20.0)) if self.agc else pk
         if eff > self.floor or self._loud_at is None:
             self._loud_at = now
@@ -310,7 +310,7 @@ class Relay:
             if self._buf_min is None or b < self._buf_min[0] or self.clock() - self._buf_min[1] > 5.0:
                 self._buf_min = (b, self.clock())
         if self.agc:
-            # In the quiet the gain still learns, but only from a real signal (peak over -40 dB): a weak desk (-35 dB) must be able to lift itself
+            # In the quiet the gain still learns, but only from a real signal (peak over -40 dB): a weak mixer (-35 dB) must be able to lift itself
             # out of the quiet, while room noise between songs (-50 dB) must not be pumped up.
             shut = self.quiet or self._g < 1.0
             out = self.agc.process(out, adapt=(not shut) or audioop.max(out, 2) > self.QUIET_LEARN_PEAK)

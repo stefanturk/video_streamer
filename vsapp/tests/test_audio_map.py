@@ -18,7 +18,7 @@ class Defaults(unittest.TestCase):
         self.assertEqual(m["groups"]["inputs"], list(range(11, 33)))
         self.assertEqual(m["roles"]["stream"], [7, 8])
         self.assertEqual(m["roles"]["beat"], [9, 10])           # the owner 2026-12-02: the lights follow 9+10 on his Pi (25+26 was stale)
-        self.assertEqual(m["device"], "")                       # "" = the desk, found by itself
+        self.assertEqual(m["device"], "")                       # "" = the mixer, found by itself
 
     def test_the_stream_default_is_the_video_apps_show_mix(self):
         self.assertEqual(tuple(am.stream_channels(am.defaults())), sn.MIX_USB)
@@ -162,9 +162,9 @@ class Validate(unittest.TestCase):
         self.assertNotIn("something_new", m)
 
     def test_rev_and_device_are_carried(self):
-        d = am.defaults(); d["rev"] = 12; d["device"] = "mixer Ui24"
+        d = am.defaults(); d["rev"] = 12; d["device"] = "Ui24"
         m, problems = am.validate(d)
-        self.assertEqual((m["rev"], m["device"], problems), (12, "mixer Ui24", []))
+        self.assertEqual((m["rev"], m["device"], problems), (12, "Ui24", []))
         d["rev"] = -1; d["device"] = 7
         m, problems = am.validate(d)
         self.assertEqual((m["rev"], m["device"]), (0, ""))
@@ -314,19 +314,19 @@ class Cards(unittest.TestCase):
         self.assertEqual((m["in_use"], m["channels"], m["cards"], problems), ("", 0, {}, []))
 
     def test_card_name_drops_the_alsa_numbers(self):
-        self.assertEqual(am.card_name("mixer Ui24: USB Audio (hw:3,0)"), "mixer Ui24")
+        self.assertEqual(am.card_name("Ui24: USB Audio (hw:3,0)"), "Ui24")
         self.assertEqual(am.card_name("  MacBook Pro Microphone "), "MacBook Pro Microphone")
         self.assertEqual(am.card_name("Scarlett 2i2 USB"), "Scarlett 2i2 USB")
 
     def test_same_card_survives_a_new_alsa_number_and_the_short_name(self):
-        self.assertTrue(am.same_card("mixer Ui24: USB Audio (hw:3,0)", "mixer Ui24: USB Audio (hw:2,0)"))
-        self.assertTrue(am.same_card("mixer Ui24", "mixer ui24: USB Audio (hw:2,0)"))
-        self.assertTrue(am.same_card("Ui24", "mixer Ui24"))
-        self.assertFalse(am.same_card("Scarlett 2i2 USB", "mixer Ui24"))
+        self.assertTrue(am.same_card("Ui24: USB Audio (hw:3,0)", "Ui24: USB Audio (hw:2,0)"))
+        self.assertTrue(am.same_card("Ui24", "mixer ui24: USB Audio (hw:2,0)"))
+        self.assertTrue(am.same_card("Ui24", "Ui24"))
+        self.assertFalse(am.same_card("Scarlett 2i2 USB", "Ui24"))
         self.assertFalse(am.same_card("Scarlett 2i2 USB", ""))
 
     def test_the_empty_name_is_the_desk(self):
-        self.assertTrue(am.same_card("", "mixer Ui24: USB Audio (hw:3,0)"))
+        self.assertTrue(am.same_card("", "Ui24: USB Audio (hw:3,0)"))
         self.assertFalse(am.same_card("", "MacBook Pro Microphone"))
 
     def test_fresh_labels_for_a_two_channel_card(self):
@@ -350,7 +350,7 @@ class Cards(unittest.TestCase):
         self.assertEqual(am.fresh_labels(22, "LiveTrak L-20")["roles"]["stream"], [21, 22])
 
     def test_known_and_unknown_interfaces(self):
-        for name in ("mixer Ui24", "XR18", "ZOOM L-12", "Scarlett 18i20 USB", "MOTU 828", "USB Aux"):
+        for name in ("Ui24", "XR18", "ZOOM L-12", "Scarlett 18i20 USB", "MOTU 828", "USB Aux"):
             self.assertTrue(am.known_interface(name), name)
         for name in ("Mystery 16", "USB Audio Device", ""):
             self.assertFalse(am.known_interface(name), name)
@@ -358,7 +358,7 @@ class Cards(unittest.TestCase):
         self.assertEqual(f["groups"]["mixes"], [1, 2])
 
     def test_fresh_labels_for_a_ui24_are_stefans_desk(self):
-        f = am.fresh_labels(32, "mixer Ui24")
+        f = am.fresh_labels(32, "Ui24")
         d = am.defaults()
         self.assertEqual((f["groups"], f["names"], f["roles"], f["channels"]), (d["groups"], d["names"], d["roles"], 32))
 
@@ -373,17 +373,17 @@ class Cards(unittest.TestCase):
         away = am.switch_card(m, "Scarlett 2i2 USB", 2)
         self.assertEqual((away["in_use"], away["channels"], away["roles"]), ("Scarlett 2i2 USB", 2, {"stream": [1, 2], "beat": [1, 2]}))
         self.assertEqual(am.validate(away)[1], [])
-        back = am.switch_card(away, "mixer Ui24: USB Audio (hw:2,0)", 32)
+        back = am.switch_card(away, "Ui24: USB Audio (hw:2,0)", 32)
         self.assertEqual((back["names"]["11"], back["roles"]["beat"]), ("Lead", [25, 26]))
-        self.assertEqual(back["in_use"], "mixer Ui24")
-        self.assertEqual(list(back["cards"]), ["Scarlett 2i2 USB"])             # the desk is in use, so it is not stored too
+        self.assertEqual(back["in_use"], "Ui24")
+        self.assertEqual(list(back["cards"]), ["Scarlett 2i2 USB"])             # the mixer is in use, so it is not stored too
         again = am.switch_card(back, "Scarlett 2i2 USB", 2)
         self.assertEqual(again["roles"], away["roles"])
         self.assertEqual(am.validate(again)[1], [])
 
     def test_switching_to_the_same_card_only_updates_the_count(self):
         m, _ = am.validate(am.defaults())
-        s = am.switch_card(m, "mixer Ui24: USB Audio (hw:3,0)", 32)
+        s = am.switch_card(m, "Ui24: USB Audio (hw:3,0)", 32)
         self.assertEqual((s["groups"], s["roles"], s["cards"], s["channels"]), (m["groups"], m["roles"], {}, 32))
         self.assertEqual(s["in_use"], "")                                       # still "the desk": not renamed under the user
         self.assertIsNot(s, m)
@@ -392,7 +392,7 @@ class Cards(unittest.TestCase):
         m, _ = am.validate(am.defaults())
         away = am.switch_card(m, "Box", 32)
         away["roles"]["stream"] = [1, 2]
-        s = am.switch_card(am.switch_card(away, "mixer Ui24", 32), "Box", 2)   # the Box came back with only 2 channels
+        s = am.switch_card(am.switch_card(away, "Ui24", 32), "Box", 2)   # the Box came back with only 2 channels
         self.assertEqual(s["groups"]["mixes"], [1, 2])
         self.assertEqual(am.validate(s)[1], [])
 
@@ -404,9 +404,9 @@ class Cards(unittest.TestCase):
         self.assertEqual(m["roles"], am.defaults()["roles"])                  # the card in use is never touched by them
 
     def test_in_use_and_channels_are_carried_and_checked(self):
-        d = am.defaults(); d["in_use"] = "mixer Ui24"; d["channels"] = 32
+        d = am.defaults(); d["in_use"] = "Ui24"; d["channels"] = 32
         m, problems = am.validate(d)
-        self.assertEqual((m["in_use"], m["channels"], problems), ("mixer Ui24", 32, []))
+        self.assertEqual((m["in_use"], m["channels"], problems), ("Ui24", 32, []))
         d["in_use"] = 3; d["channels"] = -1
         m, problems = am.validate(d)
         self.assertEqual((m["in_use"], m["channels"], len(problems)), ("", 0, 2))

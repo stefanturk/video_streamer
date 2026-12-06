@@ -22,7 +22,7 @@ class FakeLights:
     def __init__(self, map_status=200):
         self.map = dict(am.defaults(), rev=4)
         self.devices = {"available": True, "listed": True, "preferred": "", "in_use": "", "enabled": True, "problems": [],
-                        "cards": [{"name": "mixer Ui24", "channels": 32, "preferred": False, "in_use": True}]}
+                        "cards": [{"name": "Ui24", "channels": 32, "preferred": False, "in_use": True}]}
         self.posts, self.post_reply, self.map_status = [], None, map_status
         lights = self
 
@@ -161,7 +161,7 @@ class ThroughTheLights(Base):
         lights.map["names"]["11"] = "From lights"
         v = self.app.audio_map_view()
         self.assertEqual((v["lights"], v["map"]["names"]["11"], v["devices"]["cards"][0]["name"]),
-                         (True, "From lights", "mixer Ui24"))
+                         (True, "From lights", "Ui24"))
 
     def test_an_edit_goes_to_the_lights_not_the_file(self):
         self.use_file()

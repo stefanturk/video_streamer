@@ -67,7 +67,7 @@ window.UI = ChannelsUI.mount(document.getElementById("ch"), io);
 </script></body></html>"""
 
 DEVICES = {"listed": True, "preferred": "", "cards": [
-    {"name": "mixer Ui24", "channels": 32, "preferred": False, "in_use": True},
+    {"name": "Ui24", "channels": 32, "preferred": False, "in_use": True},
     {"name": "Scarlett 2i2 USB", "channels": 2, "preferred": False, "in_use": False}]}
 
 

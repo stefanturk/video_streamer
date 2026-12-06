@@ -24,9 +24,9 @@ class MakeTests(unittest.TestCase):
                               capture_output=True, text=True).stdout.strip()
 
     def test_a_band_gets_a_transparent_corner_logo_and_a_title_card_like_the_others(self):
-        self.assertEqual("", textlogo.make("Rourke", self.d, FFMPEG, seconds=2))
-        b = os.path.join(self.d, "Rourke")
-        png, ts, jpg = os.path.join(b, "corner-logo.png"), os.path.join(b, "logos", "Rourke.ts"), os.path.join(b, "logos", "Rourke.jpg")
+        self.assertEqual("", textlogo.make("Other Band", self.d, FFMPEG, seconds=2))
+        b = os.path.join(self.d, "Other Band")
+        png, ts, jpg = os.path.join(b, "corner-logo.png"), os.path.join(b, "logos", "Other Band.ts"), os.path.join(b, "logos", "Other Band.jpg")
         self.assertTrue(all(os.path.isfile(p) for p in (png, ts, jpg)))
         self.assertIn("rgba", self.probe(png, "stream=pix_fmt"))                         # see-through around the letters
         self.assertEqual("h264,1920,1080,30/1", self.probe(ts, "stream=codec_name,width,height,r_frame_rate"))
@@ -47,7 +47,7 @@ class NoBFramesTests(unittest.TestCase):
         calls = []
         d = tempfile.mkdtemp(); self.addCleanup(shutil.rmtree, d)
         with mock.patch.object(textlogo, "_run", lambda argv, cwd: calls.append(argv) or ""):
-            textlogo.make("Rourke", d, "ffmpeg", seconds=1)
+            textlogo.make("Other Band", d, "ffmpeg", seconds=1)
         card = [a for a in calls if "libx264" in a]
         self.assertEqual(1, len(card))
         i = card[0].index("-bf")
@@ -62,7 +62,7 @@ class RemakeTests(unittest.TestCase):
         self.d = tempfile.mkdtemp(); self.addCleanup(shutil.rmtree, self.d)
         self.calls = []
 
-    def _made(self, band="Rourke"):
+    def _made(self, band="Other Band"):
         b = os.path.join(self.d, band); os.makedirs(os.path.join(b, "logos"))
         open(os.path.join(b, "corner-logo.png"), "wb").close(); open(os.path.join(b, "logos", band + ".ts"), "wb").close()
         return b
@@ -70,7 +70,7 @@ class RemakeTests(unittest.TestCase):
     def make(self, probe, **kw):
         with mock.patch.object(textlogo, "_run", lambda argv, cwd: self.calls.append(argv) or ""), \
              mock.patch.object(textlogo, "_probe_card", lambda ts, ffmpeg: probe):
-            return textlogo.make("Rourke", self.d, "ffmpeg", seconds=1, **kw)
+            return textlogo.make("Other Band", self.d, "ffmpeg", seconds=1, **kw)
 
     def test_a_good_card_of_the_right_size_is_left_alone(self):
         self._made(); self.assertEqual("", self.make((1920, 1080, 0)))
@@ -119,18 +119,18 @@ class NoFfmpegTests(unittest.TestCase):
         self.d = tempfile.mkdtemp(); self.addCleanup(shutil.rmtree, self.d)
 
     def test_no_ffmpeg_says_why_and_leaves_nothing_half_made(self):
-        self.assertNotEqual("", textlogo.make("Rourke", self.d, "/nonexistent/ffmpeg", seconds=1))
-        self.assertFalse(os.path.exists(os.path.join(self.d, "Rourke")))
+        self.assertNotEqual("", textlogo.make("Other Band", self.d, "/nonexistent/ffmpeg", seconds=1))
+        self.assertFalse(os.path.exists(os.path.join(self.d, "Other Band")))
 
 
 class ScanTests(unittest.TestCase):
     def test_a_real_bands_own_folder_wins_over_a_made_one(self):
         a, m = tempfile.mkdtemp(), tempfile.mkdtemp()
-        for root, band in ((a, "Band A"), (m, "Band A"), (m, "Rourke")):
+        for root, band in ((a, "The Band"), (m, "The Band"), (m, "Other Band")):
             os.makedirs(os.path.join(root, band, "logos")); open(os.path.join(root, band, "logos", "x.ts"), "wb").close()
         got = scan_all([a, m])
-        self.assertTrue(got["Band A"]["logos"][0].startswith(a)); self.assertTrue(got["Rourke"]["logos"][0].startswith(m))
-        self.assertEqual(a, got["Band A"]["dir"]); self.assertEqual(m, got["Rourke"]["dir"])
+        self.assertTrue(got["The Band"]["logos"][0].startswith(a)); self.assertTrue(got["Other Band"]["logos"][0].startswith(m))
+        self.assertEqual(a, got["The Band"]["dir"]); self.assertEqual(m, got["Other Band"]["dir"])
 
 
 if __name__ == "__main__":

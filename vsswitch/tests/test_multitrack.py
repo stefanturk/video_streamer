@@ -346,7 +346,7 @@ class RecorderTests(unittest.TestCase):
         self.assertEqual([], mt.find_dead({7: 0, 8: 0, 1: full // 4}, protect=(7, 8)))           # a silent mix is kept
         self.assertEqual([], mt.find_dead({1: 0, 2: 0, 3: 0}))                 # all silent: nothing to compare against, keep it all
         quiet = {1: int(full * 10 ** (-60 / 20)), 2: 0}
-        self.assertEqual([], mt.find_dead(quiet))                              # nothing above -40 dBFS: a desk that was muted, keep it all
+        self.assertEqual([], mt.find_dead(quiet))                              # nothing above -40 dBFS: a mixer that was muted, keep it all
         self.assertEqual([], mt.find_dead({}))
 
     def feed_show(self, r, chans, blocks=4):

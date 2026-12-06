@@ -38,18 +38,18 @@ class SafeTests(unittest.TestCase):
 class FolderTests(unittest.TestCase):
     def test_the_set_is_named_by_where_else_by_band_else_unnamed(self):
         at = t("2026-11-24 21:40")
-        self.assertEqual("2026-11-24 Venue A", sn.set_folder(at, "Band AeBungus", "Venue A"))
-        self.assertEqual("2026-11-24 Band AeBungus", sn.set_folder(at, "Band AeBungus", ""))
+        self.assertEqual("2026-11-24 Boom Boom Room", sn.set_folder(at, "The Band", "Boom Boom Room"))
+        self.assertEqual("2026-11-24 The Band", sn.set_folder(at, "The Band", ""))
         self.assertEqual("2026-11-24 Unnamed set", sn.set_folder(at, "", None))
 
     def test_a_second_set_of_the_same_night_gets_a_number(self):
         at = t("2026-11-24 22:40")
-        self.assertEqual("2026-11-24 Venue A 2", sn.set_folder(at, "Band A", "Venue A", taken={"2026-11-24 Venue A"}))
-        self.assertEqual("2026-11-24 Venue A 3", sn.set_folder(at, "Band A", "Venue A", taken={"2026-11-24 Venue A", "2026-11-24 Venue A 2"}))
+        self.assertEqual("2026-11-24 Boom Boom Room 2", sn.set_folder(at, "The Band", "Boom Boom Room", taken={"2026-11-24 Boom Boom Room"}))
+        self.assertEqual("2026-11-24 Boom Boom Room 3", sn.set_folder(at, "The Band", "Boom Boom Room", taken={"2026-11-24 Boom Boom Room", "2026-11-24 Boom Boom Room 2"}))
 
     def test_the_bands_folder(self):
-        self.assertEqual("Pabsy Shows", sn.shows_folder("Pabsy"))
-        self.assertEqual("Band A Shows", sn.shows_folder("Band AeBungus", "Band A Shows"))
+        self.assertEqual("Another Band Shows", sn.shows_folder("Another Band"))
+        self.assertEqual("The Band Shows", sn.shows_folder("The Band", "The Band Shows"))
         self.assertEqual("Unnamed sets", sn.shows_folder(""))
 
 

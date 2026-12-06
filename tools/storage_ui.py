@@ -51,7 +51,7 @@ def main():
         with sync_playwright() as pw:
             b = pw.chromium.launch(channel="chrome", headless=True)
             pg = b.new_page(viewport={"width": 1180, "height": 820}); pg.goto(f"http://127.0.0.1:{P_SRV}/"); time.sleep(2)
-            # top bar: no "host.local / control room" text, no set-length control, and every button on ONE row at iPad widths
+            # top bar: no "the Video Streamer server / control room" text, no set-length control, and every button on ONE row at iPad widths
             body = pg.inner_text("body")
             assert "control room" not in body and "host.local" not in pg.inner_text(".top") and "Set " not in body and "min left" not in body, "old top-bar text is back"
             for w in (1180, 1024, 820, 768):

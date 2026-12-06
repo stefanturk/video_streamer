@@ -51,7 +51,7 @@
 <div id="qrov"><div id="qrbox"></div><div id="qrurl"></div><button id="qrclose" type="button">Close</button></div>
 <script src="/vendor/qrcode.js"></script>
 <script>
-// On the show's own network (host.local, an IP, localhost) there's no password. From anywhere else the friend types the show
+// On the show's own network (the Video Streamer server, an IP, localhost) there's no password. From anywhere else the friend types the show
 // password, which is the show code: it is carried on to /film, where the Pi checks it (the page alone can't keep anyone out).
 const $ = id => document.getElementById(id);
 const local = /^(localhost|[\w-]+\.lan|\d+\.\d+\.\d+\.\d+)$/i.test(location.hostname);

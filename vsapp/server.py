@@ -1,4 +1,4 @@
-"""HTTP for host.local: phone uplink, iPad API, snapshots, static UI. Stdlib http.server, like stage_lighting."""
+"""HTTP for the Video Streamer server: phone uplink, iPad API, snapshots, static UI. Stdlib http.server, like stage_lighting."""
 import hashlib
 import hmac
 import http.client
@@ -278,7 +278,7 @@ def make_handler(app):
             self._cookie = None
             path = self.path.split("?")[0]
             if path == "/" and (self.headers.get("Host") or "").split(":")[0].lower() == "watch.lan":
-                path = "/watch"                     # http://watch.lan is the guests' page; host.local is the control room
+                path = "/watch"                     # http://watch.lan is the guests' page; the Video Streamer server is the control room
             if self._gate(path):
                 return
             if self._tls() and path not in TLS_GET and not re.fullmatch(r"/program/[\w\-]+\.(m3u8|ts)", path):
@@ -376,7 +376,7 @@ def make_handler(app):
                 nets = []
                 for n in net.networks():                                        # one entry per network the Pi is on: the iPad shows a QR for each
                     ip = n["ip"]
-                    host = "host.local" if ip.startswith("192.168.8.") and web == 80 else ip   # the router's name works on the travel router only
+                    host = "host.local" if ip.startswith("192.168.8.") and web == 80 else ip   # the router's name works on the the rig's router only
                     base = f"http://{host}" + ("" if web == 80 else f":{web}")
                     nets.append({"name": n["name"], "ip": ip, "video": f"{base}/video{cq}", "watch": f"http://{ip}" + ("" if web == 80 else f":{web}") + "/watch",
                                  "join": (f"https://{host}" + ("" if tls == 443 else f":{tls}") + f"/film{cq}") if tls else ""})

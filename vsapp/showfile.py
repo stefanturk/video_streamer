@@ -40,9 +40,9 @@ def build(show_id: str, show_dir: str, band: str, where: str, shows_folder: str,
           desk: Dict[str, str], start: Optional[float], stop: Optional[float], extras: Optional[Dict[str, str]] = None,
           direct: Iterable[Tuple[str, str, float]] = (), gone: Iterable[str] = (), mix: Optional[Iterable[int]] = None,
           inputs: Optional[Iterable[int]] = None) -> dict:
-    """The show.json of one set. `cameras` {camera id: name on the control panel}, `desk` {"11": "KICK"}, `extras` {rel: path} its
+    """The show.json of one set. `cameras` {camera id: name on the control panel}, `mixer` {"11": "KICK"}, `extras` {rel: path} its
     phones' files on PI RECORD, `direct` [(phone id, file name, start time)] its phone files already on the Mac. `mix` the set's show-mix
-    channels (one or two; default 7+8) and `inputs` its desk inputs (default 11-32), from the shared channel list it was recorded with."""
+    channels (one or two; default 7+8) and `inputs` its mixer inputs (default 11-32), from the shared channel list it was recorded with."""
     mix = list(mix or sn.MIX_USB)
     inputs = set(inputs) if inputs is not None else set(range(sn.FIRST_INPUT_USB, sn.LAST_INPUT_USB + 1))
     files: Dict[str, dict] = {}
@@ -63,7 +63,7 @@ def build(show_id: str, show_dir: str, band: str, where: str, shows_folder: str,
                 files[rel] = {"to": HIDDEN + "stream/" + os.path.basename(rel), "kind": "note", "carried": True}
             elif usb in mix:                                # one channel: "M", the Mac makes it both sides of the Full Show
                 files[rel] = {"to": sn.FULL_SHOW, "kind": "mix", "side": "M" if len(mix) == 1 else "L" if usb == mix[0] else "R"}
-            elif usb not in inputs:                         # not a desk input (main mix, the lights' beat feed): kept, out of the multitrack
+            elif usb not in inputs:                         # not a mixer input (main mix, the lights' beat feed): kept, out of the multitrack
                 files[rel] = {"to": "Audio/More channels/" + sn.channel_name(usb, None, part), "kind": "extra", "usb": usb}
             else:
                 files[rel] = {"to": "Audio/" + sn.channel_name(usb, desk.get(str(usb)), part), "kind": "channel", "usb": usb}

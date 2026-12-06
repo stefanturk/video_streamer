@@ -34,10 +34,10 @@ def wifi_name(iface: str) -> str:
 
 
 def name_network(iface: str, ip: str, wifi: Callable[[str], str] = wifi_name) -> str:
-    """What to call a network on the iPad: its Wi-Fi name; the wired one at the show is the travel router's; otherwise the interface."""
+    """What to call a network on the iPad: its Wi-Fi name; the wired one at the show is the the rig's router's; otherwise the interface."""
     if iface.startswith(("wl", "wlan")):
         return wifi(iface) or iface
-    return "travel router" if ip.startswith("192.168.8.") else "Wired"
+    return "the rig's router" if ip.startswith("192.168.8.") else "Wired"
 
 
 def networks() -> List[dict]:
@@ -102,7 +102,7 @@ def join_urls(port: int, ips: List[str]) -> List[str]:
 
 
 def ensure_cert(state_dir: str, ips: List[str], hostname: Optional[str] = None) -> Tuple[str, str]:
-    """A self-signed certificate for host.local, the Pi's own .local name and these IPs, made once with openssl (guests tap through the warning).
+    """A self-signed certificate for the Video Streamer server, the Pi's own .local name and these IPs, made once with openssl (guests tap through the warning).
     Only ever ADDED to: an address seen before stays in it, so joining a second network adds that address and going back to the first
     does not make a new certificate (a guest who already accepted it is not asked again). Made again only when a new address appears."""
     os.makedirs(state_dir, exist_ok=True)

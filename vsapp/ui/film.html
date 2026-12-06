@@ -86,7 +86,7 @@
 <div id="dimmer" title="Tap to light the screen"></div>
 <script src="/vendor/filmcam.js"></script>
 <script>
-// A guest's phone as a camera in the show: it reports and polls like the host.local app (/api/phone/poll), and sends its
+// A guest's phone as a camera in the show: it reports and polls like the the Video Streamer server app (/api/phone/poll), and sends its
 // camera to MediaMTX over WebRTC (WHIP, through /join/whip). Feature me puts it on air for one auto change time. The screen
 // follows the app's (FEATURED, LIVE, red tally, lens steps) and the iPad can zoom it: lens steps use the browser's own zoom
 // where it has one, everything else (and hold-to-zoom) is a digital crop drawn onto a canvas, with the phone app's maths.
@@ -284,7 +284,7 @@ document.addEventListener("visibilitychange", async () => {
   if (document.visibilityState === "visible" && stream) { try { wakeLock = await navigator.wakeLock.request("screen"); } catch (e) {} kick(); }
 });
 
-// --- the relay for guests on the internet (steezysound): the Pi hands an admitted guest their own TURN credentials. Wi-Fi guests (host.local, an IP) never ask. ---
+// --- the relay for guests on the internet (steezysound): the Pi hands an admitted guest their own TURN credentials. Wi-Fi guests (the Video Streamer server, an IP) never ask. ---
 let pubGen = 0;
 async function relayServers() {                  // asked at every publish: the Pi keeps one set per guest, and a set it revoked is never reused
   if (/\.(lan|local)$|^[\d.]+$|^\[/.test(location.hostname)) return [];

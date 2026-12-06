@@ -60,14 +60,14 @@ class FilesMenuTests(unittest.TestCase):
     def test_band_and_where_sit_on_top_and_ticked_sets_can_be_renamed_together(self):
         # 2026-11-25 (the owner): pick the band (with its logo) and the venue in Files; fix several sets at once afterwards
         self.check(r"""
-            const naming = {next: {band: "Rourke", where: "Venue A"}, bands: ["Band AeBungus", "Pabsy", "Rourke"], bands_with_logo: ["Band AeBungus"], bands_typed: ["Pabsy", "Rourke"],
-                            venues: ["Venue A", "Kilowatt"], recording: null};
-            const shows = [{id: "20261124-212149", title: "Rourke at Venue A", when: "Tue 24 Nov, 21:21", set: "2026-11-24 Venue A", video: [], audio: null, status: "on_pi"},
+            const naming = {next: {band: "Other Band", where: "Boom Boom Room"}, bands: ["The Band", "Another Band", "Other Band"], bands_with_logo: ["The Band"], bands_typed: ["Another Band", "Other Band"],
+                            venues: ["Boom Boom Room", "Kilowatt"], recording: null};
+            const shows = [{id: "20261124-212149", title: "Other Band at Boom Boom Room", when: "Tue 24 Nov, 21:21", set: "2026-11-24 Boom Boom Room", video: [], audio: null, status: "on_pi"},
                            {id: "Other 2026-11-24", title: "Phone videos from no set", when: "", set: "", video: [], audio: null, status: "on_pi"}];
             let h = files({mode: "logo"}, {naming, shows}, [], Object.assign({}, OPEN, {"set:20261124-212149": true}));
-            must(h, "Next set"); must(h, 'class="nchip on" data-nb="Rourke"'); must(h, 'data-nb="Band AeBungus"'); mustNot(h, "<small>logo</small>");
-            must(h, 'value="Venue A"'); must(h, '<option value="Kilowatt">'); must(h, "Logo and backdrop"); must(h, "New band"); must(h, 'id="nbdel"'); must(h, "Delete band");
-            must(h, "Rourke at Venue A"); must(h, "📁 2026-11-24 Venue A"); must(h, 'data-tick="20261124-212149"'); mustNot(h, 'data-tick="Other');
+            must(h, "Next set"); must(h, 'class="nchip on" data-nb="Other Band"'); must(h, 'data-nb="The Band"'); mustNot(h, "<small>logo</small>");
+            must(h, 'value="Boom Boom Room"'); must(h, '<option value="Kilowatt">'); must(h, "Logo and backdrop"); must(h, "New band"); must(h, 'id="nbdel"'); must(h, "Delete band");
+            must(h, "Other Band at Boom Boom Room"); must(h, "📁 2026-11-24 Boom Boom Room"); must(h, 'data-tick="20261124-212149"'); mustNot(h, 'data-tick="Other');
             mustNot(h, "sets ticked");
             h = files({mode: "record"}, {naming: Object.assign({}, naming, {recording: "x"}), shows}, null, null, ["20261124-212149"]);
             must(h, "Now recording"); must(h, "renames this set too"); must(h, "1 set ticked"); must(h, 'id="rbapply"');
@@ -76,27 +76,27 @@ class FilesMenuTests(unittest.TestCase):
     def test_each_band_is_one_plain_chip_and_only_the_current_one_lights_up(self):
         # 2026-11-30 (the owner): "the band plus a smaller logo text ... highlights both"
         self.check(r"""
-            const naming = {next: {band: "Rourke", where: ""}, bands: ["Pabsy", "Rourke"], bands_with_logo: ["Rourke"], bands_typed: ["Pabsy", "Rourke"], venues: []};
+            const naming = {next: {band: "Other Band", where: ""}, bands: ["Another Band", "Other Band"], bands_with_logo: ["Other Band"], bands_typed: ["Another Band", "Other Band"], venues: []};
             const h = files({mode: "logo"}, {naming});
-            if ((h.match(/data-nb="Rourke"/g) || []).length !== 1) throw new Error("Rourke twice");
+            if ((h.match(/data-nb="Other Band"/g) || []).length !== 1) throw new Error("Other Band twice");
             if ((h.match(/class="nchip on"/g) || []).length !== 1) throw new Error("more than one lit");
             mustNot(h, "<small>logo</small>");
         """)
 
     def test_delete_band_asks_which_one_then_the_chips_become_delete_buttons(self):
         self.check(r"""
-            const naming = {next: {band: "Rourke", where: ""}, bands: ["Pabsy", "Rourke"], venues: []};
+            const naming = {next: {band: "Other Band", where: ""}, bands: ["Another Band", "Other Band"], venues: []};
             let h = files({mode: "logo"}, {naming});
-            must(h, 'data-nb="Pabsy"'); mustNot(h, "data-bd="); must(h, "Delete band…");
+            must(h, 'data-nb="Another Band"'); mustNot(h, "data-bd="); must(h, "Delete band…");
             h = files({mode: "logo"}, {naming}, null, null, null, true);
-            must(h, 'data-bd="Pabsy"'); must(h, 'data-bd="Rourke"'); mustNot(h, "data-nb="); must(h, "Cancel"); must(h, "Tap the band to delete");
+            must(h, 'data-bd="Another Band"'); must(h, 'data-bd="Other Band"'); mustNot(h, "data-nb="); must(h, "Cancel"); must(h, "Tap the band to delete");
             mustNot(h, 'class="nchip on"');
         """)
 
     def test_name_the_next_set_is_the_first_thing_and_starts_closed(self):
         # 2026-11-30 (the owner): at the top, but closed
         self.check(r"""
-            const naming = {next: {band: "Rourke", where: ""}, bands: ["Rourke"], venues: []};
+            const naming = {next: {band: "Other Band", where: ""}, bands: ["Other Band"], venues: []};
             const h = files({mode: "logo"}, {naming, shows: [{id: "20261124-212149", title: "T", when: "w", set: "", video: [], audio: null, status: "on_pi", state: "held"}]}, [], {});
             const at = h.indexOf("Name the next set");
             if (at < 0) throw new Error("no fold");
@@ -162,18 +162,18 @@ class FilesMenuTests(unittest.TestCase):
     def test_shows_come_first_with_video_and_audio_and_where_each_copy_is(self):
         """2026-11-30 (the owner): the current transfer on top, then the sets: each with Prioritize, its video and ONE multitrack audio package."""
         self.check(r"""
-            const shows = [{id: "s2", title: "Rourke at Venue A", when: "Sun 29 Nov", state: "done", status: "safe", allowed: true,
+            const shows = [{id: "s2", title: "Other Band at Boom Boom Room", when: "Sun 29 Nov", state: "done", status: "safe", allowed: true,
                             video: [{source: "USB camera", name: "usb.ts", size_gb: 2.1, mac: "2tb", pi: false}],
                             audio: {channels: 32, size_gb: 1.9, gaps: 0, mac: "2tb", pct: 100}},
-                           {id: "s1", title: "Pabsy at Venue A", when: "Sun 22 Nov", state: "copying", status: "on_phones", allowed: true, first: false,
+                           {id: "s1", title: "Another Band at Boom Boom Room", when: "Sun 22 Nov", state: "copying", status: "on_phones", allowed: true, first: false,
                             video: [{source: "Pixel 8a", name: "a.mp4", size_gb: 7, phone: true, pi: false, mac: null, state: "copying", pct: 38},
                                     {source: "Pixel 8a", name: "b.mp4", size_gb: 7, phone: true, pi: false, mac: null, state: "todo", pct: 0}],
                             audio: {channels: 24, size_gb: 0.4, gaps: 113, mac: null, pct: 62}},
-                           {id: "s0", title: "Band A", when: "Sun 15 Nov", state: "held", status: "on_phones", allowed: false,
+                           {id: "s0", title: "The Band", when: "Sun 15 Nov", state: "held", status: "on_phones", allowed: false,
                             video: [{source: "moto", name: "c.mp4", size_gb: 5, phone: true, pi: false, mac: null, state: "todo"}], audio: null}];
-            const now = [{from: "phone", set: "Pabsy at Venue A", what: "Pixel 8a", to: "PI RECORD", pct: 38, bps: 31e6, eta_s: 240}];
+            const now = [{from: "phone", set: "Another Band at Boom Boom Room", what: "Pixel 8a", to: "PI RECORD", pct: 38, bps: 31e6, eta_s: 240}];
             const h = files({mode: "logo"}, {shows, now, activity: {state: "copying", line: "Copying", paused: false}}, [], {});
-            must(h, "Pabsy at Venue A · Pixel 8a → PI RECORD"); must(h, "38%"); must(h, "31 MB/s"); must(h, ">Pause<"); must(h, "SHOWS");
+            must(h, "Another Band at Boom Boom Room · Pixel 8a → PI RECORD"); must(h, "38%"); must(h, "31 MB/s"); must(h, ">Pause<"); must(h, "SHOWS");
             must(h, "Start syncing");                                         // a set has not been started
             must(h, 'data-prio="s1"'); must(h, 'data-prio="s0"'); mustNot(h, 'data-prio="s2"');   // nothing to prioritize on a finished set
             must(h, "not started"); must(h, "copying");
@@ -210,16 +210,16 @@ class FilesMenuTests(unittest.TestCase):
 
     def test_a_finished_set_leaves_the_list_and_lives_in_a_folded_archive(self):
         self.check(r"""
-            const done = {id: "d", title: "Rourke at Venue A", when: "Sun 29 Nov", state: "done", status: "safe", length_s: 112, video: [], audio: null};
-            const live = {id: "l", title: "Band A at Venue A", when: "Mon 30 Nov", state: "held", status: "on_pi", video: [], audio: null};
-            const arch = [{id: "d", title: "Rourke at Venue A", when: "Sun 29 Nov", length_s: 112, files: ["usb.ts", "Pixel 8a.mp4"], channels: 32},
+            const done = {id: "d", title: "Other Band at Boom Boom Room", when: "Sun 29 Nov", state: "done", status: "safe", length_s: 112, video: [], audio: null};
+            const live = {id: "l", title: "The Band at Boom Boom Room", when: "Mon 30 Nov", state: "held", status: "on_pi", video: [], audio: null};
+            const arch = [{id: "d", title: "Other Band at Boom Boom Room", when: "Sun 29 Nov", length_s: 112, files: ["usb.ts", "Pixel 8a.mp4"], channels: 32},
                           {id: "o", title: "Old set", when: "Thu 1 Jan", length_s: null, files: ["a.mp4"], channels: 0}];
             const h = files({mode: "logo"}, {shows: [live, done], archive: arch}, [], {});
-            must(h, "Band A at Venue A"); must(h, "Archive"); must(h, "2 sets");
+            must(h, "The Band at Boom Boom Room"); must(h, "Archive"); must(h, "2 sets");
             mustNot(h, 'data-fold="set:d"');                                         // the finished set has no card of its own any more
             mustNot(h, "usb.ts"); mustNot(h, "Old set");                             // and the archive is folded
             const o = files({mode: "logo"}, {shows: [live, done], archive: arch}, [], Object.assign({}, OPEN, {archive: true}));
-            must(o, "Rourke at Venue A"); must(o, "Old set"); must(o, "usb.ts"); must(o, "Pixel 8a.mp4"); must(o, "1:52"); must(o, "32 channels");
+            must(o, "Other Band at Boom Boom Room"); must(o, "Old set"); must(o, "usb.ts"); must(o, "Pixel 8a.mp4"); must(o, "1:52"); must(o, "32 channels");
             mustNot(o, "2TB"); mustNot(o, "Delete set");
             mustNot(files({mode: "logo"}, {shows: [live], archive: []}, [], {}), "Archive");   // nothing archived: no section
         """)
@@ -231,8 +231,8 @@ class FilesMenuTests(unittest.TestCase):
             mustNot(folded, "data-delset");                                           // folded: nothing destructive in reach
             const o = files({mode: "logo"}, {shows: [mk("a"), mk("Other 2026-11-24")]}, [], Object.assign({}, OPEN, {"set:a": true, "set:Other 2026-11-24": true}));
             must(o, 'data-delset="a"'); mustNot(o, 'data-delset="Other');             // a group of loose phone videos is not a set
-            const d = files({mode: "logo"}, {shows: [], deleted: [{show: "a", title: "Rourke at Venue A", count: 12, gb: 1.5, expires_in_s: 23 * 3600}]}, [], {});
-            must(d, "Rourke at Venue A"); must(d, 'data-undo="a"'); must(d, "23 h"); must(d, "12 files");
+            const d = files({mode: "logo"}, {shows: [], deleted: [{show: "a", title: "Other Band at Boom Boom Room", count: 12, gb: 1.5, expires_in_s: 23 * 3600}]}, [], {});
+            must(d, "Other Band at Boom Boom Room"); must(d, 'data-undo="a"'); must(d, "23 h"); must(d, "12 files");
             mustNot(files({mode: "logo"}, {shows: [], deleted: []}, [], {}), "data-undo");
             const soon = files({mode: "logo"}, {shows: [], deleted: [{show: "b", title: "x", count: 1, gb: 0, expires_in_s: 40 * 60}]}, [], {});
             must(soon, "40 min");
@@ -249,9 +249,9 @@ class FilesMenuTests(unittest.TestCase):
     def test_a_set_already_on_the_macs_disk_is_not_called_not_started(self):
         # found live 2026-11-30: five sets on the Mac showed "not started" + Prioritize with nothing left to copy
         self.check(r"""
-            const h = files({mode: "logo"}, {shows: [{id: "m", title: "TEST at Venue A", state: "mac", status: "on_mac", video: [], audio: null}]}, [], {});
+            const h = files({mode: "logo"}, {shows: [{id: "m", title: "TEST at Boom Boom Room", state: "mac", status: "on_mac", video: [], audio: null}]}, [], {});
             must(h, "On Computer"); mustNot(h, "on the Mac"); mustNot(h, "2TB"); mustNot(h, "not started"); mustNot(h, 'data-prio="m"'); mustNot(h, 'id="syncall"');
-            must(files({mode: "logo"}, {shows: [{id: "m", title: "TEST at Venue A", state: "mac", status: "on_mac", video: [], audio: null}]}, [],
+            must(files({mode: "logo"}, {shows: [{id: "m", title: "TEST at Boom Boom Room", state: "mac", status: "on_mac", video: [], audio: null}]}, [],
                        Object.assign({}, OPEN, {"set:m": true})), "2TB is not plugged in");
         """)
 
@@ -557,7 +557,7 @@ class ArmedColourTests(unittest.TestCase):
             must(armLook(st({director: {held: "a", featured: []}})).ctl === "armed", "held = purple");
             must(armLook(st({live: false})).ctl === "armed", "between shows = purple");
             must(armLook(st({angles: [cam("a"), cam("b", {enabled: false})]})).ctl === "dead", "one camera = red");
-            must(armLook(st({control: "smart", smart_ok: false})).ctl === "dead", "smart without the desk = red");
+            must(armLook(st({control: "smart", smart_ok: false})).ctl === "dead", "smart without the mixer = red");
             must(armLook(st({control: "manual"})).ctl === "", "manual = plain");
         """)
 

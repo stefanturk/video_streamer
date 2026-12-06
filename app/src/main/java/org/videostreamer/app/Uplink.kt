@@ -32,7 +32,7 @@ interface UplinkHost {
     fun requestKeyframe()
     /** "1920x1080" once the stream encoder runs, else null. */
     fun streamSize(): String?
-    /** Remember the size host.local wants; used the next time the camera starts. */
+    /** Remember the size the Video Streamer server wants; used the next time the camera starts. */
     fun wantSize(size: String)
     /** The Pi's wish: no live stream path (4K file only). Applied when the camera is not recording; the same wish arrives every poll. */
     fun wantRecordOnly(on: Boolean) {}
@@ -52,7 +52,7 @@ interface UplinkHost {
 }
 
 /**
- * Talks to host.local with a long-poll: the phone posts its status and the server holds the answer until something changes for
+ * Talks to the Video Streamer server with a long-poll: the phone posts its status and the server holds the answer until something changes for
  * this phone (go on air / off air, a command) or 4 s pass, so a tap on the iPad reaches the phone in well under 100 ms and the
  * status stays fresh. Photos go on their own thread. Falls back to the old 5 s /api/phone/report against an older server.
  * No inbound port. If the server is unreachable nothing changes on the phone: recording and an existing stream just carry on.
@@ -109,7 +109,7 @@ class Uplink(private val ctx: Context, private val host: UplinkHost, private val
         }, "delete").also { it.isDaemon = true }.start()
     }
 
-    /** The Feature me button: toggle, and tell host.local now rather than at the end of the current long-poll. */
+    /** The Feature me button: toggle, and tell the Video Streamer server now rather than at the end of the current long-poll. */
     fun pressFeature() {
         RigHub.featured.value = !RigHub.featured.value
         featurePressedAt = System.currentTimeMillis()

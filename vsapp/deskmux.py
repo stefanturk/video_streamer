@@ -16,7 +16,7 @@ from typing import Callable, List, Optional, Tuple
 
 from .autosend import show_start
 
-MIX = (7, 8)                       # the show mix's desk channels when the set names none (vsapp/setnames.py MIX_USB; a set's own come from its "audio")
+MIX = (7, 8)                       # the show mix's mixer channels when the set names none (vsapp/setnames.py MIX_USB; a set's own come from its "audio")
 MAX_EARLY_S = 5.0                  # a camera whose first picture is further BEFORE the show's start than this is not trusted: left to the Mac
 USB_SOURCE = re.compile(r"usb\d*")  # the recorder's source names of the USB cameras ("usb", "usb2"): guests and screens have their own sound
 FRAME_SLACK = 2                    # pictures that may differ between the .ts and the .mp4 (as tools/mac_filer.remux)
@@ -96,7 +96,7 @@ def clean_stale(show_dir: str) -> int:
 
 def pending(show_dir: str, sent: Optional[set] = None, ffprobe: str = "ffprobe", skip: Optional[set] = None,
             mix: Tuple[int, ...] = MIX) -> List[Tuple[str, str, str, str, float]]:
-    """[(ts, mp4, wav7, wav8, offset)] of this show that still need their desk sound: a USB camera's first clip (a top-level .ts with no sound
+    """[(ts, mp4, wav7, wav8, offset)] of this show that still need their mixer sound: a USB camera's first clip (a top-level .ts with no sound
     that the recorder's manifest names as a "usb" source; never a guest's or a screen's), no .mp4 yet, not sent before
     (a file the Mac already has is never changed), and the show mix's two channels finished (no .part, no second piece). `skip` {(path, size)}
     remembers files that need nothing (they have sound) or failed, so they are not probed again every few seconds. `mix`: the set's show-mix
@@ -199,7 +199,7 @@ def mux(ts: str, mp4: str, wav7: str, wav8: str, offset: float = 0.0, ffmpeg: st
 
 def process(show_dir: str, sent: Optional[set] = None, ffmpeg: str = "ffmpeg", ffprobe: str = "ffprobe", log: Callable = lambda *a, **k: None,
             stop: Callable[[], bool] = lambda: False, skip: Optional[set] = None, mix: Tuple[int, ...] = MIX) -> int:
-    """Give every sound-less camera file of this show its desk sound. Returns how many became .mp4. `skip` (a set of (path, size)) remembers
+    """Give every sound-less camera file of this show its mixer sound. Returns how many became .mp4. `skip` (a set of (path, size)) remembers
     files that already failed this run, so a bad one is not tried again every few seconds."""
     done = 0
     for ts, mp4, w7, w8, off in pending(show_dir, sent, ffprobe, skip, mix):

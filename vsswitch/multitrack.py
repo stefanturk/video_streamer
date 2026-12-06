@@ -1,6 +1,6 @@
 """Record the desk's multitrack (stage_lighting's VST2 tap) as one 24-bit mono WAV per channel.
 
-stage_lighting's ui24_audio.VideoTap.send_multitrack() sends each 8 ms block of the chosen desk channels to 127.0.0.1:9411 as
+stage_lighting's ui24_audio.VideoTap.send_multitrack() sends each 8 ms block of the chosen mixer channels to 127.0.0.1:9411 as
 VST2 packets (format in docs/multitrack.md). This turns them into <folder>/Ch01.wav, Ch02.wav ... one file per channel.
 
 Built like vsswitch/record.py, for the same reasons:

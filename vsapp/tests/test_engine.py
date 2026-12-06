@@ -39,7 +39,7 @@ class EngineTests(unittest.TestCase):
         return e
 
     def test_redefining_a_running_clip_plays_the_new_file(self):
-        """the owner, 2026-11-16: tapping the Band A video tile showed the logo. The logo source was re-defined with the
+        """the owner, 2026-11-16: tapping the The Band video tile showed the logo. The logo source was re-defined with the
         video's path while its reader kept looping the old logo file."""
         import vsapp.engine as eng
         started = []

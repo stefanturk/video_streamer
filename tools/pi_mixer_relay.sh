@@ -1,6 +1,6 @@
 #!/bin/bash
-# Install or update the mixer relay on the Pi: http://<the Pi's Wi-Fi address>:8200 is the mixer's own page
-# (192.168.8.200, which only lives on the travel router side). See tools/mixer_relay.py.
+# Install or update the mixer relay on the Pi: http://<the Pi's Wi-Fi address>:8200 is the the mixer's own page
+# (192.168.8.200, which only lives on the the rig's router side). See tools/mixer_relay.py.
 # CHANGES THE PI: writes ~/video_streamer/tools/mixer_relay.py and video_mixer_relay.service, and (re)starts only that
 # service. tools/pi_install.sh runs this at its end; it can also run alone (it touches nothing else).
 # The Wi-Fi side also needs 8200 open in the firewall: tools/pi_nftables.conf, loaded by tools/pi_firewall.sh.

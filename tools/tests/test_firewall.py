@@ -38,7 +38,7 @@ class WifiGuardTests(unittest.TestCase):
         self.assertNotIn(22, accepted("tcp")); self.assertNotIn(22, accepted("udp"))
 
     def test_the_lights_and_the_mixer_relay_are_open_to_the_wifi(self):
-        # the owner, 2026-11-19: lights (9000) and the mixer (8200 -> tools/mixer_relay.py -> 192.168.8.200) from HomeNet
+        # the owner, 2026-11-19: lights (9000) and the mixer (8200 -> tools/mixer_relay.py -> 192.168.8.200) from the home network
         self.assertTrue({9000, 8200} <= accepted("tcp"))
 
     def test_everything_else_from_the_wifi_is_dropped_after_the_accepts(self):

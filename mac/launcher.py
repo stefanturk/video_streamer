@@ -1,8 +1,8 @@
 #!/usr/bin/env python3
-"""Video Streamer as a Mac app: a window around the same control room the Pi runs (host.local).
+"""Video Streamer as a Mac app: a window around the same control room the Pi runs (the Video Streamer server).
 
 It opens on the shared Steezy start page (pi_or_mac.py, the same one Stage Lighting uses): it looks for
-a Pi running Video Streamer (the address used last, then host.local and host.local:9200).
+a Pi running Video Streamer (the address used last, then the Video Streamer server and the Video Streamer server:9200).
   - "Use the Pi" shows the Pi's control room in the window and runs nothing on this Mac.
   - "Run on this Mac" runs the show here: the phones stream SRT to this Mac (ports 9100+), the
     control room is on http://localhost:9200 (other devices: http://<this Mac's address>:9200).
@@ -38,7 +38,7 @@ import urllib.request
 APP_NAME = "Video Streamer"
 ADVERTISE_NAME = "videostreamer-mac"      # the phone app only keeps names starting "videostreamer-"
 HOST = "127.0.0.1"
-PORT = 9200                     # the Pi answers on 80 (and 9200): the Mac never pretends to be host.local
+PORT = 9200                     # the Pi answers on 80 (and 9200): the Mac never pretends to be the Video Streamer server
 SRT_BASE = 9100                 # phones stream here, one UDP port per phone
 TLS_PORT = 9443                 # the guests' camera page (https; 443 on the Pi)
 LIGHTS = "http://127.0.0.1:9100/state"      # Stage Lighting's Mac app, when it runs on this Mac too
@@ -123,7 +123,7 @@ def helper_args(dest: str, state: str, port: int = HELPER_PORT) -> list:
 def advertise_cmd(port: int = PORT) -> list:
     """Tell phones on this Wi-Fi where the control room is, by name (macOS' own dns-sd; the Android app browses for the same service).
     The name MUST start with "videostreamer-": the phone's NsdFinder (NSD_PREFIX in ControlRoomLogic.kt) ignores every other name,
-    so a plain "Video Streamer" was never found (2026-11-25, the 8A on HomeNet)."""
+    so a plain "Video Streamer" was never found (2026-11-25, the 8A on the home network)."""
     return ["dns-sd", "-R", ADVERTISE_NAME, "_videostreamer._tcp", "local", str(port)]
 
 
@@ -630,15 +630,26 @@ def main(argv: list) -> int:
     local = Local()
     try:
         import webview                     # imported late so the helpers above work without it
-        start = make_start(local)
-        # attach() takes `start` back out of pywebview and exposes only the start page's four functions by
-        # name (pi_or_mac.Start.attach): a js_api object would let any page in this window walk to its internals.
-        win = webview.create_window(APP_NAME, html=_shared().page(APP_NAME), js_api=start, width=1280, height=860, min_size=(800, 560))
-        start.attach(win)
+        size = dict(width=1280, height=860, min_size=(800, 560))
+        # With no Pi ever used from this app (and Option not held) there is nothing to choose: straight into the show on this Mac.
+        own = not _shared().should_ask(data_dir())
+        if own:
+            ok, where = local()
+            if not ok:
+                show_problem(where)
+                return 1
+            win = webview.create_window(APP_NAME, where, **size)
+        else:
+            start = make_start(local)
+            # attach() takes `start` back out of pywebview and exposes only the start page's four functions by
+            # name (pi_or_mac.Start.attach): a js_api object would let any page in this window walk to its internals.
+            win = webview.create_window(APP_NAME, html=_shared().page(APP_NAME), js_api=start, **size)
+            start.attach(win)
         # the Stream sheet's This computer buttons: plain functions, exposed by name, no arguments
         windows = Windows()
-        def film_here(): return open_here(win, windows, "film", connect=lambda: use_this_computer(win))
-        def share_screen_here(): return open_here(win, windows, "share", connect=lambda: use_this_computer(win))
+        join = None if own else (lambda: use_this_computer(win))      # on this Mac's own control room it is already the destination
+        def film_here(): return open_here(win, windows, "film", connect=join)
+        def share_screen_here(): return open_here(win, windows, "share", connect=join)
         def watch_here(): return open_here(win, windows, "watch")
         win.expose(film_here, share_screen_here, watch_here)
         from webview.menu import Menu, MenuAction

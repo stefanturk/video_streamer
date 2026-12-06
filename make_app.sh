@@ -106,6 +106,10 @@ cat > "$APP/Contents/Info.plist" <<PLIST
     <true/>
     <key>NSLocalNetworkUsageDescription</key>
     <string>Video Streamer receives the phones' cameras and serves the control room on your local network.</string>
+    <key>NSCameraUsageDescription</key>
+    <string>Video Streamer films with this computer's camera when you press Film.</string>
+    <key>NSMicrophoneUsageDescription</key>
+    <string>Video Streamer sends this computer's sound when you press Film.</string>
 </dict>
 </plist>
 PLIST
@@ -168,7 +172,8 @@ HERE="\$(cd "\$(dirname "\$0")" && pwd)"
 exec "\$HERE/../../../../../MacOS/$NAME" --background
 BGEXE
 chmod +x "$BG/Contents/MacOS/$BG_NAME"
-codesign --force --deep --sign - "$APP" 2>/dev/null || true
+# The Steezy Studio certificate when there is one, so macOS asks for the mic/camera once, not after every rebuild.
+if declare -F steezy_sign >/dev/null; then steezy_sign "$APP"; else codesign --force --deep --sign - "$APP" 2>/dev/null || true; fi
 
 # Swap the finished app in with no gap (a Dock pin that looks while it's half-built shows a ?),
 # then move any old copy's Dock pin across and remove it.

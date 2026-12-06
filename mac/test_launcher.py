@@ -11,7 +11,7 @@ def opener_for(answers):
     return opener
 
 
-VIDEO = {"mode": "logo", "angles": [], "bands": ["Band A"], "show": False}
+VIDEO = {"mode": "logo", "angles": [], "bands": ["The Band"], "show": False}
 LIGHTS = {"audio_kick_level_raw": 3, "scene": "x"}
 
 
@@ -247,10 +247,10 @@ class BackgroundTests(unittest.TestCase):
         made, create, Cur = self._fakes()
         ws = launcher.Windows(create=create, front=lambda w: None)
         connects = []
-        go = lambda kind, cur: launcher.open_here(cur, ws, kind, connect=lambda: connects.append(kind) or {"ok": True}, name="the owner's Mac")
+        go = lambda kind, cur: launcher.open_here(cur, ws, kind, connect=lambda: connects.append(kind) or {"ok": True}, name="Sam's Mac")
         self.assertFalse(go("film", Cur(None))); self.assertEqual([], made)                     # still on the start page
         self.assertTrue(go("film", Cur("http://host.local/")))
-        self.assertEqual("http://host.local/film?name=the owner%27s%20Mac", made[0].k["url"])
+        self.assertEqual("http://host.local/film?name=Sam%27s%20Mac", made[0].k["url"])
         self.assertTrue(go("share", Cur("http://host.local/")))
         self.assertTrue(go("watch", Cur("http://host.local/")))
         self.assertEqual("http://host.local/watch", made[2].k["url"])
@@ -262,6 +262,51 @@ class BackgroundTests(unittest.TestCase):
         def boom(): raise OSError("no receiver")
         self.assertTrue(launcher.open_here(Cur("http://host.local/"), ws, "film", connect=boom, name="M"))
         self.assertEqual(1, len(made))
+
+    def _run_main(self, ask):
+        """main() with a fake webview, a fake start page and a fake show: returns (windows made, exposed names, start called, rc)."""
+        import types
+        d = tempfile.mkdtemp()
+        open(os.path.join(d, "login.json"), "w").write('{"start_at_login": false}')
+        os.environ["VIDEO_STREAMER_DATA"] = d
+        self.addCleanup(os.environ.pop, "VIDEO_STREAMER_DATA", None)
+        made, exposed, started = [], [], []
+        class Win:
+            def expose(s, *fns): exposed.extend(f.__name__ for f in fns)
+            events = type("E", (), {"closed": type("C", (), {"__iadd__": lambda s, f: s})()})()
+        wv = types.ModuleType("webview")
+        wv.create_window = lambda *a, **k: (made.append((a, k)), Win())[1]
+        wv.start = lambda **k: started.append(k)
+        menu = types.ModuleType("webview.menu")
+        menu.Menu = lambda *a, **k: a; menu.MenuAction = lambda *a, **k: a
+        shared = types.SimpleNamespace(should_ask=lambda d: ask, page=lambda n: "<html>start</html>",
+                                       Start=lambda *a: types.SimpleNamespace(attach=lambda w: None),
+                                       looks_like=lambda *a, **k: False, video_state=None)
+        local = lambda: (True, "http://127.0.0.1:9200/")
+        local.stop = lambda: None
+        old = (launcher._shared, launcher.Local, dict(sys.modules))
+        launcher._shared, launcher.Local = (lambda: shared), (lambda: local)
+        sys.modules.update({"webview": wv, "webview.menu": menu})
+        try:
+            rc = launcher.main([])
+        finally:
+            launcher._shared, launcher.Local = old[0], old[1]
+            for k in ("webview", "webview.menu"):
+                sys.modules.pop(k, None)
+        return made, exposed, started, rc
+
+    def test_no_saved_pi_goes_straight_into_the_app_with_no_start_page(self):
+        made, exposed, started, rc = self._run_main(ask=False)
+        self.assertEqual(0, rc); self.assertEqual(1, len(made))
+        self.assertEqual("http://127.0.0.1:9200/", made[0][0][1])                 # the Mac's own control room, not the Pi-or-Mac page
+        self.assertNotIn("html", made[0][1]); self.assertNotIn("js_api", made[0][1])
+        self.assertEqual(["film_here", "share_screen_here", "watch_here"], exposed)   # the buttons work on this path too
+        self.assertEqual(1, len(started))
+
+    def test_a_saved_pi_or_option_shows_the_start_page_as_before(self):
+        made, exposed, started, rc = self._run_main(ask=True)
+        self.assertEqual("<html>start</html>", made[0][1]["html"]); self.assertIn("js_api", made[0][1])
+        self.assertEqual(["film_here", "share_screen_here", "watch_here"], exposed)
 
     def test_the_window_does_not_start_a_second_receiver_when_one_answers(self):
         started = []

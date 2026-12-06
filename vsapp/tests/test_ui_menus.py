@@ -738,12 +738,13 @@ class StreamMenuTests(unittest.TestCase):
             lit(st({film_code: ""}), "Open, no code");            // an old settings file with no code was already open on the Wi-Fi
         """)
 
-    def test_use_this_computer_shows_only_inside_the_mac_app(self):
+    def test_the_three_this_computer_buttons_show_only_inside_the_mac_app(self):
         # the owner, 2026-12-06: a "Use this computer" button in the Stream menu: the Mac app window only, never an iPad or a browser.
         self.check(r"""
             mustNot(st(), "Use this computer");
-            globalThis.window = {pywebview: {api: {use_this_computer() {}}}};
-            must(st(), "Use this computer for filming, viewing, or screensharing"); must(st(), ">Use this computer<");
+            globalThis.window = {pywebview: {api: {film_here() {}}}};
+            must(st(), "Use this computer for filming, viewing, or screensharing");
+            must(st(), ">Film<"); must(st(), ">Share screen<"); must(st(), ">Watch<"); mustNot(st(), ">Use this computer<");   // all three show at once
             delete globalThis.window;
         """)
 

@@ -215,25 +215,53 @@ class BackgroundTests(unittest.TestCase):
         for nothing in (None, "", "about:blank", "data:text/html,hi", "file:///x"):
             self.assertEqual("", launcher.viewer_url(nothing))             # still on the start page: nothing to watch yet
 
-    def test_new_viewer_makes_a_window_with_no_bridge_only_when_there_is_a_control_room(self):
+    def _fakes(self):
+        class Ev:
+            def __init__(s): s.fns = []
+            def __iadd__(s, f): s.fns.append(f); return s
+        class Win:
+            def __init__(s, **k): s.k = k; s.events = type("E", (), {"closed": Ev()})(); s.fronted = 0
+            def close(s):
+                for f in list(s.events.closed.fns): f()
+        class Cur:
+            def __init__(s, u): s.u = u
+            def get_current_url(s): return s.u
         made = []
-        class W:
-            def __init__(self, u): self.u = u
-            def get_current_url(self): return self.u
-        make = lambda *a, **k: made.append((a, k))
-        self.assertFalse(launcher.new_viewer(W(None), create=make)); self.assertEqual([], made)
-        self.assertTrue(launcher.new_viewer(W("http://host.local/"), create=make))
-        self.assertEqual("http://host.local/watch", made[0][1]["url"]); self.assertNotIn("js_api", made[0][1])
+        def create(title, **k):
+            w = Win(title=title, **k); made.append(w); return w
+        return made, create, Cur
 
-    def test_share_camera_and_screen_open_the_control_rooms_guest_pages_in_safari(self):
-        class W:
-            def __init__(self, u): self.u = u
-            def get_current_url(self): return self.u
-        ran = []
-        self.assertFalse(launcher.share_in_safari(W(None), "/film", run=ran.append)); self.assertEqual([], ran)
-        self.assertTrue(launcher.share_in_safari(W("http://host.local/"), "/film", run=ran.append))
-        self.assertTrue(launcher.share_in_safari(W("http://host.local/"), "/share", run=ran.append))
-        self.assertEqual([["open", "-a", "Safari", "http://host.local/film"], ["open", "-a", "Safari", "http://host.local/share"]], ran)
+    def test_one_window_per_kind_a_second_press_brings_it_to_the_front(self):
+        made, create, Cur = self._fakes()
+        front = lambda w: setattr(w, "fronted", w.fronted + 1)
+        ws = launcher.Windows(create=create, front=front)
+        self.assertEqual("opened", ws.open("film", "http://pi/film", "Film", 800, 600))
+        self.assertEqual("opened", ws.open("watch", "http://pi/watch", "Viewer", 800, 600))      # another kind: its own window
+        self.assertEqual("fronted", ws.open("film", "http://pi/film", "Film", 800, 600))
+        self.assertEqual(2, len(made)); self.assertEqual(1, made[0].fronted)
+        self.assertNotIn("js_api", made[0].k)                                                   # the page gets no bridge into the app
+        made[0].close()                                                                         # closed: the next press opens a new one
+        self.assertEqual("opened", ws.open("film", "http://pi/film", "Film", 800, 600)); self.assertEqual(3, len(made))
+
+    def test_film_and_share_arrive_named_after_this_mac_and_connect_once(self):
+        made, create, Cur = self._fakes()
+        ws = launcher.Windows(create=create, front=lambda w: None)
+        connects = []
+        go = lambda kind, cur: launcher.open_here(cur, ws, kind, connect=lambda: connects.append(kind) or {"ok": True}, name="the owner's Mac")
+        self.assertFalse(go("film", Cur(None))); self.assertEqual([], made)                     # still on the start page
+        self.assertTrue(go("film", Cur("http://host.local/")))
+        self.assertEqual("http://host.local/film?name=the owner%27s%20Mac", made[0].k["url"])
+        self.assertTrue(go("share", Cur("http://host.local/")))
+        self.assertTrue(go("watch", Cur("http://host.local/")))
+        self.assertEqual("http://host.local/watch", made[2].k["url"])
+        self.assertEqual(["film"], connects)                       # connected the first time only, and Watch alone never connects
+
+    def test_a_failed_connect_never_stops_the_window(self):
+        made, create, Cur = self._fakes()
+        ws = launcher.Windows(create=create, front=lambda w: None)
+        def boom(): raise OSError("no receiver")
+        self.assertTrue(launcher.open_here(Cur("http://host.local/"), ws, "film", connect=boom, name="M"))
+        self.assertEqual(1, len(made))
 
     def test_the_window_does_not_start_a_second_receiver_when_one_answers(self):
         started = []

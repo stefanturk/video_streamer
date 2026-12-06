@@ -491,23 +491,72 @@ def _current(window) -> str:
         return ""
 
 
-def new_viewer(window, create=None) -> bool:
-    """Window menu > New Viewer Window: another app window on /watch, for a second monitor. No js_api: the page gets no bridge into the app."""
-    import webview
-    url = viewer_url(_current(window))
-    if not url:
-        return False
-    (create or webview.create_window)(APP_NAME + " Viewer", url=url, width=1280, height=720, min_size=(480, 270))
-    return True
+def _bring_to_front(w) -> None:
+    for fn in ("restore", "show"):
+        try:
+            getattr(w, fn)()
+        except Exception:
+            pass
+    try:
+        import AppKit
+        AppKit.NSApp.activateIgnoringOtherApps_(True)
+    except Exception:
+        pass
 
 
-def share_in_safari(window, path: str, run=None) -> bool:
-    """Window menu > Share This Mac's Camera / Screen: the control room's guest page (/film or /share) in Safari. The page needs a real
-    browser: Safari asks for the camera or screen itself, and it is the one that works with the show's own certificate."""
-    url = page_url(_current(window), path)
-    if not url:
+class Windows:
+    """The Film / Share screen / Watch windows: one of each kind at a time. Pressing a button again brings that window forward."""
+
+    def __init__(self, create=None, front=None):
+        self._create, self._front, self._open = create, front or _bring_to_front, {}
+        self.connected = False          # this Mac was offered to the control room (the first Film or Share press of this app run)
+
+    def open(self, kind: str, url: str, title: str, width: int, height: int) -> str:
+        w = self._open.get(kind)
+        if w is not None:
+            self._front(w)
+            return "fronted"
+        create = self._create
+        if create is None:
+            import webview
+            create = webview.create_window
+        w = create(title, url=url, width=width, height=height, min_size=(480, 270))     # no js_api: the page gets no bridge into the app
+        self._open[kind] = w
+        w.events.closed += lambda: self._open.pop(kind, None) if self._open.get(kind) is w else None
+        return "opened"
+
+
+def host_name() -> str:
+    """This Mac's name, so Film and Share never ask for one (you are the host)."""
+    try:
+        n = subprocess.run(["scutil", "--get", "ComputerName"], capture_output=True, text=True, timeout=3).stdout.strip()
+    except (OSError, subprocess.SubprocessError):
+        n = ""
+    return (n or socket.gethostname().split(".")[0] or "Mac")[:40]
+
+
+_PAGES = {"film": ("/film", "Film", 900, 700), "share": ("/share", "Share screen", 700, 500), "watch": ("/watch", "Viewer", 1280, 720)}
+
+
+def open_here(window, windows: "Windows", kind: str, connect=None, name: str = "") -> bool:
+    """Film / Share screen / Watch for this Mac: a native window on the control room's own page. False while the window is still on the start page."""
+    path, title, w, h = _PAGES[kind]
+    if not page_url(_current(window), path):
         return False
-    (run or subprocess.Popen)(["open", "-a", "Safari", url])
+    if kind != "watch":
+        path += "?name=" + urllib.parse.quote(name or host_name(), safe="")
+        if connect is not None and not windows.connected:
+            windows.connected = True         # once per app run; a failure here never stops the window
+            try:
+                connect()
+            except Exception as e:
+                print("use this computer:", e, flush=True)
+        try:
+            import webview
+            webview.settings["IGNORE_SSL_ERRORS"] = True      # the show's own self-signed https port (the camera needs https); only ever the user's own Pi
+        except Exception:
+            pass
+    windows.open(kind, page_url(_current(window), path), APP_NAME + " " + title, w, h)
     return True
 
 
@@ -586,20 +635,17 @@ def main(argv: list) -> int:
         # name (pi_or_mac.Start.attach): a js_api object would let any page in this window walk to its internals.
         win = webview.create_window(APP_NAME, html=_shared().page(APP_NAME), js_api=start, width=1280, height=860, min_size=(800, 560))
         start.attach(win)
-        # the Stream sheet's "Use this computer" block: four plain functions, exposed by name, no arguments
-        def use_this_computer_(): return use_this_computer(win)
-        def film_here(): return share_in_safari(win, "/film")
-        def share_screen_here(): return share_in_safari(win, "/share")
-        def watch_here(): return new_viewer(win)
-        for f, n in ((use_this_computer_, "use_this_computer"), (film_here, "film_here"),
-                     (share_screen_here, "share_screen_here"), (watch_here, "watch_here")):
-            f.__name__ = n
-        win.expose(use_this_computer_, film_here, share_screen_here, watch_here)
+        # the Stream sheet's This computer buttons: plain functions, exposed by name, no arguments
+        windows = Windows()
+        def film_here(): return open_here(win, windows, "film", connect=lambda: use_this_computer(win))
+        def share_screen_here(): return open_here(win, windows, "share", connect=lambda: use_this_computer(win))
+        def watch_here(): return open_here(win, windows, "watch")
+        win.expose(film_here, share_screen_here, watch_here)
         from webview.menu import Menu, MenuAction
         webview.start(menu=[Menu("Window", [
-            MenuAction("New Viewer Window", lambda: new_viewer(win)),
-            MenuAction("Share This Mac's Camera (Safari)", lambda: share_in_safari(win, "/film")),
-            MenuAction("Share This Mac's Screen (Safari)", lambda: share_in_safari(win, "/share"))])])
+            MenuAction("Viewer", watch_here),
+            MenuAction("Film With This Mac", film_here),
+            MenuAction("Share This Mac's Screen", share_screen_here)])])
     finally:
         local.stop()
     return 0

@@ -468,6 +468,17 @@ def make_start(run_here, opener=urllib.request.urlopen):
                    lambda url: P.looks_like(url, P.video_state, opener=opener), run_here, "the show")
 
 
+def find_saved_pi(P, data: str, opener=urllib.request.urlopen) -> str:
+    """The page of the Pi this app used before, if it answers now ("" otherwise). No page is shown while looking (a
+    few seconds at most, all addresses asked at once); with no Pi ever used there is no search at all."""
+    mem = P.load_memory(data)
+    if not mem.get("pi"):
+        return ""
+    probe = lambda url: P.looks_like(url, P.video_state, opener=opener)
+    found = P.find_pi([mem["pi"]] + PI_ADDRESSES, probe)
+    return found.rstrip("/") + "/" if found else ""
+
+
 def main(argv: list) -> int:
     if argv and argv[0] == "--serve":
         serve()
@@ -487,20 +498,25 @@ def main(argv: list) -> int:
     try:
         import webview                     # imported late so the helpers above work without it
         size = dict(width=1280, height=860, min_size=(800, 560))
-        # With no Pi ever used from this app (and Option not held) there is nothing to choose: straight into the show on this Mac.
-        own = not _shared().should_ask(data_dir())
-        if own:
-            ok, where = local()
-            if not ok:
-                show_problem(where)
-                return 1
-            win = webview.create_window(APP_NAME, where, **size)
-        else:
+        P = _shared()
+        data = data_dir()
+        if P.option_held():
+            # Option held at launch: the Pi-or-Mac page, the one place the choice is still shown
             start = make_start(local)
             # attach() takes `start` back out of pywebview and exposes only the start page's four functions by
             # name (pi_or_mac.Start.attach): a js_api object would let any page in this window walk to its internals.
-            win = webview.create_window(APP_NAME, html=_shared().page(APP_NAME), js_api=start, **size)
+            win = webview.create_window(APP_NAME, html=P.page(APP_NAME), js_api=start, **size)
             start.attach(win)
+        else:
+            where = find_saved_pi(P, data)
+            if where:
+                P.save_memory(data, last="pi")
+            else:
+                ok, where = local()
+                if not ok:
+                    show_problem(where)
+                    return 1
+            win = webview.create_window(APP_NAME, where, **size)
         webview.start()
     finally:
         local.stop()

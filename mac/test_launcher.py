@@ -146,47 +146,50 @@ class T(unittest.TestCase):
         self.assertNotIn("<string>%s</string>" % app, launcher.login_plist(app))      # same bundle id as the window app = no window on a Dock click
         self.assertIn("<string>/x/Video Streamer.app</string>", launcher.login_plist("/x/Video Streamer.app"))   # old build: falls back
 
-    def _run_main(self, ask):
-        """main() with a fake webview, a fake start page and a fake show: returns (windows made, exposed names, start called, rc)."""
+    def _run_main(self, option=False, saved_pi="", pi_up=False):
+        """main() with a fake webview, a fake pi_or_mac and a fake show: returns (windows made, saved memory, rc)."""
         import types
         d = tempfile.mkdtemp()
         open(os.path.join(d, "login.json"), "w").write('{"start_at_login": false}')
+        mem = {"pi": saved_pi} if saved_pi else {}
         os.environ["VIDEO_STREAMER_DATA"] = d
         self.addCleanup(os.environ.pop, "VIDEO_STREAMER_DATA", None)
-        made, exposed, started = [], [], []
+        made, saved = [], {}
         class Win:
-            def expose(s, *fns): exposed.extend(f.__name__ for f in fns)
-            events = type("E", (), {"closed": type("C", (), {"__iadd__": lambda s, f: s})()})()
+            def expose(s, *fns): pass
         wv = types.ModuleType("webview")
         wv.create_window = lambda *a, **k: (made.append((a, k)), Win())[1]
-        wv.start = lambda **k: started.append(k)
-        menu = types.ModuleType("webview.menu")
-        menu.Menu = lambda *a, **k: a; menu.MenuAction = lambda *a, **k: a
-        shared = types.SimpleNamespace(should_ask=lambda d: ask, page=lambda n: "<html>start</html>",
-                                       Start=lambda *a: types.SimpleNamespace(attach=lambda w: None),
-                                       looks_like=lambda *a, **k: False, video_state=None)
+        wv.start = lambda **k: None
+        shared = types.SimpleNamespace(
+            option_held=lambda: option, page=lambda n: "<html>start</html>",
+            Start=lambda *a: types.SimpleNamespace(attach=lambda w: None),
+            load_memory=lambda dd: dict(mem), save_memory=lambda dd, **c: saved.update(c),
+            looks_like=lambda *a, **k: True, video_state=None,
+            find_pi=lambda cands, probe: ("http://pi.lan" if pi_up else None))
         local = lambda: (True, "http://127.0.0.1:9200/")
         local.stop = lambda: None
-        old = (launcher._shared, launcher.Local, dict(sys.modules))
+        old = (launcher._shared, launcher.Local)
         launcher._shared, launcher.Local = (lambda: shared), (lambda: local)
-        sys.modules.update({"webview": wv, "webview.menu": menu})
+        sys.modules["webview"] = wv
         try:
             rc = launcher.main([])
         finally:
-            launcher._shared, launcher.Local = old[0], old[1]
-            for k in ("webview", "webview.menu"):
-                sys.modules.pop(k, None)
-        return made, exposed, started, rc
+            launcher._shared, launcher.Local = old
+            sys.modules.pop("webview", None)
+        return made, saved, rc
 
-    def test_no_saved_pi_goes_straight_into_the_app_with_no_start_page(self):
-        made, exposed, started, rc = self._run_main(ask=False)
-        self.assertEqual(0, rc); self.assertEqual(1, len(made))
-        self.assertEqual("http://127.0.0.1:9200/", made[0][0][1])                 # the Mac's own control room, not the Pi-or-Mac page
-        self.assertNotIn("html", made[0][1]); self.assertNotIn("js_api", made[0][1])
-        self.assertEqual(1, len(started))
+    def test_no_saved_pi_goes_straight_to_this_macs_control_room(self):
+        made, saved, rc = self._run_main()
+        self.assertEqual(0, rc); self.assertEqual("http://127.0.0.1:9200/", made[0][0][1]); self.assertNotIn("html", made[0][1])
 
-    def test_a_saved_pi_or_option_shows_the_start_page_as_before(self):
-        made, exposed, started, rc = self._run_main(ask=True)
+    def test_a_saved_pi_that_answers_opens_without_any_page_and_one_that_does_not_falls_back_to_the_mac(self):
+        made, saved, rc = self._run_main(saved_pi="http://pi.lan", pi_up=True)
+        self.assertEqual("http://pi.lan/", made[0][0][1]); self.assertNotIn("html", made[0][1]); self.assertEqual({"last": "pi"}, saved)
+        made, saved, rc = self._run_main(saved_pi="http://pi.lan", pi_up=False)
+        self.assertEqual("http://127.0.0.1:9200/", made[0][0][1]); self.assertEqual({}, saved)
+
+    def test_option_held_still_shows_the_pi_or_mac_page(self):
+        made, saved, rc = self._run_main(option=True, saved_pi="http://pi.lan", pi_up=True)
         self.assertEqual("<html>start</html>", made[0][1]["html"]); self.assertIn("js_api", made[0][1])
 
     def test_the_window_does_not_start_a_second_receiver_when_one_answers(self):

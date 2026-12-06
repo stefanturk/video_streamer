@@ -44,7 +44,7 @@ class AssetTests(unittest.TestCase):
         out = assets.make_clip(self.png(200, 200), os.path.join(self.dir, "assets", "The Band", "logos", "a.ts"), seconds=1)
         os.makedirs(os.path.join(self.dir, "assets", "Other"))
         a = assets.scan(os.path.join(self.dir, "assets"))
-        self.assertEqual(sorted(a), ["The Band", "Other"])
+        self.assertEqual(sorted(a), sorted(["The Band", "Other"]))
         self.assertEqual(assets.logo_for(a, "The Band"), out)
         self.assertIsNone(assets.logo_for(a, "Other"))
         self.assertIsNone(assets.logo_for(a, None))

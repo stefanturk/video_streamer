@@ -498,7 +498,7 @@ function paint() {
   else if (L.blocked) why = "The director has <b>turned your camera off</b> for now.";
   else if (sendState !== "on") why = "Connecting your camera…";
   else if (L.backdrop && !L.featured && !L.on_air) why = "<b>Not right now:</b> the stage is showing the backdrop. Feature me comes back when the band plays.";
-  else if (L.featured) why = L.on_air ? (L.unlimited ? "<b>You're on the big screen!</b> The director gave you as long as you like. Tap to stop." : "<b>You're on the big screen!</b> Hold steady.")
+  else if (L.featured) why = L.on_air ? (L.unlimited ? "<b>You're on the big screen!</b> The director gave you as long as you like." : "<b>You're on the big screen!</b> Hold steady.")
     : L.ahead > 0 ? "<b>You're in line:</b> " + L.ahead + " camera" + (L.ahead > 1 ? "s" : "") + " before yours. Stay on this page."
     : "<b>You're next!</b> Hold steady.";
   else if (L.on_air) why = "<b>You're on the big screen!</b> Hold steady.";          // the iPad put this camera there
@@ -507,10 +507,10 @@ function paint() {
   msg.innerHTML = why; msg.style.display = why ? "block" : "none";
   const off = !stream || !L.ok || !L.show || L.blocked || L.lost || sendState !== "on" || turn || (!L.featured && again > 0) || (!!L.backdrop && !L.featured);
   const here = !!L.featured || onAir;            // already on the big screen, whoever put it there: the button says so, in its own place
-  feat.disabled = (off && !L.featured) || (onAir && !L.featured);
+  feat.disabled = off || !!L.featured || onAir;      // 2026-12-06: while you are featured the button reads FEATURED and is disabled (it ends by itself)
   feat.classList.toggle("on", here);
   if (onAir && !L.featured) { label = "★ FEATURED"; sub = "you're on the big screen"; }
-  else if (L.featured) { label = "★ FEATURED"; sub = L.unlimited ? "tap to stop" : "tap to stop · " + Math.ceil(left) + " s"; }
+  else if (L.featured) { label = "★ FEATURED"; sub = L.unlimited ? "on the big screen" : Math.ceil(left) + " s left"; }
   else if (again > 0) sub = "again in " + again + " s";
   else if (turn) sub = "turn sideways";
   else if (L.backdrop) sub = "not during the backdrop";

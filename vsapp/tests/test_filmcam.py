@@ -233,3 +233,12 @@ class PinnedSizeTests(unittest.TestCase):
         r = run("""(()=>{const q=new F.QualityLadder({width:854,height:480});let ev=[];
           for(let t=1000;t<300000;t+=1000){const m=q.feed(t<100000?1:30,t);if(m)ev.push(m);}return {ev,h:q.size().height};})()""")
         self.assertEqual({"ev": [], "h": 480}, r)
+
+
+class FeaturedButtonTests(unittest.TestCase):
+    def test_feature_me_turns_into_a_disabled_featured_while_the_guest_is_featured(self):
+        # the owner, 2026-12-06: while a guest is featured the button reads FEATURED and cannot be pressed (the feature ends by itself)
+        src = open(FILM).read()
+        self.assertIn("feat.disabled = off || !!L.featured || onAir;", src)
+        self.assertIn('label = "★ FEATURED"', src)
+        self.assertNotIn("tap to stop", src)

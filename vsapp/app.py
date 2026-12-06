@@ -68,6 +68,7 @@ GUEST_IDLE_S = 300.0   # ...or a phone lying still this long that nobody feature
 GUEST_FORGET_S = 10.0  # a guest page silent this long is gone: its tile goes (a live page polls every 4 s)
 GUEST_READ = "rtsp://127.0.0.1:8554"   # where the engine reads a guest's camera (MediaMTX; path = the guest's id)
 
+VIEW_ACCESS = ("closed", "code", "open")   # who may watch (the Viewer page, its player and its head-count): separate from Filming
 WATCH_ACCESS = ("off", "code", "open")   # watching from the internet; the Wi-Fi can always watch
 # The one Internet control (2026-11-22, replaces Public + Watching on the iPad): off; open = anyone films and watches, no code;
 # code = filming and watching need the code; watch_open = filming needs the code, anyone with the link watches.
@@ -78,7 +79,7 @@ WATCHER_ID = re.compile(r"w-[a-z0-9]{6,16}")
 AWAY_HIDE_S = 120.0       # a phone from last time that has not come this long after power-up leaves the strip, without a word
 MISSED_SHOWS_FORGET = 3   # shows in a row without a phone, then it is forgotten
 DEFAULTS = {"show": False, "live": False, "record_only": False, "show_started": None, "output": "hdmi", "control": "auto", "band": None, "interval": 6.0, "silence_s": 4.0, "snapshot_every": 30,
-            "size": "1080p", "angles": {}, "backdrop_set": {}, "auto_backdrop": True, "logo_on": {}, "watch_access": "off", "audio_delay_ms": 0, "hdmi_force": False, "hdmi_mode": "auto", "usb_cam_port": None, "quiet_mute": True, "film_code": "", "film_no_code": False, "guests_open": True, "public_open": False, "film_open": False,
+            "size": "1080p", "angles": {}, "backdrop_set": {}, "auto_backdrop": True, "logo_on": {}, "watch_access": "off", "view_access": "open", "view_code": "", "audio_delay_ms": 0, "hdmi_force": False, "hdmi_mode": "auto", "usb_cam_port": None, "quiet_mute": True, "film_code": "", "film_no_code": False, "guests_open": True, "public_open": False, "film_open": False,
             "copy_paused": False,       # the Pause button for copying (2026-11-24)
             "sync_until": None,         # 2026-11-30: "Start syncing" was pressed at this time: sets that began before it may copy (None = nothing copies)
             "sync_sets": [],            # sets allowed one by one (Prioritize)
@@ -3183,6 +3184,25 @@ class App:
                 self.s["film_no_code"] = bool(no_code)
             self.s["guests_open"] = bool(on); self._save(); self.changed.notify_all()
 
+    def set_view_access(self, v: str, value: Optional[str] = None):
+        """Viewing (2026-12-06, the owner): Closed, Open with a code, or Open with no code. Separate from Filming: its own setting
+        and its own code (made when there is none, kept after). Closed also shuts the internet's viewers; the code and open steps
+        govern the Wi-Fi (the internet's viewers have the Internet control's own code)."""
+        if v not in VIEW_ACCESS:
+            raise ValueError("viewing is closed, code or open")
+        with self.lock:
+            val = (value or "").strip()
+            if val and not CODE_RE.fullmatch(val):
+                raise ValueError("the code can be letters, digits and _ (up to 64)")
+            if v == "code" and (val or not self.s.get("view_code")):
+                self.s["view_code"] = val or secrets.token_hex(3)[:6]
+            self.s["view_access"] = v; self._save(); self.changed.notify_all()
+
+    def view_code_ok(self, code) -> bool:
+        c = self.s.get("view_code") or ""
+        code = str(code or "")
+        return bool(c) and len(code) <= CODE_MAX_LEN and hmac.compare_digest(code.encode(), c.encode())
+
     def set_watch_access(self, v: str):
         """Watching from the internet (through the public door): off, with the code, or open to anyone with the link."""
         if v not in WATCH_ACCESS:
@@ -3781,7 +3801,7 @@ class App:
                     "backdrop": {"set": self._backdrop_set(), "current": (q or {}).get("id"), "on": bool(self._bd_on)},
                     "auto_backdrop": bool(self.s.get("auto_backdrop", True)), "hdmi_force": bool(self.s.get("hdmi_force", False)), "hdmi_mode": self.hdmi_mode(),
                     "corner_logo": {"available": self.corner_logo() is not None, "on": self.logo_on()},
-                    "watch_access": self.s.get("watch_access", "off"), "internet": self.internet(), "watchers": self.watchers(), "sound": self._sound_state(), "audio_check": self._safe(self.audio_check), "activity": self._safe(self.activity_view),
+                    "view_access": self.s.get("view_access", "open"), "view_code": self.s.get("view_code") or "", "watch_access": self.s.get("watch_access", "off"), "internet": self.internet(), "watchers": self.watchers(), "sound": self._sound_state(), "audio_check": self._safe(self.audio_check), "activity": self._safe(self.activity_view),
                     "engine": st, "on_air": st.get("current"), "on_air_name": self._name_of(st.get("current")),
                     "audio": {"online": bool(getattr(self.audio, "online", True)), "levels": levels, "no_signal": no_signal,
                               "silent": self.silence.silent, "meter": self._meter_state()},

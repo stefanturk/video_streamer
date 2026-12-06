@@ -150,6 +150,46 @@ def make_handler(app):
             self._send(code, obj, extra={"Connection": "close", **(extra or {})})
             return True
 
+        def _view_cookie(self) -> str:
+            c = (app.s.get("view_code") or "").encode()
+            return hmac.new(c, b"vs-view", hashlib.sha256).hexdigest()[:32] if c else ""
+
+        def _view_refused(self, path: str) -> bool:
+            """The Viewing setting (2026-12-06): Closed / Open with a code / Open. Its own gate, apart from Filming's. It covers the Viewer
+            page, its head-count and the program's segments. A control room's own player (its page is "/") is let through, so the iPad's
+            preview works while viewing is closed. Through the tunnel only Closed applies here: the Internet control has its own code."""
+            if not (path in ("/watch", "/watch.html", "/api/watch/hello") or path.startswith("/program/")):
+                return False
+            mode = app.s.get("view_access", "open")
+            if mode == "open":
+                return False
+            ref = urllib.parse.urlsplit(self.headers.get("Referer") or "").path
+            if path.startswith("/program/") and ref in ("/", "/index.html"):
+                return False
+            if mode == "code" and self._via_tunnel():
+                return False
+            if mode == "code":
+                q = urllib.parse.parse_qs(urllib.parse.urlsplit(self.path).query)
+                given = (q.get("code") or [None])[0]
+                if given is not None and app.view_code_ok(given):
+                    self._cookie = "vs_view=%s; Path=/; HttpOnly; SameSite=Lax; Max-Age=43200" % self._view_cookie() + ("; Secure" if self._tls() else "")
+                    return False
+                want = self._view_cookie()
+                for part in (self.headers.get("Cookie") or "").split(";"):
+                    k, _, v = part.strip().partition("=")
+                    if k == "vs_view" and want and hmac.compare_digest(v.encode(), want.encode()):
+                        return False
+            what = "closed" if mode == "closed" else "code"
+            if self.command == "GET" and path in ("/watch", "/watch.html"):
+                page = ("<!doctype html><meta charset=utf-8><meta name=viewport content='width=device-width,initial-scale=1'><title>Viewer</title>"
+                        "<body style='font:20px system-ui;background:#111;color:#eee;text-align:center;padding:12vh 24px'>"
+                        + ("<p><b>Viewing is closed for now.</b></p><p>Keep this page open and reload it when the show opens up.</p>" if what == "closed" else
+                           "<p><b>This show needs a code to watch.</b></p><form method=get><input name=code placeholder=code autofocus "
+                           "style='font:20px system-ui;padding:8px'> <button style='font:20px system-ui;padding:8px 14px'>Watch</button></form>")
+                        + "</body>").encode()
+                return self._send(403, page, "text/html; charset=utf-8")
+            return self._refuse(403, {"error": "viewing " + what, what: True})
+
         def _gate(self, path: str) -> bool:
             """True when the request is refused here (and the answer sent). The plain door never serves anything that came through a tunnel
             (if cloudflared were ever pointed at :80 the control room would be public). Through the tunnel: nothing while the public
@@ -157,18 +197,18 @@ def make_handler(app):
             if not self._tls():
                 if self.headers.get("CF-Ray") or self.headers.get("CF-Connecting-IP") is not None:
                     return self._refuse(403, {"error": "not here"})
-                return False
+                return self._view_refused(path)
             if self.headers.get("Transfer-Encoding"):
                 self.close_connection = True
                 self._send(400, {"error": "chunked bodies are not accepted"}, extra={"Connection": "close"}); return True
             if not self._via_tunnel():
-                return False
+                return self._view_refused(path)
             if not app.public_open():
                 return self._refuse(503, {"error": "closed", "closed": True})
             if path in WATCH_PATHS or path.startswith("/program/"):
                 if not self._watch_ok():
                     return self._refuse(403, {"error": "not offered here"})
-            return False
+            return self._view_refused(path)
 
         def _watch_cookie(self) -> str:
             """Proof that this browser gave the show code once (so the player's own requests, which carry no code, get through)."""
@@ -652,6 +692,8 @@ def make_handler(app):
                     app.set_test_tvs(bool(body["on"]))
                 elif path == "/api/guests_open":
                     app.set_film_access(bool(body["on"]), no_code=bool(body.get("no_code")))
+                elif path == "/api/view_access":
+                    app.set_view_access(str(body.get("value")), str(body.get("code") or ""))
                 elif path == "/api/watch_access":
                     app.set_watch_access(str(body.get("value")))
                 elif path == "/api/internet":

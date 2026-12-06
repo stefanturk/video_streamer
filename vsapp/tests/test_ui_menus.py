@@ -738,6 +738,14 @@ class StreamMenuTests(unittest.TestCase):
             lit(st({film_code: ""}), "Open, no code");            // an old settings file with no code was already open on the Wi-Fi
         """)
 
+    def test_viewing_has_its_own_three_buttons_apart_from_filming(self):
+        # the owner, 2026-12-06: viewing access Closed / Open with code / Open (no code)
+        self.check(r"""
+            must(st(), 'id="v_open"'); must(st(), "Open, no code"); must(st(), ">Viewing<");
+            must(st({view_access: "closed"}), "Closed: the Viewer page");
+            must(st({view_access: "code", view_code: "sesame"}), "<b>sesame</b>");
+        """)
+
     def test_the_internet_control_says_what_the_relay_is_doing(self):
         self.check(r"""
             mustNot(st(), "relay");                                               // internet off, no key: nothing to say

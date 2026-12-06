@@ -309,6 +309,31 @@ class ServerTests(unittest.TestCase):
     def test_back_endpoint_is_refused_with_nothing_before(self):
         self.assertEqual(400, self.js("/api/back", {})[0])
 
+    def test_viewing_access_closed_code_open_has_its_own_gate(self):
+        # the owner, 2026-12-06: Closed / Open with a code / Open (no code) for VIEWING, apart from Filming's switch
+        self.assertEqual("open", self.js("/state")[1]["view_access"])
+        self.assertEqual(200, self.call("/watch")[0]); self.assertEqual(200, self.js("/api/watch/hello", {"id": "w-abcdef12", "name": "A"})[0])
+        self.assertEqual(200, self.js("/api/view_access", {"value": "closed"})[0])
+        self.assertEqual(403, self.call("/watch")[0]); self.assertIn(b"closed", self.call("/watch")[1])
+        self.assertEqual(403, self.js("/api/watch/hello", {"id": "w-abcdef12", "name": "A"})[0])
+        self.assertEqual(403, self.call("/program/live.m3u8")[0])
+        self.assertEqual(404, self.call("/program/live.m3u8", headers={"Referer": self.base + "/"})[0])   # the control room's own preview passes the gate
+        self.assertEqual(200, self.call("/state")[0]); self.assertEqual(200, self.call("/film/send")[0])  # filming and the control room are untouched
+        self.assertEqual(200, self.js("/api/view_access", {"value": "code", "code": "sesame"})[0])
+        st = self.js("/state")[1]; self.assertEqual(("code", "sesame"), (st["view_access"], st["view_code"]))
+        code, body, _ = self.call("/watch"); self.assertEqual(403, code); self.assertIn(b"code", body)
+        self.assertEqual(403, self.call("/watch?code=wrong")[0])
+        code, _, hdr = self.call("/watch?code=sesame"); self.assertEqual(200, code)
+        cookie = hdr["Set-Cookie"].split(";")[0]
+        self.assertEqual(200, self.call("/watch", headers={"Cookie": cookie})[0])                       # the player's own requests carry it
+        self.assertEqual(404, self.call("/program/live.m3u8", headers={"Cookie": cookie})[0])
+        self.assertEqual(200, self.js("/api/film_code", {"on": True, "value": "other"})[0])             # Filming's code is a different one
+        self.assertEqual(403, self.call("/watch?code=other")[0])
+        self.assertEqual(200, self.js("/api/view_access", {"value": "open"})[0])
+        self.assertEqual(200, self.call("/watch")[0]); self.assertEqual("sesame", self.js("/state")[1]["view_code"])   # kept for next time
+        self.assertEqual(400, self.js("/api/view_access", {"value": "sometimes"})[0])
+        self.assertEqual(400, self.js("/api/view_access", {"value": "code", "code": "bad code!"})[0])
+
     def test_guests_open_endpoint(self):
         self.assertEqual(200, self.js("/api/guests_open", {"on": False})[0])
         self.assertFalse(self.js("/state")[1]["guests_open"])

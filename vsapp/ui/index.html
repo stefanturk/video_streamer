@@ -1245,24 +1245,10 @@ function streamHtml(){
     </div>
     <div id="addrs"></div>
     <div id="roster"></div>
-    <div id="thismac">${thisMacHtml()}</div>
     <div class="row" style="margin-top:14px"><button class="btn" style="margin-left:auto" onclick="closeSheet()">Done</button></div>`;
-}
-// "This computer": only inside the Mac app window (it exposes film_here). Film / Share screen / Watch open native windows, one of each kind.
-const macApi = () => (typeof window !== "undefined" && window.pywebview && window.pywebview.api && window.pywebview.api.film_here) ? window.pywebview.api : null;
-function thisMacHtml(){
-  if (!macApi()) return "";
-  return `<label style="margin-top:14px">This computer</label><div class="hint">Use this computer for filming, viewing, or screensharing.</div>
-    <div class="row" style="gap:8px;flex-wrap:wrap"><button class="btn" data-tm="film_here">Film</button><button class="btn" data-tm="share_screen_here">Share screen</button><button class="btn" data-tm="watch_here">Watch</button></div>`;
-}
-function thisMacWire(){
-  const box = $("#thismac"); if (!box) return;
-  box.onclick = async e => { const b = e.target.closest("button[data-tm]"); const api = macApi(); if (!b || !api) return;
-    const r = await api[b.dataset.tm](); if (r === false) toast("Open the control room first"); };
 }
 async function openWatch(){
   showSheet(streamHtml());
-  thisMacWire();
   // who is filming from a link right now, with a Block button each (a blocked guest stays on screen but is never put on air)
   const guests = (S.angles || []).filter(x => x.guest && !x.screen);     // screen shares have their own tiles and their own 2 places
   const W = S.watchers || {count: 0, list: []};

@@ -28,6 +28,8 @@ const sd = {id: "sd", name: "Pi SD card", ready: true, reachable: true, active: 
 const file = (n, state) => ({id: "f" + n, name: "clip" + n + ".mov", size: 2e9, state});
 const phone = (files, extra) => Object.assign({id: "p1", name: "Pixel 8a", online: true, battery_pct: 80, free_gb: 40, files, uploads: []}, extra || {});
 const OPEN = {phones: true, more: true, naming: true};
+const settings = (S, extra, open, folds, tick, del) => make(S)(Object.assign({mac: {ready: true, free_gb: 24}, targets: [sd], phones: [phone([file(1, "todo")])],
+                                                    unsafe_files: 1, unsafe_gb: 2, drives: null, pin_set: true}, extra || {}), "settings", open, folds || OPEN, tick, del);
 const files = (S, extra, open, folds, tick, del) => make(S)(Object.assign({mac: {ready: true, free_gb: 24}, targets: [sd], phones: [phone([file(1, "todo")])],
                                                     unsafe_files: 1, unsafe_gb: 2, drives: null, pin_set: true}, extra || {}), "files", open, folds || OPEN, tick, del);
 CHECK
@@ -52,7 +54,7 @@ class FilesMenuTests(unittest.TestCase):
         self.check(r"""
             // 2026-11-24: copying runs by itself, so there is no Collect button at all, live or not
             for (const m of ["live", "logo"]) {
-              const h = files({mode: m});
+              const h = settings({mode: m});
               mustNot(h, "not ready"); must(h, "Pi SD card ready"); mustNot(h, 'id="collectall"'); mustNot(h, "data-collect=");
             }
         """)
@@ -64,20 +66,23 @@ class FilesMenuTests(unittest.TestCase):
                             venues: ["Boom Boom Room", "Kilowatt"], recording: null};
             const shows = [{id: "20261124-212149", title: "Other Band at Boom Boom Room", when: "Tue 24 Nov, 21:21", set: "2026-11-24 Boom Boom Room", video: [], audio: null, status: "on_pi"},
                            {id: "Other 2026-11-24", title: "Phone videos from no set", when: "", set: "", video: [], audio: null, status: "on_pi"}];
-            let h = files({mode: "logo"}, {naming, shows}, [], Object.assign({}, OPEN, {"set:20261124-212149": true}));
+            let h = settings({mode: "logo"}, {naming, shows});
             must(h, "Next set"); must(h, 'class="nchip on" data-nb="Other Band"'); must(h, 'data-nb="The Band"'); mustNot(h, "<small>logo</small>");
             must(h, 'value="Boom Boom Room"'); must(h, '<option value="Kilowatt">'); must(h, "Logo and backdrop"); must(h, "New band"); must(h, 'id="nbdel"'); must(h, "Delete band");
+            h = files({mode: "logo"}, {naming, shows}, [], Object.assign({}, OPEN, {"set:20261124-212149": true}));
             must(h, "Other Band at Boom Boom Room"); must(h, "📁 2026-11-24 Boom Boom Room"); must(h, 'data-tick="20261124-212149"'); mustNot(h, 'data-tick="Other');
             mustNot(h, "sets ticked");
+            h = settings({mode: "record"}, {naming: Object.assign({}, naming, {recording: "x"}), shows});
+            must(h, "Now recording"); must(h, "renames this set too");
             h = files({mode: "record"}, {naming: Object.assign({}, naming, {recording: "x"}), shows}, null, null, ["20261124-212149"]);
-            must(h, "Now recording"); must(h, "renames this set too"); must(h, "1 set ticked"); must(h, 'id="rbapply"');
+            must(h, "1 set ticked"); must(h, 'id="rbapply"');
         """)
 
     def test_each_band_is_one_plain_chip_and_only_the_current_one_lights_up(self):
         # 2026-11-30 (the owner): "the band plus a smaller logo text ... highlights both"
         self.check(r"""
             const naming = {next: {band: "Other Band", where: ""}, bands: ["Another Band", "Other Band"], bands_with_logo: ["Other Band"], bands_typed: ["Another Band", "Other Band"], venues: []};
-            const h = files({mode: "logo"}, {naming});
+            const h = settings({mode: "logo"}, {naming});
             if ((h.match(/data-nb="Other Band"/g) || []).length !== 1) throw new Error("Other Band twice");
             if ((h.match(/class="nchip on"/g) || []).length !== 1) throw new Error("more than one lit");
             mustNot(h, "<small>logo</small>");
@@ -86,32 +91,32 @@ class FilesMenuTests(unittest.TestCase):
     def test_delete_band_asks_which_one_then_the_chips_become_delete_buttons(self):
         self.check(r"""
             const naming = {next: {band: "Other Band", where: ""}, bands: ["Another Band", "Other Band"], venues: []};
-            let h = files({mode: "logo"}, {naming});
+            let h = settings({mode: "logo"}, {naming});
             must(h, 'data-nb="Another Band"'); mustNot(h, "data-bd="); must(h, "Delete band…");
-            h = files({mode: "logo"}, {naming}, null, null, null, true);
+            h = settings({mode: "logo"}, {naming}, null, null, null, true);
             must(h, 'data-bd="Another Band"'); must(h, 'data-bd="Other Band"'); mustNot(h, "data-nb="); must(h, "Cancel"); must(h, "Tap the band to delete");
             mustNot(h, 'class="nchip on"');
         """)
 
-    def test_name_the_next_set_is_the_first_thing_and_starts_closed(self):
-        # 2026-11-30 (the owner): at the top, but closed
+    def test_naming_copying_and_drives_moved_out_of_files_into_settings(self):
+        # the owner, 2026-12-06: settings leave Files; Files keeps files (and a way to the settings)
         self.check(r"""
             const naming = {next: {band: "Other Band", where: ""}, bands: ["Other Band"], venues: []};
-            const h = files({mode: "logo"}, {naming, shows: [{id: "20261124-212149", title: "T", when: "w", set: "", video: [], audio: null, status: "on_pi", state: "held"}]}, [], {});
-            const at = h.indexOf("Name the next set");
-            if (at < 0) throw new Error("no fold");
-            if (at > h.indexOf("SHOWS")) throw new Error("not above the shows");
-            mustNot(h, 'data-nb='); mustNot(h, "New band");
-            const o = files({mode: "logo"}, {naming}, [], {naming: true});
-            must(o, "New band");
+            const shows = [{id: "20261124-212149", title: "T", when: "w", set: "", video: [], audio: null, status: "on_pi", state: "held"}];
+            const f = files({mode: "logo"}, {naming, shows});
+            for (const gone of ["Name the next set", 'id="autocopy"', "Destinations and drives", 'id="macadd"', "Send videos to"]) mustNot(f, gone);
+            must(f, 'id="tosettings"'); must(f, "SHOWS");
+            const s = settings({mode: "logo"}, {naming, shows});
+            must(s, "Naming, copying and drives"); must(s, "Next set"); must(s, 'id="autocopy"'); must(s, 'id="macadd"'); must(s, 'id="backset"'); mustNot(s, "SHOWS");
+            must(files({mode: "logo"}, {mac: {ready: false}, targets: []}), "A destination needs attention");
         """)
 
     def test_the_auto_copy_switch_says_what_it_does_above_its_buttons_and_shows_the_state(self):
         self.check(r"""
-            let h = files({mode: "logo"}, {auto_copy: false});
+            let h = settings({mode: "logo"}, {auto_copy: false});
             must(h, 'id="autocopy"'); must(h, '<button data-v="0" class="on">Off</button>'); must(h, '<button data-v="1" class="">On</button>');
             if (h.indexOf("Auto copy: when On") > h.indexOf('id="autocopy"')) throw new Error("hint is below the buttons");
-            h = files({mode: "logo"}, {auto_copy: true});
+            h = settings({mode: "logo"}, {auto_copy: true});
             must(h, '<button data-v="1" class="on">On</button>');
         """)
 
@@ -132,7 +137,7 @@ class FilesMenuTests(unittest.TestCase):
 
     def test_a_destination_that_is_really_not_ready_still_says_so(self):
         self.check(r"""
-            const h = files({mode: "logo"}, {mac: {ready: false}, targets: [Object.assign({}, sd, {ready: false})]});
+            const h = settings({mode: "logo"}, {mac: {ready: false}, targets: [Object.assign({}, sd, {ready: false})]});
             must(h, "Chosen destination not ready"); mustNot(h, 'id="collectall"');
         """)
 
@@ -142,7 +147,7 @@ class FilesMenuTests(unittest.TestCase):
 
     def test_adding_a_computer_is_behind_other_destinations_even_with_no_destination(self):
         self.check(r"""
-            for (const h of [files({mode: "logo"}), files({mode: "logo"}, {mac: {ready: false}, targets: []})]) {
+            for (const h of [settings({mode: "logo"}), settings({mode: "logo"}, {mac: {ready: false}, targets: []})]) {
               must(h, 'id="macadd"'); must(h, "Other destinations"); must(h, 'id="macform" style="display:none"');
               mustNot(h, ">Add a computer<");
             }
@@ -268,7 +273,7 @@ class FilesMenuTests(unittest.TestCase):
         self.check(r"""
             const stuck = files({mode: "logo"}, {phones: [phone([file(1, "todo")], {blocked: "not connected: open the app"})]}, [], {});
             must(stuck, "not connected: open the app");
-            const nodest = files({mode: "logo"}, {mac: {ready: false}, targets: []}, [], {});
+            const nodest = settings({mode: "logo"}, {mac: {ready: false}, targets: []}, [], {});
             must(nodest, "No destination yet");
         """)
 
@@ -736,6 +741,12 @@ class StreamMenuTests(unittest.TestCase):
             lit(st({film_no_code: true}), "Open, no code"); must(st({film_no_code: true}), "any Wi-Fi");
             lit(st({guests_open: false}), "Closed");
             lit(st({film_code: ""}), "Open, no code");            // an old settings file with no code was already open on the Wi-Fi
+        """)
+
+    def test_the_stream_sheet_is_now_called_settings_and_links_to_naming_copying_and_drives(self):
+        self.check(r"""
+            must(st(), "<h2>Settings</h2>"); mustNot(st(), "<h2>Stream</h2>"); must(st(), 'id="s_copy"');
+            if (!require("fs").readFileSync(process.argv[1], "utf8").includes('id="watchbtn">Settings<')) throw new Error("the button still says Stream");
         """)
 
     def test_viewing_has_its_own_three_buttons_apart_from_filming(self):

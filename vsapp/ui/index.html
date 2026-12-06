@@ -262,7 +262,7 @@ body{display:grid;grid-template-columns:clamp(150px,15vw,210px) minmax(0,1fr) cl
 <aside class="side right">
   <div class="slabel">Show</div>
   <div class="seg vert" id="modeseg"><button data-m="logo">Off Air</button><button data-m="stream">Stream</button><button data-m="record">Stream + Record</button><button data-m="recordonly">Record only</button></div>
-  <button class="btn" id="watchbtn">Stream<span class="fbadge" id="watchers" title="watching now"></span></button>
+  <button class="btn" id="watchbtn">Settings<span class="fbadge" id="watchers" title="watching now"></span></button>
   <button class="btn" id="filesbtn" title="Video files on the phones, and where they go">Files<span class="fbadge" id="filesbadge"></span></button>
   <button class="actcard" id="actcard" hidden title="Copying: tap for what is next"><span id="actline"></span><span class="abar"><i id="actfill"></i></span></button>
   <span class="pill" id="drivepill" hidden title="Where the Pi records. Tap for its drives."></span>
@@ -1227,7 +1227,7 @@ function streamHtml(){
   const filmHint = fm === "closed" ? `Closed: new guests see "Wait for the show to begin" and join by themselves when you open it; anyone filming carries on.`
     : fm === "nocode" ? `Anyone on the Pi's Wi-Fi films from a plain host.local link: this works on any Wi-Fi the Pi is on, and on one bridged to it (so on the house Wi-Fi too). From the internet the code is still needed${S.film_code ? ` (<b>${esc(S.film_code)}</b>; the QR carries it)` : ""}.`
     : `The code is <b>${esc(S.film_code)}</b> <button class="btn" id="f_set" style="padding:2px 10px">Change</button>; the QR carries it, so scanning is all a guest needs. A link without it is refused, on any Wi-Fi the Pi is on (a bridged one too) and from the internet.`;
-  return `<h2>Stream</h2><div class="hint">Point a phone camera at the code.</div>
+  return `<h2>Settings</h2><div class="hint">Point a phone camera at the code.</div>
     <div class="strtop">
       <div id="qrs" class="qrs"><div class="hint">…</div></div>
       <div class="strset">
@@ -1250,7 +1250,7 @@ function streamHtml(){
     </div>
     <div id="addrs"></div>
     <div id="roster"></div>
-    <div class="row" style="margin-top:14px"><button class="btn" style="margin-left:auto" onclick="closeSheet()">Done</button></div>`;
+    <div class="row" style="margin-top:14px"><button class="btn" id="s_copy">Naming, copying and drives…</button><button class="btn" style="margin-left:auto" onclick="closeSheet()">Done</button></div>`;
 }
 async function openWatch(){
   showSheet(streamHtml());
@@ -1272,6 +1272,7 @@ async function openWatch(){
   if ($("#v_set")) $("#v_set").onclick = async () => { const v = prompt("New viewing code (letters, numbers and _, up to 64)", S.view_code || "");
     if (v && /^[A-Za-z0-9_]{1,64}$/.test(v.trim())) { await api("/api/view_access", {value: "code", code: v.trim()}); setTimeout(openWatch, 300); }
     else if (v) toast("The code can be letters, numbers and _"); };
+  $("#s_copy").onclick = openCopySettings;
   $("#hdmi_f").onclick = e => { const x = e.target.closest("button"); if (!x || x.classList.contains("on")) return;
     api("/api/hdmi_mode", {mode: x.dataset.v}).then(() => setTimeout(openWatch, 300)); };
   $("#inet").onclick = async e => { const x = e.target.closest("button"); if (!x || x.classList.contains("on")) return;
@@ -1361,10 +1362,12 @@ function filesHtml(j, mode){
   const more = mac + drivesHtml(j.drives, "rows") + sendBox;
   const waiting = (j.shows || []).some(c => c.state === "held") || (j.activity && j.activity.state === "held");
   const syncBtn = waiting ? `<button class="btn go big" id="syncall">Start syncing</button>` : "";
-  return `<h2>Files</h2>${gvLine}` + fold("naming", "Name the next set", namingHtml(), false) + nowHtml(j, syncBtn) + autoCopyHtml(j) + drivesHtml(j.drives, "cards") + renameBarHtml() +
+  if (mode === "settings") return `<h2>Naming, copying and drives</h2><div class="hint">Moved here from Files: what the next set is called, whether finished sets copy by themselves, and where videos go.</div>`
+    + namingHtml() + autoCopyHtml(j) + `<div class="folder">DESTINATIONS AND DRIVES</div>` + more + `<div class="row" style="margin-top:14px"><button class="btn" id="backset">‹ Settings</button><button class="btn" style="margin-left:auto" onclick="closeSheet()">Done</button></div>`;
+  return `<h2>Files</h2>${gvLine}` + nowHtml(j, syncBtn) + drivesHtml(j.drives, "cards") + renameBarHtml() +
     `<div class="folder">SHOWS</div>` + (j.shows_pending ? `<div class="hint">Loading sets…</div>` : "") + showCardsHtml((j.shows || []).filter(c => c.state !== "done")) + deletedHtml(j.deleted) + archiveHtml(j.archive) +
-    fold("phones", `Phones (${j.phones.length})`, phones, phonesNeed) + fold("more", "Destinations and drives", more, destNeed) +
-    `<div class="row" style="margin-top:14px"><button class="btn" style="margin-left:auto" onclick="closeSheet()">Done</button></div>`;
+    fold("phones", `Phones (${j.phones.length})`, phones, phonesNeed) +
+    `<div class="row" style="margin-top:14px"><button class="btn linkbtn" id="tosettings">${destNeed ? "A destination needs attention: " : ""}Naming, copying and drives are in Settings ›</button><button class="btn" style="margin-left:auto" onclick="closeSheet()">Done</button></div>`;
 }
 const foldOpen = {};
 // 2026-11-30 (the owner): ON = every set copies by itself (Files stays closed); OFF = copying waits for Start syncing, as before.
@@ -1552,6 +1555,8 @@ function wireFiles(j, mode){
   const st = $("#sendstop"); if (st) st.onclick = async () => { await post("/api/send/cancel"); toast("Stopping after this piece"); refreshFiles(true); };
   const sy = $("#syncall"); if (sy) sy.onclick = async () => { const r = await post("/api/sync", {all: true}); toast(r.ok ? "Syncing" : (r.j.error || "error")); refreshFiles(true); };
   const sf = $("#seefiles"); if (sf) sf.onclick = () => openFiles();
+  const ts = $("#tosettings"); if (ts) ts.onclick = () => openCopySettings();
+  const bs = $("#backset"); if (bs) bs.onclick = () => { filesMode = null; openWatch(); };
   const nw = $("#nwhere"); if (nw) nw.onchange = () => post("/api/next", {where: nw.value.trim()}).then(() => { toast(nw.value.trim() ? "Where: " + nw.value.trim() : "No venue"); refreshFiles(true); });
   const ac = $("#autocopy"); if (ac) ac.onclick = async e => { const b = e.target.closest("button"); if (!b) return; const r = await post("/api/auto_copy", {on: b.dataset.v === "1"}); toast(r.ok ? (b.dataset.v === "1" ? "Auto copy on" : "Auto copy off") : (r.j.error || "error")); refreshFiles(true); };
   const nd = $("#nbdel"); if (nd) nd.onclick = () => { delBandMode = !delBandMode; newBandOpen = false; refreshFiles(true); };
@@ -1607,6 +1612,7 @@ async function refreshFiles(force, fast){
   fillSheet(filesHtml(j, mode)); wireFiles(j, mode);
   lookInside(j.drives);
 }
+function openCopySettings(){ filesMode = "settings"; filesKey = ""; showSheet(`<h2>Naming, copying and drives</h2><div class="hint">Loading…</div>`); refreshFiles(true, true).then(() => refreshFiles(true)); }
 function openFiles(){ filesMode = "files"; filesKey = ""; showSheet(`<h2>Files</h2><div class="hint">Loading files…</div>`); refreshFiles(true, true).then(() => refreshFiles(true)); }
 $("#filesbtn").onclick = openFiles;
 $("#actcard").onclick = openFiles;

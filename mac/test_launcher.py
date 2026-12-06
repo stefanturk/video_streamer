@@ -132,6 +132,32 @@ class T(unittest.TestCase):
         svc.stop()
         self.assertTrue(all(p.dead for p in started))
 
+    def test_use_this_computer_posts_this_macs_address_and_key_to_the_pi(self):
+        sent = {}
+        def post(url, body):
+            sent["url"], sent["body"] = url, body
+            return {"ok": True}
+        win = type("W", (), {"get_current_url": lambda s: "http://192.168.8.161/"})()
+        r = launcher.use_this_computer(win, post=post, key="K1", ip="192.168.8.40", running=lambda: True)
+        self.assertEqual(sent["url"], "http://192.168.8.161/api/mac")
+        self.assertEqual(sent["body"], {"url": "http://192.168.8.40:9300", "key": "K1"})
+        self.assertTrue(r["ok"]); self.assertNotIn("K1", json.dumps(r))      # the page never sees the key
+
+    def test_use_this_computer_refuses_on_the_start_page_and_without_the_receiver(self):
+        post = lambda u, b: self.fail("must not post")
+        start = type("W", (), {"get_current_url": lambda s: "about:blank"})()
+        self.assertFalse(launcher.use_this_computer(start, post=post, key="K", ip="1.2.3.4", running=lambda: True)["ok"])
+        pi = type("W", (), {"get_current_url": lambda s: "http://pi.lan/"})()
+        r = launcher.use_this_computer(pi, post=post, key="K", ip="1.2.3.4", running=lambda: False)
+        self.assertFalse(r["ok"]); self.assertIn("receiver", r["message"].lower())
+
+    def test_this_mac_ip_is_the_address_facing_the_pi(self):
+        class S:
+            def connect(s, a): s.a = a
+            def getsockname(s): return ("192.168.8.40", 5)
+            def close(s): pass
+        self.assertEqual(launcher.this_mac_ip("http://192.168.8.161:9200/", sock=S()), "192.168.8.40")
+
 
 if __name__ == "__main__":
     unittest.main()

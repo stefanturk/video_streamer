@@ -511,6 +511,58 @@ def share_in_safari(window, path: str, run=None) -> bool:
     return True
 
 
+def this_mac_ip(pi_url: str, sock=None) -> str:
+    """This Mac's address on the network that faces the Pi (a UDP connect sends nothing; it only picks the route)."""
+    host = urllib.parse.urlsplit(pi_url).hostname or ""
+    s = sock or socket.socket(socket.AF_INET, socket.SOCK_DGRAM)
+    try:
+        s.connect((host, 9))
+        return s.getsockname()[0]
+    except OSError:
+        return ""
+    finally:
+        s.close()
+
+
+def _receiver_running() -> bool:
+    try:
+        key = open(os.path.join(HELPER_STATE, "key")).read().strip()
+        req = urllib.request.Request("http://127.0.0.1:%d/status" % HELPER_PORT, headers={"X-Helper-Key": key})
+        urllib.request.urlopen(req, timeout=3).read()
+        return True
+    except Exception:
+        return False
+
+
+def _post_json(url: str, body: dict) -> dict:
+    req = urllib.request.Request(url, json.dumps(body).encode(), {"Content-Type": "application/json"})
+    with urllib.request.urlopen(req, timeout=10) as r:
+        return {"ok": True}
+
+
+def use_this_computer(window, post=None, key=None, ip=None, running=None) -> dict:
+    """Stream sheet > Use this computer: tell the control room where this Mac's receiver is (address + key), so it shows up
+    as a destination. The key is read and sent here, in Python: the page only learns whether it worked."""
+    cur = _current(window)
+    base = page_url(cur, "")
+    if not base:
+        return {"ok": False, "message": "Open the control room first."}
+    if not (running or _receiver_running)():
+        return {"ok": False, "message": "This Mac's receiver is not running yet. Give it a few seconds and try again."}
+    try:
+        k = key if key is not None else share_key()
+    except OSError:
+        return {"ok": False, "message": "This Mac has no receiver key yet."}
+    addr = ip if ip is not None else this_mac_ip(base)
+    if not addr:
+        return {"ok": False, "message": "Could not tell which network this Mac shares with the Pi."}
+    try:
+        (post or _post_json)(base + "/api/mac", {"url": "http://%s:%d" % (addr, HELPER_PORT), "key": k})
+    except Exception as e:
+        return {"ok": False, "message": "The Pi did not take it: %s" % e}
+    return {"ok": True, "url": "http://%s:%d" % (addr, HELPER_PORT)}
+
+
 def main(argv: list) -> int:
     if argv and argv[0] == "--serve":
         serve()
@@ -534,6 +586,15 @@ def main(argv: list) -> int:
         # name (pi_or_mac.Start.attach): a js_api object would let any page in this window walk to its internals.
         win = webview.create_window(APP_NAME, html=_shared().page(APP_NAME), js_api=start, width=1280, height=860, min_size=(800, 560))
         start.attach(win)
+        # the Stream sheet's "Use this computer" block: four plain functions, exposed by name, no arguments
+        def use_this_computer_(): return use_this_computer(win)
+        def film_here(): return share_in_safari(win, "/film")
+        def share_screen_here(): return share_in_safari(win, "/share")
+        def watch_here(): return new_viewer(win)
+        for f, n in ((use_this_computer_, "use_this_computer"), (film_here, "film_here"),
+                     (share_screen_here, "share_screen_here"), (watch_here, "watch_here")):
+            f.__name__ = n
+        win.expose(use_this_computer_, film_here, share_screen_here, watch_here)
         from webview.menu import Menu, MenuAction
         webview.start(menu=[Menu("Window", [
             MenuAction("New Viewer Window", lambda: new_viewer(win)),

@@ -1239,9 +1239,9 @@ function streamHtml(){
         <div class="hint">${(S.view_access || "open") === "closed" ? "Closed: the Viewer page and its player are refused (this control room's own preview still works)."
           : S.view_access === "code" ? `Viewers need the code <b>${esc(S.view_code)}</b> <button class="btn" id="v_set" style="padding:2px 10px">Change</button>: add <b>?code=${esc(S.view_code)}</b> to the /watch link, or type it on the page. From the internet the Internet control's code applies.`
           : "Anyone on the Wi-Fi can watch from the plain link. This is separate from Filming above."}</div>
-        <label style="margin-top:14px">TVs on the Pi's HDMI</label>
+        ${(S.engine && S.engine.sinks && S.engine.sinks.hdmi && S.engine.sinks.hdmi.configured === false) ? "" : `<label style="margin-top:14px">TVs on the Pi's HDMI</label>
         ${seg("hdmi_f", [["off", "Off"], ["auto", "When Detected"], ["on", "On"]], S.hdmi_mode || (S.hdmi_force ? "on" : "auto"))}
-        <div class="hint">${{on: "The picture is sent to the HDMI port even if no TV shows up.", off: "Nothing goes to HDMI and the Pi's HDMI player is stopped (saves a lot of CPU)."}[S.hdmi_mode] || "The picture goes to HDMI only when the Pi sees a TV."}</div>
+        <div class="hint">${{on: "The picture is sent to the HDMI port even if no TV shows up.", off: "Nothing goes to HDMI and the Pi's HDMI player is stopped (saves a lot of CPU)."}[S.hdmi_mode] || "The picture goes to HDMI only when the Pi sees a TV."}</div>`}
         <label style="margin-top:14px">Internet (steezysound)</label>
         ${seg("inet", INTERNET, S.internet || "off")}
         <div class="hint">${S.code_locked ? "<b>Too many wrong codes: all code checks are paused for a few minutes.</b> " : ""}${INTERNET_HINT[S.internet || "off"]}</div>
@@ -1273,7 +1273,7 @@ async function openWatch(){
     if (v && /^[A-Za-z0-9_]{1,64}$/.test(v.trim())) { await api("/api/view_access", {value: "code", code: v.trim()}); setTimeout(openWatch, 300); }
     else if (v) toast("The code can be letters, numbers and _"); };
   $("#s_copy").onclick = openCopySettings;
-  $("#hdmi_f").onclick = e => { const x = e.target.closest("button"); if (!x || x.classList.contains("on")) return;
+  if ($("#hdmi_f")) $("#hdmi_f").onclick = e => { const x = e.target.closest("button"); if (!x || x.classList.contains("on")) return;
     api("/api/hdmi_mode", {mode: x.dataset.v}).then(() => setTimeout(openWatch, 300)); };
   $("#inet").onclick = async e => { const x = e.target.closest("button"); if (!x || x.classList.contains("on")) return;
     if (x.dataset.v !== "off") { const r = await pinnedPost("/api/internet", {mode: x.dataset.v}); if (r.ok && r.j.state) { S = r.j.state; render(); } setTimeout(openWatch, 300); }

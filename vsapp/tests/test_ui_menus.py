@@ -757,6 +757,15 @@ class StreamMenuTests(unittest.TestCase):
             must(st({view_access: "code", view_code: "sesame"}), "<b>sesame</b>");
         """)
 
+    def test_the_hdmi_row_hides_when_this_computer_has_no_hdmi_player(self):
+        # the owner, 2026-12-06: HDMI out never worked and the Mac has none: hide the row where nothing is configured to play it
+        self.check(r"""
+            must(st(), "TVs on the Pi's HDMI");                                                    // an older server that does not say: shown
+            must(st({engine: {sinks: {hdmi: {configured: true}}}}), 'id="hdmi_f"');
+            const none = st({engine: {sinks: {hdmi: {configured: false}}}});
+            mustNot(none, "TVs on the Pi's HDMI"); mustNot(none, 'id="hdmi_f"');
+        """)
+
     def test_the_internet_control_says_what_the_relay_is_doing(self):
         self.check(r"""
             mustNot(st(), "relay");                                               // internet off, no key: nothing to say

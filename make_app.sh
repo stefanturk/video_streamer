@@ -110,6 +110,8 @@ cat > "$APP/Contents/Info.plist" <<PLIST
     <string>Video Streamer films with this computer's camera when you press Film.</string>
     <key>NSMicrophoneUsageDescription</key>
     <string>Video Streamer sends this computer's sound when you press Film.</string>
+    <key>NSAudioCaptureUsageDescription</key>
+    <string>Video Streamer can use what this computer plays (Computer output) as the show's sound, without a cable or microphone.</string>
 </dict>
 </plist>
 PLIST
@@ -173,6 +175,8 @@ exec "\$HERE/../../../../../MacOS/$NAME" --background
 BGEXE
 chmod +x "$BG/Contents/MacOS/$BG_NAME"
 # The Steezy Studio certificate when there is one, so macOS asks for the mic/camera once, not after every rebuild.
+# the Computer output helper (what this Mac plays): built into the app so macOS asks for System Audio Recording for THIS app; skips quietly without swiftc
+if declare -F steezy_build_tap >/dev/null; then steezy_build_tap "$APP" || true; fi
 if declare -F steezy_sign >/dev/null; then steezy_sign "$APP"; else codesign --force --deep --sign - "$APP" 2>/dev/null || true; fi
 
 # Swap the finished app in with no gap (a Dock pin that looks while it's half-built shows a ?),

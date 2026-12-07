@@ -127,6 +127,12 @@ class Screen(unittest.TestCase):
         self.assertEqual(p.locator("#ch .chrow").count(), 22)
         self.assertIn("Guit1", p.inner_text("#ch [data-ch='11']"))
 
+    def test_the_computer_output_card_is_offered_in_the_card_picker_with_its_own_label(self):
+        dev = {"listed": True, "preferred": "", "cards": DEVICES["cards"] + [
+            {"name": "Computer output", "channels": 2, "kind": "computer", "label": "Computer output (what this Mac plays)", "ok": True, "preferred": False, "in_use": False}]}
+        p = self.open(devices=dev)
+        self.assertIn("Computer output (what this Mac plays)", p.locator("#ch select option").all_inner_texts())
+
     def test_a_mixer_with_no_saved_list_shows_the_main_mix_as_the_stream(self):
         p = self.open()                                                  # the factory default
         self.assertIn("Stream 1+2 · Kick/snare 1+2", p.inner_text("#ch .chroles"))

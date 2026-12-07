@@ -736,6 +736,8 @@ def make_handler(app):
                     app.set_auto_backdrop(bool(body["on"]))
                 elif path == "/api/logo_on":
                     app.set_logo_on(bool(body["on"]))
+                elif path == "/api/greenscreen":
+                    app.set_greenscreen(body)
                 elif path == "/api/look":
                     app.set_look(body.get("id") or None)
                 elif path == "/api/interval":

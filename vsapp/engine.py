@@ -468,6 +468,10 @@ class Engine:
         self._logo_key = None
         self._logo_want = (None, None)               # the corner logo asked for (path, width)
         self.looks_armed = False                     # a look has been used: the stage stays in the path for the rest of the run
+        self.gs_cfg: Optional[dict] = None           # green screen: {"on", "camera", "bg_source"|None, "bg_color", "key", "similarity", "blend"} (None: never used)
+        self._gs_armed = False                       # the stage has been built with the green screen: it stays for the run
+        self.aux_name: Optional[str] = None          # the source whose frames are also copied to the stage's second input (the green screen's background)
+        self._black = None
         self.recorder = recorder                    # vsswitch.record.Recorder or None: the bytes of every GUEST stream are tapped to it (phones are not: their 4K stays on the phone)
 
     def set_logo(self, path: Optional[str], width: Optional[int] = None):
@@ -489,21 +493,56 @@ class Engine:
         lg = self.logo
         return lg.look if lg is not None and lg.look_on else None
 
+    def _gs_build(self) -> Optional[dict]:
+        """What the stage's graph needs of the green screen (its background kind is built in: changing it restarts the stage), or None before it has been used."""
+        c = self.gs_cfg
+        if not c:
+            return None
+        return {"bg": "aux" if c.get("bg_source") else c["bg_color"], "key": c["key"], "similarity": c["similarity"], "blend": c["blend"]}
+
+    def set_greenscreen(self, cfg: dict):
+        """Green screen: the camera `camera` is keyed over the source `bg_source` (or the flat colour `bg_color`) while `on` and that camera is on air. The first
+        time it is switched on the stage is built with it (one restart, at a moment the director chose); changing the background's kind restarts it again."""
+        first = self.gs_cfg is None
+        with self.lock:
+            self.gs_cfg = dict(cfg)
+            self.aux_name = cfg.get("bg_source") or None
+        if cfg.get("on") or not first:
+            self._sync_stage()
+        lg = self.logo
+        if lg is not None and lg.gs:
+            lg.set_key_params(cfg["key"], cfg["similarity"], cfg["blend"])
+        self._gs_follow()
+
+    def _gs_follow(self):
+        c, lg = self.gs_cfg, self.logo
+        if lg is None or not c or not lg.gs:
+            return
+        cur = self.sw.current
+        lg.set_key(bool(c.get("on")) and cur is not None and cur == c.get("camera") and cur != c.get("bg_source"))
+
     def _sync_stage(self):
-        """The stage (one ffmpeg) is in the program path while the corner logo is on or the looks have been used; otherwise the video is copied untouched."""
-        from .overlay import LOGO_WIDTH, LogoStage
+        """The stage (one ffmpeg) is in the program path while the corner logo is on, the looks have been used, or the green screen has: otherwise the video is copied untouched."""
+        from .overlay import LOGO_WIDTH, LogoStage, make_black_key
         path, width = self._logo_want
         width = width or LOGO_WIDTH["1080p"]
-        key = (path, width, self.looks_armed)
+        gs = self._gs_build() if (self.gs_cfg and (self.gs_cfg.get("on") or self._gs_armed)) else None
+        if gs:
+            self._gs_armed = True
+        key = (path, width, self.looks_armed, gs["bg"] if gs else None)
         if key == self._logo_key:
             return
         old, self.logo, self._logo_key = self.logo, None, None
         keep_look = old.look if old is not None and old.look_on else None
         if old is not None:
             old.close()
-        if path or self.looks_armed:
+        if path or self.looks_armed or gs:
+            def black():
+                if self._black is None:
+                    self._black = make_black_key(self.pull_ffmpeg)
+                return self._black
             st = LogoStage(self.pull_ffmpeg, path, self._emit_mux, width=width, log=self.log,
-                           looks_size=LOOKS_SIZE if self.looks_armed else None)
+                           looks_size=LOOKS_SIZE if self.looks_armed else None, gs=gs, black_key=black)
             self.logo, self._logo_key = st, key
             if keep_look and self.looks_armed:
                 st.set_look(keep_look)
@@ -518,6 +557,7 @@ class Engine:
         lg = self.logo
         if lg is None:
             return
+        self._gs_follow()
         cur = self.sw.current
         lg.set_visible(bool(cur) and (self.sources.get(cur) or {}).get("kind") in self.LIVE_CAMERAS, self.sw.last_out_pts)
 
@@ -707,6 +747,8 @@ class Engine:
             with self.lock:
                 self.sw.lead_s = self._mux_lead_s()
                 pkts = self.sw.on_frame(name, f)
+            if name == self.aux_name and self.logo is not None:
+                self.logo.feed_aux(f)                        # the green screen's background: a copy, the switcher is not involved
             if pkts:
                 data = b"".join(pkts)
                 self._logo_follow()

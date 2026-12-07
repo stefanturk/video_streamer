@@ -55,6 +55,9 @@ body{display:grid;grid-template-columns:clamp(150px,15vw,210px) minmax(0,1fr) cl
 .looks{display:flex;flex-wrap:wrap;align-items:center;gap:6px;padding:6px 10px}
 .looks label{font-size:11px;letter-spacing:1px;text-transform:uppercase;color:var(--dim);margin-right:4px}
 .looks button{padding:0 12px;min-height:34px;border-radius:7px;border:1px solid #333;color:var(--dim);font-weight:700;font-size:12px}
+.looks select,.looks input[type=color]{min-height:34px;background:#161616;color:#ddd;border:1px solid #333;border-radius:7px;padding:0 6px}
+.looks input[type=color]{width:38px;padding:2px}
+.looks .rng{display:flex;align-items:center;gap:4px;font-size:11px;color:var(--dim)}
 .looks button.on{background:#2e1a3a;border-color:#6a3a8a;color:#dcbcff}
 #modeseg button.on[data-m=stream]{background:#2f7a43;color:#fff}
 #modeseg button.on[data-m=record],#modeseg button.on[data-m=recordonly]{background:#c0282d;color:#fff}
@@ -286,6 +289,7 @@ body{display:grid;grid-template-columns:clamp(150px,15vw,210px) minmax(0,1fr) cl
 </div>
 
 <div class="looks" id="looks" hidden></div>
+<div class="looks" id="gsrow" hidden></div>
 
 <div class="strip" id="strip"></div>
 
@@ -1117,10 +1121,43 @@ function renderLooks(){
   el.innerHTML = `<label>Looks</label>` + (L.items || []).map(x => `<button data-id="${esc(x.id)}" class="${L.on === x.id ? "on" : ""}" title="${x.kind === "curve" ? "builds for " + L.curve_s + " s, then back to normal: tap again to restart" : "tap to turn on, tap again to turn off"}">${esc(x.name)}${L.on === x.id && x.kind === "curve" ? " ▸" : ""}</button>`).join("");
   el.onclick = e => { const b = e.target.closest("button"); if (b) api("/api/look", {id: b.dataset.id}).catch(() => toast("That look is not available here")); };
 }
+let gsKey = "", gsTimer = null;
+function gsSend(extra){
+  clearTimeout(gsTimer);
+  gsTimer = setTimeout(() => {
+    const g = $("#gsrow");
+    api("/api/greenscreen", Object.assign({camera: $("#gscam").value, bg: $("#gsbg").value, key: $("#gskey").value, bg_color: $("#gsbgc").value,
+      similarity: +$("#gssim").value, blend: +$("#gsbl").value}, extra || {})).catch(e => toast((e && e.message) || "Green screen: check the camera and background"));
+  }, 120);
+}
+function renderGreenscreen(){
+  const el = $("#gsrow"), G = S.greenscreen || {};
+  el.hidden = !G.available;                       // Mac only (it re-encodes the program, like the looks)
+  if (!G.available) return;
+  const angles = (S.angles || []).map(a => [a.id, a.name || a.id]);
+  const key = JSON.stringify(angles);
+  if (gsKey !== key) {
+    gsKey = key;
+    const opt = (list, sel) => list.map(([v, n]) => `<option value="${esc(v)}" ${v === sel ? "selected" : ""}>${esc(n)}</option>`).join("");
+    el.innerHTML = `<label>Green screen</label><button id="gson">Off</button>
+      <select id="gscam" title="the camera in front of the green screen"><option value="">Camera…</option>${opt(angles, G.camera)}</select>
+      <select id="gsbg" title="what shows behind them">${opt([["color", "Flat colour"], ["logo", "Backdrop"]].concat(angles), G.bg)}</select>
+      <input type="color" id="gsbgc" value="${esc(G.bg_color)}" title="flat background colour">
+      <input type="color" id="gskey" value="${esc(G.key)}" title="the colour to remove">
+      <span class="rng">Match<input type="range" id="gssim" min="0.01" max="0.5" step="0.01" value="${G.similarity}"></span>
+      <span class="rng">Soft edge<input type="range" id="gsbl" min="0" max="0.5" step="0.01" value="${G.blend}"></span>`;
+    $("#gson").onclick = () => gsSend({on: !(S.greenscreen || {}).on});
+    for (const id of ["#gscam", "#gsbg"]) $(id).onchange = () => gsSend();
+    for (const id of ["#gsbgc", "#gskey", "#gssim", "#gsbl"]) $(id).oninput = () => gsSend();
+  }
+  const b = $("#gson"); b.textContent = G.on ? "On" : "Off"; b.classList.toggle("on", !!G.on);
+  $("#gsbgc").hidden = $("#gsbg").value !== "color";
+}
 function render(){
   if (!S) return;
   const d = S.director || {};
   renderLooks();
+  renderGreenscreen();
   // top bar
   for (const b of document.querySelectorAll("#modeseg button")) b.classList.toggle("on", b.dataset.m === modeNow());
   for (const b of $("#ctl").children) b.classList.toggle("on", b.dataset.v === S.control);

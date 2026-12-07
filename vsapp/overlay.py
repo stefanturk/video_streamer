@@ -17,6 +17,7 @@ import time
 from collections import deque
 from typing import Callable, List, Optional
 
+from vsswitch import ts as tsmod
 from .lagprobe import FrameCounter, stage_lag_s
 
 CORNER_LOGO = "corner-logo.png"
@@ -43,28 +44,38 @@ def encoder_args(encoder: str, rate: str = "8M") -> List[str]:
 
 
 def logo_cmd(ffmpeg: str, video_fd: int, logo: Optional[str], width: int = LOGO_WIDTH["1080p"], encoder: Optional[str] = None,
-             rate: str = "8M", looks_size: Optional[tuple] = None) -> List[str]:
-    """ffmpeg argv: the program TS from fd `video_fd`, the looks (if `looks_size` is given: all off until told) and the logo (if there is one: disabled
-    until told) laid over it, the TS back out on stdout.
+             rate: str = "8M", looks_size: Optional[tuple] = None, gs: Optional[dict] = None, aux_fd: Optional[int] = None) -> List[str]:
+    """ffmpeg argv: the program TS from fd `video_fd`, then (in this order) green screen (`gs`: {"bg": "aux"|"0xRRGGBB", "key", "similarity", "blend"}; "aux" is a second
+    TS on fd `aux_fd`), the looks (if `looks_size` is given: all off until told) and the logo (if there is one: disabled until told), the TS back out on stdout.
     No `-fflags nobuffer`: with it the overlay stopped after the first second of picture (checked with ffmpeg 8 on the Mac).
     The logo is scaled and converted once, then repeated, so each frame costs only the blend (measured on the Pi 4: 34 fps with it
     against 39 without; looping the decoded PNG as it came cost 7 fps).
-    With looks, ffmpeg is told to look for typed commands every 0.02 s (`-stats_period`, default 0.5 s: four commands then took two seconds)."""
+    With looks or green screen, ffmpeg is told to look for typed commands every 0.02 s (`-stats_period`, default 0.5 s: four commands then took two seconds).
+    With a second picture input the inputs get the same time base (`-copyts`: the stage re-stamps the second to the program's, see feed_aux)."""
     from .looks import looks_graph
+    from . import greenscreen as gsm
     parts, last = [], "0:v"
-    if looks_size:
-        parts.append(looks_graph("0:v", "lk", looks_size)); last = "lk"
     inputs = ["-f", "mpegts", "-i", f"/dev/fd/{video_fd}"]
+    n_in = 1
+    probe = ["-fflags", "+genpts", "-probesize", "32768", "-analyzeduration", "0"]
+    aux = bool(gs) and gs.get("bg") == "aux" and aux_fd is not None
+    if gs:
+        if aux:
+            inputs += probe + ["-f", "mpegts", "-i", f"/dev/fd/{aux_fd}"]; n_in = 2
+        parts.append(gsm.gs_graph(last, "gs", gs.get("bg", "0x203040"), gs.get("key", "0x00FF00"), gs.get("similarity", 0.2), gs.get("blend", 0.1), aux_idx=1)); last = "gs"
+    if looks_size:
+        parts.append(looks_graph(last, "lk", looks_size)); last = "lk"
     if logo:
         m = round(width * 0.06)                       # 2026-11-25 (the owner): fully in the bottom-left corner (was 30%: 99 px in)
-        parts.append(f"[1:v]scale={width}:-1:flags=lanczos,format=yuva420p,loop=loop=-1:size=1:start=0[lg];"
+        parts.append(f"[{n_in}:v]scale={width}:-1:flags=lanczos,format=yuva420p,loop=loop=-1:size=1:start=0[lg];"
                      f"[{last}][lg]overlay@lg=x={m}:y=H-h-{m}:format=yuv420:enable=0:shortest=1[o]")
         inputs += ["-loop", "1", "-framerate", "30", "-i", logo]
     else:
         parts.append(f"[{last}]null[o]")
     graph = ";".join(parts)
-    return ([ffmpeg, "-hide_banner", "-loglevel", "error"] + (["-stats_period", "0.02"] if looks_size else []) +
-            ["-fflags", "+genpts", "-probesize", "32768", "-analyzeduration", "0"] + inputs +
+    fast = bool(looks_size) or bool(gs)
+    return ([ffmpeg, "-hide_banner", "-loglevel", "error"] + (["-stats_period", "0.02"] if fast else []) + (["-copyts"] if aux else []) +
+            probe + inputs +
             ["-filter_complex", graph, "-map", "[o]"] + encoder_args(encoder or default_encoder(), rate) +
             # the rate is said, not guessed: from a 32 KB probe ffmpeg often can't tell it, and the Pi's encoder then refuses to start
             # ("Failed enabling i/p port, ret -3", 2026-11-24). Not passthrough: with it the Mac's ffmpeg 8 gave out no picture.
@@ -81,6 +92,7 @@ def enable_command(visible: bool, at: Optional[float] = None) -> bytes:
 
 
 MASK33 = (1 << 33) - 1
+AUX_LEAD = 18000                                   # 0.2 s: the background is stamped this far ahead of the program (the overlay never waits for it)
 
 
 class LogoStage:   # also the home of the looks (vsapp/looks.py): the stage's name stays for the tests; `ProgramStage` is the same class
@@ -89,10 +101,25 @@ class LogoStage:   # also the home of the looks (vsapp/looks.py): the stage's na
 
     def __init__(self, ffmpeg: str, logo: str, out: Callable[[bytes], None], width: int = LOGO_WIDTH["1080p"], encoder: Optional[str] = None,
                  window_s: float = 6.0, min_in_bytes: int = 300_000, log: Callable = lambda *a: None,
-                 looks_size: Optional[tuple] = None):
+                 looks_size: Optional[tuple] = None, gs: Optional[dict] = None, black_key: Optional[Callable] = None):
         self.ffmpeg, self.logo, self.out, self.width, self.encoder = ffmpeg, logo, out, width, encoder
         self.looks_size = looks_size                   # (w, h) when the looks are in the graph (Mac), else None
-        self.gap_s = 0.05 if looks_size else 0.25      # between typed commands (see logo_cmd: -stats_period)
+        self.gs = gs                                   # green screen in the graph: {"bg": "aux"|"0xRRGGBB", "key", "similarity", "blend"} (Mac), else None
+        self.aux = bool(gs) and gs.get("bg") == "aux"  # a second picture input: the background source's frames, re-stamped to the program's clock
+        self.gap_s = 0.05 if (looks_size or gs) else 0.25      # between typed commands (see logo_cmd: -stats_period)
+        self.key_on = False                            # the key is switched on in ffmpeg (the green camera is on air and green screen is on)
+        self._black_key = black_key                    # () -> a Frame: a black keyframe to hold the second input open until its source sends one
+        self.qa: "queue.Queue" = queue.Queue(maxsize=200)
+        self._alock = threading.Lock()
+        self._a_need = True                            # the second input starts (again) from a keyframe
+        self._a_delta = 0
+        self._a_prev: Optional[int] = None             # the background source's last PTS
+        self._a_last_out: Optional[int] = None
+        self._a_seen = 0.0
+        self._a_key = None                             # the latest keyframe (Frame) of the background source: what the filler repeats
+        self.a_dropped = 0
+        self.a_filled = 0
+        self._a_cc: dict = {}
         self.look: Optional[str] = None                # the look chosen (a finished curve look stays chosen, but is off)
         self.look_on = False                           # its filters are switched on in ffmpeg
         self._look_t0 = 0.0                            # monotonic time its curve began
@@ -122,6 +149,8 @@ class LogoStage:   # also the home of the looks (vsapp/looks.py): the stage's na
         threading.Thread(target=self._run, daemon=True).start()
         threading.Thread(target=self._commander, daemon=True).start()
         threading.Thread(target=self._curve_loop, daemon=True).start()
+        if self.aux:
+            threading.Thread(target=self._aux_filler, daemon=True).start()
 
     def close(self):
         self.stop.set()
@@ -147,7 +176,9 @@ class LogoStage:   # also the home of the looks (vsapp/looks.py): the stage's na
                 return
             self.visible = on
         at = None
-        if at_pts is not None and self._base is not None:
+        if at_pts is not None and self.aux:
+            at = (at_pts & MASK33) / 90000.0                    # -copyts: ffmpeg's time is the program's own PTS
+        elif at_pts is not None and self._base is not None:
             d = (at_pts - self._base) & MASK33
             at = d / 90000.0 if d < (1 << 32) else None        # a PTS before its time 0 means "already"
         self._send(on, at)
@@ -221,6 +252,15 @@ class LogoStage:   # also the home of the looks (vsapp/looks.py): the stage's na
     def _run(self):
         while not self.stop.is_set():
             r, w = os.pipe()
+            ar = aw = None
+            if self.aux:
+                ar, aw = os.pipe()
+                self._a_need, self._a_last_out, self._a_prev, self._a_cc = True, None, None, {}
+                while True:
+                    try:
+                        self.qa.get_nowait()
+                    except queue.Empty:
+                        break
             self._need_key, self._base = True, None
             self._ready.clear()
             for qq in (self.q, self.cmds):             # what was queued for the last ffmpeg: frames start mid-group, commands use its clock
@@ -230,15 +270,23 @@ class LogoStage:   # also the home of the looks (vsapp/looks.py): the stage's na
                     except queue.Empty:
                         break
             try:
-                self.proc = subprocess.Popen(logo_cmd(self.ffmpeg, r, self.logo, self.width, self.encoder, looks_size=self.looks_size), stdin=subprocess.PIPE,
-                                             stdout=subprocess.PIPE, stderr=subprocess.PIPE, pass_fds=(r,))
+                self.proc = subprocess.Popen(logo_cmd(self.ffmpeg, r, self.logo, self.width, self.encoder, looks_size=self.looks_size,
+                                                       gs=self.gs, aux_fd=ar), stdin=subprocess.PIPE,
+                                             stdout=subprocess.PIPE, stderr=subprocess.PIPE, pass_fds=(r,) if ar is None else (r, ar))
             except OSError:
-                os.close(r); os.close(w); time.sleep(1.0); continue
+                for fd in (r, w, ar, aw):
+                    if fd is not None:
+                        os.close(fd)
+                time.sleep(1.0); continue
             os.close(r)
+            if ar is not None:
+                os.close(ar)
             self._base_in, self._base_out = self.frames_in.frames, self.frames_out.frames
             done = threading.Event()
             threading.Thread(target=self._errors, args=(self.proc,), daemon=True).start()
             threading.Thread(target=self._read, args=(self.proc, done), daemon=True).start()
+            if aw is not None:
+                threading.Thread(target=self._aux_writer, args=(aw, done), daemon=True).start()
             try:
                 with os.fdopen(w, "wb", buffering=0) as video:
                     while not self.stop.is_set() and not done.is_set() and self.proc.poll() is None:
@@ -274,6 +322,9 @@ class LogoStage:   # also the home of the looks (vsapp/looks.py): the stage's na
                     self.cmds.put(enable_command(True))             # a fresh ffmpeg starts with the logo hidden
                 if self.look and self.look_on:
                     self._send_look_on()                            # ... and with every look off
+                if self.gs and self.key_on:
+                    from . import greenscreen as gsm
+                    self.cmds.put(gsm.enable_command(True))         # ... and with the key off
                 self._ready.set()
             self._out += len(chunk)
             self.frames_out.feed(chunk)
@@ -281,8 +332,108 @@ class LogoStage:   # also the home of the looks (vsapp/looks.py): the stage's na
                 self.out(chunk)
         done.set()
 
+    # --- green screen ---------------------------------------------------------------------
+    def set_key(self, on: bool):
+        """The key on/off (the green camera is on air). Told now, not on the frame of the cut."""
+        from . import greenscreen as gsm
+        on = bool(on) and bool(self.gs)
+        with self._lock:
+            if on == self.key_on:
+                return
+            self.key_on = on
+        self.cmds.put(gsm.enable_command(on))
+
+    def set_key_params(self, key: str, similarity: float, blend: float):
+        from . import greenscreen as gsm
+        if not self.gs:
+            return
+        self.gs.update(key=key, similarity=similarity, blend=blend)
+        for c in gsm.param_commands(key, similarity, blend):
+            self.cmds.put(c)
+
+    def feed_aux(self, frame):
+        """One frame of the background source (a vsswitch Frame). It is re-stamped to the program's clock + 0.2 s (like the switcher's rebase: two live
+        sources' own clocks cannot be matched by an overlay, and the time the background starts arriving would become permanent lag), continuity counters
+        rewritten, from a keyframe on. A forward or backward jump in the source, or drift of more than 0.7 s, rebases at its next keyframe."""
+        if not self.aux or self._last_pts is None:
+            return
+        with self._alock:
+            self._a_seen = time.monotonic()
+            if frame.key:
+                self._a_key = frame
+            if frame.pts is not None:
+                if self._a_prev is not None and abs(frame.pts - self._a_prev) > 2 * 90000:
+                    self._a_need = True
+                self._a_prev = frame.pts
+                if frame.key and not self._a_need and self._a_last_out is not None:
+                    want = (self._last_pts + AUX_LEAD) & MASK33
+                    off = ((frame.pts + self._a_delta) - want + (1 << 32)) % (1 << 33) - (1 << 32)
+                    if abs(off) > 63000:
+                        self._a_need = True
+            if self._a_need:
+                if not frame.key or frame.pts is None:
+                    return
+                self._a_delta = (self._last_pts + AUX_LEAD - frame.pts) & MASK33
+                self._a_need = False
+            data = self._a_emit(frame, self._a_delta)
+        self._a_put(data)
+
+    def _a_emit(self, frame, delta: int) -> bytes:
+        out = []
+        for p in (frame.psi if frame.key else []) + frame.packets:
+            pid = tsmod.parse(p).pid
+            if tsmod.has_payload(p):
+                self._a_cc[pid] = (self._a_cc.get(pid, -1) + 1) & 15
+            out.append(tsmod.rewrite(p, delta, self._a_cc.get(pid, 0)))
+        if frame.pts is not None:
+            self._a_last_out = tsmod.shift33(frame.pts, delta)
+        return b"".join(out)
+
+    def _a_put(self, data: bytes):
+        try:
+            self.qa.put_nowait(data)
+        except queue.Full:
+            self.a_dropped += 1
+
+    def _aux_filler(self):
+        """Once the second input exists every program frame waits for a background frame, so a silent background would freeze the picture (measured: 4 s of
+        silence = 4 s frozen). After 0.1 s without one this repeats the background's last keyframe (a black one before any), stamped at the program's clock."""
+        while not self.stop.wait(0.1):
+            if self._last_pts is None or time.monotonic() - self._a_seen < 0.1:
+                continue
+            with self._alock:
+                key = self._a_key
+                if key is None and self._black_key is not None:
+                    try:
+                        key = self._a_key = self._black_key()
+                    except Exception:
+                        key = None
+                if key is None or key.pts is None:
+                    continue
+                want = (self._last_pts + AUX_LEAD) & MASK33
+                if self._a_last_out is not None and ((want - self._a_last_out) & MASK33) >= (1 << 32):
+                    want = (self._a_last_out + 3000) & MASK33      # never backwards
+                data = self._a_emit(key, (want - key.pts) & MASK33)
+                self._a_need = True                              # the real source rebases at its next keyframe
+                self.a_filled += 1
+            self._a_put(data)
+
+    def _aux_writer(self, w: int, done: threading.Event):
+        try:
+            with os.fdopen(w, "wb", buffering=0) as aux:
+                while not self.stop.is_set() and not done.is_set():
+                    try:
+                        data = self.qa.get(timeout=0.5)
+                    except queue.Empty:
+                        continue
+                    aux.write(data)
+        except (BrokenPipeError, OSError, ValueError):
+            pass
+
     def pic_now(self) -> float:
         """The picture time (s) of the newest frame given to this ffmpeg: its own clock, which its `t` formulas use (0 before the first)."""
+        if self.aux:
+            return (self._last_pts & MASK33) / 90000.0 if self._last_pts is not None else 0.0
         if self._base is None or self._last_pts is None:
             return 0.0
         d = (self._last_pts - self._base) & MASK33
@@ -335,8 +486,24 @@ class LogoStage:   # also the home of the looks (vsapp/looks.py): the stage's na
                     self.cmds.put(c)
 
     def status(self) -> dict:
-        return {"on": True, "visible": self.visible, "look": self.look if self.look_on else None, "bypassed": self.bypassed, "restarts": self.restarts, "dropped": self.dropped,
+        return {"on": True, "visible": self.visible, "key": self.key_on, "aux_dropped": self.a_dropped, "aux_filled": self.a_filled, "look": self.look if self.look_on else None, "bypassed": self.bypassed, "restarts": self.restarts, "dropped": self.dropped,
                 "last_error": self.last_error()}
 
 
 ProgramStage = LogoStage
+
+
+def make_black_key(ffmpeg: str, encoder: Optional[str] = None):
+    """A black keyframe (a vsswitch Frame) to hold the stage's second input open before its source has sent one. None if ffmpeg cannot make it."""
+    from vsswitch.core import Splitter
+    try:
+        r = subprocess.run([ffmpeg, "-hide_banner", "-loglevel", "error", "-f", "lavfi", "-i", "color=black:s=320x180:r=30", "-t", "1"] +
+                           encoder_args(encoder or default_encoder(), "1M") + ["-pix_fmt", "yuv420p", "-an", "-f", "mpegts", "pipe:1"],
+                           capture_output=True, timeout=10, stdin=subprocess.DEVNULL)
+    except (OSError, subprocess.TimeoutExpired):
+        return None
+    sp = Splitter()
+    for f in sp.feed(r.stdout) + sp.flush():
+        if f.key and f.pts is not None:
+            return f
+    return None

@@ -20,6 +20,7 @@ from typing import Callable, Dict, List, Optional
 from . import assets as assets_mod
 from . import net
 from . import looks as looks_mod
+from . import greenscreen as gs_mod
 from . import autosend as autosend_mod
 from . import sender as sender_mod
 from . import deskmux as deskmux_mod
@@ -80,7 +81,7 @@ WATCHER_ID = re.compile(r"w-[a-z0-9]{6,16}")
 AWAY_HIDE_S = 120.0       # a phone from last time that has not come this long after power-up leaves the strip, without a word
 MISSED_SHOWS_FORGET = 3   # shows in a row without a phone, then it is forgotten
 DEFAULTS = {"show": False, "live": False, "record_only": False, "show_started": None, "output": "hdmi", "control": "auto", "band": None, "interval": 6.0, "silence_s": 4.0, "snapshot_every": 30,
-            "size": "1080p", "angles": {}, "backdrop_set": {}, "auto_backdrop": True, "logo_on": {}, "watch_access": "off", "view_access": "open", "view_code": "", "audio_delay_ms": 0, "hdmi_force": False, "hdmi_mode": "auto", "usb_cam_port": None, "quiet_mute": True, "film_code": "", "film_no_code": False, "guests_open": True, "public_open": False, "film_open": False,
+            "size": "1080p", "angles": {}, "backdrop_set": {}, "auto_backdrop": True, "logo_on": {}, "greenscreen": {}, "watch_access": "off", "view_access": "open", "view_code": "", "audio_delay_ms": 0, "hdmi_force": False, "hdmi_mode": "auto", "usb_cam_port": None, "quiet_mute": True, "film_code": "", "film_no_code": False, "guests_open": True, "public_open": False, "film_open": False,
             "copy_paused": False,       # the Pause button for copying (2026-11-24)
             "sync_until": None,         # 2026-11-30: "Start syncing" was pressed at this time: sets that began before it may copy (None = nothing copies)
             "sync_sets": [],            # sets allowed one by one (Prioritize)
@@ -306,7 +307,7 @@ class App:
             s["watch_access"] = "code"
         return s
 
-    HEALTH_EVENTS = {"show": "SHOW", "corner_logo": "LOGO", "look": "LOOK", "cut": "CUT", "mode": "MODE", "usb": "USB", "guest": "GUEST", "backdrop": "BACKDROP", "sound_pause": "SOUND"}
+    HEALTH_EVENTS = {"show": "SHOW", "corner_logo": "LOGO", "look": "LOOK", "greenscreen": "GREEN", "cut": "CUT", "mode": "MODE", "usb": "USB", "guest": "GUEST", "backdrop": "BACKDROP", "sound_pause": "SOUND"}
 
     def log(self, ev: str, **kw):
         """Show log: one JSON line per event (cuts, holds, show start/stop). Debugging now, an edit list later. The ones that explain a
@@ -3640,6 +3641,44 @@ class App:
             self._decide()
             self.changed.notify_all()
 
+    GS_DEFAULT = {"camera": "", "bg": "color", "bg_color": "#203040", "key": "#00FF00", "similarity": 0.2, "blend": 0.1}
+
+    def greenscreen_state(self) -> dict:
+        c = dict(self.GS_DEFAULT); c.update(self.s.get("greenscreen") or {})
+        return {"available": self.looks_ok, "on": bool(getattr(self, "_gs_on", False)), **c}
+
+    def set_greenscreen(self, body: dict):
+        """The Green screen row: the chosen camera is keyed over another source or a flat colour on the stream (never in recordings). Settings are saved
+        (the colour and sliders); `on` is not: it is off when the app starts. Raises ValueError for anything it cannot use."""
+        if not self.looks_ok:
+            raise ValueError("green screen is not available on this machine")
+        cur = self.greenscreen_state()
+        cam = str(body.get("camera", cur["camera"]) or "")
+        bg = str(body.get("bg", cur["bg"]) or "color")
+        key = gs_mod.clean_hex(body.get("key", cur["key"]))
+        bgc = gs_mod.clean_hex(body.get("bg_color", cur["bg_color"]))
+        sim = gs_mod.clamp(body.get("similarity", cur["similarity"]), gs_mod.SIM_MIN, gs_mod.SIM_MAX)
+        blend = gs_mod.clamp(body.get("blend", cur["blend"]), gs_mod.BLEND_MIN, gs_mod.BLEND_MAX)
+        on = bool(body.get("on", cur["on"]))
+        known = set(self.s["angles"])
+        if cam and cam not in known:
+            raise ValueError("no such camera")
+        if bg != "color" and bg not in known and bg != LOGO:
+            raise ValueError("no such background")
+        if on and not cam:
+            raise ValueError("pick the camera that is in front of the green screen")
+        if on and bg == cam:
+            raise ValueError("the background has to be another source than the camera")
+        with self.lock:
+            self._gs_on = on
+            self.s["greenscreen"] = {"camera": cam, "bg": bg, "bg_color": "#" + bgc[2:], "key": "#" + key[2:], "similarity": sim, "blend": blend}
+            self._save()
+            self.log("greenscreen", on=on, camera=cam, bg=bg)
+            fn = getattr(self.engine, "set_greenscreen", None)
+            if fn is not None:
+                fn({"on": on, "camera": cam, "bg_source": None if bg == "color" else bg, "bg_color": bgc, "key": key, "similarity": sim, "blend": blend})
+            self.changed.notify_all()
+
     def set_look(self, look_id: Optional[str]):
         """The Looks row on the director page: one live effect on the stream (never on recordings), or None for none."""
         if not self.looks_ok:
@@ -3819,6 +3858,7 @@ class App:
                     "backdrop": {"set": self._backdrop_set(), "current": (q or {}).get("id"), "on": bool(self._bd_on)},
                     "auto_backdrop": bool(self.s.get("auto_backdrop", True)), "hdmi_force": bool(self.s.get("hdmi_force", False)), "hdmi_mode": self.hdmi_mode(),
                     "corner_logo": {"available": self.corner_logo() is not None, "on": self.logo_on()},
+                    "greenscreen": self.greenscreen_state(),
                     "looks": {"available": self.looks_ok, "items": looks_mod.public(), "curve_s": looks_mod.CURVE_S,
                               "on": (getattr(self.engine, "look_status", lambda: None)() if self.looks_ok else None)},
                     "view_access": self.s.get("view_access", "open"), "view_code": self.s.get("view_code") or "", "watch_access": self.s.get("watch_access", "off"), "internet": self.internet(), "watchers": self.watchers(), "sound": self._sound_state(), "audio_check": self._safe(self.audio_check), "activity": self._safe(self.activity_view),

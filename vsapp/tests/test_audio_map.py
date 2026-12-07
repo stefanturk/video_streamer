@@ -16,28 +16,24 @@ class Defaults(unittest.TestCase):
         m = am.defaults()
         self.assertEqual(m["groups"]["mixes"], list(range(1, 11)))
         self.assertEqual(m["groups"]["inputs"], list(range(11, 33)))
-        self.assertEqual(m["roles"]["stream"], [7, 8])
-        self.assertEqual(m["roles"]["beat"], [9, 10])           # the owner 2026-12-02: the lights follow 9+10 on his Pi (25+26 was stale)
+        self.assertEqual(m["roles"]["stream"], [1, 2])           # a mixer never seen before: the main mix (Ui24 USB 1+2)
+        self.assertEqual(m["roles"]["beat"], [1, 2])             # the owner 2026-12-06: unknown mixers follow their main mix
         self.assertEqual(m["device"], "")                       # "" = the mixer, found by itself
 
-    def test_the_stream_default_is_the_video_apps_show_mix(self):
-        self.assertEqual(tuple(am.stream_channels(am.defaults())), sn.MIX_USB)
+    def test_the_stream_default_is_the_main_mix(self):
+        self.assertEqual(am.stream_channels(am.defaults()), [1, 2])
 
     def test_the_inputs_default_is_the_video_apps_multitrack_range(self):
         self.assertEqual(am.defaults()["groups"]["inputs"], list(range(sn.FIRST_INPUT_USB, sn.LAST_INPUT_USB + 1)))
 
-    def test_the_default_names_are_stefans_channel_list(self):
+    def test_the_default_names_are_the_ui24_factory_layout(self):
         names = am.defaults()["names"]
-        self.assertEqual(names["11"], "Guit1")
-        self.assertEqual(names["25"], "Kick")
-        self.assertEqual(names["26"], "Snare")
-        self.assertEqual(names["32"], "Ipod R")
-        self.assertEqual(len(names), 22)
+        self.assertEqual((names["1"], names["2"], names["3"], names["10"]), ("Main L", "Main R", "Aux 1", "Aux 8"))
+        self.assertEqual((names["11"], names["32"]), ("Ch 1", "Ch 22"))
+        self.assertEqual(len(names), 32)
 
-    def test_the_drums_are_the_drum_inputs(self):
-        names = am.defaults()["names"]
-        self.assertEqual([names[str(c)] for c in am.defaults()["groups"]["drums"]],
-                         ["Tom F", "Kick", "Snare", "OH L", "OH R", "Tom L", "Tom R"])
+    def test_no_drums_until_someone_marks_them(self):
+        self.assertEqual(am.defaults()["groups"]["drums"], [])
 
     def test_the_default_map_is_itself_valid(self):
         m, problems = am.validate(am.defaults())
@@ -46,8 +42,8 @@ class Defaults(unittest.TestCase):
 
     def test_defaults_are_a_fresh_copy_each_time(self):
         a = am.defaults(); a["roles"]["stream"].append(9); a["names"]["11"] = "x"
-        self.assertEqual(am.defaults()["roles"]["stream"], [7, 8])
-        self.assertEqual(am.defaults()["names"]["11"], "Guit1")
+        self.assertEqual(am.defaults()["roles"]["stream"], [1, 2])
+        self.assertEqual(am.defaults()["names"]["11"], "Ch 1")
 
 
 class Validate(unittest.TestCase):
@@ -71,12 +67,13 @@ class Validate(unittest.TestCase):
         m, problems = am.validate({"version": 1, "roles": {"stream": [7, 8]}})
         self.assertEqual(problems, [])
         self.assertEqual(m["groups"], am.defaults()["groups"])
-        self.assertEqual(m["roles"]["beat"], [9, 10])
+        self.assertEqual(m["roles"]["stream"], [7, 8])
+        self.assertEqual(m["roles"]["beat"], [1, 2])
 
     def test_the_stream_must_come_from_the_mixes(self):
         d = am.defaults(); d["roles"]["stream"] = [25, 26]
         m, problems = am.validate(d)
-        self.assertEqual(m["roles"]["stream"], [7, 8])
+        self.assertEqual(m["roles"]["stream"], [1, 2])
         self.assertTrue(any("stream" in p for p in problems))
 
     def test_the_beat_may_come_from_mixes_or_inputs(self):
@@ -89,13 +86,13 @@ class Validate(unittest.TestCase):
         for bad in ([], [7, 8, 9], [7, 7]):
             d = am.defaults(); d["roles"]["stream"] = bad
             m, problems = am.validate(d)
-            self.assertEqual(m["roles"]["stream"], [7, 8], bad)
+            self.assertEqual(m["roles"]["stream"], [1, 2], bad)
             self.assertTrue(problems, bad)
 
     def test_a_channel_outside_every_group_is_refused(self):
         d = am.defaults(); d["roles"]["beat"] = [40]
         m, problems = am.validate(d)
-        self.assertEqual(m["roles"]["beat"], [9, 10])
+        self.assertEqual(m["roles"]["beat"], [1, 2])
         self.assertTrue(problems)
 
     def test_drums_must_be_inputs(self):
@@ -127,7 +124,7 @@ class Validate(unittest.TestCase):
         self.assertEqual(m["roles"]["stream"], [1, 2])           # 1+2 are still mixes in the default groups
         d["roles"]["stream"] = [11, 12]
         m, problems = am.validate(d)
-        self.assertEqual(m["roles"]["stream"], [7, 8])
+        self.assertEqual(m["roles"]["stream"], [1, 2])
 
     def test_channel_numbers_must_be_whole_numbers_in_range(self):
         for bad in ([0, 1], [1, 65], [1.5], [True], ["3"]):
@@ -212,18 +209,18 @@ class Lookups(unittest.TestCase):
         self.assertEqual([am.group_of(m, c) for c in (7, 11, 25, 40)], ["mixes", "inputs", "inputs", None])
 
     def test_is_drum(self):
-        m = am.defaults()
+        m = am.defaults(); m["groups"]["drums"] = [25]
         self.assertEqual([am.is_drum(m, c) for c in (25, 11, 7)], [True, False, False])
 
     def test_name_of_falls_back_to_the_channel_number(self):
-        m = am.defaults()
+        m = am.defaults(); m["names"] = {"25": "Kick"}
         self.assertEqual(am.name_of(m, 25), "Kick")
         self.assertEqual(am.name_of(m, 7), "Ch 7")
 
     def test_role_lookups_return_copies(self):
         m = am.defaults()
         am.stream_channels(m).append(1); am.beat_channels(m).append(1)
-        self.assertEqual((m["roles"]["stream"], m["roles"]["beat"]), ([7, 8], [9, 10]))
+        self.assertEqual((m["roles"]["stream"], m["roles"]["beat"]), ([1, 2], [1, 2]))
 
 
 class Save(unittest.TestCase):
@@ -251,7 +248,7 @@ class Save(unittest.TestCase):
         with self.assertRaises(am.Conflict) as cm:
             am.save(d, self.path, base_rev=1)
         self.assertEqual(cm.exception.current["rev"], 2)
-        self.assertEqual(am.load(self.path)[0]["roles"]["beat"], [9, 10])
+        self.assertEqual(am.load(self.path)[0]["roles"]["beat"], [1, 2])
 
     def test_a_save_with_no_base_rev_always_lands(self):
         am.save(am.defaults(), self.path, base_rev=0)
@@ -357,7 +354,7 @@ class Cards(unittest.TestCase):
         f = am.fresh_labels(18, "Scarlett 18i20 USB")                 # a plain interface: 1+2 stay the mix
         self.assertEqual(f["groups"]["mixes"], [1, 2])
 
-    def test_fresh_labels_for_a_ui24_are_stefans_desk(self):
+    def test_fresh_labels_for_a_ui24_are_its_factory_layout(self):
         f = am.fresh_labels(32, "Ui24")
         d = am.defaults()
         self.assertEqual((f["groups"], f["names"], f["roles"], f["channels"]), (d["groups"], d["names"], d["roles"], 32))

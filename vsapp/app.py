@@ -1320,11 +1320,15 @@ class App:
         return {"stream": audio_map_mod.stream_channels(m), "inputs": sorted(m["groups"]["inputs"]), "names": dict(m["names"])}
 
     def set_audio(self, show: str) -> dict:
-        """The channels a set was recorded with ({stream, inputs, names}). A set recorded before the shared list (or never seen) keeps the
-        usual ones: 7+8, 11-32, the owner's names, which is what it was recorded with."""
+        """The channels a set was recorded with ({stream, inputs, names}). A set recorded before the shared list (or never seen) keeps
+        what sets were recorded with then: the show mix on 7+8, the inputs on 11-32 and the old channel_names setting. (The shared
+        list's own defaults moved to the main mix on 1+2 on 2026-12-06; old sets must not be relabelled by that.)"""
         with self.lock:
             a = ((self.s.get("sets") or {}).get(show) or {}).get("audio")
-        return dict(a) if a else self._audio_of(audio_map_mod.defaults())
+            names = dict(self.s.get("channel_names") or {})
+        if a:
+            return dict(a)
+        return {"stream": list(setnames.MIX_USB), "inputs": list(range(setnames.FIRST_INPUT_USB, setnames.LAST_INPUT_USB + 1)), "names": names}
 
     def refresh_desk_names(self) -> bool:
         """Ask the mixer for its channel names (2026-11-25: the set's WAVs say "11 KICK.wav"). The last good names stay when the mixer

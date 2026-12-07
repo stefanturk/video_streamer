@@ -828,7 +828,7 @@ class AppTests(unittest.TestCase):
     def test_a_broken_shared_list_records_with_the_usual_channels(self):
         p = os.path.join(self.dir, "audio_map.json"); open(p, "w").write("{nope"); self.app.audio_map_path = p
         self.app.start_show()
-        self.assertEqual([7, 8], self.app.s["sets"][setnames.stamp(self.app._show_t0)]["audio"]["stream"])
+        self.assertEqual([1, 2], self.app.s["sets"][setnames.stamp(self.app._show_t0)]["audio"]["stream"])   # the usual = the main mix
 
     def test_a_set_is_filed_by_the_channel_list_it_was_recorded_with(self):
         from vsapp import showfile
@@ -2634,7 +2634,7 @@ class AudioCheckTests(unittest.TestCase):
         self.app.start_show()
         self.assertEqual((1, 2), tuple(self.app.multitrack.protect))
         self.app.stop_show(); self.t[0] += 600
-        self.app.audio_map = lambda: am.defaults()
+        self.app.audio_map = lambda: dict(am.defaults(), roles={"stream": [7, 8], "beat": [9, 10]})
         self.app.start_show()
         self.assertEqual((7, 8), tuple(self.app.multitrack.protect))        # back on the mixer: its show mix
 
@@ -2685,7 +2685,7 @@ class AudioCheckTests(unittest.TestCase):
         for _ in range(12):
             self.t[0] += 1; c = self.check()
         self.assertNotIn("desk", (c["desk"]["text"] + c["sound"]["text"]).lower())
-        self.assertIn("USB 7-8", c["sound"]["text"])
+        self.assertIn("USB 1-2", c["sound"]["text"])                      # a mixer with no saved list streams its main mix
 
     def test_a_2_channel_input_has_no_multitrack_to_miss_and_is_named_when_low(self):
         """2026-12-02: on USB Aux (or any 2-channel input) there are no mixer channels to wait for."""

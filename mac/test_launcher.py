@@ -234,3 +234,29 @@ class OneBackgroundTests(unittest.TestCase):
         self.assertIsNone(launcher.single_instance(os.path.join(d, "background.lock")))     # a second copy gets nothing: it exits
         a.close()
         self.assertIsNotNone(launcher.single_instance(os.path.join(d, "background.lock")))  # free again once the first is gone
+
+
+class BackdropDropTests(unittest.TestCase):
+    class Win:
+        def __init__(self, url): self.url = url
+        def get_current_url(self): return self.url
+
+    def test_a_dropped_video_is_sent_as_json_to_this_macs_own_control_room(self):
+        sent = []
+        class R:
+            def __enter__(s): return s
+            def __exit__(s, *a): return False
+            def read(s): return b"{}"
+        ok, msg = launcher.add_backdrop(self.Win("http://127.0.0.1:9200/"), "/Users/x/clip.mov", opener=lambda req, timeout=0: sent.append(req) or R())
+        self.assertTrue(ok)
+        self.assertEqual("http://127.0.0.1:9200/api/backdrop_add", sent[0].full_url)
+        self.assertEqual({"path": "/Users/x/clip.mov"}, json.loads(sent[0].data)); self.assertEqual("application/json", sent[0].headers["Content-type"])
+
+    def test_a_window_showing_the_pi_takes_no_file_from_this_mac(self):
+        for url in ("http://192.168.8.161/", "https://127.0.0.1/", "", None):
+            ok, msg = launcher.add_backdrop(self.Win(url), "/Users/x/clip.mov", opener=lambda *a, **k: self.fail("sent"))
+            self.assertFalse(ok)
+
+    def test_paths_come_out_of_a_drop_event(self):
+        ev = {"dataTransfer": {"files": [{"pywebviewFullPath": "/a/b.mov"}, {"name": "no path"}]}}
+        self.assertEqual(["/a/b.mov"], launcher.drop_paths(ev)); self.assertEqual([], launcher.drop_paths({}))

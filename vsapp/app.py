@@ -81,7 +81,7 @@ WATCHER_ID = re.compile(r"w-[a-z0-9]{6,16}")
 AWAY_HIDE_S = 120.0       # a phone from last time that has not come this long after power-up leaves the strip, without a word
 MISSED_SHOWS_FORGET = 3   # shows in a row without a phone, then it is forgotten
 DEFAULTS = {"show": False, "live": False, "record_only": False, "show_started": None, "output": "hdmi", "control": "auto", "band": None, "interval": 6.0, "silence_s": 4.0, "snapshot_every": 30,
-            "size": "1080p", "angles": {}, "backdrop_set": {}, "auto_backdrop": True, "logo_on": {}, "greenscreen": {}, "watch_access": "off", "view_access": "open", "view_code": "", "audio_delay_ms": 0, "hdmi_force": False, "hdmi_mode": "auto", "usb_cam_port": None, "quiet_mute": True, "film_code": "", "film_no_code": False, "guests_open": True, "public_open": False, "film_open": False,
+            "size": "1080p", "angles": {}, "backdrop_set": {}, "auto_backdrop": True, "logo_on": {}, "backdrop_seeded": {}, "greenscreen": {}, "watch_access": "off", "view_access": "open", "view_code": "", "audio_delay_ms": 0, "hdmi_force": False, "hdmi_mode": "auto", "usb_cam_port": None, "quiet_mute": True, "film_code": "", "film_no_code": False, "guests_open": True, "public_open": False, "film_open": False,
             "copy_paused": False,       # the Pause button for copying (2026-11-24)
             "sync_until": None,         # 2026-11-30: "Start syncing" was pressed at this time: sets that began before it may copy (None = nothing copies)
             "sync_sets": [],            # sets allowed one by one (Prioritize)
@@ -150,6 +150,7 @@ class App:
         self.assets_dir, self.now, self.srt_base = assets_dir, now, srt_base
         # 2026-11-25: text logos made for typed bands live beside the settings, not in assets/ (pi_install.sh replaces that folder)
         self.made_logos_dir = os.path.join(os.path.dirname(os.path.abspath(settings_path)), "band_logos")
+        self._bd_adding = ""                      # the video being added to the backdrops right now (its name)
         self.looks_ok = False                     # True on the Mac only (set in __main__): live picture effects need the stage's re-encode (vsapp/looks.py)
         self.corner_logo_ok = True                # False on the Pi (set in __main__): the overlay re-encodes the program, ~1 core, and lags the show
         self.make_text_logo = None                # (band, out_dir, size=) -> '' | why  (vsapp.textlogo.make on the Pi); None = no text logos
@@ -3120,10 +3121,84 @@ class App:
         with self.lock:
             self.s["band"] = band; self._save()
             self._sync_logo()
+        self.seed_default_backdrop()
 
     def reload_assets(self):
         self.assets = assets_mod.scan_all([self.assets_dir, self.made_logos_dir])
         self._sync_logo()
+
+    def add_backdrop(self, path: str) -> str:
+        """Drag a video onto the Mac window (or Add video…): it is cut to 30 s, re-encoded to the stream size as a loop clip in this band's loops folder, given a tile
+        photo and added to the band's backdrop set. Runs in the background; state.backdrop.adding says what is being made. Only for a file on this machine."""
+        if not self.looks_ok:
+            raise ValueError("adding a video from this computer only works in the Mac app")
+        band = self.s["band"]
+        bd = self.band_dir(band)
+        if not bd:
+            raise ValueError("pick a band first (Logo and backdrop…), the video is added to its backdrops")
+        path = os.path.realpath(str(path or ""))
+        if not os.path.isfile(path) or not path.lower().endswith(assets_mod.VIDEO_EXT + assets_mod.PICTURE_EXT + (".heic", ".heif")):
+            raise ValueError("that is not a video file")
+        stem = re.sub(r"[^\w .\-]", "", os.path.splitext(os.path.basename(path))[0]).strip(" .")[:60] or "Backdrop"
+        loops = os.path.join(bd, "loops")
+        out, n = os.path.join(loops, stem + ".ts"), 2
+        while os.path.exists(out):
+            out = os.path.join(loops, f"{stem} {n}.ts"); n += 1
+        if self._bd_adding:
+            raise ValueError("one video is being added already")
+        with self.lock:
+            self._bd_adding = stem
+            self.changed.notify_all()
+        def work():
+            try:
+                ff = getattr(self.engine, "pull_ffmpeg", "ffmpeg")
+                src = path
+                if path.lower().endswith((".heic", ".heif")):           # ffmpeg cannot read these: the Mac's own converter makes a jpg first
+                    src = out[:-3] + ".convert.jpg"
+                    subprocess.run(["sips", "-s", "format", "jpeg", path, "--out", src], check=True, capture_output=True, stdin=subprocess.DEVNULL)
+                assets_mod.make_clip(src, out, seconds=assets_mod.LOOP_SECONDS, ffmpeg=ff, size=self.s.get("size", "1080p"))
+                if src != path:
+                    os.remove(src)
+                assets_mod.make_thumb(out, ff)
+                with self.lock:
+                    self.reload_assets()
+                    ids = list(self._backdrop_set()); new = f"loops/{os.path.basename(out)}"
+                    self.s.setdefault("backdrop_set", {})[band or ""] = list(dict.fromkeys(ids + [new])); self._save()
+                    self.log("backdrop_added", name=os.path.basename(out))
+            except Exception as e:
+                self.log("backdrop_add_failed", error=str(e)[:200])
+                try:
+                    os.remove(out)
+                except OSError:
+                    pass
+            finally:
+                with self.lock:
+                    self._bd_adding = ""
+                    self.changed.notify_all()
+        threading.Thread(target=work, daemon=True).start()
+        return stem
+
+    def seed_default_backdrop(self):
+        """A band with no loop video gets the bundled generic moving backdrop (made here with ffmpeg, never committed) in its set. Once per band: a removed one stays removed."""
+        band = self.s["band"]
+        bd = self.band_dir(band)
+        if not self.looks_ok or not bd or (self.s.get("backdrop_seeded") or {}).get(band or ""):
+            return
+        if (self.assets.get(band or "") or {}).get("loops"):
+            self.s.setdefault("backdrop_seeded", {})[band or ""] = True; self._save(); return
+        out = os.path.join(bd, "loops", "Moving backdrop.ts")
+        def work():
+            try:
+                assets_mod.make_default_loop(out, getattr(self.engine, "pull_ffmpeg", "ffmpeg"), self.s.get("size", "1080p"))
+                with self.lock:
+                    self.s.setdefault("backdrop_seeded", {})[band or ""] = True
+                    self.reload_assets()
+                    ids = list(self._backdrop_set()); new = "loops/Moving backdrop.ts"
+                    self.s.setdefault("backdrop_set", {})[band or ""] = list(dict.fromkeys(ids + [new])); self._save()
+                    self.changed.notify_all()
+            except Exception as e:
+                self.log("backdrop_seed_failed", error=str(e)[:200])
+        threading.Thread(target=work, daemon=True).start()
 
     def _backdrop_set(self) -> List[str]:
         """The band's chosen backdrops (logos and loop videos), like the lights' Favorites. Never empty while the band has any:
@@ -3867,7 +3942,7 @@ class App:
                     "has_logo": self._quiet() is not None, "angles": angles,
                     "sources": [{"id": x["id"], "kind": x["kind"], "name": x["name"], "quiet": x["id"] == (q or {}).get("id"),
                                  "in_set": x["id"] in self._backdrop_set()} for x in assets_mod.sources(self.assets, self.s["band"])],
-                    "backdrop": {"set": self._backdrop_set(), "current": (q or {}).get("id"), "on": bool(self._bd_on)},
+                    "backdrop": {"set": self._backdrop_set(), "current": (q or {}).get("id"), "on": bool(self._bd_on), "adding": self._bd_adding, "can_add": self.looks_ok},
                     "auto_backdrop": bool(self.s.get("auto_backdrop", True)), "hdmi_force": bool(self.s.get("hdmi_force", False)), "hdmi_mode": self.hdmi_mode(),
                     "corner_logo": {"available": self.corner_logo() is not None, "on": self.logo_on()},
                     "greenscreen": self.greenscreen_state(),

@@ -479,6 +479,68 @@ def find_saved_pi(P, data: str, opener=urllib.request.urlopen) -> str:
     return found.rstrip("/") + "/" if found else ""
 
 
+def local_origin(win) -> str:
+    """http://127.0.0.1:PORT when the window is showing THIS Mac's control room (a video dropped on it is read from this Mac's disk, so a page from the Pi cannot take it), else ""."""
+    try:
+        u = urllib.parse.urlparse(win.get_current_url() or "")
+    except Exception:
+        return ""
+    return f"{u.scheme}://{u.netloc}" if u.hostname in ("127.0.0.1", "localhost") and u.scheme == "http" else ""
+
+
+def add_backdrop(win, path: str, opener=urllib.request.urlopen) -> tuple:
+    """Ask the local control room to turn the video at `path` into a backdrop loop (it works in the background). (ok, message)."""
+    origin = local_origin(win)
+    if not origin:
+        return False, "Open this Mac's own control room to add a video."
+    req = urllib.request.Request(origin + "/api/backdrop_add", json.dumps({"path": path}).encode(), {"Content-Type": "application/json"})
+    try:
+        with opener(req, timeout=10) as r:
+            r.read()
+        return True, "Adding the video to the backdrops…"
+    except urllib.error.HTTPError as e:
+        try:
+            return False, json.loads(e.read().decode()).get("error") or f"refused ({e.code})"
+        except Exception:
+            return False, f"refused ({e.code})"
+    except OSError as e:
+        return False, str(e)
+
+
+def drop_paths(event) -> list:
+    """The file paths in a pywebview DOM drop event."""
+    try:
+        files = event["dataTransfer"]["files"]
+        return [f["pywebviewFullPath"] for f in files if f.get("pywebviewFullPath")]
+    except (KeyError, TypeError):
+        return []
+
+
+def attach_backdrop_drops(win, webview, add=add_backdrop):
+    """Dragging a video onto the window adds it to the backdrops; the Backdrop menu's "Add a video…" does the same with a file picker. Python-side only: the page gets no bridge."""
+    from webview.dom import DOMEventHandler
+    done = {"on": False}
+
+    def on_drop(event):
+        for p in drop_paths(event)[:1]:
+            add(win, p)
+
+    def loaded():
+        if not done["on"]:
+            done["on"] = True
+            ev = win.dom.document.events
+            ev.dragenter += DOMEventHandler(lambda e: None, True, False)       # the page must say "drop allowed here" or WebKit never sends the drop
+            ev.dragover += DOMEventHandler(lambda e: None, True, False)
+            ev.drop += DOMEventHandler(on_drop, True, False)
+    win.events.loaded += loaded
+
+    def pick():
+        r = win.create_file_dialog(webview.OPEN_DIALOG, file_types=("Videos and pictures (*.mp4;*.mov;*.m4v;*.mkv;*.avi;*.webm;*.mts;*.gif;*.png;*.jpg;*.jpeg;*.heic;*.webp;*.tif)",))
+        if r:
+            add(win, r[0])
+    return pick
+
+
 def main(argv: list) -> int:
     if argv and argv[0] == "--serve":
         serve()
@@ -517,7 +579,14 @@ def main(argv: list) -> int:
                     show_problem(where)
                     return 1
             win = webview.create_window(APP_NAME, where, **size)
-        webview.start()
+        menu = None
+        try:
+            from webview.menu import Menu, MenuAction
+            pick = attach_backdrop_drops(win, webview)
+            menu = [Menu("Backdrop", [MenuAction("Add a video or picture…", pick)])]
+        except Exception as e:                     # an older pywebview: the app still opens
+            print("backdrop drops unavailable:", e, flush=True)
+        webview.start(menu=menu) if menu else webview.start()
     finally:
         local.stop()
     return 0

@@ -10,7 +10,7 @@ SIZES = {"1080p": (1920, 1080, "6M"), "720p": (1280, 720, "3M")}
 
 def clip_cmd(src: str, out: str, seconds: float = 10.0, ffmpeg: str = "ffmpeg", size: str = "1080p") -> List[str]:
     W, H, rate = SIZES.get(size, SIZES["1080p"])
-    still = src.lower().endswith((".png", ".jpg", ".jpeg", ".webp", ".bmp"))
+    still = src.lower().endswith((".png", ".jpg", ".jpeg", ".webp", ".bmp", ".tif", ".tiff"))
     pre = ["-loop", "1", "-framerate", str(FPS), "-i", src, "-t", str(seconds)] if still else ["-i", src, "-t", str(seconds)]
     vf = (f"scale={W}:{H}:force_original_aspect_ratio=decrease,format=rgba,"
           f"pad={W}:{H}:(ow-iw)/2:(oh-ih)/2:color=black,format=yuv420p,fps={FPS}")
@@ -73,6 +73,38 @@ def boomerang(clip: str, ffmpeg: str = "ffmpeg", seg_s: float = 5.0) -> bool:
         return True
     finally:
         shutil.rmtree(tmp, True)
+
+
+def default_loop_cmd(out: str, ffmpeg: str = "ffmpeg", size: str = "1080p", seconds: int = 10) -> List[str]:
+    """The bundled generic backdrop: slowly moving soft colour, its hue turning once round in `seconds` so the loop's colour is seamless. Made with ffmpeg on the machine
+    (nothing is committed to git); no words, no logo."""
+    W, H, rate = SIZES.get(size, SIZES["1080p"])
+    src = f"gradients=s={W}x{H}:r={FPS}:speed=0.015:nb_colors=3:c0=0x1a1a40:c1=0x6a2fa0:c2=0xd0507a:type=radial,hue=H=2*PI*t/{seconds}"
+    return [ffmpeg, "-v", "error", "-y", "-f", "lavfi", "-i", src, "-t", str(seconds), "-an", "-c:v", "libx264", "-preset", "veryfast", "-profile:v", "high",
+            "-g", str(FPS), "-keyint_min", str(FPS), "-sc_threshold", "0", "-bf", "0", "-b:v", rate, "-maxrate", rate, "-bufsize", rate, "-pix_fmt", "yuv420p",
+            "-f", "mpegts", out]
+
+
+def make_default_loop(out: str, ffmpeg: str = "ffmpeg", size: str = "1080p") -> str:
+    os.makedirs(os.path.dirname(out) or ".", exist_ok=True)
+    subprocess.run(default_loop_cmd(out, ffmpeg, size), check=True, stdin=subprocess.DEVNULL)
+    make_thumb(out, ffmpeg)
+    return out
+
+
+def make_thumb(clip: str, ffmpeg: str = "ffmpeg") -> str:
+    """The tile photo (`<clip minus .ts>.jpg`, 320 wide) the Backdrops screen shows."""
+    jpg = os.path.splitext(clip)[0] + ".jpg"
+    for ss in ("1", "0"):                    # a clip shorter than a second has nothing at 1 s
+        subprocess.run([ffmpeg, "-v", "error", "-y", "-ss", ss, "-i", clip, "-frames:v", "1", "-vf", "scale=320:-2", jpg], stdin=subprocess.DEVNULL)
+        if os.path.isfile(jpg) and os.path.getsize(jpg) > 0:
+            return jpg
+    raise RuntimeError("no picture in the clip")
+
+
+VIDEO_EXT = (".mp4", ".mov", ".m4v", ".mkv", ".avi", ".webm", ".ts", ".mts", ".m2ts", ".mxf", ".wmv", ".flv", ".3gp", ".gif")
+PICTURE_EXT = (".png", ".jpg", ".jpeg", ".webp", ".bmp", ".tif", ".tiff")   # .heic: ffmpeg cannot read it, the Mac converts it first (see add_backdrop)
+LOOP_SECONDS = 30                    # a dropped video is cut to its first 30 s and looped (a long one would be a huge file at the stream size)
 
 
 def scan(root: str) -> Dict[str, Dict[str, List[str]]]:

@@ -752,6 +752,7 @@ function renderSources(){
 function openBackdrops(){
   const src = S.sources || [], chosen = new Set((S.backdrop || {}).set || []);
   showSheet(`<h2>Backdrop</h2><div class="hint">Pick the ones it may show. Each time the backdrop comes on (a tap, or the quiet with Auto backdrop on) it picks one of these at random and stays on it.</div>
+    ${(S.backdrop || {}).can_add ? `<div class="hint" id="bdadd" style="margin-top:6px">${(S.backdrop || {}).adding ? "Adding " + esc(S.backdrop.adding) + "… (a minute for a long video)" : "To add your own: drag a video or picture onto this window, or use the Backdrop menu at the top of the screen &gt; Add a video or picture…"}</div>` : ""}
     <div class="bdgrid" id="bdgrid">${src.map(x => `<button class="bdpick ${chosen.has(x.id) ? "on" : ""}" data-id="${esc(x.id)}">
         <img alt="" src="/source/${esc(x.id.replace(/\.ts$/, ""))}.jpg" onerror="this.remove()"><span>${esc(x.name)}<small>${x.kind === "video" ? "video" : "logo"}</small></span></button>`).join("") || `<div class="hint">This band has no logos or videos yet.</div>`}</div>
     ${(S.corner_logo || {}).available ? `<label style="margin-top:14px">Logo in the corner</label>

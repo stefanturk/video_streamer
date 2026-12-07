@@ -58,6 +58,25 @@ class T(unittest.TestCase):
         finally:
             os.environ.pop("VIDEO_STREAMER_DATA", None)
 
+    def test_the_mac_announces_the_control_room_while_it_serves_and_stops_when_it_ends(self):
+        started = []
+
+        class Child:
+            def __init__(self, cmd): self.cmd, self.ended = cmd, False
+            def poll(self): return 0 if self.ended else None
+            def terminate(self): self.ended = True
+            def wait(self, timeout=None): return 0
+        def popen(cmd, **kw):
+            c = Child(cmd); started.append(c); return c
+        d = tempfile.mkdtemp()
+        s = launcher.Services(d, popen=popen, helper_script="/x/helper.py", state=os.path.join(d, "st"), helper_busy=lambda: True)
+        s.start()
+        self.assertEqual([["dns-sd", "-R", "videostreamer-mac", "_videostreamer._tcp", "local", "9200"]], [c.cmd for c in started])
+        s.start()
+        self.assertEqual(1, len(started))                     # started once however often it is asked
+        s.stop()
+        self.assertTrue(all(c.ended for c in started))
+
     def test_run_here_starts_one_server_however_often_it_is_pressed(self):
         started = []
 

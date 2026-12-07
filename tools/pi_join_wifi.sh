@@ -2,7 +2,7 @@
 # Turn on the Pi's Wi-Fi and join a network, keeping the wired link as the Pi's way to the internet and the lights.
 # Run it yourself from the Mac while the Mac is on the the rig's router Wi-Fi. You type the Pi's password once (for sudo); nothing else is asked.
 #
-#   tools/pi_join_wifi.sh            joins the home network; its password is read from stage_lighting/secrets.local.json ("HomeNet_password")
+#   tools/pi_join_wifi.sh            joins the home network; its password is read from stage_lighting/secrets.local.json ("wifi_password")
 #   tools/pi_join_wifi.sh Other pw   joins another network, password given on the command line
 #
 # What it does on the Pi: sets the Wi-Fi country (US), unblocks the radio, adds a saved NetworkManager connection (autoconnect, and never the
@@ -17,8 +17,8 @@ set -eu
 PREFER_BSSID="${PREFER_BSSID:-}"
 SECRETS="$HOME/Desktop/Python/stage_lighting/secrets.local.json"
 SSID="${1:-the home network}"
-PSK="${2:-$(jq -r '.HomeNet_password // empty' "$SECRETS")}"
-[ -n "$PSK" ] || { echo "No password: add \"HomeNet_password\": \"...\" to $SECRETS first." >&2; exit 1; }
+PSK="${2:-$(jq -r '.wifi_password // empty' "$SECRETS")}"
+[ -n "$PSK" ] || { echo "No password: add \"wifi_password\": \"...\" to $SECRETS first." >&2; exit 1; }
 PI="${PI:-stefan@192.168.8.161}"
 SSID_B="$(printf '%s' "$SSID" | base64)"
 PSK_B="$(printf '%s' "$PSK" | base64)"

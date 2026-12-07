@@ -5,7 +5,7 @@
 #   - MediaMTX (MAC=1 tools/fetch_mediamtx.sh) gives the near-live WebRTC program view; without it the page falls back to HLS
 #   - every phone adb can see is pointed at this Mac and its app started
 # Usage: tools/mac_show.sh                 (HDMI=1 SCREEN=1 tools/mac_show.sh also plays the program full screen in mpv)
-#        LIGHTS=http://host.local/state tools/mac_show.sh   to use stage_lighting's mixer levels (silence logo, Smart)
+#        LIGHTS=http://<lights address>/state tools/mac_show.sh   to use stage_lighting's mixer levels (silence logo, Smart)
 set -euo pipefail
 cd "$(dirname "$0")/.."
 SCREEN=${SCREEN:-1}

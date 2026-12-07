@@ -48,7 +48,7 @@ def main(argv=None):
     ap.add_argument("--hdmi-cmd", default=None, help="player that reads MPEG-TS on stdin, e.g. 'mpv --vo=drm -'")
     ap.add_argument("--hdmi", choices=sorted(HDMI_PRESETS), help="use a low-latency mpv preset for the HDMI output")
     ap.add_argument("--hls-dir", default=None, help="where the web/iPad program segments go (default: RAM on the Pi)")
-    ap.add_argument("--also-port", type=int, action="append", default=[], help="listen here too (80 on the Pi, for bare http://host.local)")
+    ap.add_argument("--also-port", type=int, action="append", default=[], help="listen here too (80 on the Pi, for a bare http://<address>)")
     ap.add_argument("--public-port", type=int, default=None, help="port people reach us on (80 behind nginx on the Pi)")
     ap.add_argument("--webrtc-srt", default=None, help="MediaMTX SRT address for the iPad's WebRTC preview, e.g. srt://127.0.0.1:8890")
     ap.add_argument("--tls-port", type=int, default=0, help="https port for guests' /join page (443 on the Pi, 9443 on the Mac; 0 = off)")
@@ -199,7 +199,7 @@ def main(argv=None):
     stop = threading.Event()
     if drive_scanner is not None:
         threading.Thread(target=drive_scanner.run, args=(stop,), daemon=True, name="drives").start()
-    print(f"host.local on http://localhost:{a.port}  (settings: {settings})", flush=True)
+    print(f"Video Streamer on http://localhost:{a.port}  (settings: {settings})", flush=True)
     print("show after the restart:", app.resume_after_restart() or "none was on", flush=True)       # resume, or end a show nobody has filmed for 10 min
     signal.signal(signal.SIGTERM, lambda *_: stop.set())       # systemd / pkill: shut down cleanly (Docker listeners too)
     try:

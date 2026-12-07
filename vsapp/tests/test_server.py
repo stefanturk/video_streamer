@@ -215,11 +215,11 @@ class ServerTests(unittest.TestCase):
 
     def test_index_page_is_served(self):
         code, body, h = self.call("/")
-        self.assertEqual(code, 200); self.assertIn("text/html", h["Content-Type"]); self.assertIn(b"host.local", body)
+        self.assertEqual(code, 200); self.assertIn("text/html", h["Content-Type"]); self.assertIn(b"Video Streamer", body); self.assertNotIn(b".lan\"", body)
 
-    def test_watch_lan_opens_the_watch_page_and_video_lan_the_control_room(self):
-        for host, title in (("watch.lan", b"<title>host.local watch</title>"), ("host.local", b"<title>host.local</title>"),
-                            ("WATCH.LAN:80", b"<title>host.local watch</title>")):
+    def test_watch_lan_opens_the_watch_page_and_an_address_the_control_room(self):
+        for host, title in (("watch.lan", b"<title>Video Streamer watch</title>"), ("192.168.8.161", b"<title>Video Streamer</title>"),
+                            ("WATCH.LAN:80", b"<title>Video Streamer watch</title>")):
             req = urllib.request.Request(self.base + "/", headers={"Host": host})
             with urllib.request.urlopen(req, timeout=5) as r:
                 self.assertIn(title, r.read(), host)
@@ -628,10 +628,27 @@ class ServerTests(unittest.TestCase):
         finally:
             net.networks = old
         self.assertEqual(["the rig's router", "HomeNet"], [n["name"] for n in nets])
-        self.assertEqual("http://host.local/video?code=ilovetone", nets[0]["video"])                    # the router's name works there
+        self.assertEqual("http://192.168.8.161/video?code=ilovetone", nets[0]["video"])               # always the address itself, never a name
         self.assertEqual("http://192.168.68.53/video?code=ilovetone", nets[1]["video"])                # nowhere else: the address itself
         self.assertEqual("https://192.168.68.53/film?code=ilovetone", nets[1]["join"])
         self.assertEqual("http://192.168.68.53/watch", nets[1]["watch"])
+
+    def test_the_control_rooms_qr_carries_the_viewing_code_and_nobody_else_is_shown_it(self):
+        import vsapp.net as net
+        self.app.tls_port = 443; self.app.public_port = 80; self.app.s["film_code"] = "ilovetone"
+        self.app.s["view_access"] = "code"; self.app.s["view_code"] = "sesame"
+        old = net.networks
+        try:
+            net.networks = lambda: [{"iface": "eth0", "ip": "192.168.8.161", "name": "x"}]
+            req = urllib.request.Request(self.base + "/api/addresses", headers={"Referer": self.base + "/"})
+            with urllib.request.urlopen(req, timeout=5) as r:
+                mine = json.loads(r.read())["networks"][0]
+            guest = self.js("/api/addresses")[1]["networks"][0]
+        finally:
+            net.networks = old
+        self.assertEqual("http://192.168.8.161/video?code=ilovetone&vcode=sesame", mine["video"])
+        self.assertEqual("http://192.168.8.161/watch?code=sesame", mine["watch"])
+        self.assertNotIn("sesame", json.dumps(guest))                                               # a guest's page is never handed the viewing code
 
     def test_addresses_have_no_join_link_until_guests_can_join(self):
         self.assertEqual([], self.js("/api/addresses")[1]["join"])

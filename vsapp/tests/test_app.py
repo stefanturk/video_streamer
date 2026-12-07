@@ -2807,7 +2807,7 @@ class AddressReplyTests(unittest.TestCase):
 
     def test_every_network_the_pi_is_on_and_its_names_are_in_the_reply(self):
         self.app.public_port = 80
-        self.assertEqual(["http://192.168.8.161", "http://192.168.68.53", "http://host.local", "http://raspberrypi.local"], self.addresses())
+        self.assertEqual(["http://192.168.8.161", "http://192.168.68.53", "http://raspberrypi.local"], self.addresses())
 
     def test_a_port_other_than_80_is_part_of_the_address(self):
         self.app.public_port = None; self.app.http_port = 9200

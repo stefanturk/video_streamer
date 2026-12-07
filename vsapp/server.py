@@ -122,6 +122,13 @@ def make_handler(app):
         def _tls(self) -> bool:
             return isinstance(self.connection, ssl.SSLSocket)
 
+        def _host(self) -> str:
+            """The address this request came in on (its Host header), else this machine's own first real address. Never a made-up name."""
+            h = (self.headers.get("Host") or "").split(":")[0]
+            if h:
+                return h
+            return next((ip for ip in net.local_ips() if not ip.startswith("127.")), "localhost")
+
         def _csrf_refused(self) -> bool:
             """A page on another site, opened on a device on this LAN, must not be able to flip the control room's switches (now including the
             public door). Control posts must be JSON (a cross-site page can't send that without a preflight, which this server never answers),
@@ -335,7 +342,7 @@ def make_handler(app):
                     tls = getattr(app, "tls_port", None)
                     if not tls:
                         return self._send(404, {"error": "guests can't film here"})
-                    host = (self.headers.get("Host") or "host.local").split(":")[0]
+                    host = self._host()
                     return self._send(302, b"", "text/plain", {"Location": f"https://{host}{'' if tls == 443 else ':%d' % tls}/film"})
                 if path.startswith("/join"):                  # the old name: links and QR codes printed before 0.20 keep working
                     return self._send(302, b"", "text/plain", {"Location": "/film"})
@@ -346,7 +353,7 @@ def make_handler(app):
                     tls = getattr(app, "tls_port", None)
                     if not tls:
                         return self._send(404, {"error": "screens can't be shared here"})
-                    host = (self.headers.get("Host") or "host.local").split(":")[0]
+                    host = self._host()
                     return self._send(302, b"", "text/plain", {"Location": f"https://{host}{'' if tls == 443 else ':%d' % tls}/share"})
                 with open(os.path.join(UI_DIR, "share.html"), "rb") as fh:
                     return self._send(200, fh.read(), "text/html; charset=utf-8")
@@ -413,13 +420,16 @@ def make_handler(app):
                 web = getattr(app, "public_port", None) or port
                 tls = getattr(app, "tls_port", None)
                 cq = f"?code={code}" if code else ""
+                from_room = urllib.parse.urlsplit(self.headers.get("Referer") or "").path in ("/", "/index.html")       # only the control room is shown the viewing code
+                vcode = "" if self._tls() or not from_room or app.s.get("view_access") != "code" else (app.s.get("view_code") or "")   # Viewing "Open with a code": the QR carries it
+                vq = (("&" if cq else "?") + f"vcode={vcode}") if vcode else ""
+                wq = f"?code={vcode}" if vcode else ""
                 nets = []
                 for n in net.networks():                                        # one entry per network the Pi is on: the iPad shows a QR for each
                     ip = n["ip"]
-                    host = "host.local" if ip.startswith("192.168.8.") and web == 80 else ip   # the router's name works on the the rig's router only
-                    base = f"http://{host}" + ("" if web == 80 else f":{web}")
-                    nets.append({"name": n["name"], "ip": ip, "video": f"{base}/video{cq}", "watch": f"http://{ip}" + ("" if web == 80 else f":{web}") + "/watch",
-                                 "join": (f"https://{host}" + ("" if tls == 443 else f":{tls}") + f"/film{cq}") if tls else ""})
+                    base = f"http://{ip}" + ("" if web == 80 else f":{web}")             # always the real address of that network, never a name
+                    nets.append({"name": n["name"], "ip": ip, "video": f"{base}/video{cq}{vq}", "watch": f"{base}/watch{wq}",
+                                 "join": (f"https://{ip}" + ("" if tls == 443 else f":{tls}") + f"/film{cq}") if tls else ""})
                 return self._send(200, {"networks": nets, "watch": watch, "video": [u[:-6] + "/video" + (f"?code={code}" if code else "") for u in watch if u.endswith("/watch")],
                                         "join": [u + (f"?code={code}" if code else "") for u in joins],
                                         "webrtc": "webrtc" in (getattr(app.engine, "sinks", None) or {}),

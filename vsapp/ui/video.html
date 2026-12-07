@@ -65,6 +65,7 @@ function here(u, path, code) {                  // keep the address this page wa
   return x.toString();
 }
 let addr = null, lastCode = "", access = null;
+const vcode = new URLSearchParams(location.search).get("vcode") || "";      // the QR carries the viewing code when Viewing is "Open with a code"
 // Share your screen (2026-11-22): computers only. On https the browser says whether it can; on the show's plain http it can't say, so a
 // computer is told apart from a phone or tablet by what it is (an iPad calls itself a Mac, but has a touch screen).
 const ua = navigator.userAgent, desktop = !/Android|iPhone|iPad|iPod|Mobile/i.test(ua) && !(/Macintosh/.test(ua) && navigator.maxTouchPoints > 1);
@@ -103,12 +104,13 @@ function open_(code) {
     if (acc.watch === "off") $("watch").querySelector("small").textContent = "not open online: watch on the show Wi-Fi";
     else { $("watch").href = withName(location.origin + "/watch" + (code ? "?code=" + encodeURIComponent(code) : "")); $("watch").classList.remove("off"); }
   }
-  else if (r.watch && r.watch.length) { $("watch").href = withName(here(r.watch[0], "/watch", code)); $("watch").classList.remove("off"); }
+  else if (r.watch && r.watch.length) { $("watch").href = withName(here(r.watch[0], "/watch", vcode || code)); $("watch").classList.remove("off"); }
 }
 // Share QR: a big code of the link this page was given (the show code kept, this guest's own name left out), for the next person to scan.
 function shareLink(code) {
   const x = new URL(location.origin + location.pathname);
-  if (code) x.search = "?code=" + encodeURIComponent(code);
+  if (code) x.search = "?code=" + encodeURIComponent(code) + (vcode ? "&vcode=" + encodeURIComponent(vcode) : "");
+  else if (vcode) x.search = "?vcode=" + encodeURIComponent(vcode);
   return x.toString();
 }
 function showQr(url) {

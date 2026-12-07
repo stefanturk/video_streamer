@@ -646,9 +646,8 @@ class App:
         web = getattr(self, "public_port", None) or getattr(self, "http_port", None) or 9200
         suffix = "" if web == 80 else f":{web}"
         out = [f"http://{ip}{suffix}" for ip in net.local_ips()]          # just the addresses: this runs under the app's lock, so no nmcli name lookups
-        for name in ("host.local", f"{self.host_name}.local" if self.host_name else ""):
-            if name:
-                out.append(f"http://{name}{suffix}")
+        if self.host_name:                                              # this machine's own .local name (a phone that is told it by a QR keeps using the numbers)
+            out.append(f"http://{self.host_name}.local{suffix}")
         self._addr_cache = (now, out)
         return list(out)
 

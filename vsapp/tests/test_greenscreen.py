@@ -95,6 +95,46 @@ class FfmpegTests(unittest.TestCase):
         self.assertGreater(st.a_filled, 0)                          # the silent stretch was filled, not frozen
 
 
+@unittest.skipUnless(FFMPEG, "needs ffmpeg")
+class FadeTests(unittest.TestCase):
+    def test_a_fade_starts_on_the_outgoing_camera_and_ends_on_the_new_one_without_a_restart(self):
+        d = tempfile.mkdtemp(); self.addCleanup(shutil.rmtree, d)
+        def make(name, colour):
+            p = os.path.join(d, name)
+            subprocess.run([FFMPEG, "-v", "error", "-y", "-f", "lavfi", "-i", f"color={colour}:s=640x360:r=30,noise=alls=15:allf=t", "-t", "7", "-c:v", "libx264", "-g", "15",
+                            "-bf", "0", "-b:v", "3M", "-pix_fmt", "yuv420p", "-f", "mpegts", p], check=True, stdin=subprocess.DEVNULL)
+            from vsswitch.core import Splitter
+            sp = Splitter()
+            with open(p, "rb") as fh:
+                return [f for f in sp.feed(fh.read()) + sp.flush() if f.pts is not None]
+        new, old = make("new.ts", "blue"), make("old.ts", "red")
+        got = []
+        st = LogoStage(FFMPEG, None, got.append, encoder="libx264", fade=True, black_key=lambda: make_black_key(FFMPEG, "libx264"))
+        st.start(); self.addCleanup(st.close)
+        for i, f in enumerate(new):
+            if i == 90:
+                st.aux_changed()
+                for fr in old[60:90]:                                   # the outgoing camera's last frames, from a keyframe (every 15th)
+                    st.feed_aux(fr)
+                st.start_fade(1.0)
+            st.write(b"".join(f.psi + f.packets), f.pts, f.key)
+            if i >= 90:
+                st.feed_aux(old[(i - 90 + 90) % len(old)])
+            time.sleep(1 / 30)
+        time.sleep(2.0)
+        out = os.path.join(d, "out.ts")
+        with open(out, "wb") as fh:
+            fh.write(b"".join(got))
+        r = subprocess.run([FFMPEG, "-v", "error", "-i", out, "-vf", "crop=40:40:20:20,format=rgb24,scale=1:1", "-f", "rawvideo", "-"], capture_output=True, check=True, stdin=subprocess.DEVNULL)
+        px = [r.stdout[i:i + 3] for i in range(0, len(r.stdout), 3)]
+        redness = [p[0] - p[2] for p in px]                              # red minus blue: +big = outgoing, -big = new
+        self.assertGreater(len(px), 150)
+        self.assertLess(max(redness[:40]), -60)                         # before the cut: the new (blue) camera
+        self.assertGreater(max(redness), -20)                           # during the fade the outgoing red shows through
+        self.assertLess(max(redness[-30:]), -60)                        # afterwards the new camera alone
+        self.assertEqual(0, st.restarts)
+
+
 class EngineTests(unittest.TestCase):
     CFG = {"on": True, "camera": "cam", "bg_source": "bg", "bg_color": "0x203040", "key": "0x00FF00", "similarity": 0.2, "blend": 0.1}
 
@@ -110,6 +150,23 @@ class EngineTests(unittest.TestCase):
         e.set_greenscreen(dict(self.CFG, similarity=0.3)); self.assertIs(first, e.logo)           # a slider never restarts
         e.set_greenscreen(dict(self.CFG, bg_source=None)); self.assertIsNot(first, e.logo)         # a flat colour instead of a source does (the graph differs)
         self.assertFalse(e.logo.aux)
+
+    def test_fade_builds_the_stage_once_and_a_cut_starts_the_outgoing_camera_on_the_second_input(self):
+        from vsapp.engine import Engine
+        e = Engine("ffmpeg", hls_ffmpeg="/no/such/ffmpeg")
+        e.set_fade(True); self.addCleanup(lambda: e.logo and e.logo.close())
+        self.assertTrue(e.logo.fade); self.assertTrue(e.logo.aux)
+        first = e.logo
+        e.set_fade(False); e.set_fade(True); self.assertIs(first, e.logo)
+        got = []
+        first.start_fade = lambda s=1.0: got.append(s)
+        class F:                                                         # a keyframe-started group of frames of the camera being left
+            def __init__(self, key): self.key, self.pts, self.packets, self.psi = key, 1, [], []
+        e._gop["cam"] = [F(True), F(False)]
+        e._fade_from("cam")
+        self.assertEqual([1.0], got); self.assertEqual("cam", e._aux_override)
+        e._gop["cam2"] = [F(False)]; got.clear(); e._fade_from("cam2")      # no keyframe to start from: no fade, a plain cut
+        self.assertEqual([], got)
 
     def test_nothing_is_built_until_it_is_switched_on(self):
         from vsapp.engine import Engine

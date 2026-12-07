@@ -256,6 +256,7 @@ body{display:grid;grid-template-columns:clamp(150px,15vw,210px) minmax(0,1fr) cl
   <div class="slabel">Cameras</div>
   <div class="seg vert" id="ctl"><button data-v="manual">Manual</button><button data-v="auto">Auto</button><button data-v="smart" id="smartbtn">Smart</button></div>
   <div class="every" id="every"><button data-d="-1" aria-label="faster">−</button><b id="everytxt">every 6 s</b><button data-d="1" aria-label="slower">+</button></div>
+  <button class="btn" id="fadebtn" hidden title="Cuts crossfade from the camera you leave over about a second (stream only)">Fade cuts</button>
   <div class="slabel">Backdrop</div>
   <button class="btn" id="abbtn" title="Auto backdrop: the backdrop comes on by itself when the band goes quiet, like the lights' Auto Dim">Auto backdrop</button>
   <div class="slabel">Sound in</div>
@@ -1153,9 +1154,16 @@ function renderGreenscreen(){
   const b = $("#gson"); b.textContent = G.on ? "On" : "Off"; b.classList.toggle("on", !!G.on);
   $("#gsbgc").hidden = $("#gsbg").value !== "color";
 }
+function renderFade(){
+  const b = $("#fadebtn"), F = S.fade || {};
+  b.hidden = !F.available;                        // Mac only (the stage re-encodes the program)
+  b.classList.toggle("on", !!F.on);
+  if (!b.onclick) b.onclick = () => api("/api/fade", {on: !(S.fade || {}).on}).catch(() => toast("Fade is not available here"));
+}
 function render(){
   if (!S) return;
   const d = S.director || {};
+  renderFade();
   renderLooks();
   renderGreenscreen();
   // top bar

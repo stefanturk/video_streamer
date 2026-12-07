@@ -25,8 +25,8 @@ class LooksTextTests(unittest.TestCase):
         self.assertEqual(b"cblend@neon -1 enable 1\n", on[-1]); self.assertEqual(b"cblend@neon -1 enable 0\n", off[0])
 
     def test_a_crossfade_look_is_stepped_by_opacity_and_never_asks_for_exactly_one(self):
-        self.assertEqual(b"cblend@echo_x -1 all_opacity 0.000\n", looks.step_command("echo", 0))
-        self.assertEqual(b"cblend@echo_x -1 all_opacity 0.999\n", looks.step_command("echo", looks.CURVE_S / 2))
+        self.assertEqual(b"cblend@echo_x -1 all_opacity 0.999\n", looks.step_command("echo", 0))            # plain picture at the start
+        self.assertEqual(b"cblend@echo_x -1 all_opacity 0.000\n", looks.step_command("echo", looks.CURVE_S / 2))   # the effect at full strength in the middle
         self.assertIsNone(looks.step_command("cycle", 1)); self.assertIsNone(looks.step_command("warp", 1))      # steady / formula-driven
 
     def test_warp_is_told_when_its_curve_began(self):

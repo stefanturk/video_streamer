@@ -307,7 +307,7 @@ class App:
             s["watch_access"] = "code"
         return s
 
-    HEALTH_EVENTS = {"show": "SHOW", "corner_logo": "LOGO", "look": "LOOK", "greenscreen": "GREEN", "cut": "CUT", "mode": "MODE", "usb": "USB", "guest": "GUEST", "backdrop": "BACKDROP", "sound_pause": "SOUND"}
+    HEALTH_EVENTS = {"show": "SHOW", "corner_logo": "LOGO", "look": "LOOK", "greenscreen": "GREEN", "fade": "FADE", "cut": "CUT", "mode": "MODE", "usb": "USB", "guest": "GUEST", "backdrop": "BACKDROP", "sound_pause": "SOUND"}
 
     def log(self, ev: str, **kw):
         """Show log: one JSON line per event (cuts, holds, show start/stop). Debugging now, an edit list later. The ones that explain a
@@ -3679,6 +3679,18 @@ class App:
                 fn({"on": on, "camera": cam, "bg_source": None if bg == "color" else bg, "bg_color": bgc, "key": key, "similarity": sim, "blend": blend})
             self.changed.notify_all()
 
+    def set_fade(self, on: bool):
+        """Fade cuts: every cut crossfades from the outgoing camera over about a second (stream only, Mac only; off when the app starts)."""
+        if not self.looks_ok:
+            raise ValueError("fade is not available on this machine")
+        with self.lock:
+            self._fade_on = bool(on)
+            self.log("fade", on=bool(on))
+            fn = getattr(self.engine, "set_fade", None)
+            if fn is not None:
+                fn(bool(on))
+            self.changed.notify_all()
+
     def set_look(self, look_id: Optional[str]):
         """The Looks row on the director page: one live effect on the stream (never on recordings), or None for none."""
         if not self.looks_ok:
@@ -3859,6 +3871,7 @@ class App:
                     "auto_backdrop": bool(self.s.get("auto_backdrop", True)), "hdmi_force": bool(self.s.get("hdmi_force", False)), "hdmi_mode": self.hdmi_mode(),
                     "corner_logo": {"available": self.corner_logo() is not None, "on": self.logo_on()},
                     "greenscreen": self.greenscreen_state(),
+                    "fade": {"available": self.looks_ok, "on": bool(getattr(self, "_fade_on", False))},
                     "looks": {"available": self.looks_ok, "items": looks_mod.public(), "curve_s": looks_mod.CURVE_S,
                               "on": (getattr(self.engine, "look_status", lambda: None)() if self.looks_ok else None)},
                     "view_access": self.s.get("view_access", "open"), "view_code": self.s.get("view_code") or "", "watch_access": self.s.get("watch_access", "off"), "internet": self.internet(), "watchers": self.watchers(), "sound": self._sound_state(), "audio_check": self._safe(self.audio_check), "activity": self._safe(self.activity_view),

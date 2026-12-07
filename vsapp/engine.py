@@ -469,6 +469,10 @@ class Engine:
         self._logo_want = (None, None)               # the corner logo asked for (path, width)
         self.looks_armed = False                     # a look has been used: the stage stays in the path for the rest of the run
         self.gs_cfg: Optional[dict] = None           # green screen: {"on", "camera", "bg_source"|None, "bg_color", "key", "similarity", "blend"} (None: never used)
+        self.fade_on = False                         # Fade cuts: a cut crossfades from the outgoing camera over ~1 s (Mac only)
+        self.fade_armed = False                      # the stage has been built with the crossfade: it stays for the run
+        self._gop: Dict[str, list] = {}              # per source, its frames since its last keyframe (what a fade starts the outgoing camera from)
+        self._aux_override: Optional[str] = None     # the outgoing camera, while it is the second input
         self._gs_armed = False                       # the stage has been built with the green screen: it stays for the run
         self.aux_name: Optional[str] = None          # the source whose frames are also copied to the stage's second input (the green screen's background)
         self._black = None
@@ -514,6 +518,33 @@ class Engine:
             lg.set_key_params(cfg["key"], cfg["similarity"], cfg["blend"])
         self._gs_follow()
 
+    def set_fade(self, on: bool):
+        """Fade cuts on/off. The first time it is switched on the stage is built with the crossfade (one restart); it stays for the run."""
+        self.fade_on = bool(on)
+        if on and not self.fade_armed:
+            self.fade_armed = True
+            self._sync_stage()
+
+    def _fade_from(self, outgoing: str):
+        """The switcher has just cut away from `outgoing`: start that camera on the stage's second input from its last keyframe (so the crossfade has picture
+        at once), then step the crossfade down over a second."""
+        lg = self.logo
+        if lg is None or not lg.fade:
+            return
+        frames = list(self._gop.get(outgoing) or [])
+        if not frames or not frames[0].key:
+            return
+        self._aux_override = outgoing
+        lg.aux_changed()
+        for fr in frames:
+            lg.feed_aux(fr)
+        lg.start_fade(1.0)
+        def restore():
+            if self._aux_override == outgoing:
+                self._aux_override = None
+                lg.aux_changed()
+        threading.Timer(1.3, restore).start()
+
     def _gs_follow(self):
         c, lg = self.gs_cfg, self.logo
         if lg is None or not c or not lg.gs:
@@ -529,20 +560,20 @@ class Engine:
         gs = self._gs_build() if (self.gs_cfg and (self.gs_cfg.get("on") or self._gs_armed)) else None
         if gs:
             self._gs_armed = True
-        key = (path, width, self.looks_armed, gs["bg"] if gs else None)
+        key = (path, width, self.looks_armed, gs["bg"] if gs else None, self.fade_armed)
         if key == self._logo_key:
             return
         old, self.logo, self._logo_key = self.logo, None, None
         keep_look = old.look if old is not None and old.look_on else None
         if old is not None:
             old.close()
-        if path or self.looks_armed or gs:
+        if path or self.looks_armed or gs or self.fade_armed:
             def black():
                 if self._black is None:
                     self._black = make_black_key(self.pull_ffmpeg)
                 return self._black
             st = LogoStage(self.pull_ffmpeg, path, self._emit_mux, width=width, log=self.log,
-                           looks_size=LOOKS_SIZE if self.looks_armed else None, gs=gs, black_key=black)
+                           looks_size=LOOKS_SIZE if self.looks_armed else None, gs=gs, black_key=black, fade=self.fade_armed)
             self.logo, self._logo_key = st, key
             if keep_look and self.looks_armed:
                 st.set_look(keep_look)
@@ -744,11 +775,21 @@ class Engine:
             gc.add(time.monotonic())
             if f.key and (self.sources.get(name) or {}).get("kind") in ("usb", "screen"):     # their tile photo is made here
                 self.last_key[name] = b"".join(f.psi + f.packets)
+            if self.fade_armed:
+                g = self._gop.get(name)
+                if f.key or g is None:
+                    g = self._gop[name] = []
+                if len(g) < 240:
+                    g.append(f)
             with self.lock:
                 self.sw.lead_s = self._mux_lead_s()
+                before = self.sw.current
                 pkts = self.sw.on_frame(name, f)
-            if name == self.aux_name and self.logo is not None:
-                self.logo.feed_aux(f)                        # the green screen's background: a copy, the switcher is not involved
+                after = self.sw.current
+            if self.fade_on and before and after and after != before and pkts:
+                self._fade_from(before)
+            if name == (self._aux_override or self.aux_name) and self.logo is not None:
+                self.logo.feed_aux(f)                        # the green screen's background / the outgoing camera: a copy, the switcher is not involved
             if pkts:
                 data = b"".join(pkts)
                 self._logo_follow()

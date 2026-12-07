@@ -46,9 +46,9 @@ def public() -> List[dict]:
 
 
 def _crossfade(i: str, o: str, name: str, fx: str) -> str:
-    """The plain picture [i] against the same picture through `fx`, mixed by blend@<name>_x (opacity 0 = plain)."""
+    """The plain picture [i] against the same picture through `fx`, mixed by blend@<name>_x (blend's all_opacity is the weight of its FIRST input, the plain picture: 0.999 = plain, 0 = the effect)."""
     return (f"[{i}]split[{name}_a][{name}_b];[{name}_b]{fx}[{name}_e];"
-            f"[{name}_a][{name}_e]blend@{name}_x=all_mode=normal:all_opacity=0:enable=0[{o}]")
+            f"[{name}_a][{name}_e]blend@{name}_x=all_mode=normal:all_opacity=0.999:enable=0[{o}]")
 
 
 def looks_graph(src: str, out: str, size: Tuple[int, int] = SIZES["1080p"]) -> str:
@@ -112,8 +112,9 @@ def off_commands(look_id: str) -> List[bytes]:
 
 
 def step_command(look_id: str, elapsed: float) -> Optional[bytes]:
-    """The opacity of a crossfading curve look `elapsed` seconds in; None for looks that are not stepped."""
+    """The opacity of a crossfading curve look `elapsed` seconds in; None for looks that are not stepped. It is the weight of the PLAIN picture (first input of the
+    blend): 1 - the curve, so the effect is full strength at the middle of the curve (checked with ffmpeg: all_opacity 0.2 on white over black = 20% white)."""
     l = BY_ID[look_id]
     if l["kind"] != "curve" or look_id == "warp":
         return None
-    return _line(l["show"], "all_opacity", "%.3f" % min(MAX_OPACITY, bump(elapsed)))
+    return _line(l["show"], "all_opacity", "%.3f" % min(MAX_OPACITY, 1.0 - bump(elapsed)))

@@ -44,7 +44,8 @@ def encoder_args(encoder: str, rate: str = "8M") -> List[str]:
 
 
 def logo_cmd(ffmpeg: str, video_fd: int, logo: Optional[str], width: int = LOGO_WIDTH["1080p"], encoder: Optional[str] = None,
-             rate: str = "8M", looks_size: Optional[tuple] = None, gs: Optional[dict] = None, aux_fd: Optional[int] = None) -> List[str]:
+             rate: str = "8M", looks_size: Optional[tuple] = None, gs: Optional[dict] = None, aux_fd: Optional[int] = None,
+             fade: bool = False) -> List[str]:
     """ffmpeg argv: the program TS from fd `video_fd`, then (in this order) green screen (`gs`: {"bg": "aux"|"0xRRGGBB", "key", "similarity", "blend"}; "aux" is a second
     TS on fd `aux_fd`), the looks (if `looks_size` is given: all off until told) and the logo (if there is one: disabled until told), the TS back out on stdout.
     No `-fflags nobuffer`: with it the overlay stopped after the first second of picture (checked with ffmpeg 8 on the Mac).
@@ -58,11 +59,18 @@ def logo_cmd(ffmpeg: str, video_fd: int, logo: Optional[str], width: int = LOGO_
     inputs = ["-f", "mpegts", "-i", f"/dev/fd/{video_fd}"]
     n_in = 1
     probe = ["-fflags", "+genpts", "-probesize", "32768", "-analyzeduration", "0"]
-    aux = bool(gs) and gs.get("bg") == "aux" and aux_fd is not None
+    gs_aux = bool(gs) and gs.get("bg") == "aux"
+    aux = (gs_aux or fade) and aux_fd is not None
+    if aux:
+        inputs += probe + ["-f", "mpegts", "-i", f"/dev/fd/{aux_fd}"]; n_in = 2
+        if gs_aux and fade:
+            parts.append("[1:v]split[ax_g][ax_f]")               # both want the second picture: the background and the outgoing camera
+    gl, fl = ("ax_g", "ax_f") if (gs_aux and fade) else ("1:v", "1:v")
     if gs:
-        if aux:
-            inputs += probe + ["-f", "mpegts", "-i", f"/dev/fd/{aux_fd}"]; n_in = 2
-        parts.append(gsm.gs_graph(last, "gs", gs.get("bg", "0x203040"), gs.get("key", "0x00FF00"), gs.get("similarity", 0.2), gs.get("blend", 0.1), aux_idx=1)); last = "gs"
+        parts.append(gsm.gs_graph(last, "gs", gs.get("bg", "0x203040"), gs.get("key", "0x00FF00"), gs.get("similarity", 0.2), gs.get("blend", 0.1), aux_label=gl)); last = "gs"
+    if fade and aux:
+        # the new picture (first input; blend's all_opacity is ITS weight) against the outgoing camera (second input): the stage steps it from 0 (all outgoing) to 1 over ~1 s after a cut; off, the picture passes untouched
+        parts.append(f"[{fl}][{last}]scale2ref=flags=bilinear[fd_x][fd_p];[fd_p][fd_x]blend@fade=all_mode=normal:all_opacity=0:enable=0[fd]"); last = "fd"
     if looks_size:
         parts.append(looks_graph(last, "lk", looks_size)); last = "lk"
     if logo:
@@ -73,7 +81,7 @@ def logo_cmd(ffmpeg: str, video_fd: int, logo: Optional[str], width: int = LOGO_
     else:
         parts.append(f"[{last}]null[o]")
     graph = ";".join(parts)
-    fast = bool(looks_size) or bool(gs)
+    fast = bool(looks_size) or bool(gs) or bool(fade)
     return ([ffmpeg, "-hide_banner", "-loglevel", "error"] + (["-stats_period", "0.02"] if fast else []) + (["-copyts"] if aux else []) +
             probe + inputs +
             ["-filter_complex", graph, "-map", "[o]"] + encoder_args(encoder or default_encoder(), rate) +
@@ -101,12 +109,15 @@ class LogoStage:   # also the home of the looks (vsapp/looks.py): the stage's na
 
     def __init__(self, ffmpeg: str, logo: str, out: Callable[[bytes], None], width: int = LOGO_WIDTH["1080p"], encoder: Optional[str] = None,
                  window_s: float = 6.0, min_in_bytes: int = 300_000, log: Callable = lambda *a: None,
-                 looks_size: Optional[tuple] = None, gs: Optional[dict] = None, black_key: Optional[Callable] = None):
+                 looks_size: Optional[tuple] = None, gs: Optional[dict] = None, black_key: Optional[Callable] = None, fade: bool = False):
         self.ffmpeg, self.logo, self.out, self.width, self.encoder = ffmpeg, logo, out, width, encoder
         self.looks_size = looks_size                   # (w, h) when the looks are in the graph (Mac), else None
         self.gs = gs                                   # green screen in the graph: {"bg": "aux"|"0xRRGGBB", "key", "similarity", "blend"} (Mac), else None
-        self.aux = bool(gs) and gs.get("bg") == "aux"  # a second picture input: the background source's frames, re-stamped to the program's clock
-        self.gap_s = 0.05 if (looks_size or gs) else 0.25      # between typed commands (see logo_cmd: -stats_period)
+        self.fade = bool(fade)                         # the crossfade is in the graph: the outgoing camera comes in on the second input
+        self.aux = (bool(gs) and gs.get("bg") == "aux") or self.fade  # a second picture input: a source's frames, re-stamped to the program's clock
+        self._fade_t0: Optional[float] = None
+        self._fade_secs = 1.0
+        self.gap_s = 0.05 if (looks_size or gs or fade) else 0.25      # between typed commands (see logo_cmd: -stats_period)
         self.key_on = False                            # the key is switched on in ffmpeg (the green camera is on air and green screen is on)
         self._black_key = black_key                    # () -> a Frame: a black keyframe to hold the second input open until its source sends one
         self.qa: "queue.Queue" = queue.Queue(maxsize=200)
@@ -271,7 +282,7 @@ class LogoStage:   # also the home of the looks (vsapp/looks.py): the stage's na
                         break
             try:
                 self.proc = subprocess.Popen(logo_cmd(self.ffmpeg, r, self.logo, self.width, self.encoder, looks_size=self.looks_size,
-                                                       gs=self.gs, aux_fd=ar), stdin=subprocess.PIPE,
+                                                       gs=self.gs, aux_fd=ar, fade=self.fade), stdin=subprocess.PIPE,
                                              stdout=subprocess.PIPE, stderr=subprocess.PIPE, pass_fds=(r,) if ar is None else (r, ar))
             except OSError:
                 for fd in (r, w, ar, aw):
@@ -350,6 +361,21 @@ class LogoStage:   # also the home of the looks (vsapp/looks.py): the stage's na
         self.gs.update(key=key, similarity=similarity, blend=blend)
         for c in gsm.param_commands(key, similarity, blend):
             self.cmds.put(c)
+
+    def aux_changed(self):
+        """The second input's source changed: its next keyframe starts a new stretch (re-stamped afresh)."""
+        with self._alock:
+            self._a_need = True
+
+    def start_fade(self, seconds: float = 1.0):
+        """After a cut: the outgoing camera (on the second input) is over the new one and fades away over `seconds`. A fade in progress begins again."""
+        if not self.fade:
+            return
+        self._fade_secs = seconds
+        again = self._fade_t0 is not None
+        self._fade_t0 = time.monotonic()
+        if not again:
+            self.cmds.put(b"cblend@fade -1 all_opacity 0\n"); self.cmds.put(b"cblend@fade -1 enable 1\n")
 
     def feed_aux(self, frame):
         """One frame of the background source (a vsswitch Frame). It is re-stamped to the program's clock + 0.2 s (like the switcher's rebase: two live
@@ -472,6 +498,14 @@ class LogoStage:   # also the home of the looks (vsapp/looks.py): the stage's na
         frame-exact commands go first), then switches the look off when its curve has run."""
         from .looks import BY_ID, CURVE_S, STEP_S, step_command
         while not self.stop.wait(STEP_S):
+            f0 = self._fade_t0
+            if f0 is not None:                                  # the crossfade after a cut
+                x = time.monotonic() - f0
+                if x >= self._fade_secs:
+                    self._fade_t0 = None
+                    self.cmds.put(b"cblend@fade -1 all_opacity 0.999\n"); self.cmds.put(b"cblend@fade -1 enable 0\n")
+                elif self.cmds.empty():
+                    self.cmds.put(("cblend@fade -1 all_opacity %.3f\n" % min(0.999, max(0.0, x / self._fade_secs))).encode())
             with self._lock:
                 l = self.look
                 if not l or not self.look_on or BY_ID[l]["kind"] != "curve":

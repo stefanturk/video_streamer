@@ -31,11 +31,11 @@ def clamp(v, lo: float, hi: float) -> float:
     return min(hi, max(lo, v))
 
 
-def gs_graph(src: str, out: str, bg: str, key: str = "0x00FF00", similarity: float = 0.2, blend: float = 0.1, aux_idx: int = 1) -> str:
+def gs_graph(src: str, out: str, bg: str, key: str = "0x00FF00", similarity: float = 0.2, blend: float = 0.1, aux_idx: int = 1, aux_label: str = "") -> str:
     """Chain from the label `src` to `out`. `bg` = "aux" (the second input, input number `aux_idx`) or "0xRRGGBB" (a flat colour). Everything is scaled to the picture's own size."""
     # scale2ref hands its reference back as its second output: that copy of the program is what the mask is laid over (no unused output, no nullsink)
     if bg == "aux":
-        bgpart = f"[{aux_idx}:v][gs_r]scale2ref=flags=bilinear[gs_bg][gs_a]"
+        bgpart = f"[{aux_label or str(aux_idx) + ':v'}][gs_r]scale2ref=flags=bilinear[gs_bg][gs_a]"
     else:
         bgpart = f"color=c={bg}:r=30[gs_c];[gs_c][gs_r]scale2ref=flags=bilinear[gs_bg][gs_a]"
     return (f"[{src}]split[gs_b][gs_r];"

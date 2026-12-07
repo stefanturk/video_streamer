@@ -269,10 +269,10 @@ class ServerTests(unittest.TestCase):
         self.assertIn({"cmd": "crop", "x": 0.7, "y": 0.2, "scale": 1.0, "ramp_s": 1.5}, r["commands"])
 
     def test_the_qr_link_carries_the_film_code(self):
-        self.app.join_urls = ["https://host.local/film"]
-        self.assertEqual(["https://host.local/film"], self.js("/api/addresses")[1]["join"])
+        self.app.join_urls = ["https://192.168.8.161/film"]
+        self.assertEqual(["https://192.168.8.161/film"], self.js("/api/addresses")[1]["join"])
         self.js("/api/film_code", {"on": True}); c = self.js("/state")[1]["film_code"]
-        self.assertEqual([f"https://host.local/film?code={c}"], self.js("/api/addresses")[1]["join"])
+        self.assertEqual([f"https://192.168.8.161/film?code={c}"], self.js("/api/addresses")[1]["join"])
 
     def test_the_film_code_cannot_be_dodged_by_using_the_plain_http_door(self):
         self.js("/api/film_code", {"on": True}); c = self.js("/state")[1]["film_code"]
@@ -652,8 +652,8 @@ class ServerTests(unittest.TestCase):
 
     def test_addresses_have_no_join_link_until_guests_can_join(self):
         self.assertEqual([], self.js("/api/addresses")[1]["join"])
-        self.app.join_urls = ["https://host.local/film"]
-        self.assertEqual(["https://host.local/film"], self.js("/api/addresses")[1]["join"])
+        self.app.join_urls = ["https://192.168.8.161/film"]
+        self.assertEqual(["https://192.168.8.161/film"], self.js("/api/addresses")[1]["join"])
 
     def test_addresses_say_webrtc_when_the_engine_feeds_mediamtx(self):
         self.eng.sinks = {"webrtc": object()}
@@ -784,7 +784,7 @@ class JoinServerTests(unittest.TestCase):
     def test_the_film_page_is_served_over_https(self):
         code, body = self.call("/film")
         self.assertEqual(200, code); self.assertIn(b"Feature me", body)
-        self.assertIn(b"film", body.lower()); self.assertNotIn(b"host.local join", body)
+        self.assertIn(b"film", body.lower()); self.assertNotIn(b"lan join", body)
 
     def test_the_share_page_is_served_over_https(self):
         code, body = self.call("/share")
@@ -858,7 +858,7 @@ class JoinServerTests(unittest.TestCase):
 
     def test_the_guest_door_never_hands_out_the_show_code(self):
         self.app.s["film_code"] = "ilovetone"
-        self.app.join_urls = ["https://host.local/film"]
+        self.app.join_urls = ["https://192.168.8.161/film"]
         code, body = self.call("/api/addresses")
         self.assertEqual(200, code)
         self.assertNotIn(b"ilovetone", body); self.assertNotIn(b"code=", body)             # the code is typed in by a friend, not served to strangers
@@ -1008,11 +1008,11 @@ class JoinServerTests(unittest.TestCase):
         self.assertEqual(403, self.tunnel("/api/watch/hello", json.dumps({"id": "w-cccc3333", "name": "Cy"}).encode())[0])
 
     def test_addresses_through_the_tunnel_are_relative_and_say_nothing_about_the_lan(self):
-        self.open_public(); self.app.join_urls = ["https://host.local/film"]
+        self.open_public(); self.app.join_urls = ["https://192.168.8.161/film"]
         code, body = self.tunnel("/api/addresses")
         self.assertEqual(200, code)
         r = json.loads(body); text = body.decode()
-        self.assertNotIn("192.168", text); self.assertNotIn("host.local", text); self.assertNotIn("ilovetone", text)
+        self.assertNotIn("192.168", text); self.assertNotIn(".lan", text); self.assertNotIn("ilovetone", text)
         self.assertNotIn("filming", r); self.assertEqual(["/film"], r["join"]); self.assertEqual(["/video"], r["video"])
 
     def test_a_video_sent_through_the_tunnel_is_small_and_one_on_the_wifi_is_not(self):

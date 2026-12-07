@@ -8,5 +8,5 @@ ingress:
   - hostname: __HOSTNAME__
     service: https://localhost:443
     originRequest:
-      noTLSVerify: true          # our own certificate (host.local); the public side has Cloudflare's real one
+      noTLSVerify: true          # our own certificate (a self-signed one); the public side has Cloudflare's real one
   - service: http_status:404

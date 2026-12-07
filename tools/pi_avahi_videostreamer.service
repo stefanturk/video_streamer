@@ -1,6 +1,6 @@
 <?xml version="1.0" standalone='no'?>
 <!DOCTYPE service-group SYSTEM "avahi-service.dtd">
-<!-- The Pi's own announcement, so camera phones find it on any network (where host.local does not resolve). Installed by
+<!-- The Pi's own announcement, so camera phones find it on any network (where no name resolves). Installed by
      tools/pi_install.sh to /etc/avahi/services/videostreamer.service; avahi reads it by itself. Name, type and port are what the
      phone app looks for (app/.../hub/ControlRoomLogic.kt NSD_TYPE, NSD_PREFIX, HUB_PORT): tools/tests/test_discovery.py. -->
 <service-group>

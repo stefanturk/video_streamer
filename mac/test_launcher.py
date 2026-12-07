@@ -45,11 +45,18 @@ class T(unittest.TestCase):
         self.assertEqual(env["PATH"].split(":")[:2], ["/E/bin", "/opt/homebrew/bin"])
         self.assertTrue(env["PATH"].endswith("/usr/bin"))
 
-    def test_start_page_finds_the_video_pi_only(self):
-        s = launcher.make_start(lambda: (True, "x"), opener=opener_for({"http://host.local/state": VIDEO}))
-        self.assertEqual(s.look()["found"], "http://host.local")
-        s = launcher.make_start(lambda: (True, "x"), opener=opener_for({"http://host.local/state": LIGHTS}))
-        self.assertIsNone(s.look()["found"])
+    def test_start_page_finds_the_saved_pi_and_only_a_video_one(self):
+        import tempfile
+        d = tempfile.mkdtemp(); os.environ["VIDEO_STREAMER_DATA"] = d
+        try:
+            s = launcher.make_start(lambda: (True, "x"), opener=opener_for({"http://192.0.2.10/state": VIDEO}))
+            self.assertIsNone(s.look()["found"])                       # no Pi saved and no built-in name: nothing to find
+            launcher._shared().save_memory(d, pi="http://192.0.2.10", last="pi")
+            self.assertEqual(s.look()["found"], "http://192.0.2.10")
+            s = launcher.make_start(lambda: (True, "x"), opener=opener_for({"http://192.0.2.10/state": LIGHTS}))
+            self.assertIsNone(s.look()["found"])
+        finally:
+            os.environ.pop("VIDEO_STREAMER_DATA", None)
 
     def test_run_here_starts_one_server_however_often_it_is_pressed(self):
         started = []

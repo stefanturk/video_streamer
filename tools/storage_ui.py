@@ -53,7 +53,7 @@ def main():
             pg = b.new_page(viewport={"width": 1180, "height": 820}); pg.goto(f"http://127.0.0.1:{P_SRV}/"); time.sleep(2)
             # top bar: no "the Video Streamer server / control room" text, no set-length control, and every button on ONE row at iPad widths
             body = pg.inner_text("body")
-            assert "control room" not in body and "host.local" not in pg.inner_text(".top") and "Set " not in body and "min left" not in body, "old top-bar text is back"
+            assert "control room" not in body and ".lan" not in pg.inner_text(".top") and "Set " not in body and "min left" not in body, "old top-bar text is back"
             for w in (1180, 1024, 820, 768):
                 pg.set_viewport_size({"width": w, "height": 820}); time.sleep(0.3)
                 ys = pg.eval_on_selector_all(".top > *:not([hidden]):not(.spacer)", "es => es.filter(e => e.offsetParent).map(e => Math.round(e.getBoundingClientRect().top))")

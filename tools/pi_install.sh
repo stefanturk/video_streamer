@@ -65,7 +65,7 @@ rm -rf /tmp/vsapp_new /tmp/vsapp_pi.tgz
 echo $HEAVY_SHA > ~/video_streamer/.heavy_sha
 cat > /tmp/video_streamer.service <<'UNIT'
 [Unit]
-Description=host.local (phones -> TVs switcher)
+Description=Video Streamer (phones -> TVs switcher)
 After=network-online.target stage_lighting.service
 Wants=network-online.target
 
@@ -101,7 +101,7 @@ if [ $SDS = 1 ]; then
   sed -i 's|^ExecStart=.*|& --store sd=http://127.0.0.1:9300,/home/stefan/vs_store/state/key --record-dir /home/stefan/vs_store/guests --record-allow-root --record-floor-gb 2|; s|^After=network-online.target stage_lighting.service|After=network-online.target stage_lighting.service video_helper_sd.service|' /tmp/video_streamer.service
   cat > /tmp/video_helper_sd.service <<'UNIT'
 [Unit]
-Description=host.local storage helper (SD card, tests only)
+Description=Video Streamer storage helper (SD card, tests only)
 After=network-online.target
 
 [Service]
@@ -129,7 +129,7 @@ if [ $DRV = 1 ]; then
   sed -i 's|^ExecStart=.*|& --drives --store pirecord=http://127.0.0.1:9301,/home/stefan/vs_store/state_pirecord/key --store guest=http://127.0.0.1:9302,/home/stefan/vs_store/state_guest/key|' /tmp/video_streamer.service
   cat > /tmp/video_helper_pirecord.service <<'UNIT'
 [Unit]
-Description=host.local storage helper (PI RECORD drive)
+Description=Video Streamer storage helper (PI RECORD drive)
 After=network-online.target
 
 [Service]
@@ -155,7 +155,7 @@ sudo install -m 644 /tmp/video_streamer.service /etc/systemd/system/video_stream
 if [ -x ~/video_streamer/tools/mediamtx/bin/mediamtx ]; then
 cat > /tmp/video_mediamtx.service <<'UNIT'
 [Unit]
-Description=host.local WebRTC preview (MediaMTX)
+Description=Video Streamer WebRTC preview (MediaMTX)
 After=network-online.target
 Wants=network-online.target
 
@@ -182,7 +182,7 @@ fi
 command -v v4l2-ctl >/dev/null 2>&1 || sudo apt-get install -y v4l-utils    # the USB cameras are read by v4l2-ctl (4 buffers, not ffmpeg's ~600 MB)
 sudo systemctl daemon-reload
 # The Pi announces itself (_videostreamer._tcp on 9200) so phones find it on any network; avahi picks the file up by itself.
-if [ -d /etc/avahi/services ]; then sudo install -m 644 ~/video_streamer/tools/pi_avahi_videostreamer.service /etc/avahi/services/videostreamer.service; else echo 'note: no avahi, phones need host.local or a typed address'; fi
+if [ -d /etc/avahi/services ]; then sudo install -m 644 ~/video_streamer/tools/pi_avahi_videostreamer.service /etc/avahi/services/videostreamer.service; else echo 'note: no avahi, phones need a typed address or the QR'; fi
 if [ -e /etc/systemd/system/video_mediamtx.service ]; then sudo systemctl enable video_mediamtx >/dev/null 2>&1; [ $START = 1 ] && sudo systemctl restart video_mediamtx; fi
 if [ $SDS = 1 ]; then
   sudo systemctl enable video_helper_sd >/dev/null 2>&1

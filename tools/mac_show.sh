@@ -35,8 +35,8 @@ fi
 
 cat <<MSG
 
-  host.local on this Mac
-  ---------------------
+  Video Streamer on this Mac
+  --------------------------
   Control room : http://localhost:9200        (other devices: $SERVER)
   Watch        : http://localhost:9200/watch
   Guests join  : https://$IP:9443/film     (tap through the certificate warning)

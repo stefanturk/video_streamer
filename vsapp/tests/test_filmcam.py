@@ -155,7 +155,7 @@ class GuestRelayTests(unittest.TestCase):
         self.assertIn("gen !== pubGen", body)
 
     def test_wifi_guests_never_ask(self):
-        for host in ("host.local", "192.168.8.161", "pi.local"):
+        for host in ("pi.lan", "192.168.8.161", "pi.local"):
             r = relay_run(host, self.OK)
             self.assertEqual(([], []), (r["servers"], r["fetched"]), host)
 

@@ -71,6 +71,16 @@ DEVICES = {"listed": True, "preferred": "", "cards": [
     {"name": "Scarlett 2i2 USB", "channels": 2, "preferred": False, "in_use": False}]}
 
 
+def studio(rev=3):
+    """A saved channel list in the layout these screens were first written against (show mix on 7+8, kick/snare on 9+10, drums tagged, instrument names):
+    the factory default is now the mixer's main mix, 1+2 (2026-12-06), so the tests that need the old layout say so."""
+    m = dict(am.defaults(), rev=rev)
+    m["roles"] = {"stream": [7, 8], "beat": [9, 10]}
+    m["groups"] = dict(m["groups"], drums=[20, 25, 26, 27, 28, 29, 30])
+    m["names"] = dict(m["names"], **{"11": "Guit1", "20": "Tom F", "25": "Kick", "26": "Snare"})
+    return m
+
+
 class Screen(unittest.TestCase):
     @classmethod
     def setUpClass(cls):
@@ -108,7 +118,7 @@ class Screen(unittest.TestCase):
         page.click("#ch " + sel)
 
     def test_three_closed_groups_with_their_counts_and_the_roles(self):
-        p = self.open()
+        p = self.open(m=studio())
         self.assertEqual(p.locator("#ch .chgrp span").all_inner_texts(), ["▸ Mixes (10)", "▸ Instruments (22)"])
         self.assertIn("Kick and Snare: beat detection · Drum: video angle choices", p.inner_text("#ch"))
         self.assertIn("Stream 7+8 · Kick/snare 9+10", p.inner_text("#ch .chroles"))
@@ -116,6 +126,10 @@ class Screen(unittest.TestCase):
         self.tap(p, "[data-grp=inputs]")
         self.assertEqual(p.locator("#ch .chrow").count(), 22)
         self.assertIn("Guit1", p.inner_text("#ch [data-ch='11']"))
+
+    def test_a_mixer_with_no_saved_list_shows_the_main_mix_as_the_stream(self):
+        p = self.open()                                                  # the factory default
+        self.assertIn("Stream 1+2 · Kick/snare 1+2", p.inner_text("#ch .chroles"))
 
     def test_a_tap_shows_the_buttons_and_move_comes_first(self):
         p = self.open()
@@ -125,7 +139,7 @@ class Screen(unittest.TestCase):
         self.assertEqual(self.srv(p)["saves"], [])                       # a tap alone never changes anything
 
     def test_moving_an_input_to_the_mixes(self):
-        p = self.open()
+        p = self.open(m=studio())
         self.tap(p, "[data-grp=inputs]")
         self.assertIn("DRUM", p.inner_text("#ch [data-ch='25']"))          # drums are a tag on the instrument now
         self.tap(p, ".chlist [data-ch='25'][data-group=inputs]")
@@ -139,7 +153,7 @@ class Screen(unittest.TestCase):
         self.assertIn("25 moved to Mixes", p.inner_text("#ch .chmsg"))
 
     def test_the_stream_cannot_be_moved_away(self):
-        p = self.open()
+        p = self.open(m=studio())
         self.tap(p, "[data-grp=mixes]")
         self.tap(p, "[data-ch='7']")
         self.tap(p, "[data-act=move]")
@@ -147,7 +161,7 @@ class Screen(unittest.TestCase):
         self.assertEqual(self.srv(p)["saves"], [])
 
     def test_stream_asks_first_and_sets_one_side(self):
-        p = self.open()
+        p = self.open(m=studio())
         p.evaluate("SRV.streamOk = false")
         self.tap(p, "[data-grp=mixes]")
         self.tap(p, "[data-ch='9']")

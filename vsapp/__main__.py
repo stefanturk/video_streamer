@@ -154,6 +154,7 @@ def main(argv=None):
         app.desk_names = read_names            # the desk's channel names for the WAVs (listen only)
     from .textlogo import make as _make_text_logo
     app.corner_logo_ok = not sys.platform.startswith("linux")     # the Pi: the corner logo overlay lags the show (program ffmpeg at a full core); the Mac keeps it
+    app.looks_ok = not sys.platform.startswith("linux")        # live picture effects: the Mac only (like the corner logo, they re-encode the program)
     app._sync_corner_logo()                      # a saved 'on' from before does nothing on the Pi
     app.make_text_logo = _make_text_logo         # a typed band without a logo gets its name as one (needs ffmpeg with drawtext)
     app.text_logos_check()                       # a made card with B-frames or the wrong size is made again

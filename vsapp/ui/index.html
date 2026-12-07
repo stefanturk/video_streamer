@@ -52,6 +52,10 @@ body{display:grid;grid-template-columns:clamp(150px,15vw,210px) minmax(0,1fr) cl
 .seg button{padding:0 13px;min-height:38px;border-radius:7px;color:var(--dim);font-weight:700;font-size:12px;letter-spacing:1px;text-transform:uppercase}
 .seg button.on{background:#e0e0e0;color:#080808}
 .seg button:disabled{opacity:.3}
+.looks{display:flex;flex-wrap:wrap;align-items:center;gap:6px;padding:6px 10px}
+.looks label{font-size:11px;letter-spacing:1px;text-transform:uppercase;color:var(--dim);margin-right:4px}
+.looks button{padding:0 12px;min-height:34px;border-radius:7px;border:1px solid #333;color:var(--dim);font-weight:700;font-size:12px}
+.looks button.on{background:#2e1a3a;border-color:#6a3a8a;color:#dcbcff}
 #modeseg button.on[data-m=stream]{background:#2f7a43;color:#fff}
 #modeseg button.on[data-m=record],#modeseg button.on[data-m=recordonly]{background:#c0282d;color:#fff}
 .btn.on{background:#3a2f00;border-color:#f5c400;color:#f5c400}
@@ -280,6 +284,8 @@ body{display:grid;grid-template-columns:clamp(150px,15vw,210px) minmax(0,1fr) cl
     <div class="zring" id="zring"></div>
   </div>
 </div>
+
+<div class="looks" id="looks" hidden></div>
 
 <div class="strip" id="strip"></div>
 
@@ -1101,9 +1107,20 @@ function paintAudioCheck(){
   el.hidden = false;
   el.innerHTML = ["desk", "sound"].filter(k => ac[k]).map(k => `<span class="${ac[k].ok ? "ok" : "bad"}">${ac[k].ok ? "✓ " : "⚠ "}${esc(ac[k].text)}</span>`).join("");
 }
+function renderLooks(){
+  const el = $("#looks"), L = S.looks || {};
+  el.hidden = !L.available;                       // Mac only: the effects re-encode the program
+  if (!L.available) return;
+  const key = (L.on || "") + "|" + (L.items || []).length;
+  if (el.dataset.key === key) return;
+  el.dataset.key = key;
+  el.innerHTML = `<label>Looks</label>` + (L.items || []).map(x => `<button data-id="${esc(x.id)}" class="${L.on === x.id ? "on" : ""}" title="${x.kind === "curve" ? "builds for " + L.curve_s + " s, then back to normal: tap again to restart" : "tap to turn on, tap again to turn off"}">${esc(x.name)}${L.on === x.id && x.kind === "curve" ? " ▸" : ""}</button>`).join("");
+  el.onclick = e => { const b = e.target.closest("button"); if (b) api("/api/look", {id: b.dataset.id}).catch(() => toast("That look is not available here")); };
+}
 function render(){
   if (!S) return;
   const d = S.director || {};
+  renderLooks();
   // top bar
   for (const b of document.querySelectorAll("#modeseg button")) b.classList.toggle("on", b.dataset.m === modeNow());
   for (const b of $("#ctl").children) b.classList.toggle("on", b.dataset.v === S.control);

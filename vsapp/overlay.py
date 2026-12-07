@@ -42,18 +42,30 @@ def encoder_args(encoder: str, rate: str = "8M") -> List[str]:
     return ["-c:v", encoder, "-b:v", rate, "-g", "30"]
 
 
-def logo_cmd(ffmpeg: str, video_fd: int, logo: str, width: int = LOGO_WIDTH["1080p"], encoder: Optional[str] = None,
-             rate: str = "8M") -> List[str]:
-    """ffmpeg argv: the program TS from fd `video_fd`, the logo laid over it (disabled until told), the TS back out on stdout.
+def logo_cmd(ffmpeg: str, video_fd: int, logo: Optional[str], width: int = LOGO_WIDTH["1080p"], encoder: Optional[str] = None,
+             rate: str = "8M", looks_size: Optional[tuple] = None) -> List[str]:
+    """ffmpeg argv: the program TS from fd `video_fd`, the looks (if `looks_size` is given: all off until told) and the logo (if there is one: disabled
+    until told) laid over it, the TS back out on stdout.
     No `-fflags nobuffer`: with it the overlay stopped after the first second of picture (checked with ffmpeg 8 on the Mac).
     The logo is scaled and converted once, then repeated, so each frame costs only the blend (measured on the Pi 4: 34 fps with it
-    against 39 without; looping the decoded PNG as it came cost 7 fps)."""
-    m = round(width * 0.06)                           # 2026-11-25 (the owner): fully in the bottom-left corner (was 30%: 99 px in)
-    graph = (f"[1:v]scale={width}:-1:flags=lanczos,format=yuva420p,loop=loop=-1:size=1:start=0[lg];"
-             f"[0:v][lg]overlay@lg=x={m}:y=H-h-{m}:format=yuv420:enable=0:shortest=1[o]")
-    return ([ffmpeg, "-hide_banner", "-loglevel", "error", "-fflags", "+genpts", "-probesize", "32768", "-analyzeduration", "0",
-             "-f", "mpegts", "-i", f"/dev/fd/{video_fd}", "-loop", "1", "-framerate", "30", "-i", logo,
-             "-filter_complex", graph, "-map", "[o]"] + encoder_args(encoder or default_encoder(), rate) +
+    against 39 without; looping the decoded PNG as it came cost 7 fps).
+    With looks, ffmpeg is told to look for typed commands every 0.02 s (`-stats_period`, default 0.5 s: four commands then took two seconds)."""
+    from .looks import looks_graph
+    parts, last = [], "0:v"
+    if looks_size:
+        parts.append(looks_graph("0:v", "lk", looks_size)); last = "lk"
+    inputs = ["-f", "mpegts", "-i", f"/dev/fd/{video_fd}"]
+    if logo:
+        m = round(width * 0.06)                       # 2026-11-25 (the owner): fully in the bottom-left corner (was 30%: 99 px in)
+        parts.append(f"[1:v]scale={width}:-1:flags=lanczos,format=yuva420p,loop=loop=-1:size=1:start=0[lg];"
+                     f"[{last}][lg]overlay@lg=x={m}:y=H-h-{m}:format=yuv420:enable=0:shortest=1[o]")
+        inputs += ["-loop", "1", "-framerate", "30", "-i", logo]
+    else:
+        parts.append(f"[{last}]null[o]")
+    graph = ";".join(parts)
+    return ([ffmpeg, "-hide_banner", "-loglevel", "error"] + (["-stats_period", "0.02"] if looks_size else []) +
+            ["-fflags", "+genpts", "-probesize", "32768", "-analyzeduration", "0"] + inputs +
+            ["-filter_complex", graph, "-map", "[o]"] + encoder_args(encoder or default_encoder(), rate) +
             # the rate is said, not guessed: from a 32 KB probe ffmpeg often can't tell it, and the Pi's encoder then refuses to start
             # ("Failed enabling i/p port, ret -3", 2026-11-24). Not passthrough: with it the Mac's ffmpeg 8 gave out no picture.
             ["-r", "30", "-pix_fmt", "yuv420p", "-an", "-muxdelay", "0", "-muxpreload", "0", "-flush_packets", "1", "-f", "mpegts", "pipe:1"])
@@ -71,13 +83,20 @@ def enable_command(visible: bool, at: Optional[float] = None) -> bytes:
 MASK33 = (1 << 33) - 1
 
 
-class LogoStage:
+class LogoStage:   # also the home of the looks (vsapp/looks.py): the stage's name stays for the tests; `ProgramStage` is the same class
     """Video in (`write`), the same video with the logo out through `out`. Restarts its ffmpeg if it dies; never blocks the switcher
     (a full queue drops). `bypassed` goes true when picture goes in and little comes out: the engine then skips the stage."""
 
     def __init__(self, ffmpeg: str, logo: str, out: Callable[[bytes], None], width: int = LOGO_WIDTH["1080p"], encoder: Optional[str] = None,
-                 window_s: float = 6.0, min_in_bytes: int = 300_000, log: Callable = lambda *a: None):
+                 window_s: float = 6.0, min_in_bytes: int = 300_000, log: Callable = lambda *a: None,
+                 looks_size: Optional[tuple] = None):
         self.ffmpeg, self.logo, self.out, self.width, self.encoder = ffmpeg, logo, out, width, encoder
+        self.looks_size = looks_size                   # (w, h) when the looks are in the graph (Mac), else None
+        self.gap_s = 0.05 if looks_size else 0.25      # between typed commands (see logo_cmd: -stats_period)
+        self.look: Optional[str] = None                # the look chosen (a finished curve look stays chosen, but is off)
+        self.look_on = False                           # its filters are switched on in ffmpeg
+        self._look_t0 = 0.0                            # monotonic time its curve began
+        self._last_pts: Optional[int] = None
         self.window_s, self.min_in_bytes, self.log = window_s, min_in_bytes, log
         self.q: "queue.Queue" = queue.Queue(maxsize=400)
         self.cmds: "queue.Queue" = queue.Queue()
@@ -102,6 +121,7 @@ class LogoStage:
         self.stop.clear()
         threading.Thread(target=self._run, daemon=True).start()
         threading.Thread(target=self._commander, daemon=True).start()
+        threading.Thread(target=self._curve_loop, daemon=True).start()
 
     def close(self):
         self.stop.set()
@@ -121,6 +141,8 @@ class LogoStage:
         """The logo on/off from the frame with this PTS (the cut's first frame); None = from now (ffmpeg may be a little behind)."""
         on = bool(on)
         with self._lock:
+            if not self.logo:
+                return                                 # looks only: there is no logo overlay to tell
             if on == self.visible:
                 return
             self.visible = on
@@ -150,7 +172,7 @@ class LogoStage:
                 p.stdin.write(cmd); p.stdin.flush()
             except (BrokenPipeError, OSError, ValueError):
                 pass
-            time.sleep(0.25)
+            time.sleep(self.gap_s)
 
     def write(self, data: bytes, pts: Optional[int] = None, key: bool = True):
         """One frame of the program. A fresh ffmpeg is only fed from a keyframe (`key`), whose `pts` becomes its time 0."""
@@ -158,6 +180,8 @@ class LogoStage:
             if not key:
                 return
             self._need_key, self._base = False, pts
+        if pts is not None:
+            self._last_pts = pts
         self._in += len(data)
         if time.monotonic() - self._w0 >= self.window_s:
             self._judge()
@@ -206,7 +230,7 @@ class LogoStage:
                     except queue.Empty:
                         break
             try:
-                self.proc = subprocess.Popen(logo_cmd(self.ffmpeg, r, self.logo, self.width, self.encoder), stdin=subprocess.PIPE,
+                self.proc = subprocess.Popen(logo_cmd(self.ffmpeg, r, self.logo, self.width, self.encoder, looks_size=self.looks_size), stdin=subprocess.PIPE,
                                              stdout=subprocess.PIPE, stderr=subprocess.PIPE, pass_fds=(r,))
             except OSError:
                 os.close(r); os.close(w); time.sleep(1.0); continue
@@ -246,8 +270,10 @@ class LogoStage:
             if not chunk:
                 break
             if not self._ready.is_set():
-                if self.visible:
+                if self.visible and self.logo:
                     self.cmds.put(enable_command(True))             # a fresh ffmpeg starts with the logo hidden
+                if self.look and self.look_on:
+                    self._send_look_on()                            # ... and with every look off
                 self._ready.set()
             self._out += len(chunk)
             self.frames_out.feed(chunk)
@@ -255,6 +281,62 @@ class LogoStage:
                 self.out(chunk)
         done.set()
 
+    def pic_now(self) -> float:
+        """The picture time (s) of the newest frame given to this ffmpeg: its own clock, which its `t` formulas use (0 before the first)."""
+        if self._base is None or self._last_pts is None:
+            return 0.0
+        d = (self._last_pts - self._base) & MASK33
+        return d / 90000.0 if d < (1 << 32) else 0.0
+
+    def _send_look_on(self):
+        from .looks import on_commands
+        elapsed = time.monotonic() - self._look_t0
+        for c in on_commands(self.look, self.pic_now() - elapsed):
+            self.cmds.put(c)
+
+    def _send_look_off(self, look_id: str):
+        from .looks import off_commands
+        for c in off_commands(look_id):
+            self.cmds.put(c)
+
+    def set_look(self, look_id: Optional[str]):
+        """Choose the look on the picture (None = none). Another look replaces the one on; a curve look chosen again begins again."""
+        from .looks import BY_ID
+        if look_id is not None and (look_id not in BY_ID or not self.looks_size):
+            raise ValueError("no such look")
+        with self._lock:
+            prev, was_on = self.look, self.look_on
+            again = look_id is not None and prev == look_id and was_on
+            if again and BY_ID[look_id]["kind"] == "steady":     # a steady look tapped again: off
+                self._send_look_off(look_id); self.look, self.look_on = None, False
+                return
+            if prev is not None and was_on and prev != look_id:
+                self._send_look_off(prev)
+            self.look, self._look_t0, self.look_on = look_id, time.monotonic(), look_id is not None
+            if look_id is not None and (not again or look_id == "warp"):
+                self._send_look_on()                             # a crossfade that is already on only needs its clock restarted; warp's start time is in its formula
+
+    def _curve_loop(self):
+        """Steps the running curve look: a crossfade's opacity ten times a second (only when no other command is waiting: the logo's
+        frame-exact commands go first), then switches the look off when its curve has run."""
+        from .looks import BY_ID, CURVE_S, STEP_S, step_command
+        while not self.stop.wait(STEP_S):
+            with self._lock:
+                l = self.look
+                if not l or not self.look_on or BY_ID[l]["kind"] != "curve":
+                    continue
+                x = time.monotonic() - self._look_t0
+                if x >= CURVE_S:
+                    self.look_on = False                       # over: plain picture again (the look stays chosen, idle)
+                    self._send_look_off(l)
+                    continue
+                c = step_command(l, x)
+                if c is not None and self.cmds.empty():
+                    self.cmds.put(c)
+
     def status(self) -> dict:
-        return {"on": True, "visible": self.visible, "bypassed": self.bypassed, "restarts": self.restarts, "dropped": self.dropped,
+        return {"on": True, "visible": self.visible, "look": self.look if self.look_on else None, "bypassed": self.bypassed, "restarts": self.restarts, "dropped": self.dropped,
                 "last_error": self.last_error()}
+
+
+ProgramStage = LogoStage

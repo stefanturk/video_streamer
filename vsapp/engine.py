@@ -17,6 +17,7 @@ from .lagprobe import ArrivalBacklog, FrameCounter, GapCounter, parse_progress, 
 from vsswitch.run import file_reader, listener_cmd, pull_reader, srt_reader, webcam_reader
 
 OUTPUTS = ("hdmi", "stream", "both", "neither")
+LOOKS_SIZE = (1920, 1080)  # looks adapt to the picture's own size; this only says "looks are in the graph"
 MUX_FLOOR_S = 0.1          # the mux's own hold with picture and sound aligned (Pi lab, 2026-11-30: 0.077 s)
 
 
@@ -465,21 +466,47 @@ class Engine:
             self.mux.on_bypass = lambda on: self.restart_outputs("the show sound " + ("left" if on else "came back to") + " the program")
         self.logo = None                            # overlay.LogoStage while a band's Logo switch is on: the corner logo on live cameras
         self._logo_key = None
+        self._logo_want = (None, None)               # the corner logo asked for (path, width)
+        self.looks_armed = False                     # a look has been used: the stage stays in the path for the rest of the run
         self.recorder = recorder                    # vsswitch.record.Recorder or None: the bytes of every GUEST stream are tapped to it (phones are not: their 4K stays on the phone)
 
     def set_logo(self, path: Optional[str], width: Optional[int] = None):
-        """The band's corner logo on live cameras: a transparent PNG, or None for no logo (the stage is then not in the path at all and
-        the video is copied untouched). The same path and width again changes nothing."""
+        """The band's corner logo on live cameras: a transparent PNG, or None for no logo. The same path and width again changes nothing."""
+        from .overlay import LOGO_WIDTH
+        self._logo_want = (path, width or LOGO_WIDTH["1080p"])
+        self._sync_stage()
+
+    def set_look(self, look_id: Optional[str]):
+        """A look (vsapp/looks.py) on the program, or None. The first one puts the stage in the path (the picture then goes through its ffmpeg: a moment's
+        change on the director's own tap); it stays for the rest of the run so changing look never restarts anything. Never touches what is recorded."""
+        if look_id is not None and not self.looks_armed:
+            self.looks_armed = True
+            self._sync_stage()
+        if self.logo is not None:
+            self.logo.set_look(look_id)
+
+    def look_status(self) -> Optional[str]:
+        lg = self.logo
+        return lg.look if lg is not None and lg.look_on else None
+
+    def _sync_stage(self):
+        """The stage (one ffmpeg) is in the program path while the corner logo is on or the looks have been used; otherwise the video is copied untouched."""
         from .overlay import LOGO_WIDTH, LogoStage
-        key = (path, width or LOGO_WIDTH["1080p"])
+        path, width = self._logo_want
+        width = width or LOGO_WIDTH["1080p"]
+        key = (path, width, self.looks_armed)
         if key == self._logo_key:
             return
         old, self.logo, self._logo_key = self.logo, None, None
+        keep_look = old.look if old is not None and old.look_on else None
         if old is not None:
             old.close()
-        if path:
-            st = LogoStage(self.pull_ffmpeg, path, self._emit_mux, width=key[1], log=self.log)
+        if path or self.looks_armed:
+            st = LogoStage(self.pull_ffmpeg, path, self._emit_mux, width=width, log=self.log,
+                           looks_size=LOOKS_SIZE if self.looks_armed else None)
             self.logo, self._logo_key = st, key
+            if keep_look and self.looks_armed:
+                st.set_look(keep_look)
             st.start()
             self._logo_follow()
 

@@ -19,6 +19,7 @@ from typing import Callable, Dict, List, Optional
 
 from . import assets as assets_mod
 from . import net
+from . import looks as looks_mod
 from . import autosend as autosend_mod
 from . import sender as sender_mod
 from . import deskmux as deskmux_mod
@@ -148,6 +149,7 @@ class App:
         self.assets_dir, self.now, self.srt_base = assets_dir, now, srt_base
         # 2026-11-25: text logos made for typed bands live beside the settings, not in assets/ (pi_install.sh replaces that folder)
         self.made_logos_dir = os.path.join(os.path.dirname(os.path.abspath(settings_path)), "band_logos")
+        self.looks_ok = False                     # True on the Mac only (set in __main__): live picture effects need the stage's re-encode (vsapp/looks.py)
         self.corner_logo_ok = True                # False on the Pi (set in __main__): the overlay re-encodes the program, ~1 core, and lags the show
         self.make_text_logo = None                # (band, out_dir, size=) -> '' | why  (vsapp.textlogo.make on the Pi); None = no text logos
         self._logo_threads, self._logo_waiting = [], set()
@@ -304,7 +306,7 @@ class App:
             s["watch_access"] = "code"
         return s
 
-    HEALTH_EVENTS = {"show": "SHOW", "corner_logo": "LOGO", "cut": "CUT", "mode": "MODE", "usb": "USB", "guest": "GUEST", "backdrop": "BACKDROP", "sound_pause": "SOUND"}
+    HEALTH_EVENTS = {"show": "SHOW", "corner_logo": "LOGO", "look": "LOOK", "cut": "CUT", "mode": "MODE", "usb": "USB", "guest": "GUEST", "backdrop": "BACKDROP", "sound_pause": "SOUND"}
 
     def log(self, ev: str, **kw):
         """Show log: one JSON line per event (cuts, holds, show start/stop). Debugging now, an edit list later. The ones that explain a
@@ -3638,6 +3640,19 @@ class App:
             self._decide()
             self.changed.notify_all()
 
+    def set_look(self, look_id: Optional[str]):
+        """The Looks row on the director page: one live effect on the stream (never on recordings), or None for none."""
+        if not self.looks_ok:
+            raise ValueError("looks are not available on this machine")
+        if look_id is not None and look_id not in looks_mod.BY_ID:
+            raise ValueError("no such look")
+        with self.lock:
+            self.log("look", id=look_id)
+            fn = getattr(self.engine, "set_look", None)
+            if fn is not None:
+                fn(look_id)
+            self.changed.notify_all()
+
     def corner_logo(self) -> Optional[str]:
         """This band's transparent corner logo file, or None (then the Logo switch isn't shown)."""
         from .overlay import corner_logo_path
@@ -3804,6 +3819,8 @@ class App:
                     "backdrop": {"set": self._backdrop_set(), "current": (q or {}).get("id"), "on": bool(self._bd_on)},
                     "auto_backdrop": bool(self.s.get("auto_backdrop", True)), "hdmi_force": bool(self.s.get("hdmi_force", False)), "hdmi_mode": self.hdmi_mode(),
                     "corner_logo": {"available": self.corner_logo() is not None, "on": self.logo_on()},
+                    "looks": {"available": self.looks_ok, "items": looks_mod.public(), "curve_s": looks_mod.CURVE_S,
+                              "on": (getattr(self.engine, "look_status", lambda: None)() if self.looks_ok else None)},
                     "view_access": self.s.get("view_access", "open"), "view_code": self.s.get("view_code") or "", "watch_access": self.s.get("watch_access", "off"), "internet": self.internet(), "watchers": self.watchers(), "sound": self._sound_state(), "audio_check": self._safe(self.audio_check), "activity": self._safe(self.activity_view),
                     "engine": st, "on_air": st.get("current"), "on_air_name": self._name_of(st.get("current")),
                     "audio": {"online": bool(getattr(self.audio, "online", True)), "levels": levels, "no_signal": no_signal,

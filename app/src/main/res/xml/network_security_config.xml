@@ -1,5 +1,5 @@
 <?xml version="1.0" encoding="utf-8"?>
-<!-- host.local is plain HTTP on the private show Wi-Fi (no internet involved). -->
+<!-- The server is plain HTTP on the private show Wi-Fi (no internet involved). -->
 <network-security-config>
     <base-config cleartextTrafficPermitted="true"/>
 </network-security-config>

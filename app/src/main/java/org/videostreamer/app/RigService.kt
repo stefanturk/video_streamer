@@ -335,7 +335,8 @@ class RigService : LifecycleService() {
 
     companion object {
         const val TAG = "VS"
-        const val DEFAULT_SERVER = "http://host.local"
+        /** No built-in name: a phone finds the server by what it learned, by NSD, or by the address typed in Settings. */
+        const val DEFAULT_SERVER = ""
         const val CHANNEL = "rig"
         const val ACTION_START = "org.videostreamer.app.START"
         const val ACTION_STOP = "org.videostreamer.app.STOP"

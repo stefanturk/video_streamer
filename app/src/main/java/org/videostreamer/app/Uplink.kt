@@ -169,7 +169,7 @@ class Uplink(private val ctx: Context, private val host: UplinkHost, private val
     @Synchronized private fun handle(reply: UplinkReply) {
         reply.addresses?.let { book.learn(it) }                   // every address the Pi answers on: next time on another Wi-Fi we know where to look
         val f = featureAfterReply(RigHub.featured.value, reply.featured, System.currentTimeMillis(), featurePressedAt)
-        if (f != RigHub.featured.value) { Log.i(TAG, "host.local: featured=$f"); RigHub.featured.value = f }
+        if (f != RigHub.featured.value) { Log.i(TAG, "server: featured=$f"); RigHub.featured.value = f }
         if (reply.record != RigHub.showOn.value) RigHub.showOn.value = reply.record
         if (reply.live != RigHub.liveOn.value) RigHub.liveOn.value = reply.live
         reply.onAir?.let { if (it != RigHub.onAir.value) RigHub.onAir.value = it }
@@ -194,7 +194,7 @@ class Uplink(private val ctx: Context, private val host: UplinkHost, private val
         host.recordWanted(reply.record)
         val ra = recordAction(reply.record, host.recording(), host.cameraOn(), now, lastRecStartMs)
         if (reply.record != lastRecWant || ra != RecordAction.None) {
-            Log.i(TAG, "host.local: record=${reply.record} recording=${host.recording()} -> $ra"); lastRecWant = reply.record
+            Log.i(TAG, "server: record=${reply.record} recording=${host.recording()} -> $ra"); lastRecWant = reply.record
         }
         when (ra) {
             RecordAction.Start -> { lastRecStartMs = now; host.startRecording() }
@@ -203,7 +203,7 @@ class Uplink(private val ctx: Context, private val host: UplinkHost, private val
         }
         val a = streamAction(reply.stream, reply.streamTo, host.sending(), lastDest, host.cameraOn())
         if (reply.stream != lastWant || a != StreamAction.None) {
-            Log.i(TAG, "host.local: stream=${reply.stream} to=${reply.streamTo} camera=${host.cameraOn()} sending=${host.sending()} -> $a")
+            Log.i(TAG, "server: stream=${reply.stream} to=${reply.streamTo} camera=${host.cameraOn()} sending=${host.sending()} -> $a")
             lastWant = reply.stream
         }
         when (a) {

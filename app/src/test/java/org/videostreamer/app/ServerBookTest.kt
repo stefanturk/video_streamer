@@ -12,8 +12,8 @@ class ServerBookTest {
     }
 
     @Test fun repliesCarryTheAddressesTheyAreSentWith() {
-        val r = parseReply("""{"ok":true,"stream_to":"192.168.8.161:9100","stream":false,"snapshot_every":30,"commands":[],"addresses":["http://192.168.8.161","http://192.168.68.53","","http://host.local"]}""")!!
-        assertEquals(listOf("http://192.168.8.161", "http://192.168.68.53", "http://host.local"), r.addresses)
+        val r = parseReply("""{"ok":true,"stream_to":"192.168.8.161:9100","stream":false,"snapshot_every":30,"commands":[],"addresses":["http://192.168.8.161","http://192.168.68.53","","http://pi.lan"]}""")!!
+        assertEquals(listOf("http://192.168.8.161", "http://192.168.68.53", "http://pi.lan"), r.addresses)
     }
 
     @Test fun anOldServerWithoutAddressesIsStillUnderstood() {
@@ -22,26 +22,26 @@ class ServerBookTest {
     }
 
     @Test fun candidatesAreLastGoodThenTypedThenLearnedWithoutRepeats() {
-        assertEquals(listOf("http://192.168.68.53", "http://host.local", "http://192.168.8.161"),
-            candidateServers("http://host.local/", "http://192.168.68.53", listOf("http://host.local", "http://192.168.68.53", "http://192.168.8.161")))
+        assertEquals(listOf("http://192.168.68.53", "http://pi.lan", "http://192.168.8.161"),
+            candidateServers("http://pi.lan/", "http://192.168.68.53", listOf("http://pi.lan", "http://192.168.68.53", "http://192.168.8.161")))
     }
 
     @Test fun candidatesDropJunkAndAreCapped() {
-        val learned = (1..20).map { "http://10.0.0.$it" } + listOf("ftp://x", "", "  ", "host.local")
-        val got = candidateServers("http://host.local", null, learned)
-        assertEquals(8, got.size); assertEquals("http://host.local", got[0])
+        val learned = (1..20).map { "http://10.0.0.$it" } + listOf("ftp://x", "", "  ", "pi.lan")
+        val got = candidateServers("http://pi.lan", null, learned)
+        assertEquals(8, got.size); assertEquals("http://pi.lan", got[0])
         assertEquals(true, got.all { it.startsWith("http://") || it.startsWith("https://") })
     }
 
     @Test fun aBareAddressTypedInSettingsGetsHttpInFront() {
         assertEquals(listOf("http://192.168.68.53"), candidateServers("192.168.68.53", null, emptyList()))
-        assertEquals(listOf("http://host.local"), candidateServers("host.local/", null, emptyList()))
+        assertEquals(listOf("http://pi.lan"), candidateServers("pi.lan/", null, emptyList()))
     }
 
     @Test fun learnedAddressesMustBeOnAPrivateNetworkOrALocalName() {
-        val learned = listOf("http://203.0.113.9", "http://192.168.68.53", "http://host.local", "http://raspberrypi.local", "http://example.com",
+        val learned = listOf("http://203.0.113.9", "http://192.168.68.53", "http://pi.lan", "http://raspberrypi.local", "http://example.com",
             "http://172.20.1.1", "http://172.32.0.1", "http://10.1.2.3:9200", "ftp://192.168.1.1")
-        assertEquals(listOf("http://192.168.68.53", "http://host.local", "http://raspberrypi.local", "http://172.20.1.1", "http://10.1.2.3:9200"),
+        assertEquals(listOf("http://192.168.68.53", "http://pi.lan", "http://raspberrypi.local", "http://172.20.1.1", "http://10.1.2.3:9200"),
             mergeLearned(emptyList(), learned))
     }
 
@@ -56,7 +56,7 @@ class ServerBookTest {
     @Test fun learningTheSameListAgainWritesNothing() {
         class Counting : KeyValueStore { var puts = 0; val m = HashMap<String, String>()
             override fun get(k: String) = m[k]; override fun put(k: String, v: String) { puts++; m[k] = v } }
-        val s = Counting(); val b = ServerBook({ "http://host.local" }, s)
+        val s = Counting(); val b = ServerBook({ "http://pi.lan" }, s)
         b.learn(listOf("http://192.168.68.53")); val after = s.puts
         b.learn(listOf("http://192.168.68.53")); b.learn(null)
         assertEquals(after, s.puts)
@@ -91,19 +91,19 @@ class ServerBookTest {
     }
 
     @Test fun theBookStartsWithJustTheTypedAddress() {
-        assertEquals(listOf("http://host.local"), ServerBook({ "http://host.local" }, FakeStore()).candidates())
+        assertEquals(listOf("http://pi.lan"), ServerBook({ "http://pi.lan" }, FakeStore()).candidates())
     }
 
     @Test fun theAddressThatWorkedIsTriedFirstNextTime() {
-        val b = ServerBook({ "http://host.local" }, FakeStore())
+        val b = ServerBook({ "http://pi.lan" }, FakeStore())
         b.learn(listOf("http://192.168.8.161", "http://192.168.68.53"))
         b.worked("http://192.168.68.53")
         assertEquals("http://192.168.68.53", b.candidates().first())
-        assertEquals(true, b.candidates().containsAll(listOf("http://host.local", "http://192.168.8.161")))
+        assertEquals(true, b.candidates().containsAll(listOf("http://pi.lan", "http://192.168.8.161")))
     }
 
     @Test fun changingTheTypedAddressInSettingsBeatsAnOldLastGood() {
-        var typed = "http://host.local"
+        var typed = "http://pi.lan"
         val b = ServerBook({ typed }, FakeStore())
         b.worked("http://192.168.68.53")
         typed = "http://10.1.1.1"
@@ -111,17 +111,17 @@ class ServerBookTest {
     }
 
     @Test fun aNetworkChangeForgetsTheLastGoodButNotWhatItLearned() {
-        val b = ServerBook({ "http://host.local" }, FakeStore())
+        val b = ServerBook({ "http://pi.lan" }, FakeStore())
         b.learn(listOf("http://192.168.68.53")); b.worked("http://192.168.68.53")
         b.networkChanged()
-        assertEquals("http://host.local", b.candidates().first())
+        assertEquals("http://pi.lan", b.candidates().first())
         assertEquals(true, b.candidates().contains("http://192.168.68.53"))
     }
 
     @Test fun theBookIsRememberedInTheStore() {
         val s = FakeStore()
-        ServerBook({ "http://host.local" }, s).apply { learn(listOf("http://192.168.68.53")); worked("http://192.168.68.53") }
-        assertEquals("http://192.168.68.53", ServerBook({ "http://host.local" }, s).candidates().first())
+        ServerBook({ "http://pi.lan" }, s).apply { learn(listOf("http://192.168.68.53")); worked("http://192.168.68.53") }
+        assertEquals("http://192.168.68.53", ServerBook({ "http://pi.lan" }, s).candidates().first())
     }
 
     @Test fun theGatewayIsReadFromTheLittleEndianIntAndropidGives() {
@@ -133,26 +133,26 @@ class ServerBookTest {
     }
 
     @Test fun discoveredControlRoomsComeAfterTheTypedAddressAndBeforeWhatThePiTaughtUs() {
-        assertEquals(listOf("http://host.local", "http://10.0.0.5:9200", "http://192.168.43.1:9200", "http://192.168.68.53"),
-            candidateServers("http://host.local", null, listOf("http://192.168.68.53"), listOf("http://10.0.0.5:9200", "http://192.168.43.1:9200")))
+        assertEquals(listOf("http://pi.lan", "http://10.0.0.5:9200", "http://192.168.43.1:9200", "http://192.168.68.53"),
+            candidateServers("http://pi.lan", null, listOf("http://192.168.68.53"), listOf("http://10.0.0.5:9200", "http://192.168.43.1:9200")))
     }
 
     @Test fun whatWorkedLastStillComesFirstAndDiscoveredOnesAreNotRepeated() {
-        assertEquals(listOf("http://192.168.43.1:9200", "http://host.local"),
-            candidateServers("http://host.local", "http://192.168.43.1:9200", emptyList(), listOf("http://192.168.43.1:9200", "http://8.8.8.8:9200")))
+        assertEquals(listOf("http://192.168.43.1:9200", "http://pi.lan"),
+            candidateServers("http://pi.lan", "http://192.168.43.1:9200", emptyList(), listOf("http://192.168.43.1:9200", "http://8.8.8.8:9200")))
     }
 
     @Test fun theBookAsksTheFindersEachTime() {
         var found = listOf<String>()
-        val b = ServerBook({ "http://host.local" }, FakeStore(), discovered = { found })
-        assertEquals(listOf("http://host.local"), b.candidates())
+        val b = ServerBook({ "http://pi.lan" }, FakeStore(), discovered = { found })
+        assertEquals(listOf("http://pi.lan"), b.candidates())
         found = listOf("http://192.168.43.1:9200")
-        assertEquals(listOf("http://host.local", "http://192.168.43.1:9200"), b.candidates())
+        assertEquals(listOf("http://pi.lan", "http://192.168.43.1:9200"), b.candidates())
     }
 
     @Test fun aPhoneThatIsAlsoTheControlRoomTalksOnlyToItself() {
         val s = FakeStore()
-        val b = ServerBook({ "http://host.local" }, s, discovered = { listOf("http://192.168.43.1:9200") }, pinned = { "http://127.0.0.1:9200" })
+        val b = ServerBook({ "http://pi.lan" }, s, discovered = { listOf("http://192.168.43.1:9200") }, pinned = { "http://127.0.0.1:9200" })
         b.learn(listOf("http://192.168.68.53")); b.worked("http://192.168.68.53")
         assertEquals(listOf("http://127.0.0.1:9200"), b.candidates())
     }
@@ -160,5 +160,13 @@ class ServerBookTest {
     @Test fun nsdAnswersBecomeBaseUrls() {
         assertEquals("http://192.168.43.1:9200", nsdUrl("192.168.43.1", 9200))
         assertNull(nsdUrl("203.0.113.4", 9200)); assertNull(nsdUrl(null, 9200)); assertNull(nsdUrl("192.168.43.1", 0))
+    }
+
+    @Test fun noBuiltInNameMeansASavedOrLearnedOrFoundAddressIsUsed() {
+        assertEquals(emptyList<String>(), candidateServers(RigService.DEFAULT_SERVER, null, emptyList()))
+        assertEquals(listOf("http://192.168.8.161"), candidateServers(RigService.DEFAULT_SERVER, null, listOf("http://192.168.8.161")))
+        assertEquals(listOf("http://192.168.43.1:9200"), candidateServers("", null, emptyList(), listOf("http://192.168.43.1:9200")))
+        // a phone that saved an address keeps it
+        assertEquals(listOf("http://pi.lan"), candidateServers("http://pi.lan", null, emptyList()))
     }
 }

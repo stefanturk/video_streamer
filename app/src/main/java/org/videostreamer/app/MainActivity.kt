@@ -195,7 +195,7 @@ class MainActivity : Activity() {
         // Always ask for the camera: the service ignores it when already on. Trusting a stale `running` flag left the camera off after a lock/unlock.
         applyRole()
         run {
-            prefs().edit().remove("dest").apply()     // 0.15 and older kept a hand-typed stream address; host.local decides now
+            prefs().edit().remove("dest").apply()     // 0.15 and older kept a hand-typed stream address; the server decides now
             // adb shell am start -n org.videostreamer.app/.MainActivity --es server http://192.168.68.52:9200  (no typing on the phone)
             intent.getStringExtra("server")?.let { u -> prefs().edit().putString("server", u.trim()).apply(); intent.removeExtra("server") }
         }
@@ -294,8 +294,8 @@ class MainActivity : Activity() {
     }
 
     private fun editDestination() {
-        val server = EditText(this).apply { hint = "http://host.local or the Pi's address"; setSingleLine(); setText(prefs().getString("server", RigService.DEFAULT_SERVER)) }
-        val box = LinearLayout(this).apply { orientation = LinearLayout.VERTICAL; setPadding(40, 10, 40, 0); addView(TextView(context).apply { text = "host.local address" }); addView(server) }
+        val server = EditText(this).apply { hint = "http://192.168.x.x (blank: find it by itself)"; setSingleLine(); setText(prefs().getString("server", RigService.DEFAULT_SERVER)) }
+        val box = LinearLayout(this).apply { orientation = LinearLayout.VERTICAL; setPadding(40, 10, 40, 0); addView(TextView(context).apply { text = "Server address" }); addView(server) }
         AlertDialog.Builder(this).setTitle("Settings").setView(box)
             .setPositiveButton("Save") { _, _ -> prefs().edit().putString("server", server.text.toString().trim().ifEmpty { RigService.DEFAULT_SERVER }).apply(); RigHub.uplink?.networkChanged(); refresh() }
             .setNegativeButton("Cancel", null).show()

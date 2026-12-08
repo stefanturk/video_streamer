@@ -466,6 +466,10 @@ class Engine:
             self.mux.on_bypass = lambda on: self.restart_outputs("the show sound " + ("left" if on else "came back to") + " the program")
         self.logo = None                            # overlay.LogoStage while a band's Logo switch is on: the corner logo on live cameras
         self._logo_key = None
+        self._stage_lock = threading.RLock()         # the stage changes (new one beside the old, the switch) come from several threads
+        self._disarm_timer = None
+        self._next = None                            # a new stage being built beside the running one: it takes over at its first picture (no gap in the program)
+        self._next_key = None
         self._logo_want = (None, None)               # the corner logo asked for (path, width)
         self.looks_armed = False                     # a look has been used: the stage stays in the path for the rest of the run
         self.gs_cfg: Optional[dict] = None           # green screen: {"on", "camera", "bg_source"|None, "bg_color", "key", "similarity", "blend"} (None: never used)
@@ -484,14 +488,35 @@ class Engine:
         self._logo_want = (path, width or LOGO_WIDTH["1080p"])
         self._sync_stage()
 
+    DISARM_S = 30.0                                  # an effect that has been off this long leaves the stage's graph (it costs picture-copying even when idle)
+
+    def _schedule_disarm(self):
+        with self._stage_lock:
+            if self._disarm_timer is not None:
+                self._disarm_timer.cancel()
+            self._disarm_timer = threading.Timer(self.DISARM_S, self._disarm)
+            self._disarm_timer.daemon = True
+            self._disarm_timer.start()
+
+    def _disarm(self):
+        """Only the effects in use are in the stage: a look that has finished or been switched off, a green screen that is off and a fade that is off leave the graph
+        (a new, lighter stage is built beside the running one and takes over; with nothing left the plain copy does)."""
+        with self._stage_lock:
+            self.looks_armed = any(s.look and s.look_on for s in self._stages() if s.looks_size)
+            self._gs_armed = bool(self.gs_cfg and self.gs_cfg.get("on"))
+            self.fade_armed = bool(self.fade_on)
+            self._sync_stage()
+
     def set_look(self, look_id: Optional[str]):
         """A look (vsapp/looks.py) on the program, or None. The first one puts the stage in the path (the picture then goes through its ffmpeg: a moment's
         change on the director's own tap); it stays for the rest of the run so changing look never restarts anything. Never touches what is recorded."""
         if look_id is not None and not self.looks_armed:
             self.looks_armed = True
             self._sync_stage()
-        if self.logo is not None:
-            self.logo.set_look(look_id)
+        for st in self._stages():
+            if st.looks_size:                          # (the running stage may be one without looks while the one with them is being built)
+                st.set_look(look_id)
+        self._schedule_disarm()
 
     def look_status(self) -> Optional[str]:
         lg = self.logo
@@ -513,9 +538,11 @@ class Engine:
             self.aux_name = cfg.get("bg_source") or None
         if cfg.get("on") or not first:
             self._sync_stage()
-        lg = self.logo
-        if lg is not None and lg.gs:
-            lg.set_key_params(cfg["key"], cfg["similarity"], cfg["blend"])
+        if not cfg.get("on"):
+            self._schedule_disarm()
+        for lg in self._stages():
+            if lg.gs:
+                lg.set_key_params(cfg["key"], cfg["similarity"], cfg["blend"])
         self._gs_follow()
 
     def set_fade(self, on: bool):
@@ -524,6 +551,8 @@ class Engine:
         if on and not self.fade_armed:
             self.fade_armed = True
             self._sync_stage()
+        if not on:
+            self._schedule_disarm()
 
     def _fade_from(self, outgoing: str):
         """The switcher has just cut away from `outgoing`: start that camera on the stage's second input from its last keyframe (so the crossfade has picture
@@ -546,16 +575,31 @@ class Engine:
         threading.Timer(1.3, restore).start()
 
     def _gs_follow(self):
-        c, lg = self.gs_cfg, self.logo
-        if lg is None or not c or not lg.gs:
+        c = self.gs_cfg
+        if not c:
             return
         cur = self.sw.current
         cam = c.get("camera")
         mine = cur == cam if cam != "*" else (self.sources.get(cur) or {}).get("kind") in self.LIVE_CAMERAS      # "*" = every live camera, not the backdrop or a screen share
-        lg.set_key(bool(c.get("on")) and cur is not None and mine and cur != c.get("bg_source"))
+        want = bool(c.get("on")) and cur is not None and mine and cur != c.get("bg_source")
+        for lg in self._stages():
+            if lg.gs:
+                lg.set_key(want)
+
+    def _stages(self) -> list:
+        """The running stage and the one being built beside it (either may be absent): both are told what is on air, so the new one starts in step."""
+        return [s for s in (self.logo, self._next) if s is not None]
+
+    SWAP_TIMEOUT_S = 12.0                            # a new stage that gives no picture in this long is dropped (the old one keeps going)
 
     def _sync_stage(self):
-        """The stage (one ffmpeg) is in the program path while the corner logo is on, the looks have been used, or the green screen has: otherwise the video is copied untouched."""
+        with self._stage_lock:
+            self._sync_stage_locked()
+
+    def _sync_stage_locked(self):
+        """The stage (one ffmpeg) is in the program path while the corner logo is on, a look is chosen, or the green screen / fade is in use: otherwise the video is
+        copied untouched. When what it must do changes, the new stage is built BESIDE the running one, which keeps feeding the program until the new one
+        gives its first picture (then the output switches, `_stage_out`): the picture never stops for a change of effects."""
         from .overlay import LOGO_WIDTH, LogoStage, make_black_key
         from . import greenscreen as gsm
         path, width = self._logo_want
@@ -564,36 +608,68 @@ class Engine:
         if gs:
             self._gs_armed = True
         key = (path, width, self.looks_armed, gs["bg"] if gs else None, self.fade_armed, gsm.key_kind(gs["key"]) if gs else None)   # a coloured and a black/white key use different filters
-        if key == self._logo_key:
+        if key == (self._next_key if self._next is not None else self._logo_key):
             return
-        old, self.logo, self._logo_key = self.logo, None, None
-        keep_look = old.look if old is not None and old.look_on else None
+        if self._next is not None:                   # a newer wish than the one being built: drop that one
+            nx, self._next, self._next_key = self._next, None, None
+            nx.close()
+        if key == self._logo_key:
+            return                                   # back to what is running
+        if not (path or self.looks_armed or gs or self.fade_armed):
+            old, self.logo, self._logo_key = self.logo, None, None         # nothing needs a stage: the plain copy takes over at once
+            if old is not None:
+                old.close()
+            return
+        def black():
+            if self._black is None:
+                self._black = make_black_key(self.pull_ffmpeg)
+            return self._black
+        holder = []
+        st = LogoStage(self.pull_ffmpeg, path, lambda c: self._stage_out(holder[0], c), width=width, log=self.log,
+                       looks_size=LOOKS_SIZE if self.looks_armed else None, gs=gs, black_key=black, fade=self.fade_armed)
+        holder.append(st)
+        st.on_look_end = self._schedule_disarm
+        keep_look = self.logo.look if self.logo is not None and self.logo.look_on else None
+        if keep_look and self.looks_armed:
+            st.set_look(keep_look)
+        self._next, self._next_key = st, key
+        st.start()
+        self._logo_follow()
+        threading.Timer(self.SWAP_TIMEOUT_S, self._swap_timeout, args=(st,)).start()
+
+    def _stage_out(self, st, chunk: bytes):
+        """What a stage's ffmpeg gives out. The running stage's goes on to the mux. The first picture from the stage being built makes it the running one
+        (the old one is closed, its output stops here), so the program passes from one stage to the next without a gap."""
+        if st is self.logo:
+            self._emit_mux(chunk)
+            return
+        with self._stage_lock:
+            if st is not self._next:
+                return                               # a stage that has been replaced
+            old, self.logo, self._logo_key, self._next, self._next_key = self.logo, st, self._next_key, None, None
         if old is not None:
-            old.close()
-        if path or self.looks_armed or gs or self.fade_armed:
-            def black():
-                if self._black is None:
-                    self._black = make_black_key(self.pull_ffmpeg)
-                return self._black
-            st = LogoStage(self.pull_ffmpeg, path, self._emit_mux, width=width, log=self.log,
-                           looks_size=LOOKS_SIZE if self.looks_armed else None, gs=gs, black_key=black, fade=self.fade_armed)
-            self.logo, self._logo_key = st, key
-            if keep_look and self.looks_armed:
-                st.set_look(keep_look)
-            st.start()
-            self._logo_follow()
+            threading.Thread(target=old.close, daemon=True).start()
+        self._logo_follow()
+        self._emit_mux(chunk)
+
+    def _swap_timeout(self, st):
+        with self._stage_lock:
+            if st is not self._next:
+                return
+            self._next, self._next_key = None, None
+        self.log("logo: the new stage gave no picture: keeping the one that is running")
+        st.close()
 
     LIVE_CAMERAS = ("phone", "guest", "usb")        # the logo shows over these; never over the backdrop (clip) or a screen share
 
     def _logo_follow(self):
         """The logo follows what is on air: on over a live camera, off over the backdrop or a screen share. Told as the cut's first frame
         goes out, with that frame's time, so it changes on the very frame of the cut."""
-        lg = self.logo
-        if lg is None:
-            return
         self._gs_follow()
         cur = self.sw.current
-        lg.set_visible(bool(cur) and (self.sources.get(cur) or {}).get("kind") in self.LIVE_CAMERAS, self.sw.last_out_pts)
+        on = bool(cur) and (self.sources.get(cur) or {}).get("kind") in self.LIVE_CAMERAS
+        for lg in self._stages():
+            lg.set_visible(on, self.sw.last_out_pts)
 
     def record_start(self, show_id: str) -> str:
         """Start recording what we receive for this show. "" = recording; otherwise the reason it is not."""
@@ -724,8 +800,8 @@ class Engine:
         self._running.clear()
         if self.mux:
             self.mux.close()
-        if self.logo:
-            self.logo.close()
+        for lg in self._stages():
+            lg.close()
         for n in list(self._stops):
             self._stop_source(n)
         for s in self.sinks.values():
@@ -791,8 +867,9 @@ class Engine:
                 after = self.sw.current
             if self.fade_on and before and after and after != before and pkts:
                 self._fade_from(before)
-            if name == (self._aux_override or self.aux_name) and self.logo is not None:
-                self.logo.feed_aux(f)                        # the green screen's background / the outgoing camera: a copy, the switcher is not involved
+            if name == (self._aux_override or self.aux_name):
+                for lg in self._stages():
+                    lg.feed_aux(f)                           # the green screen's background / the outgoing camera: a copy, the switcher is not involved
             if pkts:
                 data = b"".join(pkts)
                 self._logo_follow()
@@ -801,6 +878,9 @@ class Engine:
     def _emit(self, data: bytes, key: bool = True):
         """The switcher's program out. With the corner logo on it goes through the logo stage first (which then feeds the rest itself);
         if the stage is failing to pass the picture, the video goes straight on instead and the stage just keeps being measured."""
+        nx = self._next
+        if nx is not None:
+            nx.write(data, self.sw.last_out_pts, key)              # the stage being built is fed too, from its first keyframe
         lg = self.logo
         if lg is not None:
             lg.write(data, self.sw.last_out_pts, key)

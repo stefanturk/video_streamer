@@ -134,6 +134,7 @@ class LogoStage:   # also the home of the looks (vsapp/looks.py): the stage's na
         self.a_dropped = 0
         self.a_filled = 0
         self._a_cc: dict = {}
+        self.on_look_end: Optional[Callable] = None    # told (from this stage's own thread) when a curve look has run its course
         self.look: Optional[str] = None                # the look chosen (a finished curve look stays chosen, but is off)
         self.look_on = False                           # its filters are switched on in ffmpeg
         self._look_t0 = 0.0                            # monotonic time its curve began
@@ -526,6 +527,8 @@ class LogoStage:   # also the home of the looks (vsapp/looks.py): the stage's na
                 if x >= CURVE_S:
                     self.look_on = False                       # over: plain picture again (the look stays chosen, idle)
                     self._send_look_off(l)
+                    if self.on_look_end is not None:
+                        threading.Thread(target=self.on_look_end, daemon=True).start()
                     continue
                 c = step_command(l, x)
                 if c is not None and self.cmds.empty():

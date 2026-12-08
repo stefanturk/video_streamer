@@ -332,9 +332,12 @@ class CornerLogoTests(unittest.TestCase):
         self.assertEqual([b"frame"], got); self.assertFalse(e.status()["logo"]["on"])
 
     def test_set_logo_creates_one_stage_replaces_it_and_clears_it(self):
-        e = Engine(hold=1.0); self.addCleanup(e.set_logo, None)
-        e.set_logo("/nope/a.png"); first = e.logo
-        self.assertIsNotNone(first)
-        e.set_logo("/nope/a.png"); self.assertIs(first, e.logo)                 # same logo, same width: untouched
-        e.set_logo("/nope/b.png"); self.assertIsNot(first, e.logo)
+        e = Engine(hold=1.0); self.addCleanup(lambda: [s.close() for s in e._stages()])
+        def promote():                                               # the new stage's first picture makes it the running one (no real ffmpeg here)
+            if e._next is not None:
+                e._stage_out(e._next, b"")
+        e.set_logo("/nope/a.png"); self.assertIsNone(e.logo); promote(); first = e.logo
+        self.assertIsNotNone(first)                                  # (built beside the plain copy, which carries the video until then)
+        e.set_logo("/nope/a.png"); self.assertIs(first, e.logo); self.assertIsNone(e._next)     # same logo, same width: untouched
+        e.set_logo("/nope/b.png"); self.assertIs(first, e.logo); promote(); self.assertIsNot(first, e.logo)
         e.set_logo(None); self.assertIsNone(e.logo)

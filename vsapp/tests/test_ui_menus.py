@@ -873,3 +873,27 @@ class NoPopupAtStopTests(unittest.TestCase):
         src = open(PAGE).read()
         self.assertNotIn("openShowOver", src)
         self.assertNotIn("seereport", src)
+
+
+@unittest.skipUnless(shutil.which("node"), "needs node")
+class GreenscreenMenuTests(unittest.TestCase):
+    def test_the_camera_menus_list_only_what_is_here_and_keep_a_picked_one_marked_offline(self):
+        js = r"""
+const src = require("fs").readFileSync(process.argv[1], "utf8");
+const grab = re => { const m = src.match(re); if (!m) throw new Error("not found: " + re); return m[0]; };
+const code = grab(/function gsHere\(a\)\{[^\n]*\n/) + grab(/function gsAngleList\(angles, pick\)\{[\s\S]*?\n\}\n/);
+const lst = new Function(code + "; return gsAngleList;")();
+const A = [{id: "moto", name: "Moto", kind: "phone", enabled: true, phone: {offline: false}},
+           {id: "p7", name: "Pixel 7a", kind: "phone", enabled: true, phone: {offline: true}},
+           {id: "p8", name: "Pixel 8a", kind: "phone", enabled: true, away: true, phone: null},
+           {id: "usb1", name: "USB cam", kind: "usb", enabled: true, phone: null},
+           {id: "g1", name: "Guest", kind: "guest", enabled: true, phone: {offline: false}},
+           {id: "off", name: "Switched off", kind: "phone", enabled: false, phone: {offline: false}}];
+const names = l => l.map(x => x[1]).join("|");
+const eq = (a, b) => { if (a !== b) throw new Error(a + " != " + b); };
+eq(names(lst(A, "")), "Moto|USB cam|Guest");                       // no Pixel 7a (offline), no Pixel 8a (not here), no switched-off camera
+eq(names(lst(A, "p7")), "Moto|Pixel 7a (offline)|USB cam|Guest");   // already picked: stays, marked
+eq(names(lst(undefined, "")), "");
+"""
+        r = subprocess.run(["node", "-e", js, PAGE], capture_output=True, text=True, timeout=30)
+        self.assertEqual(0, r.returncode, r.stderr)

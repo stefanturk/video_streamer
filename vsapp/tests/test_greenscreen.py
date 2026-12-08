@@ -167,14 +167,24 @@ class FadeTests(unittest.TestCase):
         self.assertEqual(0, st.restarts)
 
 
+def promote(e):
+    """Play the new stage's first picture (the real ffmpeg is absent in these tests): it becomes the running stage, as `_stage_out` does."""
+    if e._next is not None:
+        e._stage_out(e._next, b"")
+
+
+def close_stages(e):
+    return lambda: [s.close() for s in e._stages()]
+
+
 class EngineTests(unittest.TestCase):
     CFG = {"on": True, "camera": "cam", "bg_source": "bg", "bg_color": "0x203040", "key": "0x00FF00", "similarity": 0.2, "blend": 0.1}
 
     def test_all_cameras_keys_every_live_camera_but_not_the_backdrop_or_a_screen_share(self):
         from vsapp.engine import Engine
         e = Engine("ffmpeg", hls_ffmpeg="/no/such/ffmpeg")
-        e.set_greenscreen(dict(self.CFG, camera="*", bg_source=None))
-        self.addCleanup(lambda: e.logo and e.logo.close())
+        e.set_greenscreen(dict(self.CFG, camera="*", bg_source=None)); promote(e)
+        self.addCleanup(close_stages(e))
         e.sources.update({"p1": {"kind": "phone"}, "g1": {"kind": "guest"}, "u1": {"kind": "usb"}, "clip1": {"kind": "clip"}, "scr": {"kind": "screen"}})
         for cur, want in (("p1", True), ("g1", True), ("u1", True), ("clip1", False), ("scr", False)):
             e.sw.current = cur; e._gs_follow(); self.assertEqual(want, e.logo.key_on, cur)
@@ -182,20 +192,21 @@ class EngineTests(unittest.TestCase):
     def test_the_first_use_builds_the_stage_with_the_second_input_and_the_key_follows_only_the_green_camera(self):
         from vsapp.engine import Engine
         e = Engine("ffmpeg", hls_ffmpeg="/no/such/ffmpeg")
-        e.set_greenscreen(dict(self.CFG))
-        self.addCleanup(lambda: e.logo and e.logo.close())
+        e.set_greenscreen(dict(self.CFG)); promote(e)
+        self.addCleanup(close_stages(e))
         self.assertIsNotNone(e.logo); self.assertTrue(e.logo.aux); self.assertEqual("bg", e.aux_name)
         for cur, want in (("cam", True), ("other", False), ("bg", False), ("cam", True)):
             e.sw.current = cur; e._gs_follow(); self.assertEqual(want, e.logo.key_on, cur)
         first = e.logo
         e.set_greenscreen(dict(self.CFG, similarity=0.3)); self.assertIs(first, e.logo)           # a slider never restarts
-        e.set_greenscreen(dict(self.CFG, bg_source=None)); self.assertIsNot(first, e.logo)         # a flat colour instead of a source does (the graph differs)
-        self.assertFalse(e.logo.aux)
+        e.set_greenscreen(dict(self.CFG, bg_source=None)); self.assertIs(first, e.logo)           # a flat colour instead of a source builds a new stage BESIDE it
+        self.assertIsNotNone(e._next); self.assertFalse(e._next.aux)
+        promote(e); self.assertIsNot(first, e.logo); self.assertFalse(e.logo.aux)                # ... which takes over at its first picture
 
     def test_fade_builds_the_stage_once_and_a_cut_starts_the_outgoing_camera_on_the_second_input(self):
         from vsapp.engine import Engine
         e = Engine("ffmpeg", hls_ffmpeg="/no/such/ffmpeg")
-        e.set_fade(True); self.addCleanup(lambda: e.logo and e.logo.close())
+        e.set_fade(True); promote(e); self.addCleanup(close_stages(e))
         self.assertTrue(e.logo.fade); self.assertTrue(e.logo.aux)
         first = e.logo
         e.set_fade(False); e.set_fade(True); self.assertIs(first, e.logo)
@@ -242,3 +253,127 @@ class AppTests(unittest.TestCase):
 
 if __name__ == "__main__":
     unittest.main()
+
+
+class StageSwapTests(unittest.TestCase):
+    """A change of what the stage must do builds a new stage beside the running one; the program is never without picture (2026-12-07)."""
+    CFG = EngineTests.CFG
+
+    def make(self):
+        from vsapp.engine import Engine
+        e = Engine("ffmpeg", hls_ffmpeg="/no/such/ffmpeg")
+        self.addCleanup(close_stages(e))
+        return e
+
+    def test_the_old_stage_keeps_the_program_until_the_new_one_gives_picture(self):
+        e = self.make()
+        e.set_greenscreen(dict(self.CFG, bg_source=None)); promote(e)
+        old = e.logo
+        e.set_greenscreen(dict(self.CFG))                                 # a picture or camera behind: different graph
+        self.assertIs(old, e.logo); self.assertIsNotNone(e._next)
+        self.assertFalse(old.stop.is_set())                               # still running, still feeding the program
+        got = []; e._emit_mux = got.append
+        e._stage_out(old, b"old"); e._stage_out(e._next, b"new")           # the new stage's first picture is the switch
+        self.assertEqual([b"old", b"new"], got)
+        self.assertIsNot(old, e.logo); self.assertIsNone(e._next)
+        e._stage_out(old, b"late"); self.assertEqual([b"old", b"new"], got)   # the old stage's output stops at the switch
+        for _ in range(50):
+            if old.stop.is_set(): break
+            time.sleep(0.05)
+        self.assertTrue(old.stop.is_set())
+
+    def test_both_stages_are_fed_while_one_is_being_built(self):
+        e = self.make()
+        e.set_greenscreen(dict(self.CFG, bg_source=None)); promote(e)
+        e.set_greenscreen(dict(self.CFG))
+        fed = []
+        e.logo.write = lambda d, p=None, k=True: fed.append(("old", d)); e._next.write = lambda d, p=None, k=True: fed.append(("new", d))
+        e._emit_mux = lambda d: None
+        e._emit(b"frame", True)
+        self.assertEqual([("new", b"frame"), ("old", b"frame")], fed)
+
+    def test_a_newer_change_drops_the_one_being_built_and_a_silent_one_is_given_up(self):
+        e = self.make()
+        e.set_greenscreen(dict(self.CFG, bg_source=None)); promote(e)
+        e.set_greenscreen(dict(self.CFG)); first_next = e._next
+        e.set_greenscreen(dict(self.CFG, bg_source=None))                 # back to what is running: the pending one is dropped
+        self.assertIsNone(e._next); self.assertTrue(first_next.stop.is_set())
+        e.set_greenscreen(dict(self.CFG)); pending = e._next
+        e._swap_timeout(pending)                                           # no picture came
+        self.assertIsNone(e._next); self.assertTrue(pending.stop.is_set())
+        self.assertIsNotNone(e.logo)                                       # the running stage is untouched
+
+    def test_the_first_stage_is_also_built_beside_the_plain_copy(self):
+        e = self.make()
+        e.set_greenscreen(dict(self.CFG))
+        self.assertIsNone(e.logo); self.assertIsNotNone(e._next)           # the video goes straight until the stage gives picture
+        got = []; e._emit_mux = got.append
+        e._emit(b"frame", True)
+        self.assertEqual([b"frame"], got)
+
+
+@unittest.skipUnless(FFMPEG, "needs ffmpeg")
+class RealSwapTests(unittest.TestCase):
+    def test_changing_the_background_kind_never_leaves_the_program_without_picture(self):
+        """The stream used to drop whenever the green screen's background changed from a flat colour to a picture/camera (the stage ffmpeg was torn down and rebuilt)."""
+        import vsapp.overlay as ov
+        from vsapp.engine import Engine
+        from vsswitch.core import Splitter
+        d = tempfile.mkdtemp(); self.addCleanup(shutil.rmtree, d)
+        def make(name, colour, secs):
+            p = os.path.join(d, name)
+            subprocess.run(timeout=90, args=[FFMPEG, "-v", "error", "-y", "-f", "lavfi", "-i", f"color={colour}:s=640x360:r=30,noise=alls=15:allf=t", "-t", str(secs), "-c:v", "libx264", "-g", "15",
+                            "-bf", "0", "-b:v", "3M", "-pix_fmt", "yuv420p", "-f", "mpegts", p], check=True, stdin=subprocess.DEVNULL)
+            sp = Splitter()
+            with open(p, "rb") as fh:
+                return [f for f in sp.feed(fh.read()) + sp.flush() if f.pts is not None]
+        cam, bg = make("cam.ts", "green", 14), make("bg.ts", "red", 14)
+        was = ov.default_encoder; ov.default_encoder = lambda platform=None: "libx264"; self.addCleanup(setattr, ov, "default_encoder", was)
+        e = Engine(FFMPEG, hls_ffmpeg=FFMPEG)
+        self.addCleanup(close_stages(e))
+        stamps = []
+        e._emit_mux = lambda c: stamps.append(time.monotonic())
+        cfg = {"on": True, "camera": "cam", "bg_color": "0x203040", "key": "0x00FF00", "similarity": 0.3, "blend": 0.1}
+        e.sources.update({"cam": {"kind": "phone"}}); e.sw.current = "cam"
+        swapped_at = None
+        for i, f in enumerate(cam):
+            if i == 30:
+                e.set_greenscreen(dict(cfg, bg_source=None))                       # the first stage, flat colour behind
+            if i == 200:
+                e.set_greenscreen(dict(cfg, bg_source="bg")); swapped_at = len(stamps)    # a source behind: a different graph
+            e.sw.last_out_pts = f.pts
+            for s in e._stages():
+                if e.aux_name and i >= 200:
+                    s.feed_aux(bg[(i - 200) % len(bg)])
+            e._emit(b"".join(f.psi + f.packets), f.key)
+            time.sleep(1 / 30)
+        time.sleep(1.5)
+        gaps = [b - a for a, b in zip(stamps, stamps[1:])]
+        self.assertGreater(len(stamps), 200)
+        self.assertLess(max(gaps), 0.8, "the program stopped for %.2f s" % max(gaps))
+        self.assertTrue(e.logo is not None and e.logo.aux, "the stage with the second input took over")
+        self.assertGreater(len(stamps), swapped_at + 30)                           # and it is giving picture after the change
+
+
+class StageDisarmTests(unittest.TestCase):
+    """Only the effects in use are in the stage: when none is left the plain copy takes over (2026-12-07)."""
+    def make(self):
+        from vsapp.engine import Engine
+        e = Engine("ffmpeg", hls_ffmpeg="/no/such/ffmpeg")
+        self.addCleanup(close_stages(e)); self.addCleanup(lambda: e._disarm_timer and e._disarm_timer.cancel())
+        return e
+
+    def test_a_green_screen_that_is_off_leaves_the_stage(self):
+        e = self.make()
+        e.set_greenscreen(dict(EngineTests.CFG)); promote(e); self.assertIsNotNone(e.logo)
+        e.set_greenscreen(dict(EngineTests.CFG, on=False)); self.assertIsNotNone(e.logo)    # still there for a while: switching it on again is instant
+        e._disarm(); self.assertIsNone(e.logo); self.assertIsNone(e._next)
+
+    def test_a_look_switched_off_leaves_but_a_look_in_use_and_the_logo_stay(self):
+        e = self.make()
+        e.set_look("neon"); promote(e); self.assertIsNotNone(e.logo)
+        e._disarm(); self.assertIsNotNone(e.logo)                       # neon is on
+        e.set_look("neon")                                              # tapped again: off
+        e._disarm(); self.assertIsNone(e.logo)
+        e.set_logo("/a/l.png"); promote(e); self.assertIsNotNone(e.logo)
+        e._disarm(); self.assertIsNotNone(e.logo)                       # the corner logo needs the stage

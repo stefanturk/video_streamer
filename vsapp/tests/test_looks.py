@@ -121,7 +121,8 @@ class EngineLooksTests(unittest.TestCase):
         e = Engine("ffmpeg", hls_ffmpeg="/no/such/ffmpeg")
         self.assertIsNone(e.logo)
         e.set_look("neon")
-        self.addCleanup(lambda: e.logo and e.logo.close())
+        if e._next is not None: e._stage_out(e._next, b"")
+        self.addCleanup(lambda: [s.close() for s in e._stages()])
         self.assertIsNotNone(e.logo); self.assertEqual("neon", e.look_status())
         first = e.logo
         e.set_logo(None); self.assertIs(first, e.logo)                 # no logo, but looks have been used: same stage

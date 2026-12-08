@@ -434,10 +434,10 @@ def make_handler(app):
                                         "join": [u + (f"?code={code}" if code else "") for u in joins],
                                         "webrtc": "webrtc" in (getattr(app.engine, "sinks", None) or {}),
                                         "filming": app.filming_ip(self._ip())})   # this client is a phone in the show
-            m = re.fullmatch(r"/source/(logos|loops)/([\w \-][\w .\-]*)\.jpg", urllib.parse.unquote(path))
+            m = re.fullmatch(r"/source/(logos|loops|shared)/([\w \-][\w .\-]*)\.jpg", urllib.parse.unquote(path))
             if m or path.startswith("/source/"):
-                bd = app.band_dir(app.s["band"]) if m else None
-                fp = os.path.join(bd, m.group(1), m.group(2) + ".jpg") if bd else None
+                bd = (app.shared_dir if m.group(1) == "shared" else app.band_dir(app.s["band"])) if m else None
+                fp = (os.path.join(bd, m.group(2) + ".jpg") if m.group(1) == "shared" else os.path.join(bd, m.group(1), m.group(2) + ".jpg")) if bd else None
                 if not fp or ".." in fp or not os.path.isfile(fp):
                     return self._send(404, {"error": "no photo"})
                 with open(fp, "rb") as fh:
@@ -707,6 +707,18 @@ def make_handler(app):
                     if self._ip() not in ("127.0.0.1", "::1"):
                         raise ValueError("a video can only be added from the Mac this runs on")      # the path is read on THIS machine: not for a phone or a Pi page
                     app.add_backdrop(str(body.get("path") or ""))
+                elif path in ("/api/backdrop_rename", "/api/backdrop_remove", "/api/backdrop_share", "/api/backdrop_bounce"):
+                    if self._ip() not in ("127.0.0.1", "::1"):
+                        raise ValueError("backdrop files can only be changed from the Mac app window")
+                    bid = str(body.get("id") or "")
+                    if path == "/api/backdrop_rename":
+                        app.rename_backdrop(bid, str(body.get("name") or ""))
+                    elif path == "/api/backdrop_remove":
+                        app.remove_backdrop(bid)
+                    elif path == "/api/backdrop_share":
+                        app.share_backdrop(bid, bool(body.get("shared")))
+                    else:
+                        app.set_backdrop_bounce(bid, bool(body.get("on")))
                 elif path == "/api/test_tvs":
                     app.set_test_tvs(bool(body["on"]))
                 elif path == "/api/guests_open":

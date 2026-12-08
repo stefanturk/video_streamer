@@ -105,7 +105,8 @@ def make_thumb(clip: str, ffmpeg: str = "ffmpeg") -> str:
 
 VIDEO_EXT = (".mp4", ".mov", ".m4v", ".mkv", ".avi", ".webm", ".ts", ".mts", ".m2ts", ".mxf", ".wmv", ".flv", ".3gp", ".gif")
 PICTURE_EXT = (".png", ".jpg", ".jpeg", ".webp", ".bmp", ".tif", ".tiff")   # .heic: ffmpeg cannot read it, the Mac converts it first (see add_backdrop)
-LOOP_SECONDS = 30                    # a dropped video is cut to its first 30 s and looped (a long one would be a huge file at the stream size)
+MAX_VIDEO_SECONDS = 600              # a dropped video is kept whole up to 10 minutes; a longer one is cut to its first 10 (it is stored at the stream size)
+PICTURE_SECONDS = 30                 # a still picture becomes a 30 s clip of itself (it loops)
 
 
 def scan(root: str) -> Dict[str, Dict[str, List[str]]]:
@@ -134,14 +135,59 @@ def scan_all(roots) -> Dict[str, Dict[str, List[str]]]:
     return out
 
 
-def sources(assets: Dict[str, Dict[str, List[str]]], band: Optional[str]) -> List[Dict[str, str]]:
-    """The band's non-camera tiles: logos first, then videos. id = "<folder>/<file>" (stable across Macs and the Pi)."""
+def list_shared(root: str) -> List[str]:
+    """The backdrops shared by every band: *.ts straight in `root` (outside the repo, next to the band logos)."""
+    if not os.path.isdir(root):
+        return []
+    return sorted(os.path.join(root, f) for f in os.listdir(root) if f.endswith(".ts") and not f.startswith("."))
+
+
+def sources(assets: Dict[str, Dict[str, List[str]]], band: Optional[str], shared: Optional[List[str]] = None) -> List[Dict[str, str]]:
+    """The band's non-camera tiles: logos first, then videos, then the shared ones. id = "<folder>/<file>" (stable across Macs and the Pi); shared = "shared/<file>"."""
     out = []
     for folder, kind in (("logos", "logo"), ("loops", "video")):
         for p in (assets.get(band or "", {}) or {}).get(folder, []):
             name = os.path.splitext(os.path.basename(p))[0]
             out.append({"id": f"{folder}/{os.path.basename(p)}", "kind": kind, "name": name, "path": p})
+    for p in shared or []:
+        out.append({"id": f"shared/{os.path.basename(p)}", "kind": "video", "name": os.path.splitext(os.path.basename(p))[0], "path": p, "shared": True})
     return out
+
+
+def clip_files(clip: str) -> List[str]:
+    """Every file that belongs to one clip: the clip, its tile photo, and the forward-then-backward marker and the forward-only original."""
+    stem = os.path.splitext(clip)[0]
+    return [f for f in (clip, stem + ".jpg", clip + ".bounce", clip + ".fwd") if os.path.exists(f)]
+
+
+def can_bounce(clip: str) -> bool:
+    """A clip can be switched between a plain loop and forward-then-backward when it is plain (so it can be made) or keeps its forward original (so it can be undone)."""
+    return not os.path.exists(clip + ".bounce") or os.path.exists(clip + ".fwd")
+
+
+def bounce_clip(clip: str, ffmpeg: str = "ffmpeg") -> bool:
+    """Make a plain loop play forward then backward. The forward original is kept as `<clip>.fwd` so `unbounce_clip` can undo it."""
+    import shutil
+    if os.path.exists(clip + ".bounce"):
+        return False
+    shutil.copy2(clip, clip + ".fwd")
+    try:
+        return boomerang(clip, ffmpeg)
+    except Exception:
+        os.replace(clip + ".fwd", clip)
+        raise
+
+
+def unbounce_clip(clip: str) -> bool:
+    """Back to a plain loop: the forward original replaces the doubled clip. False when there is nothing to go back to."""
+    if not os.path.exists(clip + ".fwd"):
+        return False
+    os.replace(clip + ".fwd", clip)
+    try:
+        os.remove(clip + ".bounce")
+    except OSError:
+        pass
+    return True
 
 
 def logo_for(assets: Dict[str, Dict[str, List[str]]], band: Optional[str]) -> Optional[str]:

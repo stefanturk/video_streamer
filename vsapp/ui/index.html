@@ -752,21 +752,30 @@ function renderSources(){
   $(".bat", el).textContent = bd.set.length + " in the mix" + (S.auto_backdrop ? " · auto" : "");
   $(".badges", el).innerHTML = on ? `<span class="b air">ON AIR</span>` : "";
 }
+let bdSheet = null, bdSig = "", bdHold = null, bdHeld = false;   // the open Backdrop sheet ({kind: grid|menu, gs, id, title}), what it showed, a press-and-hold timer
+const bdMac = () => !!window.pywebview && !!(S.backdrop || {}).can_add;     // renaming and removing change files on the Mac: only from its app window
+function bdState(){ const b = S.backdrop || {}; return JSON.stringify([b.busy, b.set, (S.sources || []).map(x => [x.id, x.name, x.shared, x.bounce])]); }
 function openBackdrops(gs){
-  const src = S.sources || [], chosen = new Set(gs ? (S.greenscreen || {}).set || [] : (S.backdrop || {}).set || []);
+  const src = S.sources || [], chosen = new Set(gs ? (S.greenscreen || {}).set || [] : (S.backdrop || {}).set || []), mac = bdMac();
+  bdSheet = {kind: "grid", gs, title: gs ? "Green screen picture" : "Backdrop"}; bdSig = bdState();
   showSheet(`<h2>${gs ? "Green screen picture" : "Backdrop"}</h2><div class="hint">${gs ? "Pick the pictures and videos that may show behind the person. One is picked at random each time you turn the green screen on. This is separate from the Backdrop choice: pick the same ones or different ones." : "Pick the ones it may show. Each time the backdrop comes on (a tap, or the quiet with Auto backdrop on) it picks one of these at random and stays on it."}</div>
-    ${(S.backdrop || {}).can_add ? `<div class="hint" id="bdadd" style="margin-top:6px">${(S.backdrop || {}).adding ? "Adding " + esc(S.backdrop.adding) + "… (a minute for a long video)" : "Add your own (Mac app only): drag a video or picture onto this window, or use Backdrop &gt; Add a video or picture… in the menu at the top of the screen. Videos, GIFs and pictures work (mov, mp4, mkv, gif, png, jpg, heic and more). A video is cut to its first 30 seconds. It appears here when it is ready: close and reopen this sheet."}</div>` : ""}
-    <div class="bdgrid" id="bdgrid">${src.map(x => `<button class="bdpick ${chosen.has(x.id) ? "on" : ""}" data-id="${esc(x.id)}">
-        <img alt="" src="/source/${esc(x.id.replace(/\.ts$/, ""))}.jpg" onerror="this.remove()"><span>${esc(x.name)}<small>${x.kind === "video" ? "video" : "logo"}</small></span></button>`).join("") || `<div class="hint">This band has no logos or videos yet.</div>`}</div>
+    ${(S.backdrop || {}).can_add ? `<div class="hint" id="bdadd" style="margin-top:6px">${(S.backdrop || {}).busy ? esc(S.backdrop.busy) : "Add your own (Mac app only): drag a video or picture onto this window, or use Backdrop &gt; Add a video or picture… in the menu at the top of the screen. Videos, GIFs and pictures work (mov, mp4, mkv, gif, png, jpg, heic and more). A video is kept whole up to 10 minutes, and a longer one is cut to its first 10. The new one appears here when it is ready. Press and hold a tile to rename it, play it forward then backward, share it with every band, or move it to the Trash."}</div>` : ""}
+    <div class="bdgrid" id="bdgrid">${src.map(x => `<button class="bdpick ${chosen.has(x.id) ? "on" : ""}" data-id="${esc(x.id)}" ${mac && x.kind === "video" ? 'data-edit="1"' : ""}>
+        <img alt="" src="/source/${esc(x.id.replace(/\.ts$/, ""))}.jpg" onerror="this.remove()"><span>${esc(x.name)}<small>${x.kind === "video" ? "video" + (x.bounce ? " · forward and back" : "") : "logo"}${x.shared ? " · every band" : ""}</small></span></button>`).join("") || `<div class="hint">This band has no logos or videos yet.</div>`}</div>
     ${(S.corner_logo || {}).available ? `<label style="margin-top:14px">Logo in the corner</label>
       <div class="seg" id="lgseg" style="display:flex"><button data-v="1" class="${S.corner_logo.on ? "on" : ""}">On live video</button><button data-v="0" class="${S.corner_logo.on ? "" : "on"}">Off</button></div>
       <div class="hint">This band's logo, bottom-left, over live cameras only. Never over the backdrop or a screen share.</div>` : ""}
     <label style="margin-top:14px">Band</label>
     <div class="row" id="bands">${(S.bands || []).map(b => `<button class="btn ${b === S.band ? "go" : ""}" data-b="${esc(b)}">${esc(b)}</button>`).join("")}</div>
     <div class="row" style="margin-top:14px"><button class="btn" style="margin-left:auto" onclick="closeSheet()">Done</button></div>`);
-  $("#bdgrid").onclick = e => {
+  const grid = $("#bdgrid"), stop = () => { clearTimeout(bdHold); bdHold = null; };
+  grid.onpointerdown = e => { const b = e.target.closest(".bdpick[data-edit]"); if (!b) return; bdHeld = false; stop(); bdHold = setTimeout(() => { bdHeld = true; openBdMenu(b.dataset.id, gs); }, 550); };
+  grid.onpointerup = grid.onpointerleave = grid.onpointermove = grid.onpointercancel = stop;
+  grid.oncontextmenu = e => { const b = e.target.closest(".bdpick[data-edit]"); if (b) { e.preventDefault(); stop(); bdHeld = true; openBdMenu(b.dataset.id, gs); } };
+  grid.onclick = e => {
     const b = e.target.closest(".bdpick"); if (!b) return;
-    const ids = [...$("#bdgrid").querySelectorAll(".bdpick.on")].map(x => x.dataset.id), id = b.dataset.id;
+    if (bdHeld) { bdHeld = false; return; }                         // the press that opened the menu is not a tick
+    const ids = [...grid.querySelectorAll(".bdpick.on")].map(x => x.dataset.id), id = b.dataset.id;
     const next = b.classList.contains("on") ? ids.filter(x => x !== id) : ids.concat(id);
     if (!next.length) return toast("Keep at least one");
     api(gs ? "/api/greenscreen_set" : "/api/backdrop_set", {ids: next}).then(() => b.classList.toggle("on")).catch(() => {});
@@ -774,6 +783,26 @@ function openBackdrops(gs){
   const lg = $("#lgseg");
   if (lg) lg.onclick = e => { const b = e.target.closest("button"); if (b) api("/api/logo_on", {on: b.dataset.v === "1"}).then(() => lg.querySelectorAll("button").forEach(x => x.classList.toggle("on", x === b))).catch(() => toast("This band has no corner logo")); };
   $("#bands").onclick = e => { const b = e.target.closest("button"); if (b) api("/api/band", {band: b.dataset.b}).then(closeSheet); };
+}
+function openBdMenu(id, gs){
+  const x = (S.sources || []).find(s => s.id === id); if (!x) return openBackdrops(gs);
+  bdSheet = {kind: "menu", gs, id, title: esc(x.name)}; bdSig = bdState();
+  showSheet(`<h2>${esc(x.name)}</h2>
+    <label>Name</label><div class="row"><input id="bdname" value="${esc(x.name)}" maxlength="60" style="flex:1;min-width:0"><button class="btn" id="bdren">Rename</button></div>
+    <label style="margin-top:14px">Plays</label>
+    <div class="seg" id="bdbseg" style="display:flex"><button data-v="0" class="${x.bounce ? "" : "on"}">Plain loop</button><button data-v="1" class="${x.bounce ? "on" : ""}">Forward then backward</button></div>
+    <div class="hint">${(S.backdrop || {}).busy ? esc(S.backdrop.busy) : x.can_bounce ? "Forward then backward never jumps at the end of the loop. Turning it on makes a longer file, a few minutes for a long video." : "This one was made to play forward and back, and has no plain copy to go back to."}</div>
+    <label style="margin-top:14px">Shown for</label>
+    <div class="seg" id="bdsseg" style="display:flex"><button data-v="0" class="${x.shared ? "" : "on"}">Only this band</button><button data-v="1" class="${x.shared ? "on" : ""}">Every band</button></div>
+    <div class="hint">Every band lists it in its own Backdrop sheet; each band still ticks which ones it uses.</div>
+    <div class="row" style="margin-top:14px"><button class="btn" id="bdrm">Move to the Trash</button><button class="btn" style="margin-left:auto" id="bdback">Done</button></div>`);
+  const done = () => openBackdrops(gs), fail = e => toast((e && e.message) || "That did not work");
+  $("#bdback").onclick = done;
+  $("#bdren").onclick = () => api("/api/backdrop_rename", {id, name: $("#bdname").value}).then(() => done()).catch(fail);
+  $("#bdbseg").onclick = e => { const b = e.target.closest("button"); if (b && !b.classList.contains("on")) api("/api/backdrop_bounce", {id, on: b.dataset.v === "1"}).then(() => openBdMenu(id, gs)).catch(fail); };
+  $("#bdsseg").onclick = e => { const b = e.target.closest("button"); if (b && !b.classList.contains("on")) api("/api/backdrop_share", {id, shared: b.dataset.v === "1"}).then(() => done()).catch(fail); };
+  let sure = false;
+  $("#bdrm").onclick = e => { if (!sure) { sure = true; e.target.textContent = "Tap again to move it to the Trash"; return; } api("/api/backdrop_remove", {id}).then(() => done()).catch(fail); };
 }
 // ── the Sound meters (2026-11-23; Block 3, 2026-12-03): both bars read dB below full scale (-60..0), the lights' way: a fill held 3 s, the live
 // level over it, ticks at -30/-20/-10. The quiet line is the lights' own number, drawn on the same dB scale.
@@ -1274,6 +1303,11 @@ function render(){
   for (const b of $("#ctl").children) for (const k of ["armed", "active", "dead"]) b.classList.toggle(k, b.dataset.v === S.control && look.ctl === k);
   if (!render.deep) { render.deep = true; const mm = location.hash.match(/settings=([\w.-]+)/); if (mm && S.angles.some(a => a.id === mm[1])) openSheet(mm[1]); }
   if (sheetId) updateSheetLive();
+  if (bdSheet && $("#sheet").classList.contains("on") && $("#sheet").dataset.title === bdSheet.title && bdState() !== bdSig) {   // a video finished: show it without closing the sheet
+    if (bdSheet.kind === "menu" && !(S.sources || []).some(x => x.id === bdSheet.id)) openBackdrops(bdSheet.gs);
+    else if (bdSheet.kind === "menu") openBdMenu(bdSheet.id, bdSheet.gs);
+    else openBackdrops(bdSheet.gs);
+  }
 }
 
 // ── sheets
@@ -1296,7 +1330,7 @@ function fillSheet(html){
   }
 }
 function showSheet(html){ fillSheet(html); $("#scrim").classList.add("on"); $("#sheet").classList.add("on"); $("#scrim").onclick = closeSheet; }
-function closeSheet(){ sheetId = null; filesMode = null; $("#sheet").dataset.title = ""; $("#scrim").classList.remove("on"); $("#sheet").classList.remove("on"); }
+function closeSheet(){ sheetId = null; filesMode = null; bdSheet = null; $("#sheet").dataset.title = ""; $("#scrim").classList.remove("on"); $("#sheet").classList.remove("on"); }
 
 // a QR code people scan with their phone camera (dark on white, with the quiet margin scanners need)
 function qrSvg(url){

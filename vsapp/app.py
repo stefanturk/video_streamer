@@ -152,6 +152,10 @@ class App:
         # 2026-11-25: text logos made for typed bands live beside the settings, not in assets/ (pi_install.sh replaces that folder)
         self.made_logos_dir = os.path.join(os.path.dirname(os.path.abspath(settings_path)), "band_logos")
         self._bd_adding = ""                      # the video being added to the backdrops right now (its name)
+        self._bd_busy = ""                        # what the library is doing right now, in words (adding, or making a forward-and-back loop)
+        self.shared_dir = os.path.join(os.path.dirname(os.path.abspath(settings_path)), "shared_backdrops")   # backdrops every band can show
+        self.shared_files: List[str] = []
+        self.trash_dir = os.path.expanduser("~/.Trash")
         self.filters_ok = False                     # True on the Mac only (set in __main__): live picture effects need the stage's re-encode (vsapp/looks.py)
         self.corner_logo_ok = True                # False on the Pi (set in __main__): the overlay re-encodes the program, ~1 core, and lags the show
         self.make_text_logo = None                # (band, out_dir, size=) -> '' | why  (vsapp.textlogo.make on the Pi); None = no text logos
@@ -3129,11 +3133,16 @@ class App:
 
     def reload_assets(self):
         self.assets = assets_mod.scan_all([self.assets_dir, self.made_logos_dir])
+        self.shared_files = assets_mod.list_shared(self.shared_dir)
         self._sync_logo()
 
+    def _sources(self) -> List[dict]:
+        """This band's backdrop tiles plus the shared ones."""
+        return assets_mod.sources(self.assets, self.s["band"], self.shared_files)
+
     def add_backdrop(self, path: str) -> str:
-        """Drag a video onto the Mac window (or Add video…): it is cut to 30 s, re-encoded to the stream size as a loop clip in this band's loops folder, given a tile
-        photo and added to the band's backdrop set. Runs in the background; state.backdrop.adding says what is being made. Only for a file on this machine."""
+        """Drag a video onto the Mac window (or Add video…): it is kept whole (a longer one than 10 minutes is cut to its first 10), re-encoded to the stream size as a loop
+        clip in this band's loops folder, given a tile photo and added to the band's backdrop set. Runs in the background; state.backdrop.adding says what is being made. Only for a file on this machine."""
         if not self.filters_ok:
             raise ValueError("adding a video from this computer only works in the Mac app")
         band = self.s["band"]
@@ -3152,6 +3161,7 @@ class App:
             raise ValueError("one video is being added already")
         with self.lock:
             self._bd_adding = stem
+            self._bd_busy = f"Adding {stem}… (a few minutes for a long video)"
             self.changed.notify_all()
         def work():
             try:
@@ -3160,7 +3170,20 @@ class App:
                 if path.lower().endswith((".heic", ".heif")):           # ffmpeg cannot read these: the Mac's own converter makes a jpg first
                     src = out[:-3] + ".convert.jpg"
                     subprocess.run(["sips", "-s", "format", "jpeg", path, "--out", src], check=True, capture_output=True, stdin=subprocess.DEVNULL)
-                assets_mod.make_clip(src, out, seconds=assets_mod.LOOP_SECONDS, ffmpeg=ff, size=self.s.get("size", "1080p"))
+                if src.lower().endswith(assets_mod.PICTURE_EXT):
+                    secs = assets_mod.PICTURE_SECONDS
+                else:
+                    try:
+                        total = assets_mod._probe_seconds(src, ff)
+                    except Exception:
+                        total = assets_mod.MAX_VIDEO_SECONDS
+                    secs = min(total, assets_mod.MAX_VIDEO_SECONDS)
+                    if total > assets_mod.MAX_VIDEO_SECONDS:
+                        with self.lock:
+                            self._bd_busy = f"Adding {stem}… (cut to its first 10 minutes)"
+                            self.changed.notify_all()
+                        self.log("backdrop_cut", name=stem, seconds=round(total))
+                assets_mod.make_clip(src, out, seconds=secs, ffmpeg=ff, size=self.s.get("size", "1080p"))
                 if src != path:
                     os.remove(src)
                 assets_mod.make_thumb(out, ff)
@@ -3178,9 +3201,161 @@ class App:
             finally:
                 with self.lock:
                     self._bd_adding = ""
+                    self._bd_busy = ""
                     self.changed.notify_all()
         threading.Thread(target=work, daemon=True).start()
         return stem
+
+    # ---- the backdrop library: rename, remove, share with every band, forward-and-back loop (Mac app only: these are files on this Mac) ----
+    def _lib_video(self, id: str) -> dict:
+        if not self.filters_ok:
+            raise ValueError("changing backdrops only works in the Mac app")
+        x = next((x for x in self._sources() if x["id"] == str(id)), None)
+        if not x or x["kind"] != "video":
+            raise ValueError("pick one of the videos you added")
+        return x
+
+    def _retarget(self, old: str, new_for) -> None:
+        """Rewrite one tile id in every band's backdrop and green screen sets: new_for(band) is the new id, None to drop it, or `old` to leave it."""
+        for key in ("backdrop_set", "greenscreen_set"):
+            sets = self.s.get(key) or {}
+            for band in list(sets):
+                if old not in sets[band]:
+                    continue
+                new = new_for(band)
+                ids = [new if i == old else i for i in sets[band] if i != old or new]
+                if ids:
+                    sets[band] = list(dict.fromkeys(ids))
+                else:
+                    del sets[band]
+        here = new_for(self.s["band"] or "")
+        if self._bd_id == old:
+            self._bd_id = here
+        if getattr(self, "_gs_clip_id", None) == old:
+            self._gs_clip_id = here
+
+    def _library_changed(self) -> None:
+        """After files moved: rescan, repoint the backdrop and green screen at what exists, and tell the pages."""
+        self._save()
+        self.reload_assets()
+        if self._bd_id is not None and self._bd_id not in [x["id"] for x in self._sources()]:
+            self._bd_id = None
+        if self._bd_on and self._bd_id is None:
+            self._pick_backdrop()
+        if (self.s.get("greenscreen") or {}).get("bg") in ("clip", LOGO):
+            self._gs_sync_clip()
+        self.changed.notify_all()
+
+    def _unique_name(self, folder: str, stem: str) -> str:
+        stem = re.sub(r"[^\w .\-]", "", str(stem or "")).strip(" .")[:60]
+        if not stem:
+            raise ValueError("give it a name")
+        name, n = stem, 2
+        while os.path.exists(os.path.join(folder, name + ".ts")):
+            name = f"{stem} {n}"; n += 1
+        return name
+
+    def _move_clip(self, src: str, dest_dir: str, stem: str) -> str:
+        """Move a clip and everything that belongs to it to `dest_dir` under a new name; returns the new clip path."""
+        os.makedirs(dest_dir, exist_ok=True)
+        new = os.path.join(dest_dir, stem + ".ts")
+        for f in assets_mod.clip_files(src):
+            if f == src:
+                dest = new
+            elif f.endswith(".jpg"):
+                dest = os.path.join(dest_dir, stem + ".jpg")
+            else:
+                dest = new + f[len(src):]
+            os.replace(f, dest)
+        return new
+
+    def rename_backdrop(self, id: str, name: str) -> str:
+        with self.lock:
+            x = self._lib_video(id)
+            folder = os.path.dirname(x["path"])
+            if re.sub(r"[^\w .\-]", "", str(name or "")).strip(" .")[:60] == x["name"]:
+                return x["id"]
+            stem = self._unique_name(folder, name)
+            new = self._move_clip(x["path"], folder, stem)
+            nid = ("shared/" if x.get("shared") else "loops/") + os.path.basename(new)
+            band = self.s["band"] or ""
+            self._retarget(x["id"], (lambda b: nid) if x.get("shared") else (lambda b: nid if b == band else x["id"]))
+            self.log("backdrop_renamed", old=x["name"], new=stem)
+            self._library_changed()
+            return nid
+
+    def remove_backdrop(self, id: str) -> None:
+        """Put a video you added in the Mac's Trash (never deleted for good) and take it out of the sets."""
+        with self.lock:
+            x = self._lib_video(id)
+            os.makedirs(self.trash_dir, exist_ok=True)
+            for f in assets_mod.clip_files(x["path"]):
+                dest = os.path.join(self.trash_dir, os.path.basename(f))
+                n = 2
+                while os.path.exists(dest):
+                    dest = os.path.join(self.trash_dir, f"{n} " + os.path.basename(f)); n += 1
+                os.replace(f, dest)
+            band = self.s["band"] or ""
+            self._retarget(x["id"], (lambda b: None) if x.get("shared") else (lambda b: None if b == band else x["id"]))
+            self.log("backdrop_removed", name=x["name"])
+            self._library_changed()
+
+    def share_backdrop(self, id: str, shared: bool) -> str:
+        """Move a video between this band's own backdrops and the ones every band can show."""
+        with self.lock:
+            x = self._lib_video(id)
+            if bool(x.get("shared")) == bool(shared):
+                return x["id"]
+            band = self.s["band"] or ""
+            if shared:
+                dest = self.shared_dir
+            else:
+                bd = self.band_dir(self.s["band"])
+                if not bd:
+                    raise ValueError("pick a band first")
+                dest = os.path.join(bd, "loops")
+            stem = self._unique_name(dest, x["name"])
+            new = self._move_clip(x["path"], dest, stem)
+            nid = ("shared/" if shared else "loops/") + os.path.basename(new)
+            if shared:
+                self._retarget(x["id"], lambda b: nid if b == band else x["id"])
+            else:
+                self._retarget(x["id"], lambda b: nid if b == band else None)
+            self.log("backdrop_shared" if shared else "backdrop_unshared", name=stem)
+            self._library_changed()
+            return nid
+
+    def set_backdrop_bounce(self, id: str, on: bool) -> None:
+        """Play a video forward then backward (the loop never jumps), or as a plain loop again. Making it takes a while, in the background."""
+        with self.lock:
+            x = self._lib_video(id)
+            clip, marked = x["path"], os.path.exists(x["path"] + ".bounce")
+            if bool(on) == marked:
+                return
+            if not assets_mod.can_bounce(clip):
+                raise ValueError("this one was made to play forward and back; it has no plain version to go back to")
+            if self._bd_adding:
+                raise ValueError("one video is being worked on already")
+            if not on:
+                assets_mod.unbounce_clip(clip)
+                self.log("backdrop_plain", name=x["name"])
+                self.changed.notify_all()
+                return
+            self._bd_adding = x["name"]
+            self._bd_busy = f"Making {x['name']} play forward then backward… (a few minutes for a long video)"
+            self.changed.notify_all()
+        def work():
+            try:
+                assets_mod.bounce_clip(clip, getattr(self.engine, "pull_ffmpeg", "ffmpeg"))
+                self.log("backdrop_bounced", name=x["name"])
+            except Exception as e:
+                self.log("backdrop_bounce_failed", error=str(e)[:200])
+            finally:
+                with self.lock:
+                    self._bd_adding = ""
+                    self._bd_busy = ""
+                    self.changed.notify_all()
+        threading.Thread(target=work, daemon=True).start()
 
     def seed_default_backdrop(self):
         """A band with no loop video gets the bundled generic moving backdrop (made here with ffmpeg, never committed) in its set. Once per band: a removed one stays removed."""
@@ -3215,17 +3390,17 @@ class App:
     def _backdrop_set(self) -> List[str]:
         """The band's chosen backdrops (logos and loop videos), like the lights' Favorites. Never empty while the band has any:
         nothing chosen yet = every logo (or every source when it has no logo)."""
-        src = [x["id"] for x in assets_mod.sources(self.assets, self.s["band"])]
+        src = [x["id"] for x in self._sources()]
         got = [i for i in (self.s.get("backdrop_set") or {}).get(self.s["band"] or "", []) if i in src]
         if got:
             return got
-        logos = [x["id"] for x in assets_mod.sources(self.assets, self.s["band"]) if x["kind"] == "logo"]
+        logos = [x["id"] for x in self._sources() if x["kind"] == "logo"]
         return logos or src
 
     def _gs_set(self) -> List[str]:
         """The pictures and videos the green screen may show behind the person: its own choice per band (the same library as the backdrop, overlapping or not);
         nothing chosen yet = the backdrop's set."""
-        src = [x["id"] for x in assets_mod.sources(self.assets, self.s["band"])]
+        src = [x["id"] for x in self._sources()]
         got = [i for i in (self.s.get("greenscreen_set") or {}).get(self.s["band"] or "", []) if i in src]
         return got or self._backdrop_set()
 
@@ -3237,7 +3412,7 @@ class App:
             pool = [i for i in gset if i != cur] or gset
             cur = self._rand.choice(pool) if pool else None
             self._gs_clip_id = cur
-        x = next((x for x in assets_mod.sources(self.assets, self.s["band"]) if x["id"] == cur), None)
+        x = next((x for x in self._sources() if x["id"] == cur), None)
         if x and x.get("path"):
             self.engine.define(GSBG, "clip", path=x["path"])
         else:
@@ -3246,7 +3421,7 @@ class App:
     def set_greenscreen_set(self, ids):
         """The pictures and videos the green screen may show behind the person (at least one of this band's)."""
         with self.lock:
-            src = [x["id"] for x in assets_mod.sources(self.assets, self.s["band"])]
+            src = [x["id"] for x in self._sources()]
             ids = [str(i) for i in (ids or [])]
             if not ids or any(i not in src for i in ids):
                 raise ValueError("pick at least one of this band's pictures or videos")
@@ -3258,7 +3433,7 @@ class App:
 
     def _quiet(self) -> Optional[dict]:
         """The backdrop source: the one picked when it last came on, else the first of the set."""
-        src = assets_mod.sources(self.assets, self.s["band"])
+        src = self._sources()
         bset = self._backdrop_set()
         want = self._bd_id if self._bd_id in bset else (bset[0] if bset else None)
         return next((x for x in src if x["id"] == want), None) or (src[0] if src else None)
@@ -3532,7 +3707,7 @@ class App:
     def set_backdrop_set(self, ids):
         """The backdrops this band can show (at least one). If the one on now is taken out, another from the set comes on."""
         with self.lock:
-            src = [x["id"] for x in assets_mod.sources(self.assets, self.s["band"])]
+            src = [x["id"] for x in self._sources()]
             ids = [str(i) for i in (ids or [])]
             if not ids or any(i not in src for i in ids):
                 raise ValueError("pick at least one of this band's backdrops")
@@ -4018,8 +4193,10 @@ class App:
             return {"show": self.s["show"], "live": self._streaming(), "record_only": bool(self.s.get("record_only")) and bool(self.s["show"]), "mode": self._mode(), "output": self.s["output"], "control": self.s["control"], "band": self.s["band"], "bands": sorted(self.assets), "naming": self._safe(self.naming_view) or {},
                     "has_logo": self._quiet() is not None, "angles": angles,
                     "sources": [{"id": x["id"], "kind": x["kind"], "name": x["name"], "quiet": x["id"] == (q or {}).get("id"),
-                                 "in_set": x["id"] in self._backdrop_set()} for x in assets_mod.sources(self.assets, self.s["band"])],
-                    "backdrop": {"set": self._backdrop_set(), "current": (q or {}).get("id"), "on": bool(self._bd_on), "adding": self._bd_adding, "can_add": self.filters_ok},
+                                 "in_set": x["id"] in self._backdrop_set(), "shared": bool(x.get("shared")),
+                                 "bounce": x["kind"] == "video" and os.path.exists(x["path"] + ".bounce"),
+                                 "can_bounce": x["kind"] == "video" and assets_mod.can_bounce(x["path"])} for x in self._sources()],
+                    "backdrop": {"set": self._backdrop_set(), "current": (q or {}).get("id"), "on": bool(self._bd_on), "adding": self._bd_adding, "busy": self._bd_busy, "can_add": self.filters_ok},
                     "auto_backdrop": bool(self.s.get("auto_backdrop", True)), "hdmi_force": bool(self.s.get("hdmi_force", False)), "hdmi_mode": self.hdmi_mode(),
                     "corner_logo": {"available": self.corner_logo() is not None, "on": self.logo_on()},
                     "greenscreen": self.greenscreen_state(),

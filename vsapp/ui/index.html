@@ -749,9 +749,9 @@ function renderSources(){
   $(".bat", el).textContent = bd.set.length + " in the mix" + (S.auto_backdrop ? " · auto" : "");
   $(".badges", el).innerHTML = on ? `<span class="b air">ON AIR</span>` : "";
 }
-function openBackdrops(){
-  const src = S.sources || [], chosen = new Set((S.backdrop || {}).set || []);
-  showSheet(`<h2>Backdrop</h2><div class="hint">Pick the ones it may show. Each time the backdrop comes on (a tap, or the quiet with Auto backdrop on) it picks one of these at random and stays on it.</div>
+function openBackdrops(gs){
+  const src = S.sources || [], chosen = new Set(gs ? (S.greenscreen || {}).set || [] : (S.backdrop || {}).set || []);
+  showSheet(`<h2>${gs ? "Green screen picture" : "Backdrop"}</h2><div class="hint">${gs ? "Pick the pictures and videos that may show behind the person. One is picked at random each time you turn the green screen on. This is separate from the Backdrop choice: pick the same ones or different ones." : "Pick the ones it may show. Each time the backdrop comes on (a tap, or the quiet with Auto backdrop on) it picks one of these at random and stays on it."}</div>
     ${(S.backdrop || {}).can_add ? `<div class="hint" id="bdadd" style="margin-top:6px">${(S.backdrop || {}).adding ? "Adding " + esc(S.backdrop.adding) + "… (a minute for a long video)" : "Add your own (Mac app only): drag a video or picture onto this window, or use Backdrop &gt; Add a video or picture… in the menu at the top of the screen. Videos, GIFs and pictures work (mov, mp4, mkv, gif, png, jpg, heic and more). A video is cut to its first 30 seconds. It appears here when it is ready: close and reopen this sheet."}</div>` : ""}
     <div class="bdgrid" id="bdgrid">${src.map(x => `<button class="bdpick ${chosen.has(x.id) ? "on" : ""}" data-id="${esc(x.id)}">
         <img alt="" src="/source/${esc(x.id.replace(/\.ts$/, ""))}.jpg" onerror="this.remove()"><span>${esc(x.name)}<small>${x.kind === "video" ? "video" : "logo"}</small></span></button>`).join("") || `<div class="hint">This band has no logos or videos yet.</div>`}</div>
@@ -766,7 +766,7 @@ function openBackdrops(){
     const ids = [...$("#bdgrid").querySelectorAll(".bdpick.on")].map(x => x.dataset.id), id = b.dataset.id;
     const next = b.classList.contains("on") ? ids.filter(x => x !== id) : ids.concat(id);
     if (!next.length) return toast("Keep at least one");
-    api("/api/backdrop_set", {ids: next}).then(() => b.classList.toggle("on")).catch(() => {});
+    api(gs ? "/api/greenscreen_set" : "/api/backdrop_set", {ids: next}).then(() => b.classList.toggle("on")).catch(() => {});
   };
   const lg = $("#lgseg");
   if (lg) lg.onclick = e => { const b = e.target.closest("button"); if (b) api("/api/logo_on", {on: b.dataset.v === "1"}).then(() => lg.querySelectorAll("button").forEach(x => x.classList.toggle("on", x === b))).catch(() => toast("This band has no corner logo")); };
@@ -1135,6 +1135,7 @@ function gsSend(extra){
       similarity: gsSim(+$("#gssim").value), blend: gsBlend(+$("#gssim").value)}, extra || {})).catch(e => toast((e && e.message) || "Green screen: check the camera and background"));
   }, 120);
 }
+function gsShowChoose(){ const c = $("#gschoose"); if (c) c.hidden = $("#gsbg").value !== "clip"; }
 function renderGreenscreen(){
   const el = $("#gsrow"), G = S.greenscreen || {};
   el.hidden = !G.available;                       // Mac only (it re-encodes the program, like the looks)
@@ -1146,16 +1147,18 @@ function renderGreenscreen(){
     const opt = (list, sel) => list.map(([v, n]) => `<option value="${esc(v)}" ${v === sel ? "selected" : ""}>${esc(n)}</option>`).join("");
     el.innerHTML = `<label>Green screen</label><button id="gson">Off</button>
       <select id="gscam" title="the camera in front of the green screen"><option value="">Camera…</option>${opt(angles, G.camera)}</select>
-      <select id="gsbg" title="what shows behind them">${opt([["color", "Flat colour"], ["logo", "Backdrop"]].concat(angles), G.bg)}</select>
-      <input type="color" id="gsbgc" value="${esc(G.bg_color)}" title="flat background colour">
+      <select id="gsbg" title="what shows behind them">${opt([["color", "Flat colour"], ["clip", "Picture or video"]].concat(angles), G.bg)}</select>
+      <input type="color" id="gsbgc" value="${esc(G.bg_color)}" title="flat background colour"><button id="gschoose" title="which pictures and videos may show behind the person">Choose…</button>
       <input type="color" id="gskey" value="${esc(G.key)}" title="the colour to remove">
       <span class="rng" title="left: only colours very close to the chosen one go; right: more of the picture counts as backdrop (the edge softness follows)">Remove<input type="range" id="gssim" min="0" max="1" step="0.01" value="${gsAmount(G.similarity)}"></span>`;
     $("#gson").onclick = () => gsSend({on: !(S.greenscreen || {}).on});
-    for (const id of ["#gscam", "#gsbg"]) $(id).onchange = () => gsSend();
+    $("#gschoose").onclick = () => openBackdrops(true);
+    for (const id of ["#gscam", "#gsbg"]) $(id).onchange = () => { gsSend(); gsShowChoose(); };
     for (const id of ["#gsbgc", "#gskey", "#gssim"]) $(id).oninput = () => gsSend();
   }
   const b = $("#gson"); b.textContent = G.on ? "On" : "Off"; b.classList.toggle("on", !!G.on);
   $("#gsbgc").hidden = $("#gsbg").value !== "color";
+  gsShowChoose();
 }
 function renderFade(){
   const b = $("#fadebtn"), F = S.fade || {};

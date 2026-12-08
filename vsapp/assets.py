@@ -88,6 +88,7 @@ def default_loop_cmd(out: str, ffmpeg: str = "ffmpeg", size: str = "1080p", seco
 def make_default_loop(out: str, ffmpeg: str = "ffmpeg", size: str = "1080p") -> str:
     os.makedirs(os.path.dirname(out) or ".", exist_ok=True)
     subprocess.run(default_loop_cmd(out, ffmpeg, size), check=True, stdin=subprocess.DEVNULL)
+    boomerang(out, ffmpeg)                   # forward then backward, like the band's own logo clips: the loop never jumps
     make_thumb(out, ffmpeg)
     return out
 

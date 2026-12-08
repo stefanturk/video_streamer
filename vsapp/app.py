@@ -44,6 +44,7 @@ TEST_PATTERN = "testpattern"   # engine source name of the test pattern clip ("T
 TEST_PATTERN_S = 60.0          # ... which takes itself off after this long
 STREAM_MODES = ("both", "either", "record_only")   # per phone: Stream AND Record, Stream OR Record, Record Only
 LOGO = "logo"          # engine source name of the current band's logo clip
+GSBG = "gsbg"          # engine source name of the clip behind the green screen (its own set, chosen apart from the backdrop set)
 CONTACT_S = 15.0       # a phone silent for longer than this is not put on air
 POLL_WAIT = 4.0        # long-poll: answer at once on a change, else after this long (that is also the status cadence)
 STREAM_GRACE_S = 8.0   # a phone just asked to stream is not "down" until this long has passed
@@ -81,7 +82,7 @@ WATCHER_ID = re.compile(r"w-[a-z0-9]{6,16}")
 AWAY_HIDE_S = 120.0       # a phone from last time that has not come this long after power-up leaves the strip, without a word
 MISSED_SHOWS_FORGET = 3   # shows in a row without a phone, then it is forgotten
 DEFAULTS = {"show": False, "live": False, "record_only": False, "show_started": None, "output": "hdmi", "control": "auto", "band": None, "interval": 6.0, "silence_s": 4.0, "snapshot_every": 30,
-            "size": "1080p", "angles": {}, "backdrop_set": {}, "auto_backdrop": True, "logo_on": {}, "backdrop_seeded": {}, "greenscreen": {}, "watch_access": "off", "view_access": "open", "view_code": "", "audio_delay_ms": 0, "hdmi_force": False, "hdmi_mode": "auto", "usb_cam_port": None, "quiet_mute": True, "film_code": "", "film_no_code": False, "guests_open": True, "public_open": False, "film_open": False,
+            "size": "1080p", "angles": {}, "backdrop_set": {}, "auto_backdrop": True, "logo_on": {}, "backdrop_seeded": {}, "greenscreen": {}, "greenscreen_set": {}, "watch_access": "off", "view_access": "open", "view_code": "", "audio_delay_ms": 0, "hdmi_force": False, "hdmi_mode": "auto", "usb_cam_port": None, "quiet_mute": True, "film_code": "", "film_no_code": False, "guests_open": True, "public_open": False, "film_open": False,
             "copy_paused": False,       # the Pause button for copying (2026-11-24)
             "sync_until": None,         # 2026-11-30: "Start syncing" was pressed at this time: sets that began before it may copy (None = nothing copies)
             "sync_sets": [],            # sets allowed one by one (Prioritize)
@@ -3182,6 +3183,14 @@ class App:
         """A band with no loop video gets the bundled generic moving backdrop (made here with ffmpeg, never committed) in its set. Once per band: a removed one stays removed."""
         band = self.s["band"]
         bd = self.band_dir(band)
+        old = os.path.join(bd, "loops", "Moving backdrop.ts") if bd else ""
+        if self.looks_ok and old and os.path.isfile(old) and not os.path.exists(old + ".bounce"):
+            def reverse_too():                 # one made before it played forward then backward
+                try:
+                    assets_mod.boomerang(old, getattr(self.engine, "pull_ffmpeg", "ffmpeg"))
+                except Exception as e:
+                    self.log("backdrop_seed_failed", error=str(e)[:200])
+            threading.Thread(target=reverse_too, daemon=True).start()
         if not self.looks_ok or not bd or (self.s.get("backdrop_seeded") or {}).get(band or ""):
             return
         if (self.assets.get(band or "") or {}).get("loops"):
@@ -3209,6 +3218,40 @@ class App:
             return got
         logos = [x["id"] for x in assets_mod.sources(self.assets, self.s["band"]) if x["kind"] == "logo"]
         return logos or src
+
+    def _gs_set(self) -> List[str]:
+        """The pictures and videos the green screen may show behind the person: its own choice per band (the same library as the backdrop, overlapping or not);
+        nothing chosen yet = the backdrop's set."""
+        src = [x["id"] for x in assets_mod.sources(self.assets, self.s["band"])]
+        got = [i for i in (self.s.get("greenscreen_set") or {}).get(self.s["band"] or "", []) if i in src]
+        return got or self._backdrop_set()
+
+    def _gs_sync_clip(self, new: bool = False):
+        """Define the engine clip behind the green screen: one random pick of the set (never the same twice in a row when there is a choice), kept until `new`."""
+        gset = self._gs_set()
+        cur = getattr(self, "_gs_clip_id", None)
+        if new or cur not in gset:
+            pool = [i for i in gset if i != cur] or gset
+            cur = self._rand.choice(pool) if pool else None
+            self._gs_clip_id = cur
+        x = next((x for x in assets_mod.sources(self.assets, self.s["band"]) if x["id"] == cur), None)
+        if x and x.get("path"):
+            self.engine.define(GSBG, "clip", path=x["path"])
+        else:
+            self.engine.undefine(GSBG)
+
+    def set_greenscreen_set(self, ids):
+        """The pictures and videos the green screen may show behind the person (at least one of this band's)."""
+        with self.lock:
+            src = [x["id"] for x in assets_mod.sources(self.assets, self.s["band"])]
+            ids = [str(i) for i in (ids or [])]
+            if not ids or any(i not in src for i in ids):
+                raise ValueError("pick at least one of this band's pictures or videos")
+            self.s.setdefault("greenscreen_set", {})[self.s["band"] or ""] = list(dict.fromkeys(ids)); self._save()
+            if (self.s.get("greenscreen") or {}).get("bg") in ("clip", LOGO):
+                self._gs_sync_clip()
+            self.log("greenscreen_set", n=len(ids))
+            self.changed.notify_all()
 
     def _quiet(self) -> Optional[dict]:
         """The backdrop source: the one picked when it last came on, else the first of the set."""
@@ -3721,7 +3764,9 @@ class App:
     def greenscreen_state(self) -> dict:
         c = dict(self.GS_DEFAULT); c.update(self.s.get("greenscreen") or {})
         c["blend"] = gs_mod.clamp(c["blend"], gs_mod.BLEND_MIN, gs_mod.BLEND_MAX)      # an older, wider saved Soft edge comes down to the new maximum
-        return {"available": self.looks_ok, "on": bool(getattr(self, "_gs_on", False)), **c}
+        if c.get("bg") == LOGO:
+            c["bg"] = "clip"                                                            # the old "Backdrop" choice is now "Picture or video" with its own set
+        return {"available": self.looks_ok, "on": bool(getattr(self, "_gs_on", False)), **c, "set": self._gs_set(), "can_add": self.looks_ok}
 
     def set_greenscreen(self, body: dict):
         """The Green screen row: the chosen camera is keyed over another source or a flat colour on the stream (never in recordings). Settings are saved
@@ -3739,7 +3784,7 @@ class App:
         known = set(self.s["angles"])
         if cam and cam not in known:
             raise ValueError("no such camera")
-        if bg != "color" and bg not in known and bg != LOGO:
+        if bg != "color" and bg not in known and bg != "clip":
             raise ValueError("no such background")
         if on and not cam:
             raise ValueError("pick the camera that is in front of the green screen")
@@ -3752,7 +3797,9 @@ class App:
             self.log("greenscreen", on=on, camera=cam, bg=bg)
             fn = getattr(self.engine, "set_greenscreen", None)
             if fn is not None:
-                fn({"on": on, "camera": cam, "bg_source": None if bg == "color" else bg, "bg_color": bgc, "key": key, "similarity": sim, "blend": blend})
+                if bg == "clip":
+                    self._gs_sync_clip(new=not getattr(self, "_gs_clip_id", None))
+                fn({"on": on, "camera": cam, "bg_source": None if bg == "color" else (GSBG if bg == "clip" else bg), "bg_color": bgc, "key": key, "similarity": sim, "blend": blend})
             self.changed.notify_all()
 
     def set_fade(self, on: bool):
@@ -3809,6 +3856,8 @@ class App:
 
     def _sync_logo(self):
         self._sync_corner_logo()
+        if (self.s.get("greenscreen") or {}).get("bg") in ("clip", LOGO):
+            self._gs_sync_clip()
         q = self._quiet()
         path = q["path"] if q else None
         if path:

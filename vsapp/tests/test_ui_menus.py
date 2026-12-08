@@ -830,7 +830,7 @@ class CornerLogoSwitchTests(unittest.TestCase):
 
     def setUp(self):
         self.html = open(os.path.join(os.path.dirname(__file__), "..", "ui", "index.html"), encoding="utf-8").read()
-        self.menu = self.html[self.html.index("function openBackdrops()"):self.html.index("// ── the Sound meter")]
+        self.menu = self.html[self.html.index("function openBackdrops("):self.html.index("// ── the Sound meter")]
 
     def test_the_switch_is_in_the_backdrop_menu_and_only_when_the_band_has_a_logo(self):
         self.assertIn('id="lgseg"', self.menu)

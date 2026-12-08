@@ -34,6 +34,36 @@ class BackdropTests(unittest.TestCase):
             self.app.add_backdrop("/nope.mov")
 
     @unittest.skipUnless(FFMPEG, "needs ffmpeg")
+    def test_the_bundled_backdrop_plays_forward_then_backward(self):
+        out = os.path.join(self.t.dir, "Moving backdrop.ts")
+        self.app.s["size"] = "720p"
+        assets.make_default_loop(out, FFMPEG, "720p")
+        self.assertTrue(os.path.exists(out + ".bounce"))
+        self.assertGreater(assets._probe_seconds(out, FFMPEG), 15)          # 10 s forward + 10 s back
+
+    def test_the_green_screen_has_its_own_set_apart_from_the_backdrop(self):
+        self.app.looks_ok = True
+        for n in ("a", "b"):
+            open(os.path.join(self.app.assets_dir, "Band", "loops", n + ".ts"), "wb").write(b"x")
+        self.app.reload_assets()
+        ids = [x["id"] for x in assets.sources(self.app.assets, "Band")]
+        self.assertGreaterEqual(len(ids), 2)
+        self.app.set_backdrop_set([ids[0]])
+        self.assertEqual([ids[0]], self.app._gs_set())                    # nothing chosen for the green screen: it follows the backdrop
+        self.app.set_greenscreen_set([ids[1]])
+        self.assertEqual([ids[1]], self.app._gs_set())
+        self.assertEqual([ids[0]], self.app._backdrop_set())              # choosing one does not move the other
+        self.assertEqual([ids[1]], self.app.greenscreen_state()["set"])
+        with self.assertRaises(ValueError):
+            self.app.set_greenscreen_set(["nope.ts"])
+        with self.assertRaises(ValueError):
+            self.app.set_greenscreen_set([])
+
+    def test_an_old_saved_backdrop_choice_reads_as_picture_or_video(self):
+        self.app.s["greenscreen"] = {"bg": "logo"}
+        self.assertEqual("clip", self.app.greenscreen_state()["bg"])
+
+    @unittest.skipUnless(FFMPEG, "needs ffmpeg")
     def test_a_dropped_video_becomes_a_loop_with_a_photo_and_joins_the_set(self):
         self.app.looks_ok = True
         self.app.s["size"] = "720p"

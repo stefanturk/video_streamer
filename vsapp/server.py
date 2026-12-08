@@ -698,6 +698,11 @@ def make_handler(app):
                     if not isinstance(ids, list) or len(ids) > 200:
                         raise ValueError("bad ids")
                     app.set_backdrop_set(ids)
+                elif path == "/api/greenscreen_set":
+                    ids = body.get("ids")
+                    if not isinstance(ids, list) or len(ids) > 200:
+                        raise ValueError("bad ids")
+                    app.set_greenscreen_set(ids)
                 elif path == "/api/backdrop_add":
                     if self._ip() not in ("127.0.0.1", "::1"):
                         raise ValueError("a video can only be added from the Mac this runs on")      # the path is read on THIS machine: not for a phone or a Pi page

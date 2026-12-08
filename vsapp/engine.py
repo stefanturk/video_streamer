@@ -555,12 +555,13 @@ class Engine:
     def _sync_stage(self):
         """The stage (one ffmpeg) is in the program path while the corner logo is on, the looks have been used, or the green screen has: otherwise the video is copied untouched."""
         from .overlay import LOGO_WIDTH, LogoStage, make_black_key
+        from . import greenscreen as gsm
         path, width = self._logo_want
         width = width or LOGO_WIDTH["1080p"]
         gs = self._gs_build() if (self.gs_cfg and (self.gs_cfg.get("on") or self._gs_armed)) else None
         if gs:
             self._gs_armed = True
-        key = (path, width, self.looks_armed, gs["bg"] if gs else None, self.fade_armed)
+        key = (path, width, self.looks_armed, gs["bg"] if gs else None, self.fade_armed, gsm.key_kind(gs["key"]) if gs else None)   # a coloured and a black/white key use different filters
         if key == self._logo_key:
             return
         old, self.logo, self._logo_key = self.logo, None, None

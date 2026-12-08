@@ -127,6 +127,19 @@ class StageTests(unittest.TestCase):
         st.write(b"x" * 100); st.write(b"x" * 100)
         self.assertTrue(st.bypassed)
 
+    def test_a_stage_that_stays_silent_for_three_windows_is_killed_so_a_fresh_one_starts(self):
+        class P:
+            killed = 0
+            def poll(self): return None
+            def kill(self): P.killed += 1
+        st = LogoStage("/no/such/ffmpeg", self.logo, lambda b: None, window_s=0.0, min_in_bytes=10)
+        st.proc = P()
+        for _ in range(2):
+            st.write(b"x" * 100)
+        self.assertEqual(0, P.killed)
+        st.write(b"x" * 100); st.write(b"x" * 100)
+        self.assertGreaterEqual(P.killed, 1)
+
 
 if __name__ == "__main__":
     unittest.main()

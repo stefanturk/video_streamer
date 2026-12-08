@@ -31,6 +31,27 @@ def clamp(v, lo: float, hi: float) -> float:
     return min(hi, max(lo, v))
 
 
+NEUTRAL_SPREAD = 0x30               # keys whose R, G, B differ by less than this are black/white/grey: they have no colour for chromakey to look at
+
+
+def key_kind(key: str) -> str:
+    """"chroma" for a coloured key (green, blue: `chromakey` looks at colour only, so shadows on the screen still key), "colour" for a black, white or grey one.
+    `chromakey` ignores brightness, so with a black key EVERY grey, white and dark pixel matched and almost the whole frame was replaced (measured 2026-12-07);
+    `colorkey` measures the RGB distance, brightness included, so only pixels near the chosen colour go."""
+    v = int(str(key).lower().replace("0x", "").lstrip("#") or "0", 16)
+    r, g, b = (v >> 16) & 255, (v >> 8) & 255, v & 255
+    return "colour" if max(r, g, b) - min(r, g, b) < NEUTRAL_SPREAD else "chroma"
+
+
+HARDEN = "lut=y='clip((val-38)*1.6,0,255)'"      # the matte: below ~15% fully transparent, above ~78% fully solid, only the ramp between stays soft (cheap: a small grey picture)
+
+
+def _key_filter(key: str, similarity: float, blend: float) -> str:
+    if key_kind(key) == "colour":
+        return f"colorkey@gs=color={key}:similarity={similarity:.3f}:blend={blend:.3f}:enable=0,format=rgba,alphaextract,format=gray,{HARDEN}"
+    return f"chromakey@gs=color={key}:similarity={similarity:.3f}:blend={blend:.3f}:enable=0,format=yuva420p,alphaextract,format=gray,{HARDEN}"
+
+
 def gs_graph(src: str, out: str, bg: str, key: str = "0x00FF00", similarity: float = 0.2, blend: float = 0.1, aux_idx: int = 1, aux_label: str = "") -> str:
     """Chain from the label `src` to `out`. `bg` = "aux" (the second input, input number `aux_idx`) or "0xRRGGBB" (a flat colour). Everything is scaled to the picture's own size."""
     # scale2ref hands its reference back as its second output: that copy of the program is what the mask is laid over (no unused output, no nullsink)
@@ -40,8 +61,7 @@ def gs_graph(src: str, out: str, bg: str, key: str = "0x00FF00", similarity: flo
         bgpart = f"color=c={bg}:r=30[gs_c];[gs_c][gs_r]scale2ref=flags=bilinear[gs_bg][gs_a]"
     return (f"[{src}]split[gs_b][gs_r];"
             f"{bgpart};"
-            f"[gs_b]scale=trunc(iw/8)*2:trunc(ih/8)*2,chromakey@gs=color={key}:similarity={similarity:.3f}:blend={blend:.3f}:enable=0,"
-            f"format=yuva420p,alphaextract,format=gray[gs_ms];"
+            f"[gs_b]scale=trunc(iw/8)*2:trunc(ih/8)*2,{_key_filter(key, similarity, blend)}[gs_ms];"
             f"[gs_ms][gs_a]scale2ref=flags=bilinear[gs_m][gs_a2];[gs_a2][gs_m]alphamerge[gs_k];"
             f"[gs_bg][gs_k]overlay@gsi=format=yuv420[{out}]")
 
@@ -50,10 +70,14 @@ def _line(target: str, cmd: str, arg: str) -> bytes:
     return f"c{target} -1 {cmd} {arg}\n".encode()
 
 
-def enable_command(on: bool) -> bytes:
-    return _line("chromakey@gs", "enable", "1" if on else "0")
+def _target(key: str) -> str:
+    return "colorkey@gs" if key_kind(key) == "colour" else "chromakey@gs"
+
+
+def enable_command(on: bool, key: str = "0x00FF00") -> bytes:
+    return _line(_target(key), "enable", "1" if on else "0")
 
 
 def param_commands(key: str, similarity: float, blend: float) -> List[bytes]:
-    return [_line("chromakey@gs", "color", key), _line("chromakey@gs", "similarity", "%.3f" % similarity),
-            _line("chromakey@gs", "blend", "%.3f" % blend)]
+    tg = _target(key)
+    return [_line(tg, "color", key), _line(tg, "similarity", "%.3f" % similarity), _line(tg, "blend", "%.3f" % blend)]

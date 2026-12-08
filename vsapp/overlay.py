@@ -103,6 +103,9 @@ MASK33 = (1 << 33) - 1
 AUX_LEAD = 18000                                   # 0.2 s: the background is stamped this far ahead of the program (the overlay never waits for it)
 
 
+STALL_WINDOWS = 3                                  # unhealthy judge windows (6 s each) in a row before a stalled stage ffmpeg is killed
+
+
 class LogoStage:   # also the home of the looks (vsapp/looks.py): the stage's name stays for the tests; `ProgramStage` is the same class
     """Video in (`write`), the same video with the logo out through `out`. Restarts its ffmpeg if it dies; never blocks the switcher
     (a full queue drops). `bypassed` goes true when picture goes in and little comes out: the engine then skips the stage."""
@@ -147,6 +150,7 @@ class LogoStage:   # also the home of the looks (vsapp/looks.py): the stage's na
         self.restarts = 0
         self.dropped = 0
         self.bypassed = False
+        self._bad_windows = 0                          # judge windows in a row where the stage took picture and gave almost none
         self.q_bytes = 0
         self.frames_in, self.frames_out = FrameCounter(), FrameCounter()     # health: picture held inside the stage
         self._base_in = self._base_out = 0
@@ -253,6 +257,14 @@ class LogoStage:   # also the home of the looks (vsapp/looks.py): the stage's na
         if got_in < self.min_in_bytes:
             return
         healthy = got_out >= 0.1 * got_in             # it re-encodes at its own rate, so only "almost nothing out" is a failure
+        self._bad_windows = 0 if healthy else self._bad_windows + 1
+        if self._bad_windows >= STALL_WINDOWS and self.proc and self.proc.poll() is None:
+            self._bad_windows = 0
+            self.log("logo: the stage stopped giving picture: stopping it so a fresh one starts")
+            try:
+                self.proc.kill()                       # the run loop sees it exit and starts a new ffmpeg (restarts += 1)
+            except OSError:
+                pass
         if not healthy and not self.bypassed:
             self.bypassed = True
             self.log(f"logo: the stage took {got_in // 1000} kB of picture and gave {got_out // 1000} kB: sending the video straight, without the logo")
@@ -335,7 +347,7 @@ class LogoStage:   # also the home of the looks (vsapp/looks.py): the stage's na
                     self._send_look_on()                            # ... and with every look off
                 if self.gs and self.key_on:
                     from . import greenscreen as gsm
-                    self.cmds.put(gsm.enable_command(True))         # ... and with the key off
+                    self.cmds.put(gsm.enable_command(True, self.gs["key"]))         # ... and with the key off
                 self._ready.set()
             self._out += len(chunk)
             self.frames_out.feed(chunk)
@@ -352,7 +364,7 @@ class LogoStage:   # also the home of the looks (vsapp/looks.py): the stage's na
             if on == self.key_on:
                 return
             self.key_on = on
-        self.cmds.put(gsm.enable_command(on))
+        self.cmds.put(gsm.enable_command(on, self.gs["key"]))
 
     def set_key_params(self, key: str, similarity: float, blend: float):
         from . import greenscreen as gsm

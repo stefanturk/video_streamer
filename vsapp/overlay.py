@@ -45,7 +45,7 @@ def encoder_args(encoder: str, rate: str = "8M") -> List[str]:
 
 def logo_cmd(ffmpeg: str, video_fd: int, logo: Optional[str], width: int = LOGO_WIDTH["1080p"], encoder: Optional[str] = None,
              rate: str = "8M", filters_size: Optional[tuple] = None, gs: Optional[dict] = None, aux_fd: Optional[int] = None,
-             fade: bool = False, filter_only: Optional[str] = None) -> List[str]:
+             fade: bool = False, filter_only: Optional[str] = None, filter_saved: Optional[dict] = None) -> List[str]:
     """ffmpeg argv: the program TS from fd `video_fd`, then (in this order) green screen (`gs`: {"bg": "aux"|"0xRRGGBB", "key", "similarity", "blend"}; "aux" is a second
     TS on fd `aux_fd`), the filter (if `filters_size` is given: only `filter_only`'s branch, off until told) and the logo (if there is one: disabled until told), the TS back out on stdout.
     No `-fflags nobuffer`: with it the overlay stopped after the first second of picture (checked with ffmpeg 8 on the Mac).
@@ -72,7 +72,7 @@ def logo_cmd(ffmpeg: str, video_fd: int, logo: Optional[str], width: int = LOGO_
         # the new picture (first input; blend's all_opacity is ITS weight) against the outgoing camera (second input): the stage steps it from 0 (all outgoing) to 1 over ~1 s after a cut; off, the picture passes untouched
         parts.append(f"[{fl}][{last}]scale2ref=flags=bilinear[fd_x][fd_p];[fd_p][fd_x]blend@fade=all_mode=normal:all_opacity=0:enable=0[fd]"); last = "fd"
     if filters_size:
-        parts.append(filters_graph(last, "lk", filters_size, only=filter_only)); last = "lk"
+        parts.append(filters_graph(last, "lk", filters_size, only=filter_only, saved=filter_saved)); last = "lk"
     if logo:
         m = round(width * 0.06)                       # 2026-11-25 (the owner): fully in the bottom-left corner (was 30%: 99 px in)
         parts.append(f"[{n_in}:v]scale={width}:-1:flags=lanczos,format=yuva420p,loop=loop=-1:size=1:start=0[lg];"
@@ -113,9 +113,10 @@ class LogoStage:   # also the home of the filters (vsapp/filters.py): the stage'
     def __init__(self, ffmpeg: str, logo: str, out: Callable[[bytes], None], width: int = LOGO_WIDTH["1080p"], encoder: Optional[str] = None,
                  window_s: float = 6.0, min_in_bytes: int = 300_000, log: Callable = lambda *a: None,
                  filters_size: Optional[tuple] = None, gs: Optional[dict] = None, black_key: Optional[Callable] = None, fade: bool = False,
-                 filter_only: Optional[str] = None):
+                 filter_only: Optional[str] = None, filter_saved: Optional[dict] = None):
         self.ffmpeg, self.logo, self.out, self.width, self.encoder = ffmpeg, logo, out, width, encoder
         self.filters_size = filters_size                   # (w, h) when a filter is in the graph (Mac), else None
+        self.filter_saved = filter_saved               # that filter's settings (the ones baked into its graph)
         self.filter_only = filter_only                 # the one filter whose branch is in the graph (nothing is computed for the others)
         self.gs = gs                                   # green screen in the graph: {"bg": "aux"|"0xRRGGBB", "key", "similarity", "blend"} (Mac), else None
         self.fade = bool(fade)                         # the crossfade is in the graph: the outgoing camera comes in on the second input
@@ -298,7 +299,7 @@ class LogoStage:   # also the home of the filters (vsapp/filters.py): the stage'
                         break
             try:
                 self.proc = subprocess.Popen(logo_cmd(self.ffmpeg, r, self.logo, self.width, self.encoder, filters_size=self.filters_size,
-                                                       gs=self.gs, aux_fd=ar, fade=self.fade, filter_only=self.filter_only), stdin=subprocess.PIPE,
+                                                       gs=self.gs, aux_fd=ar, fade=self.fade, filter_only=self.filter_only, filter_saved=self.filter_saved), stdin=subprocess.PIPE,
                                              stdout=subprocess.PIPE, stderr=subprocess.PIPE, pass_fds=(r,) if ar is None else (r, ar))
             except OSError:
                 for fd in (r, w, ar, aw):
@@ -529,7 +530,7 @@ class LogoStage:   # also the home of the filters (vsapp/filters.py): the stage'
     def _curve_loop(self):
         """Steps the running pulse: a crossfade's opacity ten times a second (only when no other command is waiting: the logo's
         frame-exact commands go first), then switches the filter off when its pulse has run. A held filter is never stepped or ended."""
-        from .filters import BY_ID, CURVE_S, STEP_S, step_command
+        from .filters import BY_ID, STEP_S, seconds, step_command
         while not self.stop.wait(STEP_S):
             f0 = self._fade_t0
             if f0 is not None:                                  # the crossfade after a cut
@@ -544,7 +545,7 @@ class LogoStage:   # also the home of the filters (vsapp/filters.py): the stage'
                 if not l or not self.filter_on or BY_ID[l]["kind"] != "curve" or self.filter_params.get("hold"):
                     continue
                 x = time.monotonic() - self._filter_t0
-                if x >= CURVE_S:
+                if x >= seconds(l, self.filter_params):
                     self.filter_on = False                     # over: plain picture again (the filter stays chosen, idle)
                     self._send_filter_off(l)
                     if self.on_filter_end is not None:

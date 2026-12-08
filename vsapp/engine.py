@@ -471,6 +471,7 @@ class Engine:
         self._next = None                            # a new stage being built beside the running one: it takes over at its first picture (no gap in the program)
         self._next_key = None
         self._logo_want = (None, None)               # the corner logo asked for (path, width)
+        self.filter_sig: tuple = ()                   # the armed filter's settings that are baked into its graph (a change builds a new stage)
         self.filter_armed: Optional[str] = None       # the filter whose branch is in the stage's graph (nothing is computed for the others); None: no filter in the stage
         self._f_on_id: Optional[str] = None           # the filter that is on now (a pulse that has run its course is no longer on)
         self.filter_want: tuple = (None, {})          # the latest filter asked for and its settings: a rebuilt stage starts with it
@@ -505,6 +506,8 @@ class Engine:
         (a new, lighter stage is built beside the running one and takes over; with nothing left the plain copy does)."""
         with self._stage_lock:
             self.filter_armed = self._f_on_id
+            if self._f_on_id is None:
+                self.filter_sig = ()
             self._gs_armed = bool(self.gs_cfg and self.gs_cfg.get("on"))
             self.fade_armed = bool(self.fade_on)
             self._sync_stage()
@@ -513,7 +516,7 @@ class Engine:
         """A filter (vsapp/filters.py) on the program with its settings `p`, or None for none. Tapping the one that is on turns it off if it is steady or held ("Always on"); a pulse
         tapped again begins again. A new filter is built into a new stage beside the running one (the picture never stops; it appears when that stage has picture). Never touches
         what is recorded."""
-        from .filters import BY_ID
+        from .filters import BY_ID, graph_sig
         p = p or {}
         with self._stage_lock:
             if fid is not None and self._f_on_id == fid and (BY_ID[fid]["kind"] == "steady" or p.get("hold")):
@@ -526,8 +529,9 @@ class Engine:
             else:
                 self._f_on_id, self.filter_want = fid, (fid, p)
                 fresh = None
-                if self.filter_armed != fid:
-                    self.filter_armed = fid
+                sig = graph_sig(fid, p)
+                if self.filter_armed != fid or self.filter_sig != sig:
+                    self.filter_armed, self.filter_sig = fid, sig
                     before = self._next
                     self._sync_stage()
                     fresh = self._next if self._next is not before else None     # it was built with the filter already on
@@ -537,10 +541,16 @@ class Engine:
             self._schedule_disarm()
 
     def set_filter_params(self, fid: str, p: dict):
-        """A slider, "Always on" or the colour changed: the stages that carry `fid` are told at once."""
+        """A slider, "Always on", the colour or another option changed: the stages that carry `fid` are told at once; an option baked into the graph (its speed, colours, trail
+        length...) builds a new stage beside the running one."""
+        from .filters import graph_sig
         with self._stage_lock:
             if self._f_on_id == fid:
                 self.filter_want = (fid, p)
+                sig = graph_sig(fid, p)
+                if self.filter_armed == fid and self.filter_sig != sig:
+                    self.filter_sig = sig
+                    self._sync_stage()                         # the new stage is built with the filter already on and these settings
             for st in self._stages():
                 if st.filters_size:
                     st.set_filter_params(fid, p)
@@ -638,7 +648,7 @@ class Engine:
         gs = self._gs_build() if (self.gs_cfg and (self.gs_cfg.get("on") or self._gs_armed)) else None
         if gs:
             self._gs_armed = True
-        key = (path, width, self.filter_armed, gs["bg"] if gs else None, self.fade_armed, gsm.key_kind(gs["key"]) if gs else None)   # a coloured and a black/white key use different filters
+        key = (path, width, (self.filter_armed, self.filter_sig), gs["bg"] if gs else None, self.fade_armed, gsm.key_kind(gs["key"]) if gs else None)   # a coloured and a black/white key use different filters
         if key == (self._next_key if self._next is not None else self._logo_key):
             return
         if self._next is not None:                   # a newer wish than the one being built: drop that one
@@ -658,7 +668,7 @@ class Engine:
         holder = []
         st = LogoStage(self.pull_ffmpeg, path, lambda c: self._stage_out(holder[0], c), width=width, log=self.log,
                        filters_size=FILTERS_SIZE if self.filter_armed else None, gs=gs, black_key=black, fade=self.fade_armed,
-                       filter_only=self.filter_armed)
+                       filter_only=self.filter_armed, filter_saved=self.filter_want[1] if self.filter_want[0] == self.filter_armed else None)
         holder.append(st)
         st.on_filter_end = self._filter_ended
         if self.filter_armed and self._f_on_id == self.filter_armed:

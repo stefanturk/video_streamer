@@ -682,7 +682,8 @@ const row = {dataset: {}, hidden: false, innerHTML: ""};
 const $ = sel => sel === "#looks" ? row : (row.innerHTML.includes('id="' + sel.slice(1) + '"') ? {value: "", checked: false} : null);
 const esc = s => String(s), document = {activeElement: null};
 let S = {}, fsel = null;
-const items = [{id: "neon", name: "Neon edges", kind: "steady", strength: 0.8, hold: true}, {id: "echo", name: "Echo trails", kind: "curve", strength: 1, hold: false},
+const items = [{id: "neon", name: "Neon edges", kind: "steady", strength: 0.8, hold: true}, {id: "echo", name: "Echo trails", kind: "curve", strength: 1, hold: false, seconds: 9,
+                options: [{key: "decay", label: "Trail length", kind: "num", min: 0.9, max: 0.999, step: 0.001, value: 0.985}, {key: "c1", label: "Colour 1", kind: "color", value: "#FF0000"}]},
                {id: "border", name: "Border", kind: "steady", strength: 0.5, hold: true, color: "#FF2D95"}];
 const run = (on, sel) => { S = {filters: {available: true, on, curve_s: 9, items}}; fsel = sel; new Function("S", "$", "esc", "document", m[0] + "; renderFilters(); return 0;")(S, $, esc, document); };
 const eq = (a, b) => { if (a !== b) throw new Error(a + " != " + b); };
@@ -691,6 +692,8 @@ row.dataset = {}; run(null, "neon");
 eq(row.hidden, false); eq(row.innerHTML.includes(">Neon edges<"), true); eq(row.innerHTML.includes(">Border<"), true); eq(row.innerHTML.includes("Artsy"), false); eq(row.innerHTML.includes(">Looks<"), false);
 eq(row.innerHTML.includes('id="fstr"'), true); eq(row.innerHTML.includes('id="fhold"'), false); eq(row.innerHTML.includes('id="fcol"'), false);   // steady: a slider only
 row.dataset = {}; run(null, "echo"); eq(row.innerHTML.includes('id="fhold"'), true); eq(row.innerHTML.includes('id="fcol"'), false);                  // a pulse can be Always on
+row.dataset = {}; run(null, "echo"); eq(row.innerHTML.includes('data-opt="decay"'), true); eq(row.innerHTML.includes('type="color" data-opt="c1"'), true); eq(row.innerHTML.includes("Trail length"), true);
+row.dataset = {}; run(null, "neon"); eq(row.innerHTML.includes("data-opt"), false);                                                                   // no options: none shown
 row.dataset = {}; run(null, "border"); eq(row.innerHTML.includes('id="fcol"'), true); eq(row.innerHTML.includes('id="fhold"'), false);              // Border has its colour
 """
         r = subprocess.run(["node", "-e", js, PAGE], capture_output=True, text=True, timeout=30)

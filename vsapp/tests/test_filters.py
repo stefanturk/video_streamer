@@ -45,7 +45,7 @@ class FiltersTextTests(unittest.TestCase):
     def test_border_has_its_own_colour_and_the_slider_is_its_thickness(self):
         thin = b"".join(filters.param_commands("border", {"strength": 0.0, "hold": True, "color": "#00FF00"}))
         thick = b"".join(filters.param_commands("border", {"strength": 1.0, "hold": True, "color": "#00FF00"}))
-        self.assertIn(b"cdrawbox@bd -1 color 0x00FF00@0.9\n", thin); self.assertIn(b"cdrawbox@bd -1 t ih*0.0120\n", thin); self.assertIn(b"t ih*0.1120\n", thick)
+        self.assertIn(b"cdrawbox@bd -1 color 0x00FF00@0.90\n", thin); self.assertIn(b"cdrawbox@bd -1 t ih*0.0120\n", thin); self.assertIn(b"t ih*0.1120\n", thick)
 
     def test_a_pulsing_filter_is_stepped_by_opacity_scaled_by_strength_and_a_held_one_is_not_stepped(self):
         full = {"strength": 1.0, "hold": False}
@@ -62,7 +62,7 @@ class FiltersTextTests(unittest.TestCase):
         weak, strong = filters.warp_angle(0, {"strength": 0.2, "hold": False}), filters.warp_angle(0, {"strength": 1.0, "hold": False})
         self.assertLess(float(weak.split("*")[0]), float(strong.split("*")[0]))
         held = filters.warp_angle(0, {"strength": 1.0, "hold": True})
-        self.assertNotIn("pow(sin(PI*", held); self.assertIn("sin(0.9*", held)          # no envelope: it keeps going, its size drifting
+        self.assertNotIn("pow(sin(PI*", held); self.assertIn("sin(0.900*", held)          # no envelope: it keeps going, its size drifting
 
     def test_every_filter_has_a_name_a_kind_and_known_gates_in_the_graph_and_one_alone_has_only_its_own(self):
         g = filters.filters_graph("0:v", "lk")
@@ -141,8 +141,8 @@ class FiltersFfmpegTests(unittest.TestCase):
         st = LogoStage("/no/such/ffmpeg", None, lambda b: None, filters_size=(640, 360))
         sent = []
         st.cmds.put = sent.append                                      # no ffmpeg here: only what would be typed
-        filters.CURVE_S, was = 0.3, filters.CURVE_S
-        self.addCleanup(setattr, filters, "CURVE_S", was)
+        filters.seconds, was = (lambda fid, p=None: 0.3), filters.seconds         # a pulse that runs for 0.3 s (the setting itself cannot be below 3 s)
+        self.addCleanup(setattr, filters, "seconds", was)
         ended = []; st.on_filter_end = lambda: ended.append(1)
         st.set_filter("rgb"); self.assertEqual("rgb", st.status()["filter"])
         st.stop.clear(); import threading
@@ -183,6 +183,23 @@ class FiltersFfmpegTests(unittest.TestCase):
 
 
 class EngineFiltersTests(unittest.TestCase):
+    def test_unusual_settings_still_make_graphs_ffmpeg_accepts_and_the_live_commands_are_understood(self):
+        odd = {"neon": {"edge": 0.5, "dim": -0.9}, "cycle": {"speed": 4, "blur": 12, "c1": "#000000", "c4": "#FFFFFF"}, "echo": {"decay": 0.9}, "rgb": {"shift_x": 100, "shift_y": 30},
+               "melt": {"frames": 16}}
+        for fid, saved in odd.items():
+            g = filters.filters_graph("0:v", "lk", only=fid, saved=saved)
+            r = subprocess.run([FFMPEG, "-v", "error", "-f", "lavfi", "-i", "testsrc2=s=640x360:r=30,format=yuv420p", "-t", "1", "-filter_complex", g + ";[lk]null[o]", "-map", "[o]",
+                                "-f", "null", "-"], capture_output=True, text=True)
+            self.assertEqual(0, r.returncode, (fid, r.stderr[:400]))
+
+    def test_neon_dim_changes_the_running_picture_without_a_restart(self):
+        cmd = logo_cmd(FFMPEG, 0, None, filters_size=(640, 360), filter_only="neon")
+        self.assertTrue(any("eq@neon_d" in a for a in cmd))
+        # eq takes `brightness` at run time: ffmpeg answers a command to it with Success, not "Command not found"
+        r = subprocess.run([FFMPEG, "-v", "error", "-f", "lavfi", "-i", "color=c=gray:s=320x180:r=30", "-t", "1", "-vf", "eq@x=brightness=0:enable=1,sendcmd=c='0.2 eq@x brightness -0.5'", "-f", "null", "-"],
+                           capture_output=True, text=True)
+        self.assertEqual(0, r.returncode, r.stderr[:300]); self.assertEqual("", r.stderr.strip())
+
     def _engine(self):
         e = Engine("ffmpeg", hls_ffmpeg="/no/such/ffmpeg")
         self.addCleanup(lambda: [s.close() for s in e._stages()])
@@ -208,6 +225,16 @@ class EngineFiltersTests(unittest.TestCase):
         self.assertEqual("echo", e._next.filter); self.assertTrue(e._next.filter_on)      # ... and the new one is built with the filter already on
         self._promote(e)
         self.assertEqual("echo", e.logo.filter_only); self.assertEqual("echo", e.filter_status())
+
+    def test_an_option_in_the_graph_builds_a_new_stage_beside_the_running_one_and_a_live_option_does_not(self):
+        e = self._engine()
+        e.set_filter("echo", filters.params("echo")); self._promote(e); first = e.logo
+        e.set_filter_params("echo", filters.params("echo", {"strength": 0.5, "seconds": 20}))        # slider and pulse length: typed commands
+        self.assertIs(first, e.logo); self.assertIsNone(e._next)
+        e.set_filter_params("echo", filters.params("echo", {"decay": 0.95}))                         # trail length is in the graph
+        self.assertIs(first, e.logo); self.assertIsNotNone(e._next); self.assertEqual(0.95, e._next.filter_saved["decay"])
+        self.assertTrue(e._next.filter_on)
+        self._promote(e); self.assertIsNot(first, e.logo)
 
     def test_tapping_a_steady_or_held_filter_again_turns_it_off_but_a_pulse_begins_again(self):
         e = self._engine()
@@ -263,7 +290,8 @@ class AppFiltersTests(unittest.TestCase):
         app.set_filter_params({"id": "border", "strength": 0.9, "color": "00ff00"})
         app.set_filter_params({"id": "echo", "hold": True})
         saved = app.s["filters"]
-        self.assertEqual({"strength": 0.9, "hold": True, "color": "#00FF00"}, saved["border"]); self.assertEqual({"strength": 1.0, "hold": True}, saved["echo"])
+        self.assertEqual({"strength": 0.9, "hold": True, "color": "#00FF00"}, {k: saved["border"][k] for k in ("strength", "hold", "color")})
+        self.assertEqual({"strength": 1.0, "hold": True}, {k: saved["echo"][k] for k in ("strength", "hold")})
         self.assertEqual(("border", saved["border"]), told[0])
         items = {i["id"]: i for i in app.state()["filters"]["items"]}
         self.assertEqual(0.9, items["border"]["strength"]); self.assertTrue(items["echo"]["hold"]); self.assertFalse(items["rgb"]["hold"])
@@ -277,6 +305,59 @@ class AppFiltersTests(unittest.TestCase):
         app.set_filter_params({"id": "warp", "strength": 0.3}); app.set_filter("warp")
         self.assertEqual(0.3, app.s["filters"]["warp"]["strength"])
         self.assertNotIn("on", app.s["filters"]["warp"])
+
+    def test_every_option_of_every_filter_is_in_the_settings_file_and_an_edited_file_is_made_safe_on_load(self):
+        app = self._app()
+        for l in filters.FILTERS:
+            self.assertEqual(set(filters.option_keys(l["id"])) - ({"color"} if "color" not in l else set()), set(app.s["filters"][l["id"]]), l["id"])
+        self.assertEqual(0.985, app.s["filters"]["echo"]["decay"]); self.assertEqual(9.0, app.s["filters"]["warp"]["seconds"]); self.assertEqual("#FF2060", app.s["filters"]["cycle"]["c1"])
+        import json
+        with open(app.path, "w") as fh:
+            json.dump({"filters": {"echo": {"decay": 5, "seconds": "x"}, "melt": {"frames": 99}, "border": {"thick_min": 0.2, "thick_max": 0.05}}}, fh)
+        app2 = type(app)(app.path) if False else app
+        s = app._load()["filters"]
+        self.assertEqual(0.999, s["echo"]["decay"]); self.assertEqual(9.0, s["echo"]["seconds"]); self.assertEqual(16, s["melt"]["frames"])
+        self.assertGreaterEqual(s["border"]["thick_max"], s["border"]["thick_min"])
+
+    def test_an_option_is_saved_clamped_and_reaches_the_engine_and_a_filter_ignores_another_filters_keys(self):
+        app = self._app(); app.filters_ok = True
+        told = []
+        app.engine.set_filter_params = lambda fid, p: told.append((fid, p))
+        app.set_filter_params({"id": "echo", "decay": 0.95, "shift_x": 80, "seconds": 99})
+        e = app.s["filters"]["echo"]
+        self.assertEqual(0.95, e["decay"]); self.assertEqual(30.0, e["seconds"]); self.assertNotIn("shift_x", e)
+        self.assertEqual(0.95, told[-1][1]["decay"])
+        opts = {o["key"]: o for o in {i["id"]: i for i in app.state()["filters"]["items"]}["echo"]["options"]}
+        self.assertEqual(0.95, opts["decay"]["value"]); self.assertEqual("Trail length", opts["decay"]["label"]); self.assertEqual(30.0, opts["seconds"]["value"])
+
+
+class FilterOptionsTextTests(unittest.TestCase):
+    def test_options_reach_the_graph_or_the_commands_as_they_say(self):
+        g = filters.filters_graph("0:v", "o", only="echo", saved={"decay": 0.95}); self.assertIn("decay=0.95", g)
+        g = filters.filters_graph("0:v", "o", only="rgb", saved={"shift_x": 20, "shift_y": 3}); self.assertIn("rh=-20:rv=-3:bh=20:bv=3", g)
+        self.assertIn("frames=10", filters.filters_graph("0:v", "o", only="melt", saved={"frames": 10}))
+        w = filters.filters_graph("0:v", "o", only="cycle", saved={"c1": "#112233", "c4": "#FEDCBA", "speed": 2, "blur": 7})
+        for want in ("0x112233", "0xFEDCBA", "speed=0.01000", "sigma=7"):
+            self.assertIn(want, w)
+        self.assertIn("high=0.3", filters.filters_graph("0:v", "o", only="neon", saved={"edge": 0.3}))
+        self.assertEqual(filters.graph_sig("echo", filters.params("echo")), filters.graph_sig("echo", {"decay": 0.985}))
+        self.assertNotEqual(filters.graph_sig("echo", filters.params("echo")), filters.graph_sig("echo", {"decay": 0.9}))
+        self.assertEqual((), filters.graph_sig("border", filters.params("border")))             # border and warp options are all live
+
+    def test_live_options_are_typed_commands(self):
+        b = b"".join(filters.param_commands("border", filters.params("border", {"strength": 1.0, "thick_min": 0.01, "thick_max": 0.2, "opacity": 0.5, "color": "#00FF00"})))
+        self.assertIn(b"ih*0.2000", b); self.assertIn(b"0x00FF00@0.50", b)
+        self.assertIn(b"brightness -0.500", b"".join(filters.param_commands("neon", filters.params("neon", {"dim": -0.5}))))
+        a = filters.warp_angle(0.0, filters.params("warp", {"hold": True, "amount": 0.4, "speed": 2, "strength": 1.0}))
+        self.assertTrue(a.startswith("0.4000*1*")); self.assertIn("4.800*", a)
+        pulse = filters.warp_angle(0.0, filters.params("warp", {"seconds": 20}))
+        self.assertIn("/20,0,1", pulse)
+
+    def test_a_pulse_follows_its_own_length(self):
+        p = filters.params("echo", {"seconds": 20})
+        self.assertEqual(20.0, filters.seconds("echo", p)); self.assertEqual(filters.CURVE_S, filters.seconds("neon", filters.params("neon")))
+        mid = lambda s: filters.step_command("echo", s, p)
+        self.assertEqual(mid(10.0), filters.step_command("echo", 4.5, filters.params("echo")))   # the middle of 20 s equals the middle of 9 s
 
 
 if __name__ == "__main__":

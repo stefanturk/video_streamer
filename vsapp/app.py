@@ -307,6 +307,9 @@ class App:
             s["control"] = "manual"
         if s["public_open"] and s["watch_access"] == "off":   # the old "film only" door: the Internet control has no such step
             s["watch_access"] = "code"
+        # every filter's full settings (strength, Always on, colours, speeds, trail and pulse length...) are always in the file, so they can be read and edited there
+        saved = s.get("filters") if isinstance(s.get("filters"), dict) else {}
+        s["filters"] = {l["id"]: filters_mod.params(l["id"], saved.get(l["id"]) if isinstance(saved.get(l["id"]), dict) else None) for l in filters_mod.FILTERS}
         return s
 
     HEALTH_EVENTS = {"show": "SHOW", "corner_logo": "LOGO", "filter": "FILTER", "greenscreen": "GREEN", "fade": "FADE", "cut": "CUT", "mode": "MODE", "usb": "USB", "guest": "GUEST", "backdrop": "BACKDROP", "sound_pause": "SOUND"}
@@ -3832,7 +3835,7 @@ class App:
             self.changed.notify_all()
 
     def set_filter_params(self, body: dict):
-        """A filter's settings (the slider, Always on, Border's colour): saved in settings.json under "filters" and applied at once if it is the filter on."""
+        """A filter's settings (the slider, Always on, Border's colour, and every tuning option: speeds, colours, trail length, pulse length...): saved in settings.json under "filters" and applied at once if it is the filter on."""
         if not self.filters_ok:
             raise ValueError("filters are not available on this machine")
         fid = body.get("id")
@@ -3840,7 +3843,7 @@ class App:
             raise ValueError("no such filter")
         with self.lock:
             cur = self._filter_params(fid)
-            new = {k: body[k] for k in ("strength", "hold", "color") if k in body}
+            new = {k: body[k] for k in filters_mod.option_keys(fid) if k in body}
             p = filters_mod.params(fid, {**cur, **new})
             saved = dict(self.s.get("filters") or {})
             saved[fid] = p

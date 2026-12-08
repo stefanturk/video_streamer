@@ -57,6 +57,7 @@ body{display:grid;grid-template-columns:clamp(150px,15vw,210px) minmax(0,1fr) cl
 .looks button{padding:0 12px;min-height:34px;border-radius:7px;border:1px solid #333;color:var(--dim);font-weight:700;font-size:12px}
 .looks select,.looks input[type=color]{min-height:34px;background:#161616;color:#ddd;border:1px solid #333;border-radius:7px;padding:0 6px}
 .looks input[type=color]{width:38px;padding:2px}
+.looks .fopts{display:flex;flex-wrap:wrap;gap:8px;width:100%}
 .looks .rng{display:flex;align-items:center;gap:4px;font-size:11px;color:var(--dim)}
 .looks button.on{background:#2e1a3a;border-color:#6a3a8a;color:#dcbcff}
 .looks button.sel{border-color:#888;color:#ddd}
@@ -1126,16 +1127,20 @@ function renderFilters(){
   const key = (L.on || "") + "|" + fsel + "|" + items.length + "|" + (x.hold ? 1 : 0);
   if (el.dataset.key !== key) {
     el.dataset.key = key;
-    const tip = f => f.kind === "steady" ? "tap to turn on, tap again to turn off" : f.hold ? "stays on at the chosen strength: tap again to turn off" : "builds for " + L.curve_s + " s, then back to normal: tap again to restart";
+    const tip = f => f.kind === "steady" ? "tap to turn on, tap again to turn off" : f.hold ? "stays on at the chosen strength: tap again to turn off" : "builds for " + (f.seconds || L.curve_s) + " s, then back to normal: tap again to restart";
     el.innerHTML = `<label>Filters</label>` + items.map(f => `<button data-id="${esc(f.id)}" class="${L.on === f.id ? "on" : ""}${fsel === f.id ? " sel" : ""}" title="${esc(tip(f))}">${esc(f.name)}${L.on === f.id && f.kind === "curve" && !f.hold ? " ▸" : ""}</button>`).join("") +
       `<span class="rng" title="how strong the effect is">Strength <input type="range" id="fstr" min="0" max="1" step="0.01"></span>` +
       (x.kind === "curve" ? `<label class="rng" title="keep the effect on at this strength instead of one pulse"><input type="checkbox" id="fhold"> Always on</label>` : "") +
-      (x.color ? `<input type="color" id="fcol" title="Border colour">` : "");
+      (x.color ? `<input type="color" id="fcol" title="Border colour">` : "") +
+      `<div class="fopts">` + (x.options || []).map(o => o.kind === "color"
+        ? `<label class="rng">${esc(o.label)} <input type="color" data-opt="${esc(o.key)}"></label>`
+        : `<span class="rng">${esc(o.label)} <input type="range" data-opt="${esc(o.key)}" min="${o.min}" max="${o.max}" step="${o.step}"></span>`).join("") + `</div>`;
   }
   const s = $("#fstr"), h = $("#fhold"), c = $("#fcol");
   if (s && document.activeElement !== s) s.value = x.strength;
   if (h) h.checked = !!x.hold;
   if (c && document.activeElement !== c) c.value = x.color;
+  (x.options || []).forEach(o => { const e = el.querySelector && el.querySelector('[data-opt="' + o.key + '"]'); if (e && document.activeElement !== e) e.value = o.value; });
 }
 function filterSet(extra){
   clearTimeout(fTimer);
@@ -1150,7 +1155,8 @@ $("#looks").onclick = e => {
   renderFilters();
 };
 $("#looks").oninput = e => {
-  if (e.target.id === "fstr") filterSet({strength: +e.target.value});
+  if (e.target.dataset && e.target.dataset.opt) filterSet({[e.target.dataset.opt]: e.target.type === "color" ? e.target.value : +e.target.value});
+  else if (e.target.id === "fstr") filterSet({strength: +e.target.value});
   else if (e.target.id === "fcol") filterSet({color: e.target.value});
 };
 $("#looks").onchange = e => { if (e.target.id === "fhold") filterSet({hold: e.target.checked}); };

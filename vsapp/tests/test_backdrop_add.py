@@ -25,8 +25,8 @@ class BackdropTests(unittest.TestCase):
 
     def test_it_only_works_in_the_mac_app_on_a_real_video_for_a_band(self):
         with self.assertRaises(ValueError):
-            self.app.add_backdrop("/nope.mov")                    # not the Mac app (looks_ok False)
-        self.app.looks_ok = True
+            self.app.add_backdrop("/nope.mov")                    # not the Mac app (filters_ok False)
+        self.app.filters_ok = True
         with self.assertRaises(ValueError):
             self.app.add_backdrop("/nope.mov")
         self.app.s["band"] = None
@@ -42,7 +42,7 @@ class BackdropTests(unittest.TestCase):
         self.assertGreater(assets._probe_seconds(out, FFMPEG), 15)          # 10 s forward + 10 s back
 
     def test_the_green_screen_has_its_own_set_apart_from_the_backdrop(self):
-        self.app.looks_ok = True
+        self.app.filters_ok = True
         for n in ("a", "b"):
             open(os.path.join(self.app.assets_dir, "Band", "loops", n + ".ts"), "wb").write(b"x")
         self.app.reload_assets()
@@ -65,7 +65,7 @@ class BackdropTests(unittest.TestCase):
 
     @unittest.skipUnless(FFMPEG, "needs ffmpeg")
     def test_a_dropped_video_becomes_a_loop_with_a_photo_and_joins_the_set(self):
-        self.app.looks_ok = True
+        self.app.filters_ok = True
         self.app.s["size"] = "720p"
         src = os.path.join(self.t.dir, "my clip.mov")
         subprocess.run([FFMPEG, "-v", "error", "-y", "-f", "lavfi", "-i", "testsrc=s=320x180:r=30", "-t", "2", src], check=True, stdin=subprocess.DEVNULL)
@@ -78,7 +78,7 @@ class BackdropTests(unittest.TestCase):
 
     @unittest.skipUnless(FFMPEG, "needs ffmpeg")
     def test_odd_files_a_picture_a_gif_and_a_tall_59_94_fps_video_all_become_stage_size_loops(self):
-        self.app.looks_ok = True
+        self.app.filters_ok = True
         self.app.s["size"] = "720p"
         made = {}
         for name, args in (("pic.png", ["-f", "lavfi", "-i", "testsrc=s=500x300", "-frames:v", "1"]),
@@ -99,7 +99,7 @@ class BackdropTests(unittest.TestCase):
 
     @unittest.skipUnless(FFMPEG, "needs ffmpeg")
     def test_a_band_with_no_video_gets_the_generic_moving_backdrop_once(self):
-        self.app.looks_ok = True
+        self.app.filters_ok = True
         self.app.s["size"] = "720p"
         self.app.seed_default_backdrop()
         self.assertTrue(self.wait(lambda: "loops/Moving backdrop.ts" in self.app._backdrop_set(), 90))

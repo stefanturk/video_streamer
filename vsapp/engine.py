@@ -17,7 +17,7 @@ from .lagprobe import ArrivalBacklog, FrameCounter, GapCounter, parse_progress, 
 from vsswitch.run import file_reader, listener_cmd, pull_reader, srt_reader, webcam_reader
 
 OUTPUTS = ("hdmi", "stream", "both", "neither")
-LOOKS_SIZE = (1920, 1080)  # looks adapt to the picture's own size; this only says "looks are in the graph"
+FILTERS_SIZE = (1920, 1080)  # looks adapt to the picture's own size; this only says "looks are in the graph"
 MUX_FLOOR_S = 0.1          # the mux's own hold with picture and sound aligned (Pi lab, 2026-11-30: 0.077 s)
 
 
@@ -471,7 +471,9 @@ class Engine:
         self._next = None                            # a new stage being built beside the running one: it takes over at its first picture (no gap in the program)
         self._next_key = None
         self._logo_want = (None, None)               # the corner logo asked for (path, width)
-        self.looks_armed = False                     # a look has been used: the stage stays in the path for the rest of the run
+        self.filter_armed: Optional[str] = None       # the filter whose branch is in the stage's graph (nothing is computed for the others); None: no filter in the stage
+        self._f_on_id: Optional[str] = None           # the filter that is on now (a pulse that has run its course is no longer on)
+        self.filter_want: tuple = (None, {})          # the latest filter asked for and its settings: a rebuilt stage starts with it
         self.gs_cfg: Optional[dict] = None           # green screen: {"on", "camera", "bg_source"|None, "bg_color", "key", "similarity", "blend"} (None: never used)
         self.fade_on = False                         # Fade cuts: a cut crossfades from the outgoing camera over ~1 s (Mac only)
         self.fade_armed = False                      # the stage has been built with the crossfade: it stays for the run
@@ -499,28 +501,57 @@ class Engine:
             self._disarm_timer.start()
 
     def _disarm(self):
-        """Only the effects in use are in the stage: a look that has finished or been switched off, a green screen that is off and a fade that is off leave the graph
+        """Only the effects in use are in the stage: a filter that has finished or been switched off, a green screen that is off and a fade that is off leave the graph
         (a new, lighter stage is built beside the running one and takes over; with nothing left the plain copy does)."""
         with self._stage_lock:
-            self.looks_armed = any(s.look and s.look_on for s in self._stages() if s.looks_size)
+            self.filter_armed = self._f_on_id
             self._gs_armed = bool(self.gs_cfg and self.gs_cfg.get("on"))
             self.fade_armed = bool(self.fade_on)
             self._sync_stage()
 
-    def set_look(self, look_id: Optional[str]):
-        """A look (vsapp/looks.py) on the program, or None. The first one puts the stage in the path (the picture then goes through its ffmpeg: a moment's
-        change on the director's own tap); it stays for the rest of the run so changing look never restarts anything. Never touches what is recorded."""
-        if look_id is not None and not self.looks_armed:
-            self.looks_armed = True
-            self._sync_stage()
-        for st in self._stages():
-            if st.looks_size:                          # (the running stage may be one without looks while the one with them is being built)
-                st.set_look(look_id)
+    def set_filter(self, fid: Optional[str], p: Optional[dict] = None):
+        """A filter (vsapp/filters.py) on the program with its settings `p`, or None for none. Tapping the one that is on turns it off if it is steady or held ("Always on"); a pulse
+        tapped again begins again. A new filter is built into a new stage beside the running one (the picture never stops; it appears when that stage has picture). Never touches
+        what is recorded."""
+        from .filters import BY_ID
+        p = p or {}
+        with self._stage_lock:
+            if fid is not None and self._f_on_id == fid and (BY_ID[fid]["kind"] == "steady" or p.get("hold")):
+                fid = None
+            if fid is None:
+                self._f_on_id = None
+                for st in self._stages():
+                    if st.filters_size:
+                        st.set_filter(None)
+            else:
+                self._f_on_id, self.filter_want = fid, (fid, p)
+                fresh = None
+                if self.filter_armed != fid:
+                    self.filter_armed = fid
+                    before = self._next
+                    self._sync_stage()
+                    fresh = self._next if self._next is not before else None     # it was built with the filter already on
+                for st in self._stages():
+                    if st.filters_size and st is not fresh:   # (the running stage may be one without the filter while the one with it is being built)
+                        st.set_filter(fid, p)
+            self._schedule_disarm()
+
+    def set_filter_params(self, fid: str, p: dict):
+        """A slider, "Always on" or the colour changed: the stages that carry `fid` are told at once."""
+        with self._stage_lock:
+            if self._f_on_id == fid:
+                self.filter_want = (fid, p)
+            for st in self._stages():
+                if st.filters_size:
+                    st.set_filter_params(fid, p)
+
+    def _filter_ended(self):
+        """A pulse has run its course: the plain picture is back, and the filter leaves the stage after a while."""
+        self._f_on_id = None
         self._schedule_disarm()
 
-    def look_status(self) -> Optional[str]:
-        lg = self.logo
-        return lg.look if lg is not None and lg.look_on else None
+    def filter_status(self) -> Optional[str]:
+        return self._f_on_id
 
     def _gs_build(self) -> Optional[dict]:
         """What the stage's graph needs of the green screen (its background kind is built in: changing it restarts the stage), or None before it has been used."""
@@ -607,7 +638,7 @@ class Engine:
         gs = self._gs_build() if (self.gs_cfg and (self.gs_cfg.get("on") or self._gs_armed)) else None
         if gs:
             self._gs_armed = True
-        key = (path, width, self.looks_armed, gs["bg"] if gs else None, self.fade_armed, gsm.key_kind(gs["key"]) if gs else None)   # a coloured and a black/white key use different filters
+        key = (path, width, self.filter_armed, gs["bg"] if gs else None, self.fade_armed, gsm.key_kind(gs["key"]) if gs else None)   # a coloured and a black/white key use different filters
         if key == (self._next_key if self._next is not None else self._logo_key):
             return
         if self._next is not None:                   # a newer wish than the one being built: drop that one
@@ -615,7 +646,7 @@ class Engine:
             nx.close()
         if key == self._logo_key:
             return                                   # back to what is running
-        if not (path or self.looks_armed or gs or self.fade_armed):
+        if not (path or self.filter_armed or gs or self.fade_armed):
             old, self.logo, self._logo_key = self.logo, None, None         # nothing needs a stage: the plain copy takes over at once
             if old is not None:
                 old.close()
@@ -626,12 +657,12 @@ class Engine:
             return self._black
         holder = []
         st = LogoStage(self.pull_ffmpeg, path, lambda c: self._stage_out(holder[0], c), width=width, log=self.log,
-                       looks_size=LOOKS_SIZE if self.looks_armed else None, gs=gs, black_key=black, fade=self.fade_armed)
+                       filters_size=FILTERS_SIZE if self.filter_armed else None, gs=gs, black_key=black, fade=self.fade_armed,
+                       filter_only=self.filter_armed)
         holder.append(st)
-        st.on_look_end = self._schedule_disarm
-        keep_look = self.logo.look if self.logo is not None and self.logo.look_on else None
-        if keep_look and self.looks_armed:
-            st.set_look(keep_look)
+        st.on_filter_end = self._filter_ended
+        if self.filter_armed and self._f_on_id == self.filter_armed:
+            st.set_filter(self._f_on_id, self.filter_want[1])      # the filter that is on carries over into a rebuilt stage
         self._next, self._next_key = st, key
         st.start()
         self._logo_follow()

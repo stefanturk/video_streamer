@@ -1,0 +1,283 @@
+import os
+import shutil
+import subprocess
+import tempfile
+import time
+import unittest
+
+from vsapp import filters
+from vsapp.engine import Engine
+from vsapp.overlay import LogoStage, logo_cmd
+
+FFMPEG = shutil.which("ffmpeg")
+
+
+class FiltersTextTests(unittest.TestCase):
+    def test_the_envelope_builds_to_one_in_the_middle_and_is_zero_outside(self):
+        self.assertEqual(0.0, filters.bump(0)); self.assertEqual(0.0, filters.bump(-3)); self.assertEqual(0.0, filters.bump(filters.CURVE_S))
+        self.assertEqual(0.0, filters.bump(filters.CURVE_S + 5)); self.assertAlmostEqual(1.0, filters.bump(filters.CURVE_S / 2))
+        self.assertLess(filters.bump(2), filters.bump(4))
+
+    def test_every_filter_has_a_slider_and_steady_ones_are_always_held_and_saved_values_are_made_safe(self):
+        for f in filters.FILTERS:
+            p = filters.params(f["id"])
+            self.assertTrue(0 <= p["strength"] <= 1)
+            if f["kind"] == "steady":
+                self.assertTrue(p["hold"])
+        self.assertTrue(filters.params("neon", {"hold": False})["hold"])                       # steady: cannot be a pulse
+        self.assertFalse(filters.params("echo")["hold"]); self.assertTrue(filters.params("echo", {"hold": True})["hold"])
+        self.assertEqual(1.0, filters.params("echo", {"strength": 7})["strength"]); self.assertEqual(0.0, filters.params("echo", {"strength": -1})["strength"])
+        self.assertEqual(filters.params("echo")["strength"], filters.params("echo", {"strength": "x"})["strength"])
+        self.assertEqual("#00FF00", filters.params("border", {"color": "00ff00"})["color"]); self.assertEqual("#FF2D95", filters.params("border", {"color": "nope"})["color"])
+        self.assertNotIn("color", filters.params("echo"))
+
+    def test_steady_filters_switch_on_and_off_with_enable_and_the_thing_that_shows_them_goes_last_on_and_first_off(self):
+        on, off = filters.on_commands("cycle"), filters.off_commands("cycle")
+        self.assertEqual(b"cblend@wash -1 enable 1\n", on[-1]); self.assertEqual([b"cblend@wash -1 enable 0\n"], off)
+        on, off = filters.on_commands("neon"), filters.off_commands("neon")
+        self.assertEqual(b"cblend@neon -1 enable 1\n", on[-1]); self.assertEqual(b"cblend@neon -1 enable 0\n", off[0])
+
+    def test_the_slider_sets_how_much_of_the_effect_shows_and_never_asks_for_exactly_one(self):
+        self.assertIn(b"cblend@neon -1 all_opacity 0.999\n", filters.on_commands("neon", {"strength": 1.0, "hold": True}))
+        self.assertIn(b"cblend@wash -1 all_opacity 0.000\n", filters.on_commands("cycle", {"strength": 0.0, "hold": True}))
+        self.assertIn(b"cblend@wash -1 all_opacity 0.500\n", filters.param_commands("cycle", {"strength": 0.5, "hold": True}))                # (for softlight and lighten the opacity is the effect, the reverse of the crossfade)
+
+    def test_border_has_its_own_colour_and_the_slider_is_its_thickness(self):
+        thin = b"".join(filters.param_commands("border", {"strength": 0.0, "hold": True, "color": "#00FF00"}))
+        thick = b"".join(filters.param_commands("border", {"strength": 1.0, "hold": True, "color": "#00FF00"}))
+        self.assertIn(b"cdrawbox@bd -1 color 0x00FF00@0.9\n", thin); self.assertIn(b"cdrawbox@bd -1 t ih*0.0120\n", thin); self.assertIn(b"t ih*0.1120\n", thick)
+
+    def test_a_pulsing_filter_is_stepped_by_opacity_scaled_by_strength_and_a_held_one_is_not_stepped(self):
+        full = {"strength": 1.0, "hold": False}
+        self.assertEqual(b"cblend@echo_x -1 all_opacity 0.999\n", filters.step_command("echo", 0, full))            # plain picture at the start
+        self.assertEqual(b"cblend@echo_x -1 all_opacity 0.000\n", filters.step_command("echo", filters.CURVE_S / 2, full))   # the effect in full at the middle
+        self.assertEqual(b"cblend@echo_x -1 all_opacity 0.600\n", filters.step_command("echo", filters.CURVE_S / 2, {"strength": 0.4, "hold": False}))   # a weaker peak
+        self.assertIsNone(filters.step_command("echo", 3, {"strength": 1.0, "hold": True}))
+        self.assertIn(b"cblend@echo_x -1 all_opacity 0.250\n", filters.on_commands("echo", {"strength": 0.75, "hold": True}))   # held: sits at the strength
+        self.assertIsNone(filters.step_command("cycle", 1)); self.assertIsNone(filters.step_command("warp", 1))      # steady / formula-driven
+
+    def test_warp_is_told_when_its_curve_began_swells_with_the_slider_and_varies_when_held(self):
+        c = filters.on_commands("warp", {"strength": 0.7, "hold": False}, 12.5)[0].decode()
+        self.assertTrue(c.startswith("crotate@warp -1 a ") and "12.500" in c and "pow(sin(PI*" in c, c)
+        weak, strong = filters.warp_angle(0, {"strength": 0.2, "hold": False}), filters.warp_angle(0, {"strength": 1.0, "hold": False})
+        self.assertLess(float(weak.split("*")[0]), float(strong.split("*")[0]))
+        held = filters.warp_angle(0, {"strength": 1.0, "hold": True})
+        self.assertNotIn("pow(sin(PI*", held); self.assertIn("sin(0.9*", held)          # no envelope: it keeps going, its size drifting
+
+    def test_every_filter_has_a_name_a_kind_and_known_gates_in_the_graph_and_one_alone_has_only_its_own(self):
+        g = filters.filters_graph("0:v", "lk")
+        for l in filters.FILTERS:
+            self.assertIn(l["kind"], ("steady", "curve"))
+            for name in l["gates"] + ([l["show"]] if l["show"] else []):
+                self.assertIn(name, g)
+        self.assertEqual(7, len(filters.public())); self.assertNotIn("artsy", [f["id"] for f in filters.public()])
+        for l in filters.FILTERS:
+            one = filters.filters_graph("0:v", "lk", only=l["id"])
+            for o in filters.FILTERS:
+                if o["id"] != l["id"]:
+                    for name in o["gates"] + ([o["show"]] if o["show"] else []):
+                        self.assertNotIn(name, one, (l["id"], name))                   # nothing is computed for a filter that is not there
+
+    def test_the_command_line_has_no_logo_input_when_there_is_no_logo_and_listens_faster_with_filters(self):
+        c = logo_cmd("ffmpeg", 7, None, encoder="libx264", filters_size=(1920, 1080))
+        self.assertEqual(1, c.count("-i")); self.assertIn("-stats_period", c); self.assertNotIn("overlay@lg", " ".join(c))
+        c2 = logo_cmd("ffmpeg", 7, "/a/l.png", encoder="libx264")
+        self.assertEqual(2, c2.count("-i")); self.assertNotIn("-stats_period", c2)      # the Pi's older ffmpeg never sees the flag
+        c3 = logo_cmd("ffmpeg", 7, "/a/l.png", encoder="libx264", filters_size=(1920, 1080))
+        self.assertEqual(2, c3.count("-i")); self.assertIn("overlay@lg", " ".join(c3)); self.assertIn("blend@echo_x", " ".join(c3))
+        c4 = logo_cmd("ffmpeg", 7, None, encoder="libx264", filters_size=(1920, 1080), filter_only="neon")
+        self.assertIn("blend@neon", " ".join(c4)); self.assertNotIn("blend@echo_x", " ".join(c4))
+
+
+@unittest.skipUnless(FFMPEG, "needs ffmpeg")
+class FiltersFfmpegTests(unittest.TestCase):
+    def test_the_whole_graph_and_each_filter_alone_run_at_two_stream_sizes_on_a_real_stream_format(self):
+        graphs = [filters.filters_graph("0:v", "lk")] + [filters.filters_graph("0:v", "lk", only=f["id"]) for f in filters.FILTERS]
+        for g in graphs:
+            for size in ("1280x720", "640x360"):
+                r = subprocess.run([FFMPEG, "-v", "error", "-f", "lavfi", "-i", f"testsrc2=s={size}:r=30,format=yuv420p", "-t", "1", "-filter_complex", g + ";[lk]null[o]", "-map", "[o]",
+                                    "-f", "null", "-"], capture_output=True, text=True)
+                self.assertEqual(0, r.returncode, (g[:80], r.stderr[:500]))
+
+    def test_the_colour_wash_tints_the_picture_when_on_and_leaves_it_alone_when_off(self):
+        def mean_rgb(opacity, enable):
+            g = filters.filters_graph("0:v", "lk", only="cycle").replace("all_opacity=0.6:enable=0", f"all_opacity={opacity}:enable={enable}") + ";[lk]format=rgb24,scale=1:1[o]"
+            r = subprocess.run([FFMPEG, "-v", "error", "-f", "lavfi", "-i", "color=0x405060:s=320x180:r=30,format=yuv420p", "-t", "1", "-filter_complex", g, "-map", "[o]", "-frames:v", "1",
+                                "-f", "rawvideo", "-"], capture_output=True, check=True)
+            return list(r.stdout[:3])
+        self.assertLess(max(abs(a - b) for a, b in zip(mean_rgb(0.9, 0), [64, 80, 96])), 3)       # off: the picture as it was (to a rounding)
+        self.assertGreater(max(abs(a - b) for a, b in zip(mean_rgb(0.9, 1), [64, 80, 96])), 8)      # on: tinted
+
+    def test_a_stage_with_no_logo_and_a_filter_passes_the_picture_and_a_filter_changes_it_without_a_restart(self):
+        d = tempfile.mkdtemp(); self.addCleanup(shutil.rmtree, d)
+        src = os.path.join(d, "in.ts")
+        subprocess.run([FFMPEG, "-v", "error", "-y", "-f", "lavfi", "-i", "color=0x203040:s=640x360:r=30,noise=alls=30:allf=t", "-t", "6", "-c:v", "libx264", "-g", "15", "-bf", "0",
+                        "-b:v", "3M", "-pix_fmt", "yuv420p", "-f", "mpegts", src], check=True)
+        from vsswitch.core import Splitter
+        sp = Splitter()
+        with open(src, "rb") as fh:
+            fr = [f for f in sp.feed(fh.read()) + sp.flush() if f.pts is not None]
+        got = []
+        st = LogoStage(FFMPEG, None, got.append, encoder="libx264", filters_size=(640, 360), filter_only="border"); st.start(); self.addCleanup(st.close)
+        for i, f in enumerate(fr):
+            if i == 60:
+                st.set_filter("border")                           # a pink frame round the picture from here
+            if i == 120:
+                st.set_filter(None)                               # off
+            st.write(b"".join(f.psi + f.packets), f.pts, f.key)
+            time.sleep(1 / 30)
+        time.sleep(2.0)
+        out = os.path.join(d, "out.ts")
+        with open(out, "wb") as fh:
+            fh.write(b"".join(got))
+        r = subprocess.run([FFMPEG, "-v", "error", "-i", out, "-vf", "crop=20:20:0:170,format=rgb24,scale=1:1", "-f", "rawvideo", "-"], capture_output=True, check=True)
+        px = [r.stdout[i:i + 3] for i in range(0, len(r.stdout), 3)]
+        self.assertGreater(len(px), 150)
+        pink = [p[0] > 200 and p[1] < 120 for p in px]                  # the border's colour on the left edge
+        self.assertFalse(any(pink[:45])); self.assertTrue(sum(pink[70:105]) > 30)       # the first frames are lost to ffmpeg's start: ~6 frames earlier than the input's
+        self.assertEqual(0, st.restarts)                                # one ffmpeg the whole time: the stream never broke
+
+    def test_a_pulse_ends_by_itself_and_is_off_again_but_a_held_filter_never_does(self):
+        st = LogoStage("/no/such/ffmpeg", None, lambda b: None, filters_size=(640, 360))
+        sent = []
+        st.cmds.put = sent.append                                      # no ffmpeg here: only what would be typed
+        filters.CURVE_S, was = 0.3, filters.CURVE_S
+        self.addCleanup(setattr, filters, "CURVE_S", was)
+        ended = []; st.on_filter_end = lambda: ended.append(1)
+        st.set_filter("rgb"); self.assertEqual("rgb", st.status()["filter"])
+        st.stop.clear(); import threading
+        threading.Thread(target=st._curve_loop, daemon=True).start(); self.addCleanup(st.stop.set)
+        time.sleep(0.8)
+        self.assertIsNone(st.status()["filter"])                        # over: plain picture again
+        self.assertEqual([1], ended)
+        self.assertIn(b"cblend@rgb_x -1 enable 0\n", sent)
+        self.assertTrue(any(b"all_opacity" in s for s in sent))
+        st.set_filter("rgb", {"strength": 1.0, "hold": True}); time.sleep(0.8)
+        self.assertEqual("rgb", st.status()["filter"]); self.assertEqual([1], ended)       # held: still on, nothing ended
+
+    def test_a_filter_chosen_while_another_is_on_replaces_it_and_a_stage_built_for_one_filter_leaves_another_alone(self):
+        st = LogoStage("/no/such/ffmpeg", None, lambda b: None, filters_size=(640, 360))
+        sent = []; st.cmds.put = sent.append
+        st.set_filter("cycle"); st.set_filter("border")
+        self.assertIn(b"cblend@wash -1 enable 0\n", sent); self.assertEqual("border", st.status()["filter"])
+        st.set_filter(None); self.assertIsNone(st.status()["filter"])
+        with self.assertRaises(ValueError):
+            st.set_filter("nope")
+        plain = LogoStage("/no/such/ffmpeg", "/a/l.png", lambda b: None)
+        with self.assertRaises(ValueError):
+            plain.set_filter("cycle")                                      # a stage built without filters (the Pi) refuses
+        one = LogoStage("/no/such/ffmpeg", None, lambda b: None, filters_size=(640, 360), filter_only="neon")
+        one.cmds.put = sent.append; n = len(sent)
+        one.set_filter("echo"); self.assertIsNone(one.status()["filter"]); self.assertEqual(n, len(sent))   # the engine is replacing this stage
+
+    def test_a_slider_moved_while_a_filter_is_on_reaches_the_running_ffmpeg_and_a_hold_made_a_pulse_pulses_once_more(self):
+        st = LogoStage("/no/such/ffmpeg", None, lambda b: None, filters_size=(640, 360))
+        sent = []; st.cmds.put = sent.append
+        st.set_filter("cycle"); sent.clear()
+        st.set_filter_params("cycle", {"strength": 0.25, "hold": True})
+        self.assertEqual([b"cblend@wash -1 all_opacity 0.250\n"], sent)
+        sent.clear(); st.set_filter_params("neon", {"strength": 0.5, "hold": True}); self.assertEqual([], sent)    # not the filter that is on
+        st.set_filter("echo", {"strength": 1.0, "hold": True}); t0 = st._filter_t0; time.sleep(0.05)
+        st.set_filter_params("echo", {"strength": 1.0, "hold": False})
+        self.assertGreater(st._filter_t0, t0)                                                                       # its pulse begins now
+
+
+class EngineFiltersTests(unittest.TestCase):
+    def _engine(self):
+        e = Engine("ffmpeg", hls_ffmpeg="/no/such/ffmpeg")
+        self.addCleanup(lambda: [s.close() for s in e._stages()])
+        return e
+
+    def _promote(self, e):
+        if e._next is not None:
+            e._stage_out(e._next, b"")
+
+    def test_the_first_filter_puts_the_stage_in_the_path_and_it_stays_when_the_logo_goes(self):
+        e = self._engine()
+        self.assertIsNone(e.logo)
+        e.set_filter("neon"); self._promote(e)
+        self.assertIsNotNone(e.logo); self.assertEqual("neon", e.filter_status()); self.assertEqual("neon", e.logo.filter_only)
+        first = e.logo
+        e.set_logo(None); self.assertIs(first, e.logo)                 # no logo, but a filter is in use: same stage
+
+    def test_choosing_another_filter_builds_a_stage_with_only_that_filter_beside_the_running_one(self):
+        e = self._engine()
+        e.set_filter("neon"); self._promote(e); first = e.logo
+        e.set_filter("echo")
+        self.assertIs(first, e.logo); self.assertEqual("echo", e._next.filter_only)       # the old one keeps the picture until the new one has one
+        self.assertEqual("echo", e._next.filter); self.assertTrue(e._next.filter_on)      # ... and the new one is built with the filter already on
+        self._promote(e)
+        self.assertEqual("echo", e.logo.filter_only); self.assertEqual("echo", e.filter_status())
+
+    def test_tapping_a_steady_or_held_filter_again_turns_it_off_but_a_pulse_begins_again(self):
+        e = self._engine()
+        e.set_filter("neon"); self._promote(e)
+        e.set_filter("neon"); self.assertIsNone(e.filter_status()); self.assertIsNone(e.logo.filter)         # tapped again: off
+        e.set_filter("neon"); self.assertEqual("neon", e.filter_status())
+        e.set_filter("echo", {"strength": 1.0, "hold": False}); self._promote(e)
+        t0 = e.logo._filter_t0; time.sleep(0.02)
+        e.set_filter("echo", {"strength": 1.0, "hold": False}); self.assertEqual("echo", e.filter_status()); self.assertGreater(e.logo._filter_t0, t0)   # a pulse restarts
+        e.set_filter_params("echo", {"strength": 1.0, "hold": True}); self.assertEqual("echo", e.filter_status())      # made "Always on" while it runs: on and staying
+        e.set_filter("echo", {"strength": 1.0, "hold": True}); self.assertIsNone(e.filter_status())              # tapped again: off
+
+    def test_a_finished_pulse_leaves_the_stage_after_the_wait_but_a_held_filter_stays(self):
+        e = self._engine()
+        e.set_filter("rgb", {"strength": 1.0, "hold": False}); self._promote(e)
+        e._filter_ended(); e._disarm_timer.cancel(); self.assertIsNone(e.filter_status())
+        e._disarm(); self.assertIsNone(e.filter_armed); self.assertIsNone(e.logo)          # nothing in use: the plain copy takes over
+        e.set_filter("rgb", {"strength": 1.0, "hold": True}); self._promote(e); e._disarm_timer.cancel()
+        e._disarm(); self.assertEqual("rgb", e.filter_armed); self.assertIsNotNone(e.logo)
+
+    def test_nothing_in_the_stage_touches_the_recordings(self):
+        import vsapp.overlay as ov, vsapp.filters as lk
+        for mod in (ov, lk):
+            with open(mod.__file__) as fh:
+                self.assertNotIn("recorder", fh.read().replace("recordings", ""))
+
+
+class AppFiltersTests(unittest.TestCase):
+    def _app(self):
+        from vsapp.tests.test_app import AppTests
+        t = AppTests("setUp"); t.setUp(); self.addCleanup(t.tearDown)
+        return t.app
+
+    def test_filters_are_off_the_menu_and_refused_unless_the_machine_allows_them(self):
+        app = self._app()
+        self.assertFalse(app.state()["filters"]["available"]); self.assertNotIn("looks", app.state())
+        with self.assertRaises(ValueError):
+            app.set_filter("cycle")
+        with self.assertRaises(ValueError):
+            app.set_filter_params({"id": "cycle", "strength": 0.2})
+        app.filters_ok = True
+        self.assertTrue(app.state()["filters"]["available"]); self.assertEqual(7, len(app.state()["filters"]["items"]))
+        with self.assertRaises(ValueError):
+            app.set_filter("nope")
+        with self.assertRaises(ValueError):
+            app.set_filter_params({"id": "nope"})
+
+    def test_a_filters_settings_are_saved_under_filters_in_the_settings_and_reach_the_engine(self):
+        app = self._app(); app.filters_ok = True
+        told = []
+        app.engine.set_filter_params = lambda fid, p: told.append((fid, p))
+        app.engine.set_filter = lambda fid, p=None: told.append(("on", fid, p))
+        app.set_filter_params({"id": "border", "strength": 0.9, "color": "00ff00"})
+        app.set_filter_params({"id": "echo", "hold": True})
+        saved = app.s["filters"]
+        self.assertEqual({"strength": 0.9, "hold": True, "color": "#00FF00"}, saved["border"]); self.assertEqual({"strength": 1.0, "hold": True}, saved["echo"])
+        self.assertEqual(("border", saved["border"]), told[0])
+        items = {i["id"]: i for i in app.state()["filters"]["items"]}
+        self.assertEqual(0.9, items["border"]["strength"]); self.assertTrue(items["echo"]["hold"]); self.assertFalse(items["rgb"]["hold"])
+        app.set_filter("echo"); self.assertEqual(("on", "echo", saved["echo"]), told[-1])          # tapping it uses what was saved
+        self.assertEqual("on", [k for k in ("on",) if k == told[-1][0]][0])
+        app.set_filter_params({"id": "echo", "strength": 7}); self.assertEqual(1.0, app.s["filters"]["echo"]["strength"])    # clamped
+
+    def test_settings_survive_a_restart_but_the_filter_itself_is_not_saved_as_on(self):
+        app = self._app(); app.filters_ok = True
+        app.engine.set_filter = lambda fid, p=None: None
+        app.set_filter_params({"id": "warp", "strength": 0.3}); app.set_filter("warp")
+        self.assertEqual(0.3, app.s["filters"]["warp"]["strength"])
+        self.assertNotIn("on", app.s["filters"]["warp"])
+
+
+if __name__ == "__main__":
+    unittest.main()

@@ -19,7 +19,7 @@ from typing import Callable, Dict, List, Optional
 
 from . import assets as assets_mod
 from . import net
-from . import looks as looks_mod
+from . import filters as filters_mod
 from . import greenscreen as gs_mod
 from . import autosend as autosend_mod
 from . import sender as sender_mod
@@ -82,7 +82,7 @@ WATCHER_ID = re.compile(r"w-[a-z0-9]{6,16}")
 AWAY_HIDE_S = 120.0       # a phone from last time that has not come this long after power-up leaves the strip, without a word
 MISSED_SHOWS_FORGET = 3   # shows in a row without a phone, then it is forgotten
 DEFAULTS = {"show": False, "live": False, "record_only": False, "show_started": None, "output": "hdmi", "control": "auto", "band": None, "interval": 6.0, "silence_s": 4.0, "snapshot_every": 30,
-            "size": "1080p", "angles": {}, "backdrop_set": {}, "auto_backdrop": True, "logo_on": {}, "backdrop_seeded": {}, "greenscreen": {}, "greenscreen_set": {}, "watch_access": "off", "view_access": "open", "view_code": "", "audio_delay_ms": 0, "hdmi_force": False, "hdmi_mode": "auto", "usb_cam_port": None, "quiet_mute": True, "film_code": "", "film_no_code": False, "guests_open": True, "public_open": False, "film_open": False,
+            "size": "1080p", "angles": {}, "backdrop_set": {}, "auto_backdrop": True, "logo_on": {}, "backdrop_seeded": {}, "greenscreen": {}, "greenscreen_set": {}, "filters": {}, "watch_access": "off", "view_access": "open", "view_code": "", "audio_delay_ms": 0, "hdmi_force": False, "hdmi_mode": "auto", "usb_cam_port": None, "quiet_mute": True, "film_code": "", "film_no_code": False, "guests_open": True, "public_open": False, "film_open": False,
             "copy_paused": False,       # the Pause button for copying (2026-11-24)
             "sync_until": None,         # 2026-11-30: "Start syncing" was pressed at this time: sets that began before it may copy (None = nothing copies)
             "sync_sets": [],            # sets allowed one by one (Prioritize)
@@ -152,7 +152,7 @@ class App:
         # 2026-11-25: text logos made for typed bands live beside the settings, not in assets/ (pi_install.sh replaces that folder)
         self.made_logos_dir = os.path.join(os.path.dirname(os.path.abspath(settings_path)), "band_logos")
         self._bd_adding = ""                      # the video being added to the backdrops right now (its name)
-        self.looks_ok = False                     # True on the Mac only (set in __main__): live picture effects need the stage's re-encode (vsapp/looks.py)
+        self.filters_ok = False                     # True on the Mac only (set in __main__): live picture effects need the stage's re-encode (vsapp/looks.py)
         self.corner_logo_ok = True                # False on the Pi (set in __main__): the overlay re-encodes the program, ~1 core, and lags the show
         self.make_text_logo = None                # (band, out_dir, size=) -> '' | why  (vsapp.textlogo.make on the Pi); None = no text logos
         self._logo_threads, self._logo_waiting = [], set()
@@ -309,7 +309,7 @@ class App:
             s["watch_access"] = "code"
         return s
 
-    HEALTH_EVENTS = {"show": "SHOW", "corner_logo": "LOGO", "look": "LOOK", "greenscreen": "GREEN", "fade": "FADE", "cut": "CUT", "mode": "MODE", "usb": "USB", "guest": "GUEST", "backdrop": "BACKDROP", "sound_pause": "SOUND"}
+    HEALTH_EVENTS = {"show": "SHOW", "corner_logo": "LOGO", "filter": "FILTER", "greenscreen": "GREEN", "fade": "FADE", "cut": "CUT", "mode": "MODE", "usb": "USB", "guest": "GUEST", "backdrop": "BACKDROP", "sound_pause": "SOUND"}
 
     def log(self, ev: str, **kw):
         """Show log: one JSON line per event (cuts, holds, show start/stop). Debugging now, an edit list later. The ones that explain a
@@ -3131,7 +3131,7 @@ class App:
     def add_backdrop(self, path: str) -> str:
         """Drag a video onto the Mac window (or Add video…): it is cut to 30 s, re-encoded to the stream size as a loop clip in this band's loops folder, given a tile
         photo and added to the band's backdrop set. Runs in the background; state.backdrop.adding says what is being made. Only for a file on this machine."""
-        if not self.looks_ok:
+        if not self.filters_ok:
             raise ValueError("adding a video from this computer only works in the Mac app")
         band = self.s["band"]
         bd = self.band_dir(band)
@@ -3184,14 +3184,14 @@ class App:
         band = self.s["band"]
         bd = self.band_dir(band)
         old = os.path.join(bd, "loops", "Moving backdrop.ts") if bd else ""
-        if self.looks_ok and old and os.path.isfile(old) and not os.path.exists(old + ".bounce"):
+        if self.filters_ok and old and os.path.isfile(old) and not os.path.exists(old + ".bounce"):
             def reverse_too():                 # one made before it played forward then backward
                 try:
                     assets_mod.boomerang(old, getattr(self.engine, "pull_ffmpeg", "ffmpeg"))
                 except Exception as e:
                     self.log("backdrop_seed_failed", error=str(e)[:200])
             threading.Thread(target=reverse_too, daemon=True).start()
-        if not self.looks_ok or not bd or (self.s.get("backdrop_seeded") or {}).get(band or ""):
+        if not self.filters_ok or not bd or (self.s.get("backdrop_seeded") or {}).get(band or ""):
             return
         if (self.assets.get(band or "") or {}).get("loops"):
             self.s.setdefault("backdrop_seeded", {})[band or ""] = True; self._save(); return
@@ -3766,12 +3766,12 @@ class App:
         c["blend"] = gs_mod.clamp(c["blend"], gs_mod.BLEND_MIN, gs_mod.BLEND_MAX)      # an older, wider saved Soft edge comes down to the new maximum
         if c.get("bg") == LOGO:
             c["bg"] = "clip"                                                            # the old "Backdrop" choice is now "Picture or video" with its own set
-        return {"available": self.looks_ok, "on": bool(getattr(self, "_gs_on", False)), **c, "set": self._gs_set(), "can_add": self.looks_ok}
+        return {"available": self.filters_ok, "on": bool(getattr(self, "_gs_on", False)), **c, "set": self._gs_set(), "can_add": self.filters_ok}
 
     def set_greenscreen(self, body: dict):
         """The Green screen row: the chosen camera is keyed over another source or a flat colour on the stream (never in recordings). Settings are saved
         (the colour and sliders); `on` is not: it is off when the app starts. Raises ValueError for anything it cannot use."""
-        if not self.looks_ok:
+        if not self.filters_ok:
             raise ValueError("green screen is not available on this machine")
         cur = self.greenscreen_state()
         cam = str(body.get("camera", cur["camera"]) or "")
@@ -3804,7 +3804,7 @@ class App:
 
     def set_fade(self, on: bool):
         """Fade cuts: every cut crossfades from the outgoing camera over about a second (stream only, Mac only; off when the app starts)."""
-        if not self.looks_ok:
+        if not self.filters_ok:
             raise ValueError("fade is not available on this machine")
         with self.lock:
             self._fade_on = bool(on)
@@ -3814,17 +3814,41 @@ class App:
                 fn(bool(on))
             self.changed.notify_all()
 
-    def set_look(self, look_id: Optional[str]):
-        """The Looks row on the director page: one live effect on the stream (never on recordings), or None for none."""
-        if not self.looks_ok:
-            raise ValueError("looks are not available on this machine")
-        if look_id is not None and look_id not in looks_mod.BY_ID:
-            raise ValueError("no such look")
+    def _filter_params(self, fid: str) -> dict:
+        return filters_mod.params(fid, (self.s.get("filters") or {}).get(fid))
+
+    def set_filter(self, fid: Optional[str]):
+        """The Filters row on the director page: one live effect on the stream (never on recordings), or None for none. Tapping the one that is on turns it off (a pulse that is not
+        "Always on" begins again instead). It is not saved as on: filters are off when the app starts, only their settings are kept."""
+        if not self.filters_ok:
+            raise ValueError("filters are not available on this machine")
+        if fid is not None and fid not in filters_mod.BY_ID:
+            raise ValueError("no such filter")
         with self.lock:
-            self.log("look", id=look_id)
-            fn = getattr(self.engine, "set_look", None)
+            self.log("filter", id=fid)
+            fn = getattr(self.engine, "set_filter", None)
             if fn is not None:
-                fn(look_id)
+                fn(fid, self._filter_params(fid) if fid is not None else None)
+            self.changed.notify_all()
+
+    def set_filter_params(self, body: dict):
+        """A filter's settings (the slider, Always on, Border's colour): saved in settings.json under "filters" and applied at once if it is the filter on."""
+        if not self.filters_ok:
+            raise ValueError("filters are not available on this machine")
+        fid = body.get("id")
+        if fid not in filters_mod.BY_ID:
+            raise ValueError("no such filter")
+        with self.lock:
+            cur = self._filter_params(fid)
+            new = {k: body[k] for k in ("strength", "hold", "color") if k in body}
+            p = filters_mod.params(fid, {**cur, **new})
+            saved = dict(self.s.get("filters") or {})
+            saved[fid] = p
+            self.s["filters"] = saved
+            self._save()
+            fn = getattr(self.engine, "set_filter_params", None)
+            if fn is not None:
+                fn(fid, p)
             self.changed.notify_all()
 
     def corner_logo(self) -> Optional[str]:
@@ -3992,13 +4016,13 @@ class App:
                     "has_logo": self._quiet() is not None, "angles": angles,
                     "sources": [{"id": x["id"], "kind": x["kind"], "name": x["name"], "quiet": x["id"] == (q or {}).get("id"),
                                  "in_set": x["id"] in self._backdrop_set()} for x in assets_mod.sources(self.assets, self.s["band"])],
-                    "backdrop": {"set": self._backdrop_set(), "current": (q or {}).get("id"), "on": bool(self._bd_on), "adding": self._bd_adding, "can_add": self.looks_ok},
+                    "backdrop": {"set": self._backdrop_set(), "current": (q or {}).get("id"), "on": bool(self._bd_on), "adding": self._bd_adding, "can_add": self.filters_ok},
                     "auto_backdrop": bool(self.s.get("auto_backdrop", True)), "hdmi_force": bool(self.s.get("hdmi_force", False)), "hdmi_mode": self.hdmi_mode(),
                     "corner_logo": {"available": self.corner_logo() is not None, "on": self.logo_on()},
                     "greenscreen": self.greenscreen_state(),
-                    "fade": {"available": self.looks_ok, "on": bool(getattr(self, "_fade_on", False))},
-                    "looks": {"available": self.looks_ok, "items": looks_mod.public(), "curve_s": looks_mod.CURVE_S,
-                              "on": (getattr(self.engine, "look_status", lambda: None)() if self.looks_ok else None)},
+                    "fade": {"available": self.filters_ok, "on": bool(getattr(self, "_fade_on", False))},
+                    "filters": {"available": self.filters_ok, "items": filters_mod.public(self.s.get("filters")), "curve_s": filters_mod.CURVE_S,
+                              "on": (getattr(self.engine, "filter_status", lambda: None)() if self.filters_ok else None)},
                     "view_access": self.s.get("view_access", "open"), "view_code": self.s.get("view_code") or "", "watch_access": self.s.get("watch_access", "off"), "internet": self.internet(), "watchers": self.watchers(), "sound": self._sound_state(), "audio_check": self._safe(self.audio_check), "activity": self._safe(self.activity_view),
                     "engine": st, "on_air": st.get("current"), "on_air_name": self._name_of(st.get("current")),
                     "audio": {"online": bool(getattr(self.audio, "online", True)), "levels": levels, "no_signal": no_signal,

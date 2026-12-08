@@ -44,16 +44,16 @@ def encoder_args(encoder: str, rate: str = "8M") -> List[str]:
 
 
 def logo_cmd(ffmpeg: str, video_fd: int, logo: Optional[str], width: int = LOGO_WIDTH["1080p"], encoder: Optional[str] = None,
-             rate: str = "8M", looks_size: Optional[tuple] = None, gs: Optional[dict] = None, aux_fd: Optional[int] = None,
-             fade: bool = False) -> List[str]:
+             rate: str = "8M", filters_size: Optional[tuple] = None, gs: Optional[dict] = None, aux_fd: Optional[int] = None,
+             fade: bool = False, filter_only: Optional[str] = None) -> List[str]:
     """ffmpeg argv: the program TS from fd `video_fd`, then (in this order) green screen (`gs`: {"bg": "aux"|"0xRRGGBB", "key", "similarity", "blend"}; "aux" is a second
-    TS on fd `aux_fd`), the looks (if `looks_size` is given: all off until told) and the logo (if there is one: disabled until told), the TS back out on stdout.
+    TS on fd `aux_fd`), the filter (if `filters_size` is given: only `filter_only`'s branch, off until told) and the logo (if there is one: disabled until told), the TS back out on stdout.
     No `-fflags nobuffer`: with it the overlay stopped after the first second of picture (checked with ffmpeg 8 on the Mac).
     The logo is scaled and converted once, then repeated, so each frame costs only the blend (measured on the Pi 4: 34 fps with it
     against 39 without; looping the decoded PNG as it came cost 7 fps).
-    With looks or green screen, ffmpeg is told to look for typed commands every 0.02 s (`-stats_period`, default 0.5 s: four commands then took two seconds).
+    With a filter or green screen, ffmpeg is told to look for typed commands every 0.02 s (`-stats_period`, default 0.5 s: four commands then took two seconds).
     With a second picture input the inputs get the same time base (`-copyts`: the stage re-stamps the second to the program's, see feed_aux)."""
-    from .looks import looks_graph
+    from .filters import filters_graph
     from . import greenscreen as gsm
     parts, last = [], "0:v"
     inputs = ["-f", "mpegts", "-i", f"/dev/fd/{video_fd}"]
@@ -71,8 +71,8 @@ def logo_cmd(ffmpeg: str, video_fd: int, logo: Optional[str], width: int = LOGO_
     if fade and aux:
         # the new picture (first input; blend's all_opacity is ITS weight) against the outgoing camera (second input): the stage steps it from 0 (all outgoing) to 1 over ~1 s after a cut; off, the picture passes untouched
         parts.append(f"[{fl}][{last}]scale2ref=flags=bilinear[fd_x][fd_p];[fd_p][fd_x]blend@fade=all_mode=normal:all_opacity=0:enable=0[fd]"); last = "fd"
-    if looks_size:
-        parts.append(looks_graph(last, "lk", looks_size)); last = "lk"
+    if filters_size:
+        parts.append(filters_graph(last, "lk", filters_size, only=filter_only)); last = "lk"
     if logo:
         m = round(width * 0.06)                       # 2026-11-25 (the owner): fully in the bottom-left corner (was 30%: 99 px in)
         parts.append(f"[{n_in}:v]scale={width}:-1:flags=lanczos,format=yuva420p,loop=loop=-1:size=1:start=0[lg];"
@@ -81,7 +81,7 @@ def logo_cmd(ffmpeg: str, video_fd: int, logo: Optional[str], width: int = LOGO_
     else:
         parts.append(f"[{last}]null[o]")
     graph = ";".join(parts)
-    fast = bool(looks_size) or bool(gs) or bool(fade)
+    fast = bool(filters_size) or bool(gs) or bool(fade)
     return ([ffmpeg, "-hide_banner", "-loglevel", "error"] + (["-stats_period", "0.02"] if fast else []) + (["-copyts"] if aux else []) +
             probe + inputs +
             ["-filter_complex", graph, "-map", "[o]"] + encoder_args(encoder or default_encoder(), rate) +
@@ -106,21 +106,23 @@ AUX_LEAD = 18000                                   # 0.2 s: the background is st
 STALL_WINDOWS = 3                                  # unhealthy judge windows (6 s each) in a row before a stalled stage ffmpeg is killed
 
 
-class LogoStage:   # also the home of the looks (vsapp/looks.py): the stage's name stays for the tests; `ProgramStage` is the same class
+class LogoStage:   # also the home of the filters (vsapp/filters.py): the stage's name stays for the tests; `ProgramStage` is the same class
     """Video in (`write`), the same video with the logo out through `out`. Restarts its ffmpeg if it dies; never blocks the switcher
     (a full queue drops). `bypassed` goes true when picture goes in and little comes out: the engine then skips the stage."""
 
     def __init__(self, ffmpeg: str, logo: str, out: Callable[[bytes], None], width: int = LOGO_WIDTH["1080p"], encoder: Optional[str] = None,
                  window_s: float = 6.0, min_in_bytes: int = 300_000, log: Callable = lambda *a: None,
-                 looks_size: Optional[tuple] = None, gs: Optional[dict] = None, black_key: Optional[Callable] = None, fade: bool = False):
+                 filters_size: Optional[tuple] = None, gs: Optional[dict] = None, black_key: Optional[Callable] = None, fade: bool = False,
+                 filter_only: Optional[str] = None):
         self.ffmpeg, self.logo, self.out, self.width, self.encoder = ffmpeg, logo, out, width, encoder
-        self.looks_size = looks_size                   # (w, h) when the looks are in the graph (Mac), else None
+        self.filters_size = filters_size                   # (w, h) when a filter is in the graph (Mac), else None
+        self.filter_only = filter_only                 # the one filter whose branch is in the graph (nothing is computed for the others)
         self.gs = gs                                   # green screen in the graph: {"bg": "aux"|"0xRRGGBB", "key", "similarity", "blend"} (Mac), else None
         self.fade = bool(fade)                         # the crossfade is in the graph: the outgoing camera comes in on the second input
         self.aux = (bool(gs) and gs.get("bg") == "aux") or self.fade  # a second picture input: a source's frames, re-stamped to the program's clock
         self._fade_t0: Optional[float] = None
         self._fade_secs = 1.0
-        self.gap_s = 0.05 if (looks_size or gs or fade) else 0.25      # between typed commands (see logo_cmd: -stats_period)
+        self.gap_s = 0.05 if (filters_size or gs or fade) else 0.25      # between typed commands (see logo_cmd: -stats_period)
         self.key_on = False                            # the key is switched on in ffmpeg (the green camera is on air and green screen is on)
         self._black_key = black_key                    # () -> a Frame: a black keyframe to hold the second input open until its source sends one
         self.qa: "queue.Queue" = queue.Queue(maxsize=200)
@@ -134,10 +136,11 @@ class LogoStage:   # also the home of the looks (vsapp/looks.py): the stage's na
         self.a_dropped = 0
         self.a_filled = 0
         self._a_cc: dict = {}
-        self.on_look_end: Optional[Callable] = None    # told (from this stage's own thread) when a curve look has run its course
-        self.look: Optional[str] = None                # the look chosen (a finished curve look stays chosen, but is off)
-        self.look_on = False                           # its filters are switched on in ffmpeg
-        self._look_t0 = 0.0                            # monotonic time its curve began
+        self.on_filter_end: Optional[Callable] = None    # told (from this stage's own thread) when a pulsing filter has run its course
+        self.filter: Optional[str] = None                # the filter chosen (a finished pulse stays chosen, but is off)
+        self.filter_params: dict = {}                  # its settings (filters.params)
+        self.filter_on = False                           # its filters are switched on in ffmpeg
+        self._filter_t0 = 0.0                            # monotonic time its pulse began
         self._last_pts: Optional[int] = None
         self.window_s, self.min_in_bytes, self.log = window_s, min_in_bytes, log
         self.q: "queue.Queue" = queue.Queue(maxsize=400)
@@ -187,7 +190,7 @@ class LogoStage:   # also the home of the looks (vsapp/looks.py): the stage's na
         on = bool(on)
         with self._lock:
             if not self.logo:
-                return                                 # looks only: there is no logo overlay to tell
+                return                                 # filters only: there is no logo overlay to tell
             if on == self.visible:
                 return
             self.visible = on
@@ -294,8 +297,8 @@ class LogoStage:   # also the home of the looks (vsapp/looks.py): the stage's na
                     except queue.Empty:
                         break
             try:
-                self.proc = subprocess.Popen(logo_cmd(self.ffmpeg, r, self.logo, self.width, self.encoder, looks_size=self.looks_size,
-                                                       gs=self.gs, aux_fd=ar, fade=self.fade), stdin=subprocess.PIPE,
+                self.proc = subprocess.Popen(logo_cmd(self.ffmpeg, r, self.logo, self.width, self.encoder, filters_size=self.filters_size,
+                                                       gs=self.gs, aux_fd=ar, fade=self.fade, filter_only=self.filter_only), stdin=subprocess.PIPE,
                                              stdout=subprocess.PIPE, stderr=subprocess.PIPE, pass_fds=(r,) if ar is None else (r, ar))
             except OSError:
                 for fd in (r, w, ar, aw):
@@ -344,8 +347,8 @@ class LogoStage:   # also the home of the looks (vsapp/looks.py): the stage's na
             if not self._ready.is_set():
                 if self.visible and self.logo:
                     self.cmds.put(enable_command(True))             # a fresh ffmpeg starts with the logo hidden
-                if self.look and self.look_on:
-                    self._send_look_on()                            # ... and with every look off
+                if self.filter and self.filter_on:
+                    self._send_filter_on()                            # ... and with every filter off
                 if self.gs and self.key_on:
                     from . import greenscreen as gsm
                     self.cmds.put(gsm.enable_command(True, self.gs["key"]))         # ... and with the key off
@@ -478,38 +481,55 @@ class LogoStage:   # also the home of the looks (vsapp/looks.py): the stage's na
         d = (self._last_pts - self._base) & MASK33
         return d / 90000.0 if d < (1 << 32) else 0.0
 
-    def _send_look_on(self):
-        from .looks import on_commands
-        elapsed = time.monotonic() - self._look_t0
-        for c in on_commands(self.look, self.pic_now() - elapsed):
+    def _send_filter_on(self):
+        from .filters import on_commands
+        elapsed = time.monotonic() - self._filter_t0
+        for c in on_commands(self.filter, self.filter_params, self.pic_now() - elapsed):
             self.cmds.put(c)
 
-    def _send_look_off(self, look_id: str):
-        from .looks import off_commands
-        for c in off_commands(look_id):
+    def _send_filter_off(self, fid: str):
+        from .filters import off_commands
+        for c in off_commands(fid):
             self.cmds.put(c)
 
-    def set_look(self, look_id: Optional[str]):
-        """Choose the look on the picture (None = none). Another look replaces the one on; a curve look chosen again begins again."""
-        from .looks import BY_ID
-        if look_id is not None and (look_id not in BY_ID or not self.looks_size):
-            raise ValueError("no such look")
+    def set_filter(self, fid: Optional[str], p: Optional[dict] = None):
+        """Put filter `fid` on the picture with settings `p` (None = none). Another filter replaces the one on; the same one again begins its pulse again. (Turning a filter off
+        by tapping it is the engine's job.) A stage built for another filter leaves the choice alone: the engine is replacing it."""
+        from .filters import BY_ID, params
+        if fid is not None and (fid not in BY_ID or not self.filters_size):
+            raise ValueError("no such filter")
         with self._lock:
-            prev, was_on = self.look, self.look_on
-            again = look_id is not None and prev == look_id and was_on
-            if again and BY_ID[look_id]["kind"] == "steady":     # a steady look tapped again: off
-                self._send_look_off(look_id); self.look, self.look_on = None, False
+            if fid is not None and self.filter_only is not None and fid != self.filter_only:
                 return
-            if prev is not None and was_on and prev != look_id:
-                self._send_look_off(prev)
-            self.look, self._look_t0, self.look_on = look_id, time.monotonic(), look_id is not None
-            if look_id is not None and (not again or look_id == "warp"):
-                self._send_look_on()                             # a crossfade that is already on only needs its clock restarted; warp's start time is in its formula
+            prev, was_on = self.filter, self.filter_on
+            if prev is not None and was_on and prev != fid:
+                self._send_filter_off(prev)
+            self.filter, self._filter_t0, self.filter_on = fid, time.monotonic(), fid is not None
+            self.filter_params = (p or params(fid)) if fid is not None else {}
+            if fid is not None:
+                self._send_filter_on()
+
+    def set_filter_params(self, fid: str, p: dict):
+        """A slider, "Always on" or the colour changed for `fid`: while it is the filter on, the running ffmpeg is told at once; a pulse that was just made a hold stays on,
+        a hold that was made a pulse pulses once more and ends."""
+        from .filters import BY_ID, param_commands
+        with self._lock:
+            if self.filter != fid:
+                return
+            was_hold = bool(self.filter_params.get("hold"))
+            self.filter_params = p
+            if not self.filter_on:
+                return
+            if was_hold and not p.get("hold") and BY_ID[fid]["kind"] == "curve":
+                self._filter_t0 = time.monotonic()
+            elapsed = time.monotonic() - self._filter_t0
+            for c in param_commands(fid, p, self.pic_now() - elapsed):
+                self.cmds.put(c)
 
     def _curve_loop(self):
-        """Steps the running curve look: a crossfade's opacity ten times a second (only when no other command is waiting: the logo's
-        frame-exact commands go first), then switches the look off when its curve has run."""
-        from .looks import BY_ID, CURVE_S, STEP_S, step_command
+        """Steps the running pulse: a crossfade's opacity ten times a second (only when no other command is waiting: the logo's
+        frame-exact commands go first), then switches the filter off when its pulse has run. A held filter is never stepped or ended."""
+        from .filters import BY_ID, CURVE_S, STEP_S, step_command
         while not self.stop.wait(STEP_S):
             f0 = self._fade_t0
             if f0 is not None:                                  # the crossfade after a cut
@@ -520,22 +540,22 @@ class LogoStage:   # also the home of the looks (vsapp/looks.py): the stage's na
                 elif self.cmds.empty():
                     self.cmds.put(("cblend@fade -1 all_opacity %.3f\n" % min(0.999, max(0.0, x / self._fade_secs))).encode())
             with self._lock:
-                l = self.look
-                if not l or not self.look_on or BY_ID[l]["kind"] != "curve":
+                l = self.filter
+                if not l or not self.filter_on or BY_ID[l]["kind"] != "curve" or self.filter_params.get("hold"):
                     continue
-                x = time.monotonic() - self._look_t0
+                x = time.monotonic() - self._filter_t0
                 if x >= CURVE_S:
-                    self.look_on = False                       # over: plain picture again (the look stays chosen, idle)
-                    self._send_look_off(l)
-                    if self.on_look_end is not None:
-                        threading.Thread(target=self.on_look_end, daemon=True).start()
+                    self.filter_on = False                     # over: plain picture again (the filter stays chosen, idle)
+                    self._send_filter_off(l)
+                    if self.on_filter_end is not None:
+                        threading.Thread(target=self.on_filter_end, daemon=True).start()
                     continue
-                c = step_command(l, x)
+                c = step_command(l, x, self.filter_params)
                 if c is not None and self.cmds.empty():
                     self.cmds.put(c)
 
     def status(self) -> dict:
-        return {"on": True, "visible": self.visible, "key": self.key_on, "aux_dropped": self.a_dropped, "aux_filled": self.a_filled, "look": self.look if self.look_on else None, "bypassed": self.bypassed, "restarts": self.restarts, "dropped": self.dropped,
+        return {"on": True, "visible": self.visible, "key": self.key_on, "aux_dropped": self.a_dropped, "aux_filled": self.a_filled, "filter": self.filter if self.filter_on else None, "bypassed": self.bypassed, "restarts": self.restarts, "dropped": self.dropped,
                 "last_error": self.last_error()}
 
 

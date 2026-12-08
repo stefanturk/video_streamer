@@ -59,6 +59,8 @@ body{display:grid;grid-template-columns:clamp(150px,15vw,210px) minmax(0,1fr) cl
 .looks input[type=color]{width:38px;padding:2px}
 .looks .rng{display:flex;align-items:center;gap:4px;font-size:11px;color:var(--dim)}
 .looks button.on{background:#2e1a3a;border-color:#6a3a8a;color:#dcbcff}
+.looks button.sel{border-color:#888;color:#ddd}
+.looks button.sel.on{border-color:#a070d0;color:#dcbcff}
 #modeseg button.on[data-m=stream]{background:#2f7a43;color:#fff}
 #modeseg button.on[data-m=record],#modeseg button.on[data-m=recordonly]{background:#c0282d;color:#fff}
 .btn.on{background:#3a2f00;border-color:#f5c400;color:#f5c400}
@@ -1113,16 +1115,45 @@ function paintAudioCheck(){
   el.hidden = false;
   el.innerHTML = ["desk", "sound"].filter(k => ac[k]).map(k => `<span class="${ac[k].ok ? "ok" : "bad"}">${ac[k].ok ? "✓ " : "⚠ "}${esc(ac[k].text)}</span>`).join("");
 }
-function renderLooks(){
-  const el = $("#looks"), L = S.looks || {};
+let fsel = null, fTimer = null;      // the filter whose settings are showing (the last one tapped)
+function renderFilters(){
+  const el = $("#looks"), L = S.filters || {};
   el.hidden = !L.available;                       // Mac only: the effects re-encode the program
   if (!L.available) return;
-  const key = (L.on || "") + "|" + (L.items || []).length;
-  if (el.dataset.key === key) return;
-  el.dataset.key = key;
-  el.innerHTML = `<label>Looks</label>` + (L.items || []).map(x => `<button data-id="${esc(x.id)}" class="${L.on === x.id ? "on" : ""}" title="${x.kind === "curve" ? "builds for " + L.curve_s + " s, then back to normal: tap again to restart" : "tap to turn on, tap again to turn off"}">${esc(x.name)}${L.on === x.id && x.kind === "curve" ? " ▸" : ""}</button>`).join("");
-  el.onclick = e => { const b = e.target.closest("button"); if (b) api("/api/look", {id: b.dataset.id}).catch(() => toast("That look is not available here")); };
+  const items = L.items || [];
+  if (!fsel || !items.some(x => x.id === fsel)) fsel = L.on || (items[0] && items[0].id);
+  const x = items.find(i => i.id === fsel) || {};
+  const key = (L.on || "") + "|" + fsel + "|" + items.length + "|" + (x.hold ? 1 : 0);
+  if (el.dataset.key !== key) {
+    el.dataset.key = key;
+    const tip = f => f.kind === "steady" ? "tap to turn on, tap again to turn off" : f.hold ? "stays on at the chosen strength: tap again to turn off" : "builds for " + L.curve_s + " s, then back to normal: tap again to restart";
+    el.innerHTML = `<label>Filters</label>` + items.map(f => `<button data-id="${esc(f.id)}" class="${L.on === f.id ? "on" : ""}${fsel === f.id ? " sel" : ""}" title="${esc(tip(f))}">${esc(f.name)}${L.on === f.id && f.kind === "curve" && !f.hold ? " ▸" : ""}</button>`).join("") +
+      `<span class="rng" title="how strong the effect is">Strength <input type="range" id="fstr" min="0" max="1" step="0.01"></span>` +
+      (x.kind === "curve" ? `<label class="rng" title="keep the effect on at this strength instead of one pulse"><input type="checkbox" id="fhold"> Always on</label>` : "") +
+      (x.color ? `<input type="color" id="fcol" title="Border colour">` : "");
+  }
+  const s = $("#fstr"), h = $("#fhold"), c = $("#fcol");
+  if (s && document.activeElement !== s) s.value = x.strength;
+  if (h) h.checked = !!x.hold;
+  if (c && document.activeElement !== c) c.value = x.color;
 }
+function filterSet(extra){
+  clearTimeout(fTimer);
+  fTimer = setTimeout(() => api("/api/filter/set", Object.assign({id: fsel}, extra)).catch(() => toast("That filter is not available here")), 120);
+}
+$("#looks").onclick = e => {
+  const b = e.target.closest("button[data-id]");
+  if (!b) return;
+  fsel = b.dataset.id;
+  $("#looks").dataset.key = "";                    // show this filter's settings now
+  api("/api/filter", {id: fsel}).catch(() => toast("That filter is not available here"));
+  renderFilters();
+};
+$("#looks").oninput = e => {
+  if (e.target.id === "fstr") filterSet({strength: +e.target.value});
+  else if (e.target.id === "fcol") filterSet({color: e.target.value});
+};
+$("#looks").onchange = e => { if (e.target.id === "fhold") filterSet({hold: e.target.checked}); };
 let gsKey = "", gsTimer = null;
 // one knob: how much counts as backdrop. 0 = only the exact colour, 1 = a lot; the soft edge rides along (measured: a wide edge with a tight match makes dark parts of the subject see-through)
 const gsAmount = sim => Math.min(1, Math.max(0, (sim - 0.01) / 0.3)).toFixed(2);
@@ -1175,7 +1206,7 @@ function render(){
   if (!S) return;
   const d = S.director || {};
   renderFade();
-  renderLooks();
+  renderFilters();
   renderGreenscreen();
   // top bar
   for (const b of document.querySelectorAll("#modeseg button")) b.classList.toggle("on", b.dataset.m === modeNow());

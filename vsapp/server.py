@@ -749,8 +749,10 @@ def make_handler(app):
                     app.set_fade(bool(body.get("on")))
                 elif path == "/api/greenscreen":
                     app.set_greenscreen(body)
-                elif path == "/api/look":
-                    app.set_look(body.get("id") or None)
+                elif path == "/api/filter":
+                    app.set_filter(body.get("id") or None)
+                elif path == "/api/filter/set":
+                    app.set_filter_params(body)
                 elif path == "/api/interval":
                     app.set_interval(float(body["seconds"]))
                 elif path == "/api/show":

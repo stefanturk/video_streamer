@@ -239,7 +239,7 @@ class AppTests(unittest.TestCase):
         self.assertFalse(t.app.state()["greenscreen"]["available"])
         with self.assertRaises(ValueError):
             t.app.set_greenscreen({"on": True})
-        t.app.looks_ok = True
+        t.app.filters_ok = True
         with self.assertRaises(ValueError):
             t.app.set_greenscreen({"on": True})                       # no camera picked
         with self.assertRaises(ValueError):
@@ -371,9 +371,9 @@ class StageDisarmTests(unittest.TestCase):
 
     def test_a_look_switched_off_leaves_but_a_look_in_use_and_the_logo_stay(self):
         e = self.make()
-        e.set_look("neon"); promote(e); self.assertIsNotNone(e.logo)
+        e.set_filter("neon"); promote(e); self.assertIsNotNone(e.logo)
         e._disarm(); self.assertIsNotNone(e.logo)                       # neon is on
-        e.set_look("neon")                                              # tapped again: off
+        e.set_filter("neon")                                              # tapped again: off
         e._disarm(); self.assertIsNone(e.logo)
         e.set_logo("/a/l.png"); promote(e); self.assertIsNotNone(e.logo)
         e._disarm(); self.assertIsNotNone(e.logo)                       # the corner logo needs the stage

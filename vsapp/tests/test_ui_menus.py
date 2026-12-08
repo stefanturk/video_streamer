@@ -923,3 +923,22 @@ eq(names(lst(undefined, "")), "");
 """
         r = subprocess.run(["node", "-e", js, PAGE], capture_output=True, text=True, timeout=30)
         self.assertEqual(0, r.returncode, r.stderr)
+
+
+class EffectsLiveInSettingsTests(unittest.TestCase):
+    """The Filters and Green screen rows are not on the main page: they sit parked and the Settings window mounts them (and parks them again before any redraw)."""
+
+    def setUp(self):
+        self.src = open(os.path.join(os.path.dirname(__file__), "..", "ui", "index.html")).read()
+
+    def test_the_rows_start_parked_out_of_sight_not_in_the_page_flow(self):
+        self.assertIn('<div id="fxpark" hidden><div class="looks" id="looks" hidden></div><div class="looks" id="gsrow" hidden></div></div>', self.src)
+        self.assertEqual(1, self.src.count('id="looks"')); self.assertEqual(1, self.src.count('id="gsrow"'))
+
+    def test_the_settings_window_has_an_effects_slot_and_mounts_the_rows_after_it_is_drawn(self):
+        self.assertIn('<div id="fxslot"></div>', self.src.split("function streamHtml")[1].split("async function openWatch")[0])
+        self.assertIn("showSheet(streamHtml());\n  mountFx();", self.src)
+
+    def test_a_redraw_or_close_parks_the_rows_first_so_the_page_does_not_throw_them_away(self):
+        self.assertIn("function fillSheet(html){\n  parkFx();", self.src)
+        self.assertIn("function closeSheet(){ parkFx();", self.src)

@@ -292,8 +292,7 @@ body{display:grid;grid-template-columns:clamp(150px,15vw,210px) minmax(0,1fr) cl
   </div>
 </div>
 
-<div class="looks" id="looks" hidden></div>
-<div class="looks" id="gsrow" hidden></div>
+<div id="fxpark" hidden><div class="looks" id="looks" hidden></div><div class="looks" id="gsrow" hidden></div></div>   <!-- the effects rows live in the Settings window; parked here while it is closed -->
 
 <div class="strip" id="strip"></div>
 
@@ -1314,7 +1313,12 @@ function render(){
 // Every menu is a full-screen panel (2026-11-22): its own scrolling body, and the row with Done / Cancel pinned at the bottom.
 // Drawing the same menu again (a switch flipped, a refresh) keeps the scroll where it was: the old height is held for a moment
 // while parts that load afterwards (QR codes, lists) fill back in, so the panel does not jump to the top.
+// The Filters and Green screen rows are one set of elements that the page keeps updating: they sit parked (hidden) until the Settings window has a slot for them, and
+// go back to the park before any sheet is redrawn or closed (redrawing would otherwise throw them away).
+function parkFx(){ const p = $("#fxpark"); if (!p) return; for (const id of ["looks", "gsrow"]) { const e = $("#" + id); if (e && e.parentNode !== p) p.appendChild(e); } }
+function mountFx(){ const slot = $("#fxslot"); if (slot) slot.append($("#looks"), $("#gsrow")); }
 function fillSheet(html){
+  parkFx();
   const sh = $("#sheet"), title = (html.match(/<h2>([\s\S]*?)<\/h2>/) || [])[1] || "";
   const old = sh.querySelector(".sbody"), same = !!old && sh.classList.contains("on") && sh.dataset.title === title;
   const top = same ? old.scrollTop : 0, tall = same ? old.scrollHeight : 0;
@@ -1330,7 +1334,7 @@ function fillSheet(html){
   }
 }
 function showSheet(html){ fillSheet(html); $("#scrim").classList.add("on"); $("#sheet").classList.add("on"); $("#scrim").onclick = closeSheet; }
-function closeSheet(){ sheetId = null; filesMode = null; bdSheet = null; $("#sheet").dataset.title = ""; $("#scrim").classList.remove("on"); $("#sheet").classList.remove("on"); }
+function closeSheet(){ parkFx(); sheetId = null; filesMode = null; bdSheet = null; $("#sheet").dataset.title = ""; $("#scrim").classList.remove("on"); $("#sheet").classList.remove("on"); }
 
 // a QR code people scan with their phone camera (dark on white, with the quiet margin scanners need)
 function qrSvg(url){
@@ -1389,12 +1393,14 @@ function streamHtml(){
         <div class="hint">${relayLine(S)}</div>
       </div>
     </div>
+    ${((S.filters || {}).available || (S.greenscreen || {}).available) ? `<div class="folder" style="margin-top:14px">EFFECTS</div><div id="fxslot"></div>` : ""}
     <div id="addrs"></div>
     <div id="roster"></div>
     <div class="row" style="margin-top:14px"><button class="btn" id="s_copy">Naming, copying and drives…</button><button class="btn" style="margin-left:auto" onclick="closeSheet()">Done</button></div>`;
 }
 async function openWatch(){
   showSheet(streamHtml());
+  mountFx();
   // who is filming from a link right now, with a Block button each (a blocked guest stays on screen but is never put on air)
   const guests = (S.angles || []).filter(x => x.guest && !x.screen);     // screen shares have their own tiles and their own 2 places
   const W = S.watchers || {count: 0, list: []};

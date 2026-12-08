@@ -550,7 +550,9 @@ class Engine:
         if lg is None or not c or not lg.gs:
             return
         cur = self.sw.current
-        lg.set_key(bool(c.get("on")) and cur is not None and cur == c.get("camera") and cur != c.get("bg_source"))
+        cam = c.get("camera")
+        mine = cur == cam if cam != "*" else (self.sources.get(cur) or {}).get("kind") in self.LIVE_CAMERAS      # "*" = every live camera, not the backdrop or a screen share
+        lg.set_key(bool(c.get("on")) and cur is not None and mine and cur != c.get("bg_source"))
 
     def _sync_stage(self):
         """The stage (one ffmpeg) is in the program path while the corner logo is on, the looks have been used, or the green screen has: otherwise the video is copied untouched."""

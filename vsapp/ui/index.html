@@ -1146,7 +1146,7 @@ function renderGreenscreen(){
     gsKey = key;
     const opt = (list, sel) => list.map(([v, n]) => `<option value="${esc(v)}" ${v === sel ? "selected" : ""}>${esc(n)}</option>`).join("");
     el.innerHTML = `<label>Green screen</label><button id="gson">Off</button>
-      <select id="gscam" title="the camera in front of the green screen"><option value="">Camera…</option>${opt(angles, G.camera)}</select>
+      <select id="gscam" title="the camera in front of the green screen"><option value="">Camera…</option>${opt([["*", "All cameras"]].concat(angles), G.camera)}</select>
       <select id="gsbg" title="what shows behind them">${opt([["color", "Flat colour"], ["clip", "Picture or video"]].concat(angles), G.bg)}</select>
       <input type="color" id="gsbgc" value="${esc(G.bg_color)}" title="flat background colour"><button id="gschoose" title="which pictures and videos may show behind the person">Choose…</button>
       <input type="color" id="gskey" value="${esc(G.key)}" title="the colour to remove">

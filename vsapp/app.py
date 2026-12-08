@@ -3782,7 +3782,7 @@ class App:
         blend = gs_mod.clamp(body.get("blend", cur["blend"]), gs_mod.BLEND_MIN, gs_mod.BLEND_MAX)
         on = bool(body.get("on", cur["on"]))
         known = set(self.s["angles"])
-        if cam and cam not in known:
+        if cam and cam != "*" and cam not in known:
             raise ValueError("no such camera")
         if bg != "color" and bg not in known and bg != "clip":
             raise ValueError("no such background")

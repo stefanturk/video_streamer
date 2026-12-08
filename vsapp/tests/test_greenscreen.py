@@ -170,6 +170,15 @@ class FadeTests(unittest.TestCase):
 class EngineTests(unittest.TestCase):
     CFG = {"on": True, "camera": "cam", "bg_source": "bg", "bg_color": "0x203040", "key": "0x00FF00", "similarity": 0.2, "blend": 0.1}
 
+    def test_all_cameras_keys_every_live_camera_but_not_the_backdrop_or_a_screen_share(self):
+        from vsapp.engine import Engine
+        e = Engine("ffmpeg", hls_ffmpeg="/no/such/ffmpeg")
+        e.set_greenscreen(dict(self.CFG, camera="*", bg_source=None))
+        self.addCleanup(lambda: e.logo and e.logo.close())
+        e.sources.update({"p1": {"kind": "phone"}, "g1": {"kind": "guest"}, "u1": {"kind": "usb"}, "clip1": {"kind": "clip"}, "scr": {"kind": "screen"}})
+        for cur, want in (("p1", True), ("g1", True), ("u1", True), ("clip1", False), ("scr", False)):
+            e.sw.current = cur; e._gs_follow(); self.assertEqual(want, e.logo.key_on, cur)
+
     def test_the_first_use_builds_the_stage_with_the_second_input_and_the_key_follows_only_the_green_camera(self):
         from vsapp.engine import Engine
         e = Engine("ffmpeg", hls_ffmpeg="/no/such/ffmpeg")

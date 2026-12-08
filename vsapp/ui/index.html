@@ -1146,18 +1146,19 @@ function paintAudioCheck(){
 }
 let fsel = null, fTimer = null;      // the filter whose settings are showing (the last one tapped)
 function renderFilters(){
-  const el = $("#looks"), L = S.filters || {};
-  el.hidden = !L.available;                       // Mac only: the effects re-encode the program
-  if (!L.available) return;
+  const el = $("#looks"), L = S.filters || {}, G = S.greenscreen || {};
+  el.hidden = !L.available && !G.available;       // Mac only: the effects re-encode the program
+  if (el.hidden) return;
   const items = L.items || [];
-  if (!fsel || !items.some(x => x.id === fsel)) fsel = L.on || (items[0] && items[0].id);
-  const x = items.find(i => i.id === fsel) || {};
-  const key = (L.on || "") + "|" + fsel + "|" + items.length + "|" + (x.hold ? 1 : 0);
+  if (!fsel || (fsel !== "greenscreen" && !items.some(x => x.id === fsel)) || (fsel === "greenscreen" && !G.available)) fsel = L.on || (items[0] && items[0].id) || (G.available ? "greenscreen" : null);
+  const isGs = fsel === "greenscreen", x = isGs ? {} : items.find(i => i.id === fsel) || {};      // Green screen is one of the effects: its own settings show only when it is the one selected
+  const key = (L.on || "") + "|" + fsel + "|" + items.length + "|" + (x.hold ? 1 : 0) + "|" + (G.available ? (G.on ? "g1" : "g0") : "");
   if (el.dataset.key !== key) {
     el.dataset.key = key;
     const tip = f => f.kind === "steady" ? "tap to turn on, tap again to turn off" : f.hold ? "stays on at the chosen strength: tap again to turn off" : "builds for " + (f.seconds || L.curve_s) + " s, then back to normal: tap again to restart";
-    el.innerHTML = `<label>Filters</label>` + items.map(f => `<button data-id="${esc(f.id)}" class="${L.on === f.id ? "on" : ""}${fsel === f.id ? " sel" : ""}" title="${esc(tip(f))}">${esc(f.name)}${L.on === f.id && f.kind === "curve" && !f.hold ? " ▸" : ""}</button>`).join("") +
-      `<span class="rng" title="how strong the effect is">Strength <input type="range" id="fstr" min="0" max="1" step="0.01"></span>` +
+    el.innerHTML = `<label>Effects</label>` + items.map(f => `<button data-id="${esc(f.id)}" class="${L.on === f.id ? "on" : ""}${fsel === f.id ? " sel" : ""}" title="${esc(tip(f))}">${esc(f.name)}${L.on === f.id && f.kind === "curve" && !f.hold ? " ▸" : ""}</button>`).join("") +
+      (G.available ? `<button data-id="greenscreen" class="${G.on ? "on" : ""}${isGs ? " sel" : ""}" title="tap to turn on, tap again to turn off: the colour you pick goes see-through">Green screen</button>` : "") +
+      (isGs ? "" : `<span class="rng" title="how strong the effect is">Strength <input type="range" id="fstr" min="0" max="1" step="0.01"></span>`) +
       (x.kind === "curve" ? `<label class="rng" title="keep the effect on at this strength instead of one pulse"><input type="checkbox" id="fhold"> Always on</label>` : "") +
       (x.color ? `<input type="color" id="fcol" title="Border colour">` : "") +
       `<div class="fopts">` + (x.options || []).map(o => o.kind === "color"
@@ -1179,8 +1180,9 @@ $("#looks").onclick = e => {
   if (!b) return;
   fsel = b.dataset.id;
   $("#looks").dataset.key = "";                    // show this filter's settings now
-  api("/api/filter", {id: fsel}).catch(() => toast("That filter is not available here"));
-  renderFilters();
+  if (fsel === "greenscreen") gsSend({on: !(S.greenscreen || {}).on});
+  else api("/api/filter", {id: fsel}).catch(() => toast("That filter is not available here"));
+  renderFilters(); renderGreenscreen();
 };
 $("#looks").oninput = e => {
   if (e.target.dataset && e.target.dataset.opt) filterSet({[e.target.dataset.opt]: e.target.type === "color" ? e.target.value : +e.target.value});
@@ -1208,25 +1210,22 @@ function gsAngleList(angles, pick){
 }
 function renderGreenscreen(){
   const el = $("#gsrow"), G = S.greenscreen || {};
-  el.hidden = !G.available;                       // Mac only (it re-encodes the program, like the looks)
+  el.hidden = !G.available || fsel !== "greenscreen";      // Mac only (it re-encodes the program); shown only while Green screen is the selected effect
   if (!G.available) return;
   const camAngles = gsAngleList(S.angles, G.camera), bgAngles = gsAngleList(S.angles, G.bg);
   const key = JSON.stringify([camAngles, bgAngles]);
   if (gsKey !== key) {
     gsKey = key;
     const opt = (list, sel) => list.map(([v, n]) => `<option value="${esc(v)}" ${v === sel ? "selected" : ""}>${esc(n)}</option>`).join("");
-    el.innerHTML = `<label>Green screen</label><button id="gson">Off</button>
-      <select id="gscam" title="the camera in front of the green screen"><option value="">Camera…</option>${opt([["*", "All cameras"]].concat(camAngles), G.camera)}</select>
+    el.innerHTML = `<select id="gscam" title="the camera in front of the green screen"><option value="">Camera…</option>${opt([["*", "All cameras"]].concat(camAngles), G.camera)}</select>
       <select id="gsbg" title="what shows behind them">${opt([["color", "Flat colour"], ["clip", "Picture or video"]].concat(bgAngles), G.bg)}</select>
       <input type="color" id="gsbgc" value="${esc(G.bg_color)}" title="flat background colour"><button id="gschoose" title="which pictures and videos may show behind the person">Choose…</button>
       <input type="color" id="gskey" value="${esc(G.key)}" title="the colour to remove">
       <span class="rng" title="left: only colours very close to the chosen one go; right: more of the picture counts as backdrop (the edge softness follows)">Remove<input type="range" id="gssim" min="0" max="1" step="0.01" value="${gsAmount(G.similarity)}"></span>`;
-    $("#gson").onclick = () => gsSend({on: !(S.greenscreen || {}).on});
     $("#gschoose").onclick = () => openBackdrops(true);
     for (const id of ["#gscam", "#gsbg"]) $(id).onchange = () => { gsSend(); gsShowChoose(); };
     for (const id of ["#gsbgc", "#gskey", "#gssim"]) $(id).oninput = () => gsSend();
   }
-  const b = $("#gson"); b.textContent = G.on ? "On" : "Off"; b.classList.toggle("on", !!G.on);
   $("#gsbgc").hidden = $("#gsbg").value !== "color";
   gsShowChoose();
 }

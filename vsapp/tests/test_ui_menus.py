@@ -695,6 +695,13 @@ row.dataset = {}; run(null, "echo"); eq(row.innerHTML.includes('id="fhold"'), tr
 row.dataset = {}; run(null, "echo"); eq(row.innerHTML.includes('data-opt="decay"'), true); eq(row.innerHTML.includes('type="color" data-opt="c1"'), true); eq(row.innerHTML.includes("Trail length"), true);
 row.dataset = {}; run(null, "neon"); eq(row.innerHTML.includes("data-opt"), false);                                                                   // no options: none shown
 row.dataset = {}; run(null, "border"); eq(row.innerHTML.includes('id="fcol"'), true); eq(row.innerHTML.includes('id="fhold"'), false);              // Border has its colour
+// Green screen is one of the effects: a button in the row, its own settings (not the Strength slider) only while it is the selected one
+const withGs = (sel, on) => { S = {filters: {available: true, on: null, curve_s: 9, items}, greenscreen: {available: true, on}}; fsel = sel; row.dataset = {};
+  new Function("S", "$", "esc", "document", m[0] + "; renderFilters(); return 0;")(S, $, esc, document); };
+withGs("neon", false); eq(row.innerHTML.includes('data-id="greenscreen"'), true); eq(row.innerHTML.includes('id="fstr"'), true); eq(row.innerHTML.includes("Green screen</button>"), true);
+withGs("greenscreen", true); eq(row.innerHTML.includes('data-id="greenscreen" class="on sel"'), true); eq(row.innerHTML.includes('id="fstr"'), false); eq(row.innerHTML.includes("data-opt"), false);
+S = {filters: {available: true, on: null, curve_s: 9, items}, greenscreen: {available: false}}; fsel = "greenscreen"; row.dataset = {};          // not offered: falls back to a real filter
+new Function("S", "$", "esc", "document", m[0] + "; renderFilters(); return 0;")(S, $, esc, document); eq(row.innerHTML.includes('data-id="greenscreen"'), false);
 """
         r = subprocess.run(["node", "-e", js, PAGE], capture_output=True, text=True, timeout=30)
         self.assertEqual(0, r.returncode, r.stderr)
@@ -942,3 +949,12 @@ class EffectsLiveInSettingsTests(unittest.TestCase):
     def test_a_redraw_or_close_parks_the_rows_first_so_the_page_does_not_throw_them_away(self):
         self.assertIn("function fillSheet(html){\n  parkFx();", self.src)
         self.assertIn("function closeSheet(){ parkFx();", self.src)
+
+
+class GreenScreenIsAnEffectTests(unittest.TestCase):
+    def test_its_settings_row_shows_only_while_it_is_the_selected_effect_and_has_no_own_on_button(self):
+        src = open(os.path.join(os.path.dirname(__file__), "..", "ui", "index.html")).read()
+        gs = src.split("function renderGreenscreen")[1].split("function renderFade")[0]
+        self.assertIn('el.hidden = !G.available || fsel !== "greenscreen"', gs)
+        self.assertNotIn("gson", src)
+        self.assertIn('if (fsel === "greenscreen") gsSend({on: !(S.greenscreen || {}).on});', src)

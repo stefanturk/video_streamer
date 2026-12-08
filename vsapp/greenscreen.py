@@ -9,7 +9,7 @@ import re
 from typing import List
 
 SIM_MIN, SIM_MAX = 0.01, 0.5        # chromakey "similarity" (Match)
-BLEND_MIN, BLEND_MAX = 0.0, 0.5     # chromakey "blend" (Soft edge)
+BLEND_MIN, BLEND_MAX = 0.0, 0.2     # "blend" (Soft edge): wider than this makes dark parts of the subject see-through (0.5 was the old maximum)
 HEX = re.compile(r"^#?([0-9a-fA-F]{6})$")
 
 

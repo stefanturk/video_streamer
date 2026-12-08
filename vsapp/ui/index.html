@@ -1124,12 +1124,15 @@ function renderLooks(){
   el.onclick = e => { const b = e.target.closest("button"); if (b) api("/api/look", {id: b.dataset.id}).catch(() => toast("That look is not available here")); };
 }
 let gsKey = "", gsTimer = null;
+// one knob: how much counts as backdrop. 0 = only the exact colour, 1 = a lot; the soft edge rides along (measured: a wide edge with a tight match makes dark parts of the subject see-through)
+const gsAmount = sim => Math.min(1, Math.max(0, (sim - 0.01) / 0.3)).toFixed(2);
+const gsSim = v => +(0.01 + 0.3 * v).toFixed(3), gsBlend = v => +(0.02 + 0.08 * v).toFixed(3);
 function gsSend(extra){
   clearTimeout(gsTimer);
   gsTimer = setTimeout(() => {
     const g = $("#gsrow");
     api("/api/greenscreen", Object.assign({camera: $("#gscam").value, bg: $("#gsbg").value, key: $("#gskey").value, bg_color: $("#gsbgc").value,
-      similarity: +$("#gssim").value, blend: +$("#gsbl").value}, extra || {})).catch(e => toast((e && e.message) || "Green screen: check the camera and background"));
+      similarity: gsSim(+$("#gssim").value), blend: gsBlend(+$("#gssim").value)}, extra || {})).catch(e => toast((e && e.message) || "Green screen: check the camera and background"));
   }, 120);
 }
 function renderGreenscreen(){
@@ -1146,11 +1149,10 @@ function renderGreenscreen(){
       <select id="gsbg" title="what shows behind them">${opt([["color", "Flat colour"], ["logo", "Backdrop"]].concat(angles), G.bg)}</select>
       <input type="color" id="gsbgc" value="${esc(G.bg_color)}" title="flat background colour">
       <input type="color" id="gskey" value="${esc(G.key)}" title="the colour to remove">
-      <span class="rng">Match<input type="range" id="gssim" min="0.01" max="0.5" step="0.01" value="${G.similarity}"></span>
-      <span class="rng">Soft edge<input type="range" id="gsbl" min="0" max="0.5" step="0.01" value="${G.blend}"></span>`;
+      <span class="rng" title="left: only colours very close to the chosen one go; right: more of the picture counts as backdrop (the edge softness follows)">Remove<input type="range" id="gssim" min="0" max="1" step="0.01" value="${gsAmount(G.similarity)}"></span>`;
     $("#gson").onclick = () => gsSend({on: !(S.greenscreen || {}).on});
     for (const id of ["#gscam", "#gsbg"]) $(id).onchange = () => gsSend();
-    for (const id of ["#gsbgc", "#gskey", "#gssim", "#gsbl"]) $(id).oninput = () => gsSend();
+    for (const id of ["#gsbgc", "#gskey", "#gssim"]) $(id).oninput = () => gsSend();
   }
   const b = $("#gson"); b.textContent = G.on ? "On" : "Off"; b.classList.toggle("on", !!G.on);
   $("#gsbgc").hidden = $("#gsbg").value !== "color";

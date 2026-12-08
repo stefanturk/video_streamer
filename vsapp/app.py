@@ -3720,6 +3720,7 @@ class App:
 
     def greenscreen_state(self) -> dict:
         c = dict(self.GS_DEFAULT); c.update(self.s.get("greenscreen") or {})
+        c["blend"] = gs_mod.clamp(c["blend"], gs_mod.BLEND_MIN, gs_mod.BLEND_MAX)      # an older, wider saved Soft edge comes down to the new maximum
         return {"available": self.looks_ok, "on": bool(getattr(self, "_gs_on", False)), **c}
 
     def set_greenscreen(self, body: dict):

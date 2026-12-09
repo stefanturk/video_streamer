@@ -69,7 +69,8 @@ def mediamtx_paths(res: str = HERE) -> tuple:
 
 def server_args(data: str, mediamtx: bool, store: str = "") -> list:
     a = ["--port", str(PORT), "--srt-base", str(SRT_BASE), "--settings", os.path.join(data, "settings.json"),
-         "--assets", os.path.join(data, "assets"), "--hls-dir", os.path.join(data, "hls"), "--lights", LIGHTS]
+         "--assets", os.path.join(data, "assets"), "--hls-dir", os.path.join(data, "hls"), "--lights", LIGHTS,
+         "--show-audio", "9410"]        # the lights app's sound tap (UDP 127.0.0.1:9410) is muxed into the program
     if mediamtx:                # MediaMTX relays the program (WebRTC preview) and the guests' cameras
         a += ["--webrtc-srt", "udp://127.0.0.1:8891", "--tls-port", str(TLS_PORT)]
     if store:                   # where the phones' files go: the helper below, with its key file (no Pi needed)

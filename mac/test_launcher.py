@@ -26,6 +26,7 @@ class T(unittest.TestCase):
 
     def test_server_writes_only_to_the_data_folder_and_needs_no_docker(self):
         a = launcher.server_args(self.d, mediamtx=False)
+        self.assertEqual("9410", a[a.index("--show-audio") + 1])      # the lights app's sound tap reaches the program
         val = lambda k: a[a.index(k) + 1]
         self.assertEqual(val("--port"), "9200"); self.assertEqual(val("--srt-base"), "9100")
         for k, f in (("--settings", "settings.json"), ("--assets", "assets"), ("--hls-dir", "hls")):

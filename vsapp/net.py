@@ -40,6 +40,59 @@ def name_network(iface: str, ip: str, wifi: Callable[[str], str] = wifi_name) ->
     return "the rig's router" if ip.startswith("192.168.8.") else "Wired"
 
 
+MAC_SKIP_IFACES = ("lo", "utun", "awdl", "llw", "bridge", "gif", "stf", "anpi", "ap", "vmenet", "vnic")   # loopback, VPNs, AirDrop, Internet-sharing bridges
+
+
+def parse_mac_networks(ifconfig_out: str, ports: dict, default_dev: Optional[str]) -> List[dict]:
+    """Every real IPv4 network of a Mac from `ifconfig`: [{"iface", "ip", "port"}] (port = the hardware port's name, e.g. "Wi-Fi"), the
+    default-route interface's first. Loopback, VPN tunnels, AirDrop, link-local (169.254) and Internet-sharing bridges are skipped."""
+    first: List[dict] = []; rest: List[dict] = []
+    dev = ""
+    for line in ifconfig_out.splitlines():
+        m = re.match(r"([A-Za-z]+\d*):\s+flags=", line)
+        if m:
+            dev = m.group(1)
+            continue
+        m = re.match(r"\s+inet\s+(\d+\.\d+\.\d+\.\d+)\s", line)
+        if not m or not dev or dev.startswith(MAC_SKIP_IFACES) or m.group(1).startswith(("127.", "169.254.")):
+            continue
+        (first if dev == default_dev else rest).append({"iface": dev, "ip": m.group(1), "port": ports.get(dev, "")})
+    return first + rest
+
+
+def wifi_name_mac(dev: str) -> str:
+    """The Wi-Fi network a Mac interface is joined to, or "" (macOS may hide it, or it is not Wi-Fi)."""
+    try:
+        out = subprocess.run(["networksetup", "-getairportnetwork", dev], capture_output=True, text=True, timeout=3).stdout.strip()
+    except (OSError, subprocess.SubprocessError):
+        return ""
+    m = re.match(r"Current Wi-Fi Network:\s*(.+)$", out)
+    return m.group(1).strip() if m else ""
+
+
+def name_mac_network(iface: str, ip: str, port: str, wifi: Callable[[str], str] = wifi_name_mac) -> str:
+    """What to call a Mac's network on the QR page: the rig's router when on its address, else the Wi-Fi name (or "Wi-Fi"), "Wired", or the interface."""
+    if ip.startswith("192.168.8."):
+        return "the rig's router"
+    if port == "Wi-Fi":
+        return wifi(iface) or "Wi-Fi"
+    return "Wired" if port.startswith("Ethernet") else iface
+
+
+def mac_networks() -> Optional[List[dict]]:
+    """[{"iface", "ip", "name"}] for a Mac (no `ip` command), or None when `ifconfig` can't be read."""
+    try:
+        out = subprocess.run(["ifconfig"], capture_output=True, text=True, timeout=3).stdout
+        hw = subprocess.run(["networksetup", "-listallhardwareports"], capture_output=True, text=True, timeout=3).stdout
+        route = subprocess.run(["route", "-n", "get", "default"], capture_output=True, text=True, timeout=3).stdout
+    except (OSError, subprocess.SubprocessError):
+        return None
+    ports = {dev: port for port, dev in re.findall(r"Hardware Port:\s*(.+)\nDevice:\s*(\S+)", hw)}
+    m = re.search(r"interface:\s*(\S+)", route)
+    got = parse_mac_networks(out, ports, m.group(1) if m else None)
+    return [{"iface": n["iface"], "ip": n["ip"], "name": name_mac_network(n["iface"], n["ip"], n["port"], lambda i: wifi_name_mac(i))} for n in got] or None
+
+
 def networks() -> List[dict]:
     """[{"iface", "ip", "name"}] for every network this machine is on now (the Pi may be wired AND on a Wi-Fi), the default-route one first."""
     try:
@@ -49,7 +102,10 @@ def networks() -> List[dict]:
         got = parse_networks(out, m.group(1) if m else None)
     except (OSError, subprocess.SubprocessError):
         got = []
-    if not got:                                                      # no `ip` (the Mac): the old guesses, one unnamed network each
+    if not got:                                                      # no `ip` (the Mac): every network it is on, named, from ifconfig
+        mac = mac_networks()
+        if mac:
+            return mac
         got = [{"iface": "", "ip": ip} for ip in local_ips()]
     return [{**n, "name": name_network(n["iface"], n["ip"]) if n["iface"] else "This network"} for n in got]
 
@@ -66,6 +122,9 @@ def local_ips() -> List[str]:
             return ips
     except (OSError, subprocess.SubprocessError):
         pass
+    mac = mac_networks()
+    if mac:
+        return [n["ip"] for n in mac]
     ips: List[str] = []
     for probe in ("8.8.8.8",):                                      # the address the default route leaves from; no packet is sent by a UDP connect
         try:

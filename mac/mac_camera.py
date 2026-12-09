@@ -80,11 +80,52 @@ def _post(url: str, body: bytes, ctype: str = "application/json", timeout: float
         return json.loads(r.read() or b"{}")
 
 
+def reaper_cmd(parent_pid: int, child_pid: int) -> List[str]:
+    """A tiny shell that waits until this app (parent) or the camera process (child) is gone, then stops the camera. The app may be force-quit
+    or crash, so it cannot be relied on to clean up: 2026-12-08, a watcher ffmpeg outlived a closed app by 1.5 hours and the Mac's camera light
+    stayed on. TERM (not KILL) so a recording is finished properly."""
+    return ["/bin/sh", "-c", "while kill -0 $0 2>/dev/null && kill -0 $1 2>/dev/null; do sleep 1; done; kill $1 2>/dev/null",
+            str(parent_pid), str(child_pid)]
+
+
+def start_reaper(child_pid: int, parent_pid: Optional[int] = None) -> None:
+    try:
+        subprocess.Popen(reaper_cmd(parent_pid or os.getpid(), child_pid), stdin=subprocess.DEVNULL, stdout=subprocess.DEVNULL,
+                         stderr=subprocess.DEVNULL, start_new_session=True)
+    except OSError:
+        pass
+
+
+def leftover_cameras(ps_out: str) -> List[int]:
+    """Process ids from `ps -axo pid=,ppid=,command=` of camera ffmpegs (-f avfoundation) whose parent is gone (parent 1): an earlier run's."""
+    out: List[int] = []
+    for line in ps_out.splitlines():
+        parts = line.split(None, 2)
+        if len(parts) == 3 and parts[1] == "1" and parts[0].isdigit() and re.search(r"ffmpeg\s.*-f avfoundation", parts[2]):
+            out.append(int(parts[0]))
+    return out
+
+
+def stop_leftover_cameras(run=subprocess.run, kill=os.kill) -> int:
+    """Stop any camera left running by an earlier run of the app. Returns how many were stopped."""
+    try:
+        ps = run(["ps", "-axo", "pid=,ppid=,command="], capture_output=True, text=True, timeout=5).stdout
+    except (OSError, subprocess.SubprocessError):
+        return 0
+    n = 0
+    for pid in leftover_cameras(ps):
+        try:
+            kill(pid, 15); n += 1
+        except OSError:
+            pass
+    return n
+
+
 class MacCamera:
     def __init__(self, origin: Callable[[], str], ffmpeg: str, rec_dir: str, post=_post, spawn=subprocess.Popen, now=time.time,
-                 host: Optional[str] = None, device: str = "0", battery=battery_pct):
+                 host: Optional[str] = None, device: str = "0", battery=battery_pct, reaper=start_reaper):
         self.origin, self.ffmpeg, self.rec_dir = origin, ffmpeg, rec_dir
-        self.post, self.spawn, self.now, self.device, self.battery = post, spawn, now, device, battery
+        self.post, self.spawn, self.now, self.device, self.battery, self.reaper = post, spawn, now, device, battery, reaper
         self.id = camera_id(host)
         self.model = (host or socket.gethostname()).split(".")[0][:60] or "This Mac"
         self.snap = os.path.join(tempfile.gettempdir(), f"{self.id}.jpg")
@@ -150,7 +191,10 @@ class MacCamera:
     def _start(self, cmd: List[str]):
         try:
             self.error = ""
-            return self.spawn(cmd, stdin=subprocess.DEVNULL, stdout=subprocess.DEVNULL, stderr=subprocess.DEVNULL)
+            p = self.spawn(cmd, stdin=subprocess.DEVNULL, stdout=subprocess.DEVNULL, stderr=subprocess.DEVNULL)
+            if getattr(p, "pid", None):
+                self.reaper(p.pid)                  # ends it even if this app is force-quit or crashes
+            return p
         except OSError as e:
             self.error = "camera: " + str(e)[:60]
             return None

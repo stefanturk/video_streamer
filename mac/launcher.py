@@ -593,6 +593,15 @@ class CameraSwitch:
         return self.thread is not None and self.thread.is_alive()
 
 
+def shutdown(local, cam) -> None:
+    """Closing the window: the Mac's camera first (its light must go off), then the show."""
+    try:
+        if cam is not None:
+            cam.off()
+    finally:
+        local.stop()
+
+
 def main(argv: list) -> int:
     if argv and argv[0] == "--serve":
         serve()
@@ -609,6 +618,7 @@ def main(argv: list) -> int:
         except OSError as e:
             print("start at login:", e, flush=True)
     local = Local()
+    cam = None
     try:
         import webview                     # imported late so the helpers above work without it
         size = dict(width=1280, height=860, min_size=(800, 560))
@@ -639,11 +649,16 @@ def main(argv: list) -> int:
         except Exception as e:                     # an older pywebview: the app still opens
             print("backdrop drops unavailable:", e, flush=True)
         cam = CameraSwitch(win, data)
+        try:
+            import mac_camera
+            mac_camera.stop_leftover_cameras()           # a camera an earlier run left behind (it would hold the Mac's camera light on)
+        except Exception:
+            pass
         if hasattr(win, "expose"):
             win.expose(cam.page_function())            # the Settings window's "This Mac's camera" switch; no key or path goes through it
         webview.start(menu=menu) if menu else webview.start()
     finally:
-        local.stop()
+        shutdown(local, cam)
     return 0
 
 

@@ -5,7 +5,10 @@ import launcher
 
 
 class FakeProc:
-    def __init__(self, cmd): self.cmd, self.alive, self.ended = cmd, True, False
+    n = 4000
+    def __init__(self, cmd):
+        self.cmd, self.alive, self.ended = cmd, True, False
+        FakeProc.n += 1; self.pid = FakeProc.n
     def poll(self): return None if self.alive else 0
     def terminate(self): self.alive = False; self.ended = True
     def wait(self, timeout=None): self.alive = False; return 0
@@ -27,8 +30,9 @@ class CameraTests(unittest.TestCase):
         def spawn(cmd, **kw):
             p = FakeProc(cmd)
             (self.procs if "h264_videotoolbox" in cmd else self.watchers).append(p); return p
+        self.reaped = []
         self.cam = mc.MacCamera(lambda: self.origin, "ffmpeg", os.path.join(self.dir, "rec"), post=post, spawn=spawn, now=lambda: self.t[0],
-                                host="Stefans-MacBook-Pro.local", battery=lambda: 77)
+                                host="Stefans-MacBook-Pro.local", battery=lambda: 77, reaper=lambda pid: self.reaped.append(pid))
         self.cam.snap = os.path.join(self.dir, "snap.jpg")
 
     def test_the_id_is_stable_and_marks_a_mac(self):
@@ -110,6 +114,39 @@ class CameraTests(unittest.TestCase):
     def test_the_commands_name_this_cameras_input_and_use_the_hardware_encoder(self):
         c = mc.stream_cmd("ffmpeg", "0", "h:1", "/tmp/s.jpg")
         self.assertEqual(c[c.index("-i") + 1], "0"); self.assertIn("1920x1080", c)
+
+
+class LeftoverTests(unittest.TestCase):
+    """2026-12-08: the Mac's camera light stayed on after the app was closed: a snapshot-watcher ffmpeg outlived its parent (1.5 h)."""
+    def test_every_camera_process_gets_a_reaper_that_ends_it_when_this_app_is_gone(self):
+        t = CameraTests("test_the_id_is_stable_and_marks_a_mac"); t.setUp()
+        t.cam._hold()                                            # the idle watcher
+        t.reply.update(stream=True, record=True); t.cam.tick()
+        self.assertEqual(sorted(p.pid for p in t.procs + t.watchers), sorted(t.reaped))
+        self.assertEqual(3, len(t.reaped))
+
+    def test_the_reaper_waits_for_the_parent_or_the_camera_to_end_then_stops_the_camera(self):
+        cmd = mc.reaper_cmd(111, 222)
+        self.assertEqual(["/bin/sh", "-c"], cmd[:2]); self.assertEqual(["111", "222"], cmd[3:])
+        self.assertIn("kill -0 $0", cmd[2]); self.assertIn("kill -0 $1", cmd[2]); self.assertIn("kill $1", cmd[2])
+
+    def test_leftover_cameras_from_a_closed_app_are_found_and_nothing_else(self):
+        ps = ("  501     1 /Users/s/Library/Application Support/Steezy Studio/engine/bin/ffmpeg -f avfoundation -i 0 -update 1 /tmp/x.jpg\n"
+              "  502     1 /Users/s/Library/Application Support/Steezy Studio/engine/bin/ffmpeg -f srt -i srt://x -c copy out.ts\n"      # a show's own ffmpeg: not ours
+              "  503   900 /Users/s/Library/Application Support/Steezy Studio/engine/bin/ffmpeg -f avfoundation -i 0 -an out.mov\n"    # a live parent: leave it
+              "  504     1 /usr/bin/grep avfoundation\n")
+        self.assertEqual([501], mc.leftover_cameras(ps))
+
+    def test_the_window_closing_switches_the_camera_off_even_if_stopping_the_show_fails(self):
+        order = []
+        class Cam:
+            def off(self): order.append("camera")
+        class Local:
+            def stop(self): order.append("show"); raise OSError("boom")
+        with self.assertRaises(OSError):
+            launcher.shutdown(Local(), Cam())
+        self.assertEqual(["camera", "show"], order)
+        launcher.shutdown(type("L", (), {"stop": lambda s: order.append("again")})(), None)       # no camera ever made: fine
 
 
 class SwitchTests(unittest.TestCase):

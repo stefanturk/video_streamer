@@ -303,6 +303,15 @@ class BackgroundCameraTests(unittest.TestCase):
         a.set_greenscreen({"on": False})
         self.assertFalse(a._want_stream("a"))                                 # effect off: back to on-air only
 
+    def test_the_background_camera_is_tagged_on_its_tile(self):
+        t, _ = self.make(); a = t.app
+        tag = lambda n: next(x for x in a.state()["angles"] if x["id"] == n).get("gs_bg")
+        a.set_greenscreen({"bg": "a", "on": True})
+        self.assertTrue(tag("a")); self.assertFalse(tag("b"))
+        a.set_greenscreen({"on": False}); self.assertFalse(tag("a"))
+        with open(os.path.join(os.path.dirname(os.path.dirname(os.path.abspath(__file__))), "ui", "index.html")) as fh:
+            self.assertIn("a.gs_bg", fh.read())
+
     def test_the_page_has_no_camera_dropdown_and_names_the_background_menu(self):
         with open(os.path.join(os.path.dirname(os.path.dirname(os.path.abspath(__file__))), "ui", "index.html")) as fh:
             page = fh.read()

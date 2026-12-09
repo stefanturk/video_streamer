@@ -4235,7 +4235,7 @@ class App:
                                "rec_only": self._rec_only(a),
                                "audio_channels": a["audio_channels"], "enabled": a.get("enabled", True), "stream_mode": a.get("stream_mode") or ("both" if a.get("enabled", True) else "record_only"),
                                "phone": v, "live": aid in live, "on_air": st.get("current") == aid,
-                               "streaming": self._want_stream(aid), "failed": bool(self._decision and aid in self._decision.failed),
+                               "streaming": self._want_stream(aid), "gs_bg": aid == self._gs_bg_angle(), "failed": bool(self._decision and aid in self._decision.failed),
                                "featured": self._featured(aid),
                                "away": away, "hidden": away and self.now() - self._boot_t >= AWAY_HIDE_S})
             levels, no_signal = self._last_audio

@@ -566,7 +566,6 @@ class CameraSwitch:
 
     def on(self):
         import mac_camera
-        mac_camera.set_wanted(self.data, True)
         if self.thread is not None and self.thread.is_alive():
             return
         self.cam, self.stop_ev = self.make(), threading.Event()
@@ -575,7 +574,6 @@ class CameraSwitch:
 
     def off(self):
         import mac_camera
-        mac_camera.set_wanted(self.data, False)
         if self.stop_ev is not None:
             self.stop_ev.set()
         if self.thread is not None:
@@ -592,11 +590,6 @@ class CameraSwitch:
 
     def running(self) -> bool:
         return self.thread is not None and self.thread.is_alive()
-
-    def start_if_wanted(self):
-        import mac_camera
-        if mac_camera.wanted(self.data):
-            self.on()
 
 
 def main(argv: list) -> int:
@@ -647,7 +640,6 @@ def main(argv: list) -> int:
         cam = CameraSwitch(win, data)
         if hasattr(win, "expose"):
             win.expose(cam.page_function())            # the Settings window's "This Mac's camera" switch; no key or path goes through it
-        threading.Timer(5.0, cam.start_if_wanted).start()            # after the window has found its control room
         webview.start(menu=menu) if menu else webview.start()
     finally:
         local.stop()

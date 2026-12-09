@@ -107,17 +107,13 @@ class CameraTests(unittest.TestCase):
         self.reply.update(ok=False); self.cam.tick()                               # the show is gone: now it lets go
         self.assertFalse(self.watchers[0].alive)
 
-    def test_the_switch_is_remembered(self):
-        self.assertFalse(mc.wanted(self.dir)); mc.set_wanted(self.dir, True); self.assertTrue(mc.wanted(self.dir))
-        mc.set_wanted(self.dir, False); self.assertFalse(mc.wanted(self.dir))
-
     def test_the_commands_name_this_cameras_input_and_use_the_hardware_encoder(self):
         c = mc.stream_cmd("ffmpeg", "0", "h:1", "/tmp/s.jpg")
         self.assertEqual(c[c.index("-i") + 1], "0"); self.assertIn("1920x1080", c)
 
 
 class SwitchTests(unittest.TestCase):
-    def test_the_camera_menu_starts_and_stops_a_thread_and_remembers(self):
+    def test_the_camera_switch_starts_and_stops_a_thread_and_is_never_remembered(self):
         d = tempfile.mkdtemp()
         class Win:
             def get_current_url(self): return "http://pi/"
@@ -126,9 +122,9 @@ class SwitchTests(unittest.TestCase):
             def run(self, stop): ran.append("start"); stop.wait(); ran.append("stop")
         sw = launcher.CameraSwitch(Win(), d, make=lambda: Cam())
         sw.on(); sw.on()
-        self.assertTrue(mc.wanted(d))
-        sw.off(); self.assertFalse(mc.wanted(d)); self.assertEqual(["start", "stop"], ran)
-        mc.set_wanted(d, True); sw.start_if_wanted(); self.assertEqual("start", ran[-1]); sw.off()
+        sw.off(); self.assertEqual(["start", "stop"], ran)
+        self.assertFalse(hasattr(sw, "start_if_wanted"))                          # reopening the app never turns the camera back on by itself
+        self.assertEqual([], os.listdir(d))
 
     def test_the_page_function_reports_and_switches_without_a_menu(self):
         d = tempfile.mkdtemp()
@@ -138,7 +134,7 @@ class SwitchTests(unittest.TestCase):
             def get_current_url(self): return "http://pi/"
         sw = launcher.CameraSwitch(Win(), d, make=lambda: Cam()); f = sw.page_function()
         self.assertEqual("mac_camera", f.__name__); self.assertFalse(f())
-        self.assertTrue(f(True)); self.assertTrue(f()); self.assertFalse(f(False)); self.assertFalse(mc.wanted(d))
+        self.assertTrue(f(True)); self.assertTrue(f()); self.assertFalse(f(False))
 
     def test_window_origin_is_the_control_room_not_the_start_page(self):
         class W:

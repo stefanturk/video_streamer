@@ -30,19 +30,6 @@ def camera_id(host: Optional[str] = None) -> str:
     return "mac-" + (re.sub(r"[^a-z0-9]+", "-", host.lower().split(".")[0]).strip("-")[:30] or "this-mac")
 
 
-def wanted(data: str) -> bool:
-    try:
-        with open(os.path.join(data, "mac_camera")) as f:
-            return f.read().strip() == "on"
-    except OSError:
-        return False
-
-
-def set_wanted(data: str, on: bool) -> None:
-    os.makedirs(data, exist_ok=True)
-    with open(os.path.join(data, "mac_camera"), "w") as f:
-        f.write("on" if on else "off")
-
 
 def battery_pct(run=subprocess.run) -> int:
     """The Mac's battery percentage (100 for a desktop with none)."""

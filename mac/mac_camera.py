@@ -80,8 +80,11 @@ def record_cmd(ffmpeg: str, device: str, path: str, snap: str) -> List[str]:
             ["-f", "mov", "-movflags", "frag_keyframe+empty_moov", path] + _snap(snap))
 
 
-def snapshot_cmd(ffmpeg: str, device: str, snap: str) -> List[str]:
-    return _input(ffmpeg, device) + ["-frames:v", "1", "-vf", "scale=640:-2", "-q:v", "6", "-update", "1", "-y", snap]
+def watch_cmd(ffmpeg: str, device: str, snap: str) -> List[str]:
+    """Holds the camera open the whole time the switch is on and gives a small picture every SNAP_EVERY_S seconds for the tile. Opening and closing the
+    camera for each picture, or for each stream, made the Mac's camera light blink; with this running it stays on, steadily, and streaming/recording
+    only add and remove their own readers."""
+    return _input(ffmpeg, device) + _snap(snap)
 
 
 def _post(url: str, body: bytes, ctype: str = "application/json", timeout: float = 5.0) -> dict:
@@ -102,7 +105,8 @@ class MacCamera:
         self.stream_target = ""
         self.rec_p = None
         self.rec_path = ""
-        self.snap_at = 0.0
+        self.watch_p = None
+        self.snap_idle = os.path.join(tempfile.gettempdir(), f"{self.id}-idle.jpg")
         self.snap_sent = 0.0
         self.snap_every = 0
         self.last_ok = 0.0
@@ -164,23 +168,18 @@ class MacCamera:
             self.error = "camera: " + str(e)[:60]
             return None
 
-    def _idle_snapshot(self, origin: str) -> None:
-        """Nothing is streaming or recording: take one small picture now and then so the tile shows the Mac."""
-        if self.snap_every and not self._alive(self.stream_p) and not self._alive(self.rec_p) and self.now() - self.snap_at >= max(self.snap_every, 5):
-            self.snap_at = self.now()
-            try:
-                p = self.spawn(snapshot_cmd(self.ffmpeg, self.device, self.snap), stdin=subprocess.DEVNULL, stdout=subprocess.DEVNULL, stderr=subprocess.DEVNULL)
-                p.wait(timeout=8)
-            except Exception:
-                pass
+    def _hold(self) -> None:
+        if not self._alive(self.watch_p):
+            self.watch_p = self._start(watch_cmd(self.ffmpeg, self.device, self.snap_idle))
 
     def _send_snapshot(self, origin: str) -> None:
-        self._idle_snapshot(origin)
+        self._hold()
         try:
-            m = os.path.getmtime(self.snap)
+            path = max((x for x in (self.snap, self.snap_idle) if os.path.exists(x)), key=os.path.getmtime)
+            m = os.path.getmtime(path)
             if m <= self.snap_sent:
                 return
-            with open(self.snap, "rb") as f:
+            with open(path, "rb") as f:
                 data = f.read()
             if data.startswith(b"\xff\xd8"):
                 self.post(origin + "/api/phone/snapshot?id=" + self.id, data, "image/jpeg")
@@ -209,7 +208,7 @@ class MacCamera:
         self._end(self.rec_p); self.rec_p = None
 
     def _stop_all(self) -> None:
-        self._stop_stream(); self._stop_rec()
+        self._stop_stream(); self._stop_rec(); self._end(self.watch_p); self.watch_p = None
 
     def stop(self) -> None:
         self._stop_all()

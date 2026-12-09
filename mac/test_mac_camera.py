@@ -16,7 +16,7 @@ class CameraTests(unittest.TestCase):
     def setUp(self):
         self.dir = tempfile.mkdtemp()
         self.t = [1000.0]
-        self.procs, self.posts, self.reply = [], [], {"ok": True, "stream": False, "record": False, "snapshot_every": 0, "stream_to": "192.168.8.161:9003"}
+        self.procs, self.watchers, self.posts, self.reply = [], [], [], {"ok": True, "stream": False, "record": False, "snapshot_every": 0, "stream_to": "192.168.8.161:9003"}
         self.origin = "http://pi"
         def post(url, body, ctype="application/json", timeout=5.0):
             self.posts.append((url, body, ctype))
@@ -25,7 +25,8 @@ class CameraTests(unittest.TestCase):
                 return dict(self.reply)
             return {"ok": True}
         def spawn(cmd, **kw):
-            p = FakeProc(cmd); self.procs.append(p); return p
+            p = FakeProc(cmd)
+            (self.procs if "h264_videotoolbox" in cmd else self.watchers).append(p); return p
         self.cam = mc.MacCamera(lambda: self.origin, "ffmpeg", os.path.join(self.dir, "rec"), post=post, spawn=spawn, now=lambda: self.t[0],
                                 host="Stefans-MacBook-Pro.local", battery=lambda: 77)
         self.cam.snap = os.path.join(self.dir, "snap.jpg")
@@ -94,10 +95,17 @@ class CameraTests(unittest.TestCase):
         snaps = [p for p in self.posts if "/snapshot" in p[0]]
         self.assertEqual(1, len(snaps)); self.assertEqual("http://pi/api/phone/snapshot?id=mac-stefans-macbook-pro", snaps[0][0])
 
-    def test_an_idle_mac_takes_a_picture_for_its_tile_now_and_then(self):
+    def test_the_camera_is_held_open_the_whole_time_so_its_light_does_not_blink(self):
+        """2026-12-08: a picture-per-open and a stream that came and went made the Mac's camera light flicker."""
         self.reply.update(snapshot_every=10); self.cam.tick()
-        self.assertEqual(1, len(self.procs)); self.assertIn("-frames:v", self.procs[0].cmd)
-        self.cam.tick(); self.assertEqual(1, len(self.procs))                      # not again at once
+        self.assertEqual(1, len(self.watchers)); self.assertNotIn("-frames:v", self.watchers[0].cmd)
+        self.assertIn("-update", self.watchers[0].cmd)
+        self.cam.tick(); self.assertEqual(1, len(self.watchers))                   # one holder, not one per round
+        for want in (True, False, True, False):                                    # on air, off air, on air, off air
+            self.reply.update(stream=want); self.cam.tick()
+        self.assertEqual(1, len(self.watchers)); self.assertTrue(self.watchers[0].alive)
+        self.reply.update(ok=False); self.cam.tick()                               # the show is gone: now it lets go
+        self.assertFalse(self.watchers[0].alive)
 
     def test_the_switch_is_remembered(self):
         self.assertFalse(mc.wanted(self.dir)); mc.set_wanted(self.dir, True); self.assertTrue(mc.wanted(self.dir))

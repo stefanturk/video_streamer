@@ -125,6 +125,39 @@ class RelayTests(unittest.TestCase):
         r.feed(packet(0, 16000, 1, 2, chunk))              # the lights restarted: a new count, not 'lost' millions
         self.assertEqual(4, r.lost)
 
+    def test_only_one_sender_is_followed_when_old_workers_are_still_sending_too(self):
+        t = [0.0]
+        r = Relay(delay_ms=0, agc=False, clock=lambda: t[0])
+        pcm = tone(-6, 384)                                          # one 8 ms block, as the lights send
+        for i in range(100):                                         # the real sender counts 5000..5099, fifteen strays count from elsewhere
+            r.feed(packet(5000 + i, 48000, 2, 1, pcm))
+            for k in range(15):
+                r.feed(packet(900000 * (k + 1) + i * 3, 48000, 2, 1, pcm))
+            t[0] += 0.008
+        self.assertLess(r.buffered_ms(), 150 + 100 * 8 + 1)         # one sender's 800 ms (plus the cushion), not sixteen times that
+        self.assertEqual(0, r.trims)
+        self.assertEqual(1500, r.status()["stray_packets"])
+        self.assertEqual(100, r.packets)
+
+    def test_a_sender_that_restarts_after_a_pause_is_followed_again(self):
+        t = [0.0]
+        r = Relay(delay_ms=0, agc=False, clock=lambda: t[0])
+        pcm = tone(-6, 384)
+        for i in range(10):
+            r.feed(packet(7000 + i, 48000, 2, 1, pcm)); t[0] += 0.008
+        t[0] += 1.5                                                  # the lights quit and came back, counting from 0
+        for i in range(10):
+            r.feed(packet(i, 48000, 2, 1, pcm)); t[0] += 0.008
+        self.assertEqual(20, r.packets)
+        self.assertEqual(0, r.status()["stray_packets"])
+
+    def test_a_sender_that_loses_a_few_packets_is_still_followed(self):
+        r = Relay(delay_ms=0, agc=False)
+        pcm = tone(-6, 384)
+        for i in (0, 1, 2, 40, 41, 900):
+            r.feed(packet(i, 48000, 2, 1, pcm))
+        self.assertEqual(6, r.packets)
+
     def test_arrival_gaps_tell_a_sender_stall_from_a_listener_stall(self):
         r = Relay(delay_ms=0, agc=False)
         for i in range(10):                                 # the kernel saw a steady 16 ms; our thread only woke every 400 ms
@@ -528,7 +561,8 @@ class QuietClockTests(unittest.TestCase):
         self.r.floor = 5000
 
     def send(self, db, frames=960):
-        self.r.feed(packet(1, RATE, 2, 1, tone(db, frames)))
+        self.n = getattr(self, "n", 0) + 1                  # the lights count their packets
+        self.r.feed(packet(self.n, RATE, 2, 1, tone(db, frames)))
 
     def test_no_packets_means_unknown(self):
         self.assertIsNone(self.r.silent_for())

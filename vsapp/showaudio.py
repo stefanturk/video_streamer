@@ -99,6 +99,7 @@ class Relay:
     The quiet is decided on the live sound and this plays `delay_ms` behind it, so the band's first notes arrive after the gate opened."""
 
     SLACK_MS = 1500             # a late or bunched-up arrival (the aux dongle's 0.5 s bursts, a busy Pi) must not be cut: trimmed at 740 ms the sound dropped out 2026-11-28
+    FOLLOW_GAP_S = 1.0         # a sender silent this long is let go: the next packet may be another one (or the same, restarted)
     JITTER_MS = 150            # always hold at least this much: with a delay of 0 any late packet ran the buffer dry and the sound stuttered (aux, 2026-11-28)
     FADE_OUT_S, FADE_IN_S = 1.0, 0.15
     STEPS = 8                   # the fade moves in 8 small steps a block, not one jump (no zipper noise)
@@ -130,6 +131,8 @@ class Relay:
         self.k_gap_max = self.a_gap_max = 0.0
         self.lost = 0                 # packets the lights sent that never arrived (gaps in their sequence numbers)
         self._seq: Optional[int] = None
+        self.stray = 0                # packets from any other sender than the one followed (old workers still running)
+        self._followed_at = 0.0       # when the followed sender's last packet was taken
         self.quiet = False
         self._g = 1.0           # the gate's gain now: 1 open, 0 shut
         self.out_db = -120.0    # the peak level going out (after the gain and the gate), falling slowly
@@ -224,6 +227,16 @@ class Relay:
         pcm = data[HEADER.size:]
         if magic != b"VST1" or not (8000 <= rate <= 96000) or ch not in (1, 2) or len(pcm) % (2 * ch):
             return
+        # One sender only (2026-12-08, a Mac with 15 old lights workers still running: 16 senders at once, 16 times the sound, ~10
+        # cuts a second, all glitches). The sender counts its packets; follow the one whose count carries on, throw away the rest.
+        # The followed sender going quiet for FOLLOW_GAP_S (the lights quit and came back, counting from 0) lets the next one in.
+        now0 = self.clock()
+        if self._seq is not None and now0 - self._followed_at < self.FOLLOW_GAP_S and not 0 < ((seq - self._seq) & 0xFFFFFFFF) <= 1000:
+            self.stray += 1
+            return
+        self._followed_at = now0
+        if self._seq is not None and now0 - self.last_packet >= self.FOLLOW_GAP_S:
+            self._seq = None                           # a new sender: its count starts again
         if ch == 1:
             pcm = audioop.tostereo(pcm, 2, 1, 1)
         if rate != RATE:
@@ -329,7 +342,7 @@ class Relay:
         age = self.clock() - self.last_packet if self.last_packet else None
         return {"source": self.source if age is not None and age < 2.0 else "", "buffered_ms": round(self.buffered_ms()),
                 "delay_ms": self.delay_ms, "gain_db": round(self.agc.gain_db, 1) if self.agc else 0.0,
-                "packets": self.packets, "lost": self.lost, "k_gaps": self.k_gaps, "a_gaps": self.a_gaps, "k_gap_max_ms": round(self.k_gap_max * 1000), "a_gap_max_ms": round(self.a_gap_max * 1000), "out_db": round(self.out_db, 1), "level_raw": self.level_raw, "silent_for": self.silent_for(), "muted": self.quiet and self._g <= 0.0,
+                "packets": self.packets, "stray_packets": self.stray, "lost": self.lost, "k_gaps": self.k_gaps, "a_gaps": self.a_gaps, "k_gap_max_ms": round(self.k_gap_max * 1000), "a_gap_max_ms": round(self.a_gap_max * 1000), "out_db": round(self.out_db, 1), "level_raw": self.level_raw, "silent_for": self.silent_for(), "muted": self.quiet and self._g <= 0.0,
                 "level_peak": int(self.level_peak.value()),
                 "level_peak_db": round(20 * math.log10(self.level_peak.value() / 32767.0), 1) if self.level_peak.value() > 0 else None,
                 "trims": self.trims, "trimmed_ms": round(self.trimmed_ms), "dry": self.dry, "silence_ms": round(self.silence_ms),

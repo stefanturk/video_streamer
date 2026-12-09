@@ -4,6 +4,7 @@ import subprocess
 import functools
 import tempfile
 import time
+import os
 import unittest
 
 from vsapp import greenscreen as gsm
@@ -240,15 +241,60 @@ class AppTests(unittest.TestCase):
         with self.assertRaises(ValueError):
             t.app.set_greenscreen({"on": True})
         t.app.filters_ok = True
-        with self.assertRaises(ValueError):
-            t.app.set_greenscreen({"on": True})                       # no camera picked
+        t.app.set_greenscreen({"on": True}); self.assertTrue(t.app.state()["greenscreen"]["on"])   # no camera to pick: every camera is keyed
+        t.app.set_greenscreen({"on": False})
         with self.assertRaises(ValueError):
             t.app.set_greenscreen({"key": "green"})
         with self.assertRaises(ValueError):
-            t.app.set_greenscreen({"camera": "nobody"})
+            t.app.set_greenscreen({"bg": "nobody"})
         t.app.set_greenscreen({"key": "#00ff00", "similarity": 9})   # saved, clamped, off
         g = t.app.state()["greenscreen"]
         self.assertEqual(0.5, g["similarity"]); self.assertFalse(g["on"])
+
+
+class BackgroundCameraTests(unittest.TestCase):
+    """2026-12-08: the camera used as the background leaves the rotation; every other camera is keyed; a lost background turns the effect off."""
+    def check(self, a):
+        with a.lock:
+            a._gs_check_bg()
+
+    def make(self):
+        from vsapp.tests.test_app import AppTests as Base, rep
+        t = Base("setUp"); t.setUp(); self.addCleanup(t.tearDown)
+        t.app.filters_ok = True
+        for n in "abc":
+            t.app.report(rep(n), server_ip="192.168.8.161")
+        return t, rep
+
+    def test_the_background_camera_is_kept_out_of_the_rotation_only_while_green_screen_is_on(self):
+        t, _ = self.make(); a = t.app
+        self.assertNotIn("a", a._kept_out())
+        a.set_greenscreen({"bg": "a", "on": True})
+        self.assertIn("a", a._kept_out()); self.assertNotIn("b", a._kept_out()); self.assertNotIn("c", a._kept_out())
+        self.assertEqual("*", a.state()["greenscreen"]["camera"])
+        a.set_greenscreen({"on": False}); self.assertNotIn("a", a._kept_out())
+        a.set_greenscreen({"bg": "color", "on": True}); self.assertNotIn("a", a._kept_out())
+
+    def test_a_background_that_goes_away_turns_the_effect_off_after_a_moment(self):
+        t, rep = self.make(); a = t.app
+        a.set_greenscreen({"bg": "a", "on": True})
+        for n in "abc":
+            a.report(rep(n), server_ip="192.168.8.161")
+        self.check(a); self.assertTrue(a.state()["greenscreen"]["on"])
+        t.t[0] += 60.0; a.report(rep("b"), server_ip="192.168.8.161"); a.report(rep("c"), server_ip="192.168.8.161")   # a falls silent
+        self.check(a); self.assertTrue(a.state()["greenscreen"]["on"])        # a blink is forgiven
+        t.t[0] += a.GS_LOST_S + 0.5; self.check(a)
+        g = a.state()["greenscreen"]
+        self.assertFalse(g["on"]); self.assertIn("background is gone", g["notice"])
+        self.assertNotIn("a", a._kept_out())
+        a.set_greenscreen({"bg": "color", "on": True}); self.assertEqual("", a.state()["greenscreen"]["notice"])
+        t.t[0] += 99.0; self.check(a); self.assertTrue(a.state()["greenscreen"]["on"])   # a flat colour is never lost
+
+    def test_the_page_has_no_camera_dropdown_and_names_the_background_menu(self):
+        with open(os.path.join(os.path.dirname(os.path.dirname(os.path.abspath(__file__))), "ui", "index.html")) as fh:
+            page = fh.read()
+        self.assertNotIn('id="gscam"', page)
+        self.assertIn("Green screen background", page)
 
 
 if __name__ == "__main__":

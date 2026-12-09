@@ -630,7 +630,15 @@ class App:
 
     def _kept_out(self) -> set:
         # guests are never picked by auto unless the iPad put them "in rotation" (a guest who props the phone somewhere steady)
-        return {aid for aid, a in self.s["angles"].items() if not a.get("enabled", True) or (a.get("guest") and not self._in_rotation(a)) or self._either_now(a)}
+        gs_bg = self._gs_bg_angle()      # the camera that is the green screen's background stays there: the director rotates among the others
+        return {aid for aid, a in self.s["angles"].items() if not a.get("enabled", True) or (a.get("guest") and not self._in_rotation(a)) or self._either_now(a) or aid == gs_bg}
+
+    def _gs_bg_angle(self) -> Optional[str]:
+        """The angle used as the green screen's background while the green screen is on, else None."""
+        if not getattr(self, "_gs_on", False):
+            return None
+        bg = (self.s.get("greenscreen") or {}).get("bg")
+        return bg if bg in self.s["angles"] else None
 
     @staticmethod
     def _in_rotation(a: dict) -> bool:
@@ -3942,9 +3950,11 @@ class App:
     def greenscreen_state(self) -> dict:
         c = dict(self.GS_DEFAULT); c.update(self.s.get("greenscreen") or {})
         c["blend"] = gs_mod.clamp(c["blend"], gs_mod.BLEND_MIN, gs_mod.BLEND_MAX)      # an older, wider saved Soft edge comes down to the new maximum
+        c["camera"] = "*"                                                               # every camera is keyed: there is no camera to pick
         if c.get("bg") == LOGO:
             c["bg"] = "clip"                                                            # the old "Backdrop" choice is now "Picture or video" with its own set
-        return {"available": self.filters_ok, "on": bool(getattr(self, "_gs_on", False)), **c, "set": self._gs_set(), "can_add": self.filters_ok}
+        return {"available": self.filters_ok, "on": bool(getattr(self, "_gs_on", False)), **c, "set": self._gs_set(), "can_add": self.filters_ok,
+                "notice": getattr(self, "gs_notice", "")}
 
     def set_greenscreen(self, body: dict):
         """The Green screen row: the chosen camera is keyed over another source or a flat colour on the stream (never in recordings). Settings are saved
@@ -3952,7 +3962,7 @@ class App:
         if not self.filters_ok:
             raise ValueError("green screen is not available on this machine")
         cur = self.greenscreen_state()
-        cam = str(body.get("camera", cur["camera"]) or "")
+        cam = "*"                                       # every live camera is keyed (the background camera never keys onto itself)
         bg = str(body.get("bg", cur["bg"]) or "color")
         key = gs_mod.clean_hex(body.get("key", cur["key"]))
         bgc = gs_mod.clean_hex(body.get("bg_color", cur["bg_color"]))
@@ -3960,24 +3970,60 @@ class App:
         blend = gs_mod.clamp(body.get("blend", cur["blend"]), gs_mod.BLEND_MIN, gs_mod.BLEND_MAX)
         on = bool(body.get("on", cur["on"]))
         known = set(self.s["angles"])
-        if cam and cam != "*" and cam not in known:
-            raise ValueError("no such camera")
         if bg != "color" and bg not in known and bg != "clip":
             raise ValueError("no such background")
-        if on and not cam:
-            raise ValueError("pick the camera that is in front of the green screen")
-        if on and bg == cam:
-            raise ValueError("the background has to be another source than the camera")
         with self.lock:
             self._gs_on = on
             self.s["greenscreen"] = {"camera": cam, "bg": bg, "bg_color": "#" + bgc[2:], "key": "#" + key[2:], "similarity": sim, "blend": blend}
             self._save()
             self.log("greenscreen", on=on, camera=cam, bg=bg)
+            self._gs_lost_since = None
+            self.gs_notice = ""
+            self.director.set_kept_out(self._kept_out())
             fn = getattr(self.engine, "set_greenscreen", None)
             if fn is not None:
                 if bg == "clip":
                     self._gs_sync_clip(new=not getattr(self, "_gs_clip_id", None))
                 fn({"on": on, "camera": cam, "bg_source": None if bg == "color" else (GSBG if bg == "clip" else bg), "bg_color": bgc, "key": key, "similarity": sim, "blend": blend})
+            self.changed.notify_all()
+
+    GS_LOST_S = 3.0      # a background gone this long turns the effect off (a phone's Wi-Fi blinks for a second or two)
+
+    def _gs_bg_lost(self) -> bool:
+        """Is the green screen's background gone: its camera not here, or no picture/video to play?"""
+        bg = (self.s.get("greenscreen") or {}).get("bg", "color")
+        if bg == "color":
+            return False
+        if bg in ("clip", LOGO):
+            return not any(x["id"] in self._gs_set() and x.get("path") for x in self._sources())
+        a = self.s["angles"].get(bg)
+        if a is None:
+            return True
+        if a.get("guest") or not a.get("usb"):
+            v = self.registry.view(bg, False, "idle", a.get("tilt_zero", 0.0))
+            return v is None or bool(v.get("offline"))
+        return False
+
+    def _gs_check_bg(self):
+        """Turn the green screen off (and say so) when its background has been lost for GS_LOST_S, instead of holding a still picture. It stays off."""
+        if not getattr(self, "_gs_on", False) or not self._gs_bg_lost():
+            self._gs_lost_since = None
+            return
+        t = self.now()
+        since = getattr(self, "_gs_lost_since", None)
+        if since is None:
+            self._gs_lost_since = t
+        elif t - since >= self.GS_LOST_S:
+            self._gs_lost_since = None
+            self._gs_on = False
+            self.log("greenscreen_lost", bg=(self.s.get("greenscreen") or {}).get("bg"))
+            fn = getattr(self.engine, "set_greenscreen", None)
+            if fn is not None:
+                c = self.greenscreen_state()
+                fn({"on": False, "camera": "*", "bg_source": None, "bg_color": "0x" + c["bg_color"][1:], "key": "0x" + c["key"][1:],
+                    "similarity": c["similarity"], "blend": c["blend"]})
+            self.director.set_kept_out(self._kept_out())
+            self.gs_notice = "Green screen turned off: its background is gone"
             self.changed.notify_all()
 
     def set_fade(self, on: bool):
@@ -4103,6 +4149,7 @@ class App:
             self._forget_guests()
             self._turn_account()
             self._usb_tick()
+            self._gs_check_bg()
             self._screen_photos()
             t = self.now()
             dt = t - self._air_t if self._air_t else 0.0

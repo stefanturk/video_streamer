@@ -1190,7 +1190,7 @@ $("#looks").oninput = e => {
   else if (e.target.id === "fcol") filterSet({color: e.target.value});
 };
 $("#looks").onchange = e => { if (e.target.id === "fhold") filterSet({hold: e.target.checked}); };
-let gsKey = "", gsTimer = null;
+let gsKey = "", gsTimer = null, gsSaid = "";
 // one knob: how much counts as backdrop. 0 = only the exact colour, 1 = a lot; the soft edge rides along (measured: a wide edge with a tight match makes dark parts of the subject see-through)
 const gsAmount = sim => Math.min(1, Math.max(0, (sim - 0.01) / 0.3)).toFixed(2);
 const gsSim = v => +(0.01 + 0.3 * v).toFixed(3), gsBlend = v => +(0.02 + 0.08 * v).toFixed(3);
@@ -1198,7 +1198,7 @@ function gsSend(extra){
   clearTimeout(gsTimer);
   gsTimer = setTimeout(() => {
     const g = $("#gsrow");
-    api("/api/greenscreen", Object.assign({camera: $("#gscam").value, bg: $("#gsbg").value, key: $("#gskey").value, bg_color: $("#gsbgc").value,
+    api("/api/greenscreen", Object.assign({bg: $("#gsbg").value, key: $("#gskey").value, bg_color: $("#gsbgc").value,
       similarity: gsSim(+$("#gssim").value), blend: gsBlend(+$("#gssim").value)}, extra || {})).catch(e => toast((e && e.message) || "Green screen: check the camera and background"));
   }, 120);
 }
@@ -1212,18 +1212,20 @@ function renderGreenscreen(){
   const el = $("#gsrow"), G = S.greenscreen || {};
   el.hidden = !G.available || fsel !== "greenscreen";      // Mac only (it re-encodes the program); shown only while Green screen is the selected effect
   if (!G.available) return;
-  const camAngles = gsAngleList(S.angles, G.camera), bgAngles = gsAngleList(S.angles, G.bg);
-  const key = JSON.stringify([camAngles, bgAngles]);
+  if (G.notice && G.notice !== gsSaid) toast(G.notice);
+  gsSaid = G.notice || "";
+  const bgAngles = gsAngleList(S.angles, G.bg);
+  const key = JSON.stringify([bgAngles]);
   if (gsKey !== key) {
     gsKey = key;
     const opt = (list, sel) => list.map(([v, n]) => `<option value="${esc(v)}" ${v === sel ? "selected" : ""}>${esc(n)}</option>`).join("");
-    el.innerHTML = `<select id="gscam" title="the camera in front of the green screen"><option value="">Camera…</option>${opt([["*", "All cameras"]].concat(camAngles), G.camera)}</select>
-      <select id="gsbg" title="what shows behind them">${opt([["color", "Flat colour"], ["clip", "Picture or video"]].concat(bgAngles), G.bg)}</select>
+    el.innerHTML = `<label class="gslab" for="gsbg">Green screen background</label>
+      <select id="gsbg" title="what shows behind the people in front of the green screen (every camera is keyed)">${opt([["color", "Flat colour"], ["clip", "Picture or video"]].concat(bgAngles), G.bg)}</select>
       <input type="color" id="gsbgc" value="${esc(G.bg_color)}" title="flat background colour"><button id="gschoose" title="which pictures and videos may show behind the person">Choose…</button>
       <input type="color" id="gskey" value="${esc(G.key)}" title="the colour to remove">
       <span class="rng" title="left: only colours very close to the chosen one go; right: more of the picture counts as backdrop (the edge softness follows)">Remove<input type="range" id="gssim" min="0" max="1" step="0.01" value="${gsAmount(G.similarity)}"></span>`;
     $("#gschoose").onclick = () => openBackdrops(true);
-    for (const id of ["#gscam", "#gsbg"]) $(id).onchange = () => { gsSend(); gsShowChoose(); };
+    $("#gsbg").onchange = () => { gsSend(); gsShowChoose(); };
     for (const id of ["#gsbgc", "#gskey", "#gssim"]) $(id).oninput = () => gsSend();
   }
   $("#gsbgc").hidden = $("#gsbg").value !== "color";

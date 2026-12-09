@@ -650,6 +650,23 @@ class ServerTests(unittest.TestCase):
         self.assertEqual("http://192.168.8.161/watch?code=sesame", mine["watch"])
         self.assertNotIn("sesame", json.dumps(guest))                                               # a guest's page is never handed the viewing code
 
+    def test_the_control_room_link_carries_both_codes_even_with_no_referer(self):
+        """2026-12-08: the Mac app's window sends no Referer, so "Play on this device" lost the viewing code; the page now says room=1."""
+        import vsapp.net as net
+        self.app.tls_port = 443; self.app.public_port = 80; self.app.s["film_code"] = "ilovetone"
+        self.app.s["view_access"] = "code"; self.app.s["view_code"] = "sesame"
+        old = net.networks
+        try:
+            net.networks = lambda: [{"iface": "eth0", "ip": "192.168.8.161", "name": "x"}]
+            mine = self.js("/api/addresses?room=1")[1]["networks"][0]
+            guest = self.js("/api/addresses")[1]["networks"][0]
+        finally:
+            net.networks = old
+        self.assertEqual("http://192.168.8.161/video?code=ilovetone&vcode=sesame", mine["video"])
+        self.assertNotIn("sesame", json.dumps(guest))
+        with open(os.path.join(os.path.dirname(os.path.dirname(os.path.abspath(__file__))), "ui", "index.html")) as fh:
+            self.assertIn("/api/addresses?room=1", fh.read())
+
     def test_addresses_have_no_join_link_until_guests_can_join(self):
         self.assertEqual([], self.js("/api/addresses")[1]["join"])
         self.app.join_urls = ["https://192.168.8.161/film"]

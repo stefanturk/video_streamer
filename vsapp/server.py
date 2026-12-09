@@ -420,7 +420,9 @@ def make_handler(app):
                 web = getattr(app, "public_port", None) or port
                 tls = getattr(app, "tls_port", None)
                 cq = f"?code={code}" if code else ""
-                from_room = urllib.parse.urlsplit(self.headers.get("Referer") or "").path in ("/", "/index.html")       # only the control room is shown the viewing code
+                aq = urllib.parse.parse_qs(urllib.parse.urlsplit(self.path).query)
+                from_room = (urllib.parse.urlsplit(self.headers.get("Referer") or "").path in ("/", "/index.html")
+                             or (aq.get("room") or [""])[0] == "1")       # only the control room is shown the viewing code (the Mac app's window sends no Referer, so it says room=1)
                 vcode = "" if self._tls() or not from_room or app.s.get("view_access") != "code" else (app.s.get("view_code") or "")   # Viewing "Open with a code": the QR carries it
                 vq = (("&" if cq else "?") + f"vcode={vcode}") if vcode else ""
                 wq = f"?code={vcode}" if vcode else ""

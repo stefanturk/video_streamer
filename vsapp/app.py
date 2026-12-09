@@ -484,7 +484,7 @@ class App:
             if r.get("fresh"):
                 self._booted.pop(aid, None)               # they tapped Start again: a new clip, a new place
             elif aid in self._booted:
-                return {"ok": False, "booted": True, "guest": True, "show": self._streaming(), "commands": []}
+                return {"ok": False, "booted": True, "why": self._booted[aid], "guest": True, "show": self._streaming(), "commands": []}
             a = self.s["angles"].get(aid)
             if a is None:
                 if not self.s.get("guests_open", True):
@@ -529,7 +529,7 @@ class App:
                 self._booted[aid] = why
                 self.log("guest_boot", angle=aid, why=why)
                 self._drop_guest(aid)
-                return {"ok": False, "booted": True, "guest": True, "show": self._streaming(), "commands": []}
+                return {"ok": False, "booted": True, "why": why, "guest": True, "show": self._streaming(), "commands": []}
             self._decide()
             return self._guest_reply(aid, cmds)
 
@@ -538,7 +538,8 @@ class App:
         throttled page cannot hold its place. Anyone featured or on air is filming on purpose and is never idle."""
         t, st = self.now(), self._giving_up.setdefault(aid, {})
         used = bool(r.get("feature")) or self.engine.status().get("current") == aid
-        for key, bad, limit in (("hidden", bool(r.get("hidden")), GUEST_HIDDEN_S), ("dark", bool(r.get("dark")), GUEST_DARK_S),
+        for key, bad, limit in (("hidden", bool(r.get("hidden")) and not r.get("desktop"), GUEST_HIDDEN_S),   # a computer's page hidden behind other windows still films
+                                 ("dark", bool(r.get("dark")), GUEST_DARK_S),
                                 ("idle", r.get("moving") is False and not used, GUEST_IDLE_S)):
             if not bad:
                 st.pop(key, None)

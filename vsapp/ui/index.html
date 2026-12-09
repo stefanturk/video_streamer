@@ -1430,7 +1430,7 @@ async function openWatch(){
     if (v && /^[A-Za-z0-9_]{1,64}$/.test(v.trim())) { const r = await pinnedPost("/api/film_code", {on: true, value: v.trim()}); if (r.ok && r.j.state) { S = r.j.state; render(); } setTimeout(openWatch, 300); }
     else if (v) toast("The code can be letters, numbers and _"); };
   try {
-    const r = await (await fetch("/api/addresses")).json(), join = r.join || [];
+    const r = await (await fetch("/api/addresses?room=1")).json(), join = r.join || [];
     const nets = (r.networks || []).filter(n => n.video);
     const hint = "One code for everyone: the phone picks Film (add itself as a camera, then ★ Feature me; tap through the certificate warning) or Watch (full screen, reconnects by itself). TVs on the Pi's HDMI need nothing.";
     let cur = Math.min(+(sessionStorage.getItem("vs_net") || 0), Math.max(0, nets.length - 1));

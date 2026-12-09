@@ -3333,6 +3333,23 @@ class GuestTests(unittest.TestCase):
         self.t[0] += 8; r = self.poll(hidden=True)
         self.assertTrue(self.gone()); self.assertTrue(r["booted"]); self.assertFalse(r["ok"])
 
+    def test_the_boot_reply_says_why_and_a_computers_hidden_page_is_never_taken_off_for_it(self):
+        """2026-12-08: a Mac browser tab behind the control room kept being switched off "to save your battery"."""
+        self.poll(); self.t[0] += 3
+        for _ in range(8):
+            self.t[0] += 4; r = self.poll(hidden=True)
+        self.assertEqual("hidden", r["why"])
+        self.poll(fresh=True)                                            # they tapped Join again
+        self.assertFalse(self.gone())
+        for _ in range(12):
+            self.t[0] += 4; self.assertFalse(self.poll(hidden=True, desktop=True).get("booted"))
+        self.assertFalse(self.gone())
+        self.t[0] += 3; self.poll(dark=True, desktop=True); self.t[0] += 21
+        self.assertEqual("dark", self.poll(dark=True, desktop=True)["why"])     # a dark picture still counts
+        with open(os.path.join(os.path.dirname(os.path.dirname(os.path.abspath(__file__))), "ui", "film.html")) as fh:
+            page = fh.read()
+        self.assertIn("desktop: isDesktop", page); self.assertNotIn("to save your battery.\" +", page)
+
     def test_coming_back_in_time_resets_the_clock(self):
         for _ in range(4):
             self.t[0] += 4; self.poll(hidden=True)

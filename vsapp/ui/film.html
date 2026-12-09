@@ -136,7 +136,8 @@ function takenOver() {
 }
 
 // --- giving up: the control room takes a guest off when the phone is in a pocket, locked, or put down; this page then lets go of the camera ---
-let booted = false, fresh = false, darkNow = false, movedAt = 0, hasMotion = false;
+const isDesktop = !/Android|iPhone|iPad|iPod/i.test(navigator.userAgent) && !(navigator.maxTouchPoints > 1);   // a computer's page behind other windows keeps its camera
+let bootWhy = "", booted = false, fresh = false, darkNow = false, movedAt = 0, hasMotion = false;
 const dcv = document.createElement("canvas"); dcv.width = 16; dcv.height = 9;
 setInterval(() => {                                                    // is the picture black? (a pocket, face down)
   if (!stream || !v.videoWidth) { darkNow = false; return; }
@@ -410,13 +411,13 @@ async function loop() {
   for (; !moved;) {
     const mySeq = seq; ctl = new AbortController();
     const body = Object.assign({id, guest: true, model: nameBox.value.trim() || "Guest", feature: want, streaming: sendState === "on", code,
-                  landscape: landscape(), camera: !!stream, hidden: document.visibilityState === "hidden", dark: darkNow,
+                  desktop: isDesktop, landscape: landscape(), camera: !!stream, hidden: document.visibilityState === "hidden", dark: darkNow,
                   fresh: fresh}, hasMotion ? {moving: performance.now() - movedAt < 4000} : {}, extras());
     try {
       const r = await fetch("/api/phone/poll?wait=" + (last ? 4 : 0), {method: "POST", body: JSON.stringify(body),
         headers: {"Content-Type": "application/json"}, signal: ctl.signal, cache: "no-store"});
       const was = last; last = await r.json();
-      if (last.booted) { bootedNow(); break; }
+      if (last.booted) { bootWhy = last.why || ""; bootedNow(); break; }
       fresh = false;
       if (mySeq === seq) want = !!last.featured;          // the reply to what we said last is the truth
       if (last.ok && (!was || !was.ok) && stream) publish();
@@ -486,7 +487,7 @@ function paint() {
   pill.textContent = !stream ? "not filming" : L.on_air ? "● on air" : sendState === "on" ? "camera ready" : "connecting…";
   const again = Math.ceil((againAt - now) / 1000), left = Math.max(0, (leftAt - now) / 1000);
   let label = "★ Feature me", sub = "", why = "";
-  if (booted && !stream) why = "<b>Your camera was switched off</b> to save your battery. Tap <b>Join again</b> to carry on filming.";
+  if (booted && !stream) why = "<b>Your camera was switched off</b> " + ({hidden: "because this page was hidden for a while. Keep it in front of other apps.", dark: "because the picture stayed dark for a while (covered?).", idle: "because the phone lay still for a while and nobody was using it."}[bootWhy] || "to save your battery.") + " Tap <b>Join again</b> to carry on filming.";
   else if (moved && !stream) why = "<b>Filming moved to your other tab.</b> Tap below to film from this one instead.";
   else if (!stream) why = "Film the show with your phone. Press <b>★ Feature me</b> and your camera is on the big screen.";
   else if (L.closed) why = "<b>Filming is closed for now.</b> Keep this page open: you join by yourself when the control room opens it.";

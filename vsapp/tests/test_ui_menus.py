@@ -898,6 +898,17 @@ class ViewerNumbersTests(unittest.TestCase):
             must(Math.abs(b.buffer_s - 4) < 1e-9, "the last 60 frames waited 4 s each: " + b.buffer_s);
         """)
 
+    def test_a_buffer_that_stays_big_asks_for_a_fresh_connection_but_never_more_than_every_30_seconds(self):
+        self.check(r"""
+            const need = M.needsResync;
+            must(need([3.3, 3.4, 3.3], 40000) === true, "three slow samples in a row after 40 s on this connection");
+            must(need([3.3, 3.4, 3.3], 20000) === false, "a connection under 30 s old is left alone: no drop more often than every 30 s");
+            must(need([3.3, 0.2, 3.3], 40000) === false, "one good sample in between: it came back by itself");
+            must(need([3.3, 3.3], 40000) === false, "not enough samples yet");
+            must(need([0.9, 1.0, 0.8], 40000) === false, "under a second is fine");
+            must(need([null, 3.3, 3.3], 40000) === false, "an unknown reading is not a big one");
+        """)
+
     def test_the_lag_is_against_the_pis_clock_even_when_this_devices_clock_is_off(self):
         self.check(r"""
             const pi = 1800000000000, ntp = pi - 5000 + 2208988800000;                 // the frame on screen came into MediaMTX 5 s ago

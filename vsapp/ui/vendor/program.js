@@ -25,12 +25,21 @@
     const x = (nowMs + offMs - (+playingDate)) / 1000;
     return x > -1 && x < 600 ? Math.max(0, x) : null;
   }
-  window.ProgramPlayerMath = {webrtcNumbers, hlsLag};
+  // A player that holds more than a second of picture (a Wi-Fi hiccup makes Safari grow its jitter buffer and it never shrinks again) is
+  // asked to start over: a fresh connection begins near 0. `recent` = the last buffer readings (s, one per 2 s), `ageMs` = how long
+  // this connection has run. Three big readings in a row (6 s) and a connection at least 30 s old, so it never drops more often than that.
+  const RESYNC_BUFFER_S = 1.0, RESYNC_SAMPLES = 3, RESYNC_MIN_AGE_MS = 30000;
+  function needsResync(recent, ageMs) {
+    if (ageMs < RESYNC_MIN_AGE_MS || recent.length < RESYNC_SAMPLES) return false;
+    return recent.slice(-RESYNC_SAMPLES).every(x => x != null && x > RESYNC_BUFFER_S);
+  }
+  window.ProgramPlayerMath = {webrtcNumbers, hlsLag, needsResync};
 
   window.ProgramPlayer = function (v, opts) {
     const status = opts.status || (() => {});
     let hls = null, pc = null, retry = null, wanted = false, fails = 0, noPicture = 0, gen = 0;
     const self = {mode: null, delay: null, lag: null};
+    let startedAt = 0, recent = [];           // when this WebRTC connection began, and its last buffer readings
     // Sound is on at full volume by default (the device's volume is the control). Browsers refuse unmuted autoplay until the page
     // has been touched (iPhone/iPad always), so a refused play() falls back to muted, says so (sound().blocked, for a "Tap for
     // sound" button), and the first tap, click or key anywhere un-mutes it. The viewer's own Mute (setMuted) is never undone by that.
@@ -61,6 +70,7 @@
       const p = new RTCPeerConnection(); pc = p;
       p.addTransceiver("video", {direction: "recvonly"});
       if (!silent) p.addTransceiver("audio", {direction: "recvonly"});      // the show's sound (MediaMTX sends Opus); without this line WebRTC was silent
+      try { p.getReceivers().forEach(r => { if ("jitterBufferTarget" in r) r.jitterBufferTarget = 100; }); } catch (e) {}      // ask for a short buffer where the browser lets us (ms)
       p.ontrack = e => { if (!v.srcObject) v.srcObject = e.streams[0] || new MediaStream([e.track]); playLoud(); };
       p.onconnectionstatechange = () => {
         if (pc !== p) return;
@@ -75,7 +85,7 @@
       const sdp = await r.text();
       if (my !== gen) return;
       await p.setRemoteDescription({type: "answer", sdp});
-      self.mode = "webrtc";
+      self.mode = "webrtc"; startedAt = Date.now(); recent = [];
     }
 
     async function hlsReady() {
@@ -140,6 +150,10 @@
           self.delay = nums.buffer_s != null ? nums.buffer_s : null; self.lag = nums.lag_s != null ? nums.lag_s : null;
         } else { self.delay = null; self.lag = null; prevJb = null; }
       } catch (e) { self.delay = null; self.lag = null; }
+      if (self.mode === "webrtc") {              // a buffer that has grown and stays grown: start over (see needsResync)
+        recent.push(self.delay); if (recent.length > 6) recent.shift();
+        if (needsResync(recent, Date.now() - startedAt)) { recent = []; status("catching up…"); start(); }
+      }
       if (opts.readout) opts.readout((self.mode || "-").toUpperCase() + (self.lag != null ? " · " + self.lag.toFixed(1) + " s behind the Pi" : "")
                                      + (self.delay != null ? " · player buffer " + self.delay.toFixed(1) + " s" : ""));
       if (self.mode && ++tick % 2 === 0) {

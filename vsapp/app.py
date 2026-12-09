@@ -735,6 +735,8 @@ class App:
         a = self.s["angles"].get(aid) or {}
         if not self._may_stream(aid, a):
             return False
+        if aid == self._gs_bg_angle():               # the green screen's background camera sends all the time: its picture is the stage's second input, and an input that goes quiet stalls the whole stage
+            return True
         return self._decision is not None and aid in self._decision.streaming
 
     def _streaming(self) -> bool:

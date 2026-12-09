@@ -290,6 +290,19 @@ class BackgroundCameraTests(unittest.TestCase):
         a.set_greenscreen({"bg": "color", "on": True}); self.assertEqual("", a.state()["greenscreen"]["notice"])
         t.t[0] += 99.0; self.check(a); self.assertTrue(a.state()["greenscreen"]["on"])   # a flat colour is never lost
 
+    def test_the_background_camera_keeps_sending_while_another_camera_is_on_air(self):
+        """2026-12-08: a phone only streams while it is on air or next, so a background camera that was not on air sent nothing, the stage's second
+        input went empty and the whole stage stalled (the Mac angle glitched with glow + green screen on)."""
+        t, _ = self.make(); a = t.app
+        a.s["live"] = True
+        a.set_greenscreen({"bg": "a", "on": True})
+        a._decision = type("D", (), {"streaming": {"b"}})()                   # only b is on air
+        self.assertTrue(a._want_stream("b"))
+        self.assertTrue(a._want_stream("a"))                                  # the background still sends
+        self.assertFalse(a._want_stream("c"))                                 # an unrelated camera does not
+        a.set_greenscreen({"on": False})
+        self.assertFalse(a._want_stream("a"))                                 # effect off: back to on-air only
+
     def test_the_page_has_no_camera_dropdown_and_names_the_background_menu(self):
         with open(os.path.join(os.path.dirname(os.path.dirname(os.path.abspath(__file__))), "ui", "index.html")) as fh:
             page = fh.read()

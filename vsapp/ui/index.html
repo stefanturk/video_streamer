@@ -1394,14 +1394,25 @@ function streamHtml(){
         <div class="hint">${relayLine(S)}</div>
       </div>
     </div>
+    <div id="maccam" hidden><label style="margin-top:14px">This Mac's camera</label>
+      <div class="hint">Use this Mac's own camera as an angle: it streams and records with the show and appears as a tile, with no browser tab to keep open. It records its own file on this Mac.</div>
+      <div class="row"><button class="btn" id="maccam_b"></button></div></div>
     ${((S.filters || {}).available || (S.greenscreen || {}).available) ? `<div class="folder" style="margin-top:14px">EFFECTS</div><div id="fxslot"></div>` : ""}
     <div id="addrs"></div>
     <div id="roster"></div>
     <div class="row" style="margin-top:14px"><button class="btn" id="s_copy">Naming, copying and drives…</button><button class="btn" style="margin-left:auto" onclick="closeSheet()">Done</button></div>`;
 }
+async function wireMacCam(){
+  const api_ = window.pywebview && window.pywebview.api, box = $("#maccam"), b = $("#maccam_b");
+  if (!box || !api_ || !api_.mac_camera) return;                       // only in the Mac app's own window
+  const paint_ = on => { b.textContent = on ? "On: tap to stop using this Mac's camera" : "Use this Mac's camera as an angle"; b.classList.toggle("on", !!on); };
+  try { paint_(await api_.mac_camera()); box.hidden = false; } catch (e) { return; }
+  b.onclick = async () => { try { paint_(await api_.mac_camera(!b.classList.contains("on"))); } catch (e) { toast("The Mac camera could not be switched"); } };
+}
 async function openWatch(){
   showSheet(streamHtml());
   mountFx();
+  wireMacCam();
   // who is filming from a link right now, with a Block button each (a blocked guest stays on screen but is never put on air)
   const guests = (S.angles || []).filter(x => x.guest && !x.screen);     // screen shares have their own tiles and their own 2 places
   const W = S.watchers || {count: 0, list: []};

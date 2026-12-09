@@ -707,6 +707,15 @@ new Function("S", "$", "esc", "document", m[0] + "; renderFilters(); return 0;")
         self.assertEqual(0, r.returncode, r.stderr)
 
 
+class MacCameraSwitchPageTests(unittest.TestCase):
+    def test_the_switch_lives_in_settings_under_the_qr_and_only_shows_in_the_mac_app(self):
+        with open(PAGE, encoding="utf-8") as fh:
+            src = fh.read()
+        self.assertIn('id="maccam" hidden', src); self.assertIn("api_.mac_camera", src)
+        self.assertLess(src.index('id="qrs"'), src.index('id="maccam"'))
+        self.assertLess(src.index('id="maccam"'), src.index('id="fxslot"'))
+
+
 if __name__ == "__main__":
     unittest.main()
 

@@ -122,6 +122,16 @@ class SwitchTests(unittest.TestCase):
         sw.off(); self.assertFalse(mc.wanted(d)); self.assertEqual(["start", "stop"], ran)
         mc.set_wanted(d, True); sw.start_if_wanted(); self.assertEqual("start", ran[-1]); sw.off()
 
+    def test_the_page_function_reports_and_switches_without_a_menu(self):
+        d = tempfile.mkdtemp()
+        class Cam:
+            def run(self, stop): stop.wait()
+        class Win:
+            def get_current_url(self): return "http://pi/"
+        sw = launcher.CameraSwitch(Win(), d, make=lambda: Cam()); f = sw.page_function()
+        self.assertEqual("mac_camera", f.__name__); self.assertFalse(f())
+        self.assertTrue(f(True)); self.assertTrue(f()); self.assertFalse(f(False)); self.assertFalse(mc.wanted(d))
+
     def test_window_origin_is_the_control_room_not_the_start_page(self):
         class W:
             def __init__(s, u): s.u = u

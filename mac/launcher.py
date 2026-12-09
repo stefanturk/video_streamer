@@ -582,6 +582,17 @@ class CameraSwitch:
             self.thread.join(timeout=8)
         self.cam = self.stop_ev = self.thread = None
 
+    def page_function(self):
+        """The one function the Settings page calls: mac_camera() says whether this Mac's camera is on; mac_camera(True/False) switches it."""
+        def mac_camera(on=None):
+            if on is not None:
+                self.on() if on else self.off()
+            return self.running()
+        return mac_camera
+
+    def running(self) -> bool:
+        return self.thread is not None and self.thread.is_alive()
+
     def start_if_wanted(self):
         import mac_camera
         if mac_camera.wanted(self.data):
@@ -630,12 +641,13 @@ def main(argv: list) -> int:
         try:
             from webview.menu import Menu, MenuAction
             pick = attach_backdrop_drops(win, webview)
-            cam = CameraSwitch(win, data)
-            menu = [Menu("Backdrop", [MenuAction("Add a video or picture…", pick)]),
-                    Menu("Camera", [MenuAction("Use this Mac's camera as an angle", cam.on), MenuAction("Stop using this Mac's camera", cam.off)])]
-            threading.Timer(5.0, cam.start_if_wanted).start()            # after the window has found its control room
+            menu = [Menu("Backdrop", [MenuAction("Add a video or picture…", pick)])]
         except Exception as e:                     # an older pywebview: the app still opens
             print("backdrop drops unavailable:", e, flush=True)
+        cam = CameraSwitch(win, data)
+        if hasattr(win, "expose"):
+            win.expose(cam.page_function())            # the Settings window's "This Mac's camera" switch; no key or path goes through it
+        threading.Timer(5.0, cam.start_if_wanted).start()            # after the window has found its control room
         webview.start(menu=menu) if menu else webview.start()
     finally:
         local.stop()

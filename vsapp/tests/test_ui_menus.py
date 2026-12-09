@@ -958,3 +958,16 @@ class GreenScreenIsAnEffectTests(unittest.TestCase):
         self.assertIn('el.hidden = !G.available || fsel !== "greenscreen"', gs)
         self.assertNotIn("gson", src)
         self.assertIn('if (fsel === "greenscreen") gsSend({on: !(S.greenscreen || {}).on});', src)
+
+class GuestNoTimeLimitTests(unittest.TestCase):
+    """2026-12-08: the no-time-limit switch is also in the guest's own settings sheet, in plain words."""
+    def test_the_guest_sheet_has_the_switch_and_the_stream_list_says_it_plainly(self):
+        with open(PAGE, encoding="utf-8") as fh:
+            src = fh.read()
+        self.assertIn('id="s_unl"', src); self.assertIn("Time on the big screen", src)
+        self.assertIn("unlimited: !S.angles.find(x => x.id === id).unlimited", src)
+        self.assertIn("No time limit", src)
+
+
+if __name__ == "__main__":
+    unittest.main()

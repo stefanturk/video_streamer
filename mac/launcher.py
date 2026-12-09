@@ -25,6 +25,7 @@ from __future__ import annotations
 import json
 import os
 import secrets
+import shutil
 import signal
 import socket
 import subprocess
@@ -541,6 +542,52 @@ def attach_backdrop_drops(win, webview, add=add_backdrop):
     return pick
 
 
+def window_origin(win) -> str:
+    """http://host:port of whatever control room the window shows (this Mac's or the Pi's), else "" (the start page, a problem page)."""
+    try:
+        u = urllib.parse.urlparse(win.get_current_url() or "")
+    except Exception:
+        return ""
+    return f"{u.scheme}://{u.netloc}" if u.scheme == "http" and u.netloc else ""
+
+
+class CameraSwitch:
+    """The Camera menu: this Mac's own camera as an angle (mac_camera.py), on or off, remembered between runs."""
+    def __init__(self, win, data: str, make=None):
+        self.win, self.data, self.cam, self.stop_ev, self.thread = win, data, None, None, None
+        self.make = make or self._make
+
+    def _make(self):
+        import mac_camera
+        ffmpeg = os.path.join(ENGINE_BIN, "ffmpeg")
+        if not os.path.isfile(ffmpeg):
+            ffmpeg = shutil.which("ffmpeg", path=with_engine_path(os.environ)["PATH"]) or "ffmpeg"
+        return mac_camera.MacCamera(lambda: window_origin(self.win), ffmpeg, os.path.join(os.path.expanduser("~/Movies"), "Video Streamer", "Mac camera"))
+
+    def on(self):
+        import mac_camera
+        mac_camera.set_wanted(self.data, True)
+        if self.thread is not None and self.thread.is_alive():
+            return
+        self.cam, self.stop_ev = self.make(), threading.Event()
+        self.thread = threading.Thread(target=self.cam.run, args=(self.stop_ev,), daemon=True)
+        self.thread.start()
+
+    def off(self):
+        import mac_camera
+        mac_camera.set_wanted(self.data, False)
+        if self.stop_ev is not None:
+            self.stop_ev.set()
+        if self.thread is not None:
+            self.thread.join(timeout=8)
+        self.cam = self.stop_ev = self.thread = None
+
+    def start_if_wanted(self):
+        import mac_camera
+        if mac_camera.wanted(self.data):
+            self.on()
+
+
 def main(argv: list) -> int:
     if argv and argv[0] == "--serve":
         serve()
@@ -583,7 +630,10 @@ def main(argv: list) -> int:
         try:
             from webview.menu import Menu, MenuAction
             pick = attach_backdrop_drops(win, webview)
-            menu = [Menu("Backdrop", [MenuAction("Add a video or picture…", pick)])]
+            cam = CameraSwitch(win, data)
+            menu = [Menu("Backdrop", [MenuAction("Add a video or picture…", pick)]),
+                    Menu("Camera", [MenuAction("Use this Mac's camera as an angle", cam.on), MenuAction("Stop using this Mac's camera", cam.off)])]
+            threading.Timer(5.0, cam.start_if_wanted).start()            # after the window has found its control room
         except Exception as e:                     # an older pywebview: the app still opens
             print("backdrop drops unavailable:", e, flush=True)
         webview.start(menu=menu) if menu else webview.start()

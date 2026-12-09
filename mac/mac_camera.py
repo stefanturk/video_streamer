@@ -1,0 +1,224 @@
+"""This Mac's own camera as an angle (2026-12-08).
+
+The Mac app opens the camera itself (ffmpeg + AVFoundation + the hardware encoder), so there is no browser tab, no window to keep in
+front and no "hidden page" timeout. To the show it is an ordinary phone-class angle: it reports to /api/phone/report like a phone,
+is told when to stream and when to record, sends its picture over SRT to the port the show gave it, and records its own file on
+this Mac (a Mac keeps its own camera's files: nothing is sent anywhere and back). A small picture goes to the angle's tile.
+
+It runs only while switched on (Camera menu in the Mac app, remembered in the data folder). Everything that touches the world
+(HTTP, processes, the clock) is injected, so the tests run without a camera.
+"""
+import json
+import os
+import re
+import socket
+import subprocess
+import tempfile
+import threading
+import time
+import urllib.request
+from typing import Callable, List, Optional
+
+POLL_S = 2.0
+SNAP_EVERY_S = 2
+SIZE, FPS = "1920x1080", 30            # a MacBook camera is 1080p: the best it offers
+
+
+def camera_id(host: Optional[str] = None) -> str:
+    """"mac-" + this computer's name: stable, and the show knows from the prefix that it is a Mac that also watches."""
+    host = host if host is not None else socket.gethostname()
+    return "mac-" + (re.sub(r"[^a-z0-9]+", "-", host.lower().split(".")[0]).strip("-")[:30] or "this-mac")
+
+
+def wanted(data: str) -> bool:
+    try:
+        with open(os.path.join(data, "mac_camera")) as f:
+            return f.read().strip() == "on"
+    except OSError:
+        return False
+
+
+def set_wanted(data: str, on: bool) -> None:
+    os.makedirs(data, exist_ok=True)
+    with open(os.path.join(data, "mac_camera"), "w") as f:
+        f.write("on" if on else "off")
+
+
+def battery_pct(run=subprocess.run) -> int:
+    """The Mac's battery percentage (100 for a desktop with none)."""
+    try:
+        out = run(["pmset", "-g", "batt"], capture_output=True, text=True, timeout=3).stdout
+        m = re.search(r"(\d+)%", out)
+        return int(m.group(1)) if m else 100
+    except Exception:
+        return 100
+
+
+def _input(ffmpeg: str, device: str) -> List[str]:
+    return [ffmpeg, "-hide_banner", "-loglevel", "error", "-f", "avfoundation", "-framerate", str(FPS), "-video_size", SIZE,
+            "-pixel_format", "nv12", "-i", device]
+
+
+def _encode() -> List[str]:
+    return ["-c:v", "h264_videotoolbox", "-b:v", "12M", "-g", str(FPS), "-bf", "0", "-pix_fmt", "yuv420p"]
+
+
+def _snap(path: str) -> List[str]:
+    # a second output: one small picture every SNAP_EVERY_S seconds, overwritten, for the angle's tile
+    return ["-map", "0:v", "-an", "-vf", f"fps=1/{SNAP_EVERY_S},scale=640:-2", "-q:v", "6", "-update", "1", "-y", path]
+
+
+def stream_cmd(ffmpeg: str, device: str, target: str, snap: str, latency_ms: int = 120) -> List[str]:
+    """The picture to the show over SRT (the show listens, we call). `target` is "ip:port" as the show gave it."""
+    return (_input(ffmpeg, device) + ["-map", "0:v"] + _encode() +
+            ["-f", "mpegts", f"srt://{target}?mode=caller&latency={latency_ms}&pkt_size=1316"] + _snap(snap))
+
+
+def record_cmd(ffmpeg: str, device: str, path: str, snap: str) -> List[str]:
+    """This Mac's own recording: fragmented, so a crash or a pulled plug still leaves a playable file."""
+    return (_input(ffmpeg, device) + ["-map", "0:v"] + _encode() +
+            ["-f", "mov", "-movflags", "frag_keyframe+empty_moov", path] + _snap(snap))
+
+
+def snapshot_cmd(ffmpeg: str, device: str, snap: str) -> List[str]:
+    return _input(ffmpeg, device) + ["-frames:v", "1", "-vf", "scale=640:-2", "-q:v", "6", "-update", "1", "-y", snap]
+
+
+def _post(url: str, body: bytes, ctype: str = "application/json", timeout: float = 5.0) -> dict:
+    req = urllib.request.Request(url, body, {"Content-Type": ctype})
+    with urllib.request.urlopen(req, timeout=timeout) as r:
+        return json.loads(r.read() or b"{}")
+
+
+class MacCamera:
+    def __init__(self, origin: Callable[[], str], ffmpeg: str, rec_dir: str, post=_post, spawn=subprocess.Popen, now=time.time,
+                 host: Optional[str] = None, device: str = "0", battery=battery_pct):
+        self.origin, self.ffmpeg, self.rec_dir = origin, ffmpeg, rec_dir
+        self.post, self.spawn, self.now, self.device, self.battery = post, spawn, now, device, battery
+        self.id = camera_id(host)
+        self.model = (host or socket.gethostname()).split(".")[0][:60] or "This Mac"
+        self.snap = os.path.join(tempfile.gettempdir(), f"{self.id}.jpg")
+        self.stream_p = None
+        self.stream_target = ""
+        self.rec_p = None
+        self.rec_path = ""
+        self.snap_at = 0.0
+        self.snap_sent = 0.0
+        self.snap_every = 0
+        self.last_ok = 0.0
+        self.error = ""
+
+    # --- what we are doing now -----------------------------------------------------------------------------------------------
+    @staticmethod
+    def _alive(p) -> bool:
+        return p is not None and p.poll() is None
+
+    def report(self) -> dict:
+        streaming = self._alive(self.stream_p)
+        return {"id": self.id, "model": self.model, "app": "Mac camera", "battery_pct": self.battery(), "recording": self._alive(self.rec_p),
+                "streaming": streaming, "stream_ok": streaming, "follows_record": True, "camera": True, "error": self.error or None,
+                "stream_size": "1080p", "files": []}
+
+    def tick(self) -> Optional[dict]:
+        """One round: tell the show what we are doing, do what it wants. Returns its reply (None when it cannot be reached)."""
+        origin = self.origin()
+        if not origin:
+            self._stop_all()
+            return None
+        try:
+            reply = self.post(origin + "/api/phone/report", json.dumps(self.report()).encode())
+        except Exception as e:
+            self.error = ""
+            if self.now() - self.last_ok > 20:         # the show has been out of reach a while: stop sending, keep recording
+                self._stop_stream()
+            return None
+        self.last_ok = self.now()
+        if not reply.get("ok", True):
+            self._stop_all()
+            return reply
+        self.snap_every = int(reply.get("snapshot_every") or 0)
+        want_stream = bool(reply.get("stream")) and bool(reply.get("stream_to"))
+        self._want(want_stream, str(reply.get("stream_to") or ""), bool(reply.get("record")))
+        self._send_snapshot(origin)
+        return reply
+
+    def _want(self, stream: bool, target: str, record: bool) -> None:
+        if stream and (not self._alive(self.stream_p) or self.stream_target != target):
+            self._stop_stream()
+            self.stream_target = target
+            self.stream_p = self._start(stream_cmd(self.ffmpeg, self.device, target, self.snap))
+        elif not stream:
+            self._stop_stream()
+        if record and not self._alive(self.rec_p):
+            os.makedirs(self.rec_dir, exist_ok=True)
+            self.rec_path = os.path.join(self.rec_dir, time.strftime("Mac camera %Y-%m-%d %H.%M.%S", time.localtime(self.now())) + ".mov")
+            self.rec_p = self._start(record_cmd(self.ffmpeg, self.device, self.rec_path, self.snap))
+        elif not record:
+            self._stop_rec()
+
+    def _start(self, cmd: List[str]):
+        try:
+            self.error = ""
+            return self.spawn(cmd, stdin=subprocess.DEVNULL, stdout=subprocess.DEVNULL, stderr=subprocess.DEVNULL)
+        except OSError as e:
+            self.error = "camera: " + str(e)[:60]
+            return None
+
+    def _idle_snapshot(self, origin: str) -> None:
+        """Nothing is streaming or recording: take one small picture now and then so the tile shows the Mac."""
+        if self.snap_every and not self._alive(self.stream_p) and not self._alive(self.rec_p) and self.now() - self.snap_at >= max(self.snap_every, 5):
+            self.snap_at = self.now()
+            try:
+                p = self.spawn(snapshot_cmd(self.ffmpeg, self.device, self.snap), stdin=subprocess.DEVNULL, stdout=subprocess.DEVNULL, stderr=subprocess.DEVNULL)
+                p.wait(timeout=8)
+            except Exception:
+                pass
+
+    def _send_snapshot(self, origin: str) -> None:
+        self._idle_snapshot(origin)
+        try:
+            m = os.path.getmtime(self.snap)
+            if m <= self.snap_sent:
+                return
+            with open(self.snap, "rb") as f:
+                data = f.read()
+            if data.startswith(b"\xff\xd8"):
+                self.post(origin + "/api/phone/snapshot?id=" + self.id, data, "image/jpeg")
+                self.snap_sent = m
+        except Exception:
+            pass
+
+    # --- stopping ------------------------------------------------------------------------------------------------------------
+    @staticmethod
+    def _end(p) -> None:
+        if p is None or p.poll() is not None:
+            return
+        try:
+            p.terminate()
+            p.wait(timeout=5)
+        except Exception:
+            try:
+                p.kill()
+            except Exception:
+                pass
+
+    def _stop_stream(self) -> None:
+        self._end(self.stream_p); self.stream_p = None; self.stream_target = ""
+
+    def _stop_rec(self) -> None:
+        self._end(self.rec_p); self.rec_p = None
+
+    def _stop_all(self) -> None:
+        self._stop_stream(); self._stop_rec()
+
+    def stop(self) -> None:
+        self._stop_all()
+
+    def run(self, stop: threading.Event) -> None:
+        while not stop.is_set():
+            try:
+                self.tick()
+            except Exception as e:                     # never let the thread die: the camera is a bonus, the show goes on
+                print("mac camera:", e, flush=True)
+            stop.wait(POLL_S)
+        self.stop()

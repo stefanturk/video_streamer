@@ -513,7 +513,8 @@ def make_handler(app):
                         return self._send(403, {"error": "code"})
                     r.pop("code", None)
                     r["remote"] = self._via_tunnel()                           # decided here, whatever the page says
-                    app.note_client(str(r["id"]), self._ip())
+                    if not str(r["id"]).startswith("mac-"):                    # a Mac's own camera (Mac app) also watches: it is not "a phone that films"
+                        app.note_client(str(r["id"]), self._ip())
                     return self._send(200, app.report(r, self.connection.getsockname()[0]))
                 if path == "/api/phone/poll":
                     r = self._json()

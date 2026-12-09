@@ -1,0 +1,135 @@
+import json, os, sys, tempfile, unittest
+sys.path.insert(0, os.path.dirname(os.path.abspath(__file__)))
+import mac_camera as mc
+import launcher
+
+
+class FakeProc:
+    def __init__(self, cmd): self.cmd, self.alive, self.ended = cmd, True, False
+    def poll(self): return None if self.alive else 0
+    def terminate(self): self.alive = False; self.ended = True
+    def wait(self, timeout=None): self.alive = False; return 0
+    def kill(self): self.alive = False
+
+
+class CameraTests(unittest.TestCase):
+    def setUp(self):
+        self.dir = tempfile.mkdtemp()
+        self.t = [1000.0]
+        self.procs, self.posts, self.reply = [], [], {"ok": True, "stream": False, "record": False, "snapshot_every": 0, "stream_to": "192.168.8.161:9003"}
+        self.origin = "http://pi"
+        def post(url, body, ctype="application/json", timeout=5.0):
+            self.posts.append((url, body, ctype))
+            if url.endswith("/api/phone/report"):
+                if isinstance(self.reply, Exception): raise self.reply
+                return dict(self.reply)
+            return {"ok": True}
+        def spawn(cmd, **kw):
+            p = FakeProc(cmd); self.procs.append(p); return p
+        self.cam = mc.MacCamera(lambda: self.origin, "ffmpeg", os.path.join(self.dir, "rec"), post=post, spawn=spawn, now=lambda: self.t[0],
+                                host="Stefans-MacBook-Pro.local", battery=lambda: 77)
+        self.cam.snap = os.path.join(self.dir, "snap.jpg")
+
+    def test_the_id_is_stable_and_marks_a_mac(self):
+        self.assertEqual("mac-stefans-macbook-pro", self.cam.id)
+        self.assertEqual("mac-this-mac", mc.camera_id("..."))
+
+    def test_it_reports_like_a_phone_and_asks_for_nothing_when_idle(self):
+        self.cam.tick()
+        url, body, _ = self.posts[0]
+        r = json.loads(body)
+        self.assertEqual("http://pi/api/phone/report", url)
+        self.assertEqual((r["id"], r["battery_pct"], r["recording"], r["streaming"], r["follows_record"], r["files"]),
+                         ("mac-stefans-macbook-pro", 77, False, False, True, []))
+        self.assertEqual([], self.procs)
+
+    def test_stream_sends_srt_to_the_port_it_was_given_and_stops_when_told(self):
+        self.reply.update(stream=True)
+        self.cam.tick()
+        cmd = self.procs[0].cmd
+        self.assertIn("avfoundation", cmd); self.assertIn("h264_videotoolbox", cmd)
+        self.assertTrue(any(c.startswith("srt://192.168.8.161:9003?mode=caller") for c in cmd))
+        self.cam.tick(); self.assertEqual(1, len(self.procs))                      # already running: not started twice
+        self.assertTrue(json.loads(self.posts[-1][1])["streaming"])
+        self.reply.update(stream=False); self.cam.tick()
+        self.assertTrue(self.procs[0].ended); self.assertFalse(self.cam.report()["streaming"])
+
+    def test_a_new_port_restarts_the_stream_and_a_dead_ffmpeg_is_restarted(self):
+        self.reply.update(stream=True); self.cam.tick()
+        self.reply.update(stream_to="192.168.8.161:9004"); self.cam.tick()
+        self.assertEqual(2, len(self.procs)); self.assertTrue(self.procs[0].ended)
+        self.procs[1].alive = False; self.cam.tick()
+        self.assertEqual(3, len(self.procs))
+
+    def test_recording_goes_to_a_file_on_this_mac_whatever_the_stream_does(self):
+        self.reply.update(record=True); self.cam.tick()
+        cmd = self.procs[0].cmd
+        self.assertTrue(cmd[cmd.index("-movflags") + 2].startswith(os.path.join(self.dir, "rec", "Mac camera ")))
+        self.assertTrue(os.path.isdir(os.path.join(self.dir, "rec")))
+        self.assertFalse(any("srt://" in c for c in cmd))
+        self.assertTrue(json.loads(self.posts[-1][1])["recording"] is False)       # the report precedes the start
+        self.cam.tick(); self.assertTrue(json.loads(self.posts[-1][1])["recording"])
+        self.reply.update(record=False); self.cam.tick(); self.assertTrue(self.procs[0].ended)
+
+    def test_losing_the_show_stops_the_stream_but_not_the_recording(self):
+        self.reply.update(stream=True, record=True); self.cam.tick()
+        self.reply = OSError("unreachable")
+        self.t[0] += 10; self.assertIsNone(self.cam.tick()); self.assertTrue(self.cam.report()["streaming"])
+        self.t[0] += 20; self.cam.tick()
+        self.assertFalse(self.cam.report()["streaming"]); self.assertTrue(self.cam.report()["recording"])
+
+    def test_no_control_room_open_stops_everything(self):
+        self.reply.update(stream=True, record=True); self.cam.tick()
+        self.origin = ""; self.assertIsNone(self.cam.tick())
+        self.assertTrue(all(p.ended for p in self.procs))
+
+    def test_a_show_with_no_room_for_us_stops_everything(self):
+        self.reply.update(stream=True, record=True); self.cam.tick()
+        self.reply = {"ok": False, "full": True}; self.cam.tick()
+        self.assertTrue(all(p.ended for p in self.procs))
+
+    def test_the_tiles_picture_is_posted_once_per_new_picture(self):
+        open(self.cam.snap, "wb").write(b"\xff\xd8jpeg")
+        self.cam.tick(); self.cam.tick()
+        snaps = [p for p in self.posts if "/snapshot" in p[0]]
+        self.assertEqual(1, len(snaps)); self.assertEqual("http://pi/api/phone/snapshot?id=mac-stefans-macbook-pro", snaps[0][0])
+
+    def test_an_idle_mac_takes_a_picture_for_its_tile_now_and_then(self):
+        self.reply.update(snapshot_every=10); self.cam.tick()
+        self.assertEqual(1, len(self.procs)); self.assertIn("-frames:v", self.procs[0].cmd)
+        self.cam.tick(); self.assertEqual(1, len(self.procs))                      # not again at once
+
+    def test_the_switch_is_remembered(self):
+        self.assertFalse(mc.wanted(self.dir)); mc.set_wanted(self.dir, True); self.assertTrue(mc.wanted(self.dir))
+        mc.set_wanted(self.dir, False); self.assertFalse(mc.wanted(self.dir))
+
+    def test_the_commands_name_this_cameras_input_and_use_the_hardware_encoder(self):
+        c = mc.stream_cmd("ffmpeg", "0", "h:1", "/tmp/s.jpg")
+        self.assertEqual(c[c.index("-i") + 1], "0"); self.assertIn("1920x1080", c)
+
+
+class SwitchTests(unittest.TestCase):
+    def test_the_camera_menu_starts_and_stops_a_thread_and_remembers(self):
+        d = tempfile.mkdtemp()
+        class Win:
+            def get_current_url(self): return "http://pi/"
+        ran = []
+        class Cam:
+            def run(self, stop): ran.append("start"); stop.wait(); ran.append("stop")
+        sw = launcher.CameraSwitch(Win(), d, make=lambda: Cam())
+        sw.on(); sw.on()
+        self.assertTrue(mc.wanted(d))
+        sw.off(); self.assertFalse(mc.wanted(d)); self.assertEqual(["start", "stop"], ran)
+        mc.set_wanted(d, True); sw.start_if_wanted(); self.assertEqual("start", ran[-1]); sw.off()
+
+    def test_window_origin_is_the_control_room_not_the_start_page(self):
+        class W:
+            def __init__(s, u): s.u = u
+            def get_current_url(s): return s.u
+        self.assertEqual("http://192.168.8.161", launcher.window_origin(W("http://192.168.8.161/")))
+        self.assertEqual("http://127.0.0.1:9300", launcher.window_origin(W("http://127.0.0.1:9300/x")))
+        self.assertEqual("", launcher.window_origin(W("about:blank"))); self.assertEqual("", launcher.window_origin(W(None)))
+
+
+if __name__ == "__main__":
+    unittest.main()

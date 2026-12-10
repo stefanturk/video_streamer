@@ -445,3 +445,36 @@ class StageDisarmTests(unittest.TestCase):
         e._disarm(); self.assertIsNone(e.logo)
         e.set_logo("/a/l.png"); promote(e); self.assertIsNotNone(e.logo)
         e._disarm(); self.assertIsNotNone(e.logo)                       # the corner logo needs the stage
+
+
+class StageProcessCountTests(unittest.TestCase):
+    """With every effect off no extra ffmpeg runs; one runs only while an effect is on (2026-12-09, measured with the real ffmpeg)."""
+
+    @staticmethod
+    def kids():
+        import os, subprocess
+        out = subprocess.run(["pgrep", "-P", str(os.getpid()), "-l"], capture_output=True, text=True).stdout.split("\n")
+        return [l for l in out if l.strip() and "ffmpeg" in l]
+
+    def waitfor(self, n, secs=6.0):
+        import time
+        end = time.time() + secs
+        while time.time() < end and len(self.kids()) != n:
+            time.sleep(0.1)
+        return len(self.kids())
+
+    def test_one_ffmpeg_only_while_an_effect_is_on(self):
+        import shutil
+        if not shutil.which("ffmpeg") or not shutil.which("pgrep"):
+            self.skipTest("needs ffmpeg and pgrep")
+        from vsapp.engine import Engine
+        e = Engine("ffmpeg", hls_ffmpeg="ffmpeg")
+        self.addCleanup(close_stages(e)); self.addCleanup(lambda: e._disarm_timer and e._disarm_timer.cancel())
+        self.assertEqual(0, len(self.kids()))                                     # nothing on: no stage process
+        e.set_filter("neon");                                self.assertEqual(1, self.waitfor(1))
+        e.set_filter("neon"); e._disarm();                   self.assertEqual(0, self.waitfor(0))
+        cfg = dict(EngineTests.CFG, camera="*", bg_source=None)
+        e.set_greenscreen(cfg);                              self.assertEqual(1, self.waitfor(1))
+        e.set_greenscreen(dict(cfg, on=False)); e._disarm(); self.assertEqual(0, self.waitfor(0))
+        e.set_fade(True);                                    self.assertEqual(1, self.waitfor(1))
+        e.set_fade(False); e._disarm();                      self.assertEqual(0, self.waitfor(0))

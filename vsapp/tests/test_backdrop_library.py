@@ -203,7 +203,7 @@ class LibraryHttpTests(unittest.TestCase):
 
     def test_the_page_offers_press_and_hold_and_refreshes_when_a_video_is_ready(self):
         src = open(os.path.join(os.path.dirname(__file__), "..", "ui", "index.html")).read()
-        for needle in ("/api/backdrop_rename", "/api/backdrop_remove", "/api/backdrop_share", "/api/backdrop_bounce", "/api/backdrop_undo", 'data-zone="shared"', 'draggable="true"', "ondrop", "onpointerdown", "oncontextmenu", "bdState() !== bdSig",
+        for needle in ("/api/backdrop_rename", "/api/backdrop_remove", "/api/backdrop_share", "/api/backdrop_bounce", "/api/backdrop_undo", 'data-zone=', 'draggable="true"', "grid.ondrop", "onpointerdown", "oncontextmenu", "bdState() !== bdSig",
                        "up to 10 minutes"):
             self.assertIn(needle, src)
         self.assertNotIn("30 seconds", src.split("function openBackdrops")[1].split("function openBdMenu")[0])

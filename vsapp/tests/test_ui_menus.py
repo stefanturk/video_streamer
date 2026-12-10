@@ -715,6 +715,25 @@ class MacCameraSwitchPageTests(unittest.TestCase):
         self.assertLess(src.index('id="qrs"'), src.index('id="maccam"'))
         self.assertLess(src.index('id="maccam"'), src.index('id="fxslot"'))
 
+class LayoutRuleTests(unittest.TestCase):
+    """2026-12-09 layout pass: the page's CSS rules that keep small windows usable (checked in the source, since no browser runs here)."""
+
+    def setUp(self):
+        self.src = open(PAGE, encoding="utf-8").read()
+
+    def test_a_hidden_effects_row_is_really_hidden(self):
+        # .looks is display:flex, which beats the hidden attribute: Green screen's row showed under every other effect
+        self.assertIn(".looks[hidden]{display:none}", self.src)
+
+    def test_short_windows_keep_every_side_button_reachable(self):
+        self.assertIn(".side{overflow-y:auto;scrollbar-width:none}", self.src)       # a bar that does not fit scrolls, it never hides buttons
+        self.assertIn("@media (max-height:800px) and (min-width:761px){#ctl{flex-direction:row}", self.src)
+        self.assertIn("@media (max-height:640px) and (min-width:761px){", self.src)
+
+    def test_settings_switches_have_equal_cells(self):
+        self.assertIn('class="seg eq" id="${id}" style="--n:${opts.length === 4 ? 2 : opts.length}"', self.src)
+        self.assertIn(".seg.eq{display:grid;grid-template-columns:repeat(var(--n,3),minmax(0,1fr))", self.src)
+
 
 if __name__ == "__main__":
     unittest.main()

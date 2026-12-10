@@ -37,6 +37,10 @@ body{display:grid;grid-template-columns:clamp(150px,15vw,210px) minmax(0,1fr) cl
 .side .pill{white-space:normal;line-height:1.25}
 #offline{position:fixed;left:50%;top:8px;transform:translateX(-50%);z-index:8}
 /* a short window (a small iPad, a laptop): tighter again, still no scrolling */
+/* 2026-12-09: windows shorter than 800 px: the Cameras choice is one row, and below 640 px the plain labels go and Show is a 2x2 grid. The bars scroll as a last resort so nothing is ever out of reach. */
+.side{overflow-y:auto;scrollbar-width:none}.side::-webkit-scrollbar{display:none}
+@media (max-height:800px) and (min-width:761px){#ctl{flex-direction:row}#ctl{padding:2px;gap:1px}#ctl button{flex:1;min-width:0;width:auto;padding:0;font-size:9.5px;letter-spacing:0}}
+@media (max-height:640px) and (min-width:761px){.side .slabel:not(:has(.gear)){display:none}#modeseg{display:grid;grid-template-columns:1fr 1fr}#modeseg button{min-height:38px;padding:0 2px;font-size:10.5px;letter-spacing:.2px}}
 @media (max-height:720px){.side{gap:4px}.side .btn{min-height:32px}.seg.vert button{min-height:30px}#modeseg button{min-height:48px}.side .slabel{margin-top:2px}}
 /* a phone, or an iPad held upright: everything stacks and the page scrolls */
 @media (max-width:760px),(orientation:portrait){
@@ -51,6 +55,7 @@ body{display:grid;grid-template-columns:clamp(150px,15vw,210px) minmax(0,1fr) cl
 .seg{display:inline-flex;background:var(--panel);border:1px solid var(--line);border-radius:10px;padding:3px;gap:2px}
 .seg button{padding:0 13px;min-height:38px;border-radius:7px;color:var(--dim);font-weight:700;font-size:12px;letter-spacing:1px;text-transform:uppercase}
 .seg button.on{background:#e0e0e0;color:#080808}
+.seg.eq{display:grid;grid-template-columns:repeat(var(--n,3),minmax(0,1fr));grid-auto-rows:1fr;width:100%}.seg.eq button{white-space:normal;line-height:1.2;padding:8px 6px;min-height:38px}
 .seg button:disabled{opacity:.3}
 .looks{display:flex;flex-wrap:wrap;align-items:center;gap:6px;padding:6px 10px}
 .looks label{font-size:11px;letter-spacing:1px;text-transform:uppercase;color:var(--dim);margin-right:4px}
@@ -59,6 +64,12 @@ body{display:grid;grid-template-columns:clamp(150px,15vw,210px) minmax(0,1fr) cl
 .looks input[type=color]{width:38px;padding:2px}
 .looks .fopts{display:flex;flex-wrap:wrap;gap:8px;width:100%}
 .looks .rng{display:flex;align-items:center;gap:4px;font-size:11px;color:var(--dim)}
+.looks[hidden]{display:none}
+.looks .fopts{flex-basis:100%;display:grid;grid-template-columns:repeat(auto-fit,minmax(250px,1fr));gap:10px 18px}
+.looks .fopts .rng{display:grid;grid-template-columns:92px minmax(0,1fr);align-items:center;gap:8px;font-size:11px;letter-spacing:1px;text-transform:uppercase}
+.looks .fopts .rng input[type=range]{width:100%;min-width:0}.looks .fopts .rng input[type=color]{justify-self:start}
+#sheet .looks{padding:0;margin-top:8px}
+@media (max-height:640px){.sheet .qr{max-width:170px}}
 .looks button.on{background:#2e1a3a;border-color:#6a3a8a;color:#dcbcff}
 .looks button.sel{border-color:#888;color:#ddd}
 .looks button.sel.on{border-color:#a070d0;color:#dcbcff}
@@ -182,6 +193,7 @@ body{display:grid;grid-template-columns:clamp(150px,15vw,210px) minmax(0,1fr) cl
 .sheet h2{font-size:22px;margin-bottom:10px}
 .disk{white-space:nowrap;color:var(--dim)}.disk.warn{color:#f2b84b}.disk.bad{color:#ff6b6b}
 .linkbtn{background:none;border:0;color:#8fb8ff;font-size:13px;padding:8px 0;cursor:pointer}
+.sheet .seg:not(.eq){display:flex;width:100%}.sheet .seg:not(.eq) button{flex:1 1 0;min-width:0}
 .sheet label{display:block;font-size:10.5px;text-transform:uppercase;letter-spacing:1px;color:var(--dim);margin:14px 0 6px}
 .sheet input[type=text]{width:100%;background:var(--panel2);border:1px solid var(--line);border-radius:10px;color:var(--text);padding:11px;font-size:17px;-webkit-user-select:text;user-select:text}
 .chs{display:grid;grid-template-columns:repeat(10,minmax(0,1fr));gap:4px}
@@ -1171,12 +1183,11 @@ function renderFilters(){
   if (el.dataset.key !== key) {
     el.dataset.key = key;
     const tip = f => f.kind === "steady" ? "tap to turn on, tap again to turn off" : f.hold ? "stays on at the chosen strength: tap again to turn off" : "builds for " + (f.seconds || L.curve_s) + " s, then back to normal: tap again to restart";
-    el.innerHTML = `<label>Effects</label>` + items.map(f => `<button data-id="${esc(f.id)}" class="${L.on === f.id ? "on" : ""}${fsel === f.id ? " sel" : ""}" title="${esc(tip(f))}">${esc(f.name)}${L.on === f.id && f.kind === "curve" && !f.hold ? " ▸" : ""}</button>`).join("") +
+    el.innerHTML = items.map(f => `<button data-id="${esc(f.id)}" class="${L.on === f.id ? "on" : ""}${fsel === f.id ? " sel" : ""}" title="${esc(tip(f))}">${esc(f.name)}${L.on === f.id && f.kind === "curve" && !f.hold ? " ▸" : ""}</button>`).join("") +
       (G.available ? `<button data-id="greenscreen" class="${G.on ? "on" : ""}${isGs ? " sel" : ""}" title="tap to turn on, tap again to turn off: the colour you pick goes see-through">Green screen</button>` : "") +
-      (isGs ? "" : `<span class="rng" title="how strong the effect is">Strength <input type="range" id="fstr" min="0" max="1" step="0.01"></span>`) +
+      `<div class="fopts">` + (isGs ? "" : `<span class="rng" title="how strong the effect is">Strength <input type="range" id="fstr" min="0" max="1" step="0.01"></span>`) +
       (x.kind === "curve" ? `<label class="rng" title="keep the effect on at this strength instead of one pulse"><input type="checkbox" id="fhold"> Always on</label>` : "") +
-      (x.color ? `<input type="color" id="fcol" title="Border colour">` : "") +
-      `<div class="fopts">` + (x.options || []).map(o => o.kind === "color"
+      (x.color ? `<label class="rng">Colour <input type="color" id="fcol" title="Border colour"></label>` : "") + (x.options || []).map(o => o.kind === "color"
         ? `<label class="rng">${esc(o.label)} <input type="color" data-opt="${esc(o.key)}"></label>`
         : `<span class="rng">${esc(o.label)} <input type="range" data-opt="${esc(o.key)}" min="${o.min}" max="${o.max}" step="${o.step}"></span>`).join("") + `</div>`;
   }
@@ -1234,11 +1245,11 @@ function renderGreenscreen(){
   if (gsKey !== key) {
     gsKey = key;
     const opt = (list, sel) => list.map(([v, n]) => `<option value="${esc(v)}" ${v === sel ? "selected" : ""}>${esc(n)}</option>`).join("");
-    el.innerHTML = `<label class="gslab" for="gsbg">Green screen background</label>
+    el.innerHTML = `<label class="gslab" for="gsbg" style="flex:1 1 100%;margin:6px 0 0">Green screen background</label>
       <select id="gsbg" title="what shows behind the people in front of the green screen (every camera is keyed)">${opt([["color", "Flat colour"], ["clip", "Picture or video"]].concat(bgAngles), G.bg)}</select>
       <input type="color" id="gsbgc" value="${esc(G.bg_color)}" title="flat background colour"><button id="gschoose" title="which pictures and videos may show behind the person">Choose…</button>
-      <input type="color" id="gskey" value="${esc(G.key)}" title="the colour to remove">
-      <span class="rng" title="left: only colours very close to the chosen one go; right: more of the picture counts as backdrop (the edge softness follows)">Remove<input type="range" id="gssim" min="0" max="1" step="0.01" value="${gsAmount(G.similarity)}"></span>`;
+      <div class="fopts"><label class="rng" title="the colour to remove">Key colour <input type="color" id="gskey" value="${esc(G.key)}"></label>
+      <span class="rng" title="left: only colours very close to the chosen one go; right: more of the picture counts as backdrop (the edge softness follows)">Remove<input type="range" id="gssim" min="0" max="1" step="0.01" value="${gsAmount(G.similarity)}"></span></div>`;
     $("#gschoose").onclick = () => openBackdrops(true);
     $("#gsbg").onchange = () => { gsSend(); gsShowChoose(); };
     for (const id of ["#gsbgc", "#gskey", "#gssim"]) $(id).oninput = () => gsSend();
@@ -1387,7 +1398,7 @@ const INTERNET_HINT = {
 // internet still needs the code), or closed. An old settings file with no code at all was already open on the Wi-Fi: shown as no code.
 function filmMode(){ return !S.guests_open ? "closed" : (S.film_no_code || !S.film_code) ? "nocode" : "code"; }
 function streamHtml(){
-  const fm = filmMode(), seg = (id, opts, cur) => `<div class="seg" id="${id}" style="display:flex;flex-wrap:wrap">${opts.map(([v, t]) => `<button data-v="${v}" class="${cur === v ? "on" : ""}">${t}</button>`).join("")}</div>`;
+  const fm = filmMode(), seg = (id, opts, cur) => `<div class="seg eq" id="${id}" style="--n:${opts.length === 4 ? 2 : opts.length}">${opts.map(([v, t]) => `<button data-v="${v}" class="${cur === v ? "on" : ""}">${t}</button>`).join("")}</div>`;
   const filmHint = fm === "closed" ? `Closed: new guests see "Wait for the show to begin" and join by themselves when you open it; anyone filming carries on.`
     : fm === "nocode" ? `Anyone on the Pi's Wi-Fi films from a plain link: this works on any Wi-Fi the Pi is on, and on one bridged to it (so on the house Wi-Fi too). From the internet the code is still needed${S.film_code ? ` (<b>${esc(S.film_code)}</b>; the QR carries it)` : ""}.`
     : `The code is <b>${esc(S.film_code)}</b> <button class="btn" id="f_set" style="padding:2px 10px">Change</button>; the QR carries it, so scanning is all a guest needs. A link without it is refused, on any Wi-Fi the Pi is on (a bridged one too) and from the internet.`;

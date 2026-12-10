@@ -710,6 +710,10 @@ def make_handler(app):
                     if self._ip() not in ("127.0.0.1", "::1"):
                         raise ValueError("a video can only be added from the Mac this runs on")      # the path is read on THIS machine: not for a phone or a Pi page
                     app.add_backdrop(str(body.get("path") or ""))
+                elif path == "/api/backdrop_undo":
+                    if self._ip() not in ("127.0.0.1", "::1"):
+                        raise ValueError("backdrop files can only be changed from the Mac app window")
+                    app.undo_backdrop()
                 elif path in ("/api/backdrop_rename", "/api/backdrop_remove", "/api/backdrop_share", "/api/backdrop_bounce"):
                     if self._ip() not in ("127.0.0.1", "::1"):
                         raise ValueError("backdrop files can only be changed from the Mac app window")

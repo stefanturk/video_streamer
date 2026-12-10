@@ -128,6 +128,7 @@ body{display:grid;grid-template-columns:clamp(150px,15vw,210px) minmax(0,1fr) cl
 .bdgrid{display:grid;grid-template-columns:repeat(auto-fill,minmax(150px,1fr));gap:8px;margin-top:10px}
 .bdpick{position:relative;border:2px solid #2a3040;border-radius:10px;background:#151922;color:#ddd;padding:0;overflow:hidden;aspect-ratio:16/10;text-align:left}
 .bdpick img{width:100%;height:100%;object-fit:cover;opacity:.55}.bdpick span{position:absolute;left:8px;bottom:6px;font-weight:700}.bdpick small{display:block;font-weight:400;opacity:.7}
+.bdzone{margin-top:12px;border:2px dashed transparent;border-radius:12px;padding:2px}.bdzone.over{border-color:#f2b84b;background:#f2b84b14}.bdzone h3{margin:0;font-size:15px;opacity:.85}.bdpick[draggable=true]{cursor:grab}.bdpick.drag{opacity:.4}.bdundo{display:flex;align-items:center;gap:10px;margin-top:10px;padding:8px 10px;border-radius:10px;background:#2a3040}
 .bdpick.on{border-color:#f2b84b}.bdpick.on img{opacity:1}.bdpick.on::after{content:"✓";position:absolute;right:8px;top:4px;color:#f2b84b;font-weight:800;font-size:20px}
 .grip{cursor:grab;color:#666;padding:0 6px 0 0;font-size:16px;touch-action:none;user-select:none}.tile.dragging{opacity:.6;outline:2px dashed #f2b84b}
 .strip{grid-area:strip;max-height:46vh;overflow-y:auto;display:grid;justify-content:center;grid-template-columns:repeat(auto-fill,minmax(190px,1fr));gap:10px;padding:3px;touch-action:pan-y}
@@ -754,21 +755,23 @@ function renderSources(){
 }
 let bdSheet = null, bdSig = "", bdHold = null, bdHeld = false;   // the open Backdrop sheet ({kind: grid|menu, gs, id, title}), what it showed, a press-and-hold timer
 const bdMac = () => !!window.pywebview && !!(S.backdrop || {}).can_add;     // renaming and removing change files on the Mac: only from its app window
-function bdState(){ const b = S.backdrop || {}; return JSON.stringify([b.busy, b.set, (S.sources || []).map(x => [x.id, x.name, x.shared, x.bounce])]); }
+function bdState(){ const b = S.backdrop || {}; return JSON.stringify([b.busy, b.undo, b.set, (S.sources || []).map(x => [x.id, x.name, x.shared, x.bounce])]); }
 function openBackdrops(gs){
   const src = S.sources || [], chosen = new Set(gs ? (S.greenscreen || {}).set || [] : (S.backdrop || {}).set || []), mac = bdMac();
   bdSheet = {kind: "grid", gs, title: gs ? "Green screen picture" : "Backdrop"}; bdSig = bdState();
   showSheet(`<h2>${gs ? "Green screen picture" : "Backdrop"}</h2><div class="hint">${gs ? "Pick the pictures and videos that may show behind the person. One is picked at random each time you turn the green screen on. This is separate from the Backdrop choice: pick the same ones or different ones." : "Pick the ones it may show. Each time the backdrop comes on (a tap, or the quiet with Auto backdrop on) it picks one of these at random and stays on it."}</div>
     ${(S.backdrop || {}).can_add ? `<div class="hint" id="bdadd" style="margin-top:6px">${(S.backdrop || {}).busy ? esc(S.backdrop.busy) : "Add your own (Mac app only): drag a video or picture onto this window, or use Backdrop &gt; Add a video or picture… in the menu at the top of the screen. Videos, GIFs and pictures work (mov, mp4, mkv, gif, png, jpg, heic and more). A video is kept whole up to 10 minutes, and a longer one is cut to its first 10. The new one appears here when it is ready. Press and hold a tile to rename it, play it forward then backward, share it with every band, or move it to the Trash."}</div>` : ""}
-    <div class="bdgrid" id="bdgrid">${src.map(x => `<button class="bdpick ${chosen.has(x.id) ? "on" : ""}" data-id="${esc(x.id)}" ${mac && x.kind === "video" ? 'data-edit="1"' : ""}>
-        <img alt="" src="/source/${esc(x.id.replace(/\.ts$/, ""))}.jpg" onerror="this.remove()"><span>${esc(x.name)}<small>${x.kind === "video" ? "video" + (x.bounce ? " · forward and back" : "") : "logo"}${x.shared ? " · every band" : ""}</small></span></button>`).join("") || `<div class="hint">This band has no logos or videos yet.</div>`}</div>
+    ${(S.backdrop || {}).undo ? `<div class="bdundo"><span style="flex:1">${esc(S.backdrop.undo)}</span><button class="btn" id="bdundo">Undo</button></div>` : ""}
+    <div id="bdwrap">${[["band", "This band", src.filter(x => !x.shared)], ["shared", "Every band", src.filter(x => x.shared)]].map(([zone, title, list]) => (zone === "shared" && !list.length && !mac) ? "" : `<div class="bdzone" data-zone="${zone}"><h3>${title}${zone === "shared" ? ` <small style="font-weight:400;opacity:.7">${mac ? "drag a video here to share it with every band, drag it back to keep it for this band" : "shared by every band"}</small>` : ""}</h3>
+      <div class="bdgrid">${list.map(x => `<button class="bdpick ${chosen.has(x.id) ? "on" : ""}" data-id="${esc(x.id)}" ${mac && x.kind === "video" ? 'data-edit="1" draggable="true"' : ""}>
+        <img alt="" src="/source/${esc(x.id.replace(/\.ts$/, ""))}.jpg" onerror="this.remove()"><span>${esc(x.name)}<small>${x.kind === "video" ? "video" + (x.bounce ? " · forward and back" : "") : "logo"}</small></span></button>`).join("") || `<div class="hint">${zone === "shared" ? "Nothing shared yet." : "This band has no logos or videos yet."}</div>`}</div></div>`).join("")}</div>
     ${(S.corner_logo || {}).available ? `<label style="margin-top:14px">Logo in the corner</label>
       <div class="seg" id="lgseg" style="display:flex"><button data-v="1" class="${S.corner_logo.on ? "on" : ""}">On live video</button><button data-v="0" class="${S.corner_logo.on ? "" : "on"}">Off</button></div>
       <div class="hint">This band's logo, bottom-left, over live cameras only. Never over the backdrop or a screen share.</div>` : ""}
     <label style="margin-top:14px">Band</label>
     <div class="row" id="bands">${(S.bands || []).map(b => `<button class="btn ${b === S.band ? "go" : ""}" data-b="${esc(b)}">${esc(b)}</button>`).join("")}</div>
     <div class="row" style="margin-top:14px"><button class="btn" style="margin-left:auto" onclick="closeSheet()">Done</button></div>`);
-  const grid = $("#bdgrid"), stop = () => { clearTimeout(bdHold); bdHold = null; };
+  const grid = $("#bdwrap"), stop = () => { clearTimeout(bdHold); bdHold = null; };
   grid.onpointerdown = e => { const b = e.target.closest(".bdpick[data-edit]"); if (!b) return; bdHeld = false; stop(); bdHold = setTimeout(() => { bdHeld = true; openBdMenu(b.dataset.id, gs); }, 550); };
   grid.onpointerup = grid.onpointerleave = grid.onpointermove = grid.onpointercancel = stop;
   grid.oncontextmenu = e => { const b = e.target.closest(".bdpick[data-edit]"); if (b) { e.preventDefault(); stop(); bdHeld = true; openBdMenu(b.dataset.id, gs); } };
@@ -779,6 +782,17 @@ function openBackdrops(gs){
     const next = b.classList.contains("on") ? ids.filter(x => x !== id) : ids.concat(id);
     if (!next.length) return toast("Keep at least one");
     api(gs ? "/api/greenscreen_set" : "/api/backdrop_set", {ids: next}).then(() => b.classList.toggle("on")).catch(() => {});
+  };
+  const un = $("#bdundo"); if (un) un.onclick = () => api("/api/backdrop_undo", {}).then(() => toast("Undone")).catch(e => toast((e && e.message) || "Could not undo"));
+  let dragId = null;                                                // dragging a video between "This band" and "Every band" (the Mac app only)
+  const zoneOf = e => e.target.closest(".bdzone");
+  grid.ondragstart = e => { const b = e.target.closest(".bdpick[draggable]"); if (!b) return; stop(); bdHeld = true; dragId = b.dataset.id; b.classList.add("drag"); e.dataTransfer.setData("text/plain", dragId); e.dataTransfer.effectAllowed = "move"; };
+  grid.ondragend = () => { dragId = null; bdHeld = false; grid.querySelectorAll(".drag,.over").forEach(x => x.classList.remove("drag", "over")); };
+  grid.ondragover = e => { const z = zoneOf(e); if (!z || !dragId) return; e.preventDefault(); grid.querySelectorAll(".bdzone.over").forEach(x => x !== z && x.classList.remove("over")); z.classList.add("over"); };
+  grid.ondrop = e => {
+    const z = zoneOf(e); if (!z || !dragId) return; e.preventDefault(); const id = dragId; grid.ondragend();
+    const toShared = z.dataset.zone === "shared", isShared = id.startsWith("shared/");
+    if (toShared !== isShared) api("/api/backdrop_share", {id, shared: toShared}).catch(err => toast((err && err.message) || "That did not work"));
   };
   const lg = $("#lgseg");
   if (lg) lg.onclick = e => { const b = e.target.closest("button"); if (b) api("/api/logo_on", {on: b.dataset.v === "1"}).then(() => lg.querySelectorAll("button").forEach(x => x.classList.toggle("on", x === b))).catch(() => toast("This band has no corner logo")); };

@@ -152,6 +152,7 @@ class App:
         # 2026-11-25: text logos made for typed bands live beside the settings, not in assets/ (pi_install.sh replaces that folder)
         self.made_logos_dir = os.path.join(os.path.dirname(os.path.abspath(settings_path)), "band_logos")
         self._bd_adding = ""                      # the video being added to the backdrops right now (its name)
+        self._bd_undo = None                      # the last change to the backdrop library, for an Undo (see undo_backdrop)
         self._bd_busy = ""                        # what the library is doing right now, in words (adding, or making a forward-and-back loop)
         self.shared_dir = os.path.join(os.path.dirname(os.path.abspath(settings_path)), "shared_backdrops")   # backdrops every band can show
         self.shared_files: List[str] = []
@@ -3202,6 +3203,7 @@ class App:
                     self.reload_assets()
                     ids = list(self._backdrop_set()); new = f"loops/{os.path.basename(out)}"
                     self.s.setdefault("backdrop_set", {})[band or ""] = list(dict.fromkeys(ids + [new])); self._save()
+                    self._lib_undo(f"Added {os.path.basename(out)[:-3]}", kind="add", id=new)
                     self.log("backdrop_added", name=os.path.basename(out))
             except Exception as e:
                 self.log("backdrop_add_failed", error=str(e)[:200])
@@ -3280,38 +3282,92 @@ class App:
             os.replace(f, dest)
         return new
 
-    def rename_backdrop(self, id: str, name: str) -> str:
+    UNDO_S = 300.0                                     # a library change can be taken back for this long (and until the next one)
+
+    def _memberships(self, old: str) -> list:
+        """Which sets (backdrop / green screen, per band) list a tile: what an undo puts back."""
+        return [(key, band) for key in ("backdrop_set", "greenscreen_set") for band, ids in (self.s.get(key) or {}).items() if old in ids]
+
+    def _lib_undo(self, label: str, **info) -> None:
+        self._bd_undo = dict(info, label=label, t=self.now())
+
+    def backdrop_undo_label(self) -> str:
+        u = getattr(self, "_bd_undo", None)
+        return u["label"] if u and self.now() - u["t"] <= self.UNDO_S else ""
+
+    def undo_backdrop(self) -> str:
+        """Take back the last change to the library (an add, a move between this band and every band, a rename or a removal). Returns what was undone."""
+        with self.lock:
+            u = getattr(self, "_bd_undo", None)
+            if not u or self.now() - u["t"] > self.UNDO_S:
+                raise ValueError("nothing to undo")
+            self._bd_undo = None
+            kind, label = u["kind"], u["label"]
+            if kind == "share":
+                self.share_backdrop(u["id"], not u["shared"], record=False)
+                self._restore_memberships(u["was"], u["memberships"])
+            elif kind == "rename":
+                nid = self.rename_backdrop(u["id"], u["name"], record=False)
+                self._restore_memberships(nid, u["memberships"])
+            elif kind == "add":
+                self.remove_backdrop(u["id"], record=False)
+            elif kind == "remove":
+                for src, dest in u["files"]:
+                    if os.path.exists(src) and not os.path.exists(dest):
+                        os.replace(src, dest)
+                self.reload_assets()
+                if u["id"] in [x["id"] for x in self._sources()]:
+                    self._restore_memberships(u["id"], u["memberships"])
+            self._library_changed()
+            self.log("backdrop_undo", what=kind)
+            return label
+
+    def _restore_memberships(self, tile: str, ms: list) -> None:
+        for key, band in ms:
+            ids = self.s.setdefault(key, {}).setdefault(band, [])
+            if tile not in ids:
+                ids.append(tile)
+        self._save()
+
+    def rename_backdrop(self, id: str, name: str, record: bool = True) -> str:
         with self.lock:
             x = self._lib_video(id)
             folder = os.path.dirname(x["path"])
             if re.sub(r"[^\w .\-]", "", str(name or "")).strip(" .")[:60] == x["name"]:
                 return x["id"]
             stem = self._unique_name(folder, name)
+            ms = self._memberships(x["id"])
             new = self._move_clip(x["path"], folder, stem)
             nid = ("shared/" if x.get("shared") else "loops/") + os.path.basename(new)
             band = self.s["band"] or ""
             self._retarget(x["id"], (lambda b: nid) if x.get("shared") else (lambda b: nid if b == band else x["id"]))
+            if record:
+                self._lib_undo(f"Renamed {x['name']} to {stem}", kind="rename", id=nid, name=x["name"], memberships=[m for m in ms if m[1] == band or x.get("shared")])
             self.log("backdrop_renamed", old=x["name"], new=stem)
             self._library_changed()
             return nid
 
-    def remove_backdrop(self, id: str) -> None:
+    def remove_backdrop(self, id: str, record: bool = True) -> None:
         """Put a video you added in the Mac's Trash (never deleted for good) and take it out of the sets."""
         with self.lock:
             x = self._lib_video(id)
             os.makedirs(self.trash_dir, exist_ok=True)
+            moved, ms = [], self._memberships(x["id"])
             for f in assets_mod.clip_files(x["path"]):
                 dest = os.path.join(self.trash_dir, os.path.basename(f))
                 n = 2
                 while os.path.exists(dest):
                     dest = os.path.join(self.trash_dir, f"{n} " + os.path.basename(f)); n += 1
                 os.replace(f, dest)
+                moved.append((dest, f))
             band = self.s["band"] or ""
             self._retarget(x["id"], (lambda b: None) if x.get("shared") else (lambda b: None if b == band else x["id"]))
+            if record:
+                self._lib_undo(f"Moved {x['name']} to the Trash", kind="remove", id=x["id"], files=moved, memberships=ms)
             self.log("backdrop_removed", name=x["name"])
             self._library_changed()
 
-    def share_backdrop(self, id: str, shared: bool) -> str:
+    def share_backdrop(self, id: str, shared: bool, record: bool = True) -> str:
         """Move a video between this band's own backdrops and the ones every band can show."""
         with self.lock:
             x = self._lib_video(id)
@@ -3326,12 +3382,15 @@ class App:
                     raise ValueError("pick a band first")
                 dest = os.path.join(bd, "loops")
             stem = self._unique_name(dest, x["name"])
+            ms = self._memberships(x["id"])
             new = self._move_clip(x["path"], dest, stem)
             nid = ("shared/" if shared else "loops/") + os.path.basename(new)
             if shared:
                 self._retarget(x["id"], lambda b: nid if b == band else x["id"])
             else:
                 self._retarget(x["id"], lambda b: nid if b == band else None)
+            if record:
+                self._lib_undo(f"Moved {stem} to {'every band' if shared else 'this band only'}", kind="share", id=nid, shared=bool(shared), was=x["id"], memberships=ms)
             self.log("backdrop_shared" if shared else "backdrop_unshared", name=stem)
             self._library_changed()
             return nid
@@ -4246,7 +4305,7 @@ class App:
                                  "in_set": x["id"] in self._backdrop_set(), "shared": bool(x.get("shared")),
                                  "bounce": x["kind"] == "video" and os.path.exists(x["path"] + ".bounce"),
                                  "can_bounce": x["kind"] == "video" and assets_mod.can_bounce(x["path"])} for x in self._sources()],
-                    "backdrop": {"set": self._backdrop_set(), "current": (q or {}).get("id"), "on": bool(self._bd_on), "adding": self._bd_adding, "busy": self._bd_busy, "can_add": self.filters_ok},
+                    "backdrop": {"set": self._backdrop_set(), "current": (q or {}).get("id"), "on": bool(self._bd_on), "adding": self._bd_adding, "busy": self._bd_busy, "can_add": self.filters_ok, "undo": self.backdrop_undo_label()},
                     "auto_backdrop": bool(self.s.get("auto_backdrop", True)), "hdmi_force": bool(self.s.get("hdmi_force", False)), "hdmi_mode": self.hdmi_mode(),
                     "corner_logo": {"available": self.corner_logo() is not None, "on": self.logo_on()},
                     "greenscreen": self.greenscreen_state(),

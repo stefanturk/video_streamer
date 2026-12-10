@@ -189,6 +189,13 @@ class LibraryHttpTests(unittest.TestCase):
         self.assertEqual(200, self.post("/api/backdrop_remove", {"id": "shared/Front.ts"})[0])
         self.assertTrue(os.path.isfile(os.path.join(self.dir, "Trash", "Front.ts")))
 
+    def test_a_wrong_move_is_undone_over_http_and_there_is_one_undo_only(self):
+        self.assertEqual(200, self.post("/api/backdrop_share", {"id": "loops/a.ts", "shared": True})[0])
+        self.assertIn("every band", self.app.state()["backdrop"]["undo"])
+        self.assertEqual(200, self.post("/api/backdrop_undo", {})[0])
+        self.assertIn("loops/a.ts", [x["id"] for x in self.app._sources()])
+        self.assertEqual(400, self.post("/api/backdrop_undo", {})[0])                     # nothing left to undo
+
     def test_a_bad_id_is_a_plain_400_not_a_crash(self):
         for path, body in (("/api/backdrop_rename", {"id": "../../x", "name": "y"}), ("/api/backdrop_remove", {}), ("/api/backdrop_share", {"id": "nope"}),
                            ("/api/backdrop_bounce", {"id": "logos/x.ts", "on": True})):
@@ -196,10 +203,63 @@ class LibraryHttpTests(unittest.TestCase):
 
     def test_the_page_offers_press_and_hold_and_refreshes_when_a_video_is_ready(self):
         src = open(os.path.join(os.path.dirname(__file__), "..", "ui", "index.html")).read()
-        for needle in ("/api/backdrop_rename", "/api/backdrop_remove", "/api/backdrop_share", "/api/backdrop_bounce", "onpointerdown", "oncontextmenu", "bdState() !== bdSig",
+        for needle in ("/api/backdrop_rename", "/api/backdrop_remove", "/api/backdrop_share", "/api/backdrop_bounce", "/api/backdrop_undo", 'data-zone="shared"', 'draggable="true"', "ondrop", "onpointerdown", "oncontextmenu", "bdState() !== bdSig",
                        "up to 10 minutes"):
             self.assertIn(needle, src)
         self.assertNotIn("30 seconds", src.split("function openBackdrops")[1].split("function openBdMenu")[0])
+
+
+
+class LibraryUndoTests(unittest.TestCase):
+    """Taking back a wrong move, add, rename or removal (2026-12-09)."""
+    setUp, ids = LibraryTests.setUp, LibraryTests.ids
+
+    def test_a_move_to_every_band_can_be_taken_back_with_its_ticks(self):
+        self.app.set_greenscreen_set(["loops/a.ts"])
+        nid = self.app.share_backdrop("loops/a.ts", True)
+        self.assertIn("every band", self.app.state()["backdrop"]["undo"])
+        self.app.undo_backdrop()
+        self.assertTrue(os.path.isfile(os.path.join(self.loops, "a.ts")))
+        self.assertFalse(os.path.exists(os.path.join(self.app.shared_dir, "a.ts")))
+        self.assertIn("loops/a.ts", self.app._backdrop_set()); self.assertEqual(["loops/a.ts"], self.app._gs_set())
+        self.assertEqual("", self.app.state()["backdrop"]["undo"])            # one undo, then nothing
+        with self.assertRaises(ValueError):
+            self.app.undo_backdrop()
+
+    def test_moving_back_to_this_band_only_can_be_undone_and_the_other_band_keeps_its_tick(self):
+        touch(os.path.join(self.app.assets_dir, "Other", "loops", "o.ts")); self.app.reload_assets()
+        self.app.share_backdrop("loops/a.ts", True)
+        self.app.set_band("Other"); self.app.set_backdrop_set(["shared/a.ts"]); self.app.set_band("Band")
+        self.app.share_backdrop("shared/a.ts", False)
+        self.app.set_band("Other"); self.assertNotIn("shared/a.ts", self.app._backdrop_set()); self.app.set_band("Band")
+        self.app.undo_backdrop()
+        self.app.set_band("Other")
+        self.assertEqual(["shared/a.ts"], self.app._backdrop_set())
+
+    def test_a_removal_is_taken_back_from_the_trash(self):
+        self.app.remove_backdrop("loops/a.ts")
+        self.assertEqual("Moved a to the Trash", self.app.state()["backdrop"]["undo"])
+        self.app.undo_backdrop()
+        self.assertTrue(os.path.isfile(os.path.join(self.loops, "a.ts"))); self.assertTrue(os.path.isfile(os.path.join(self.loops, "a.jpg")))
+        self.assertFalse(os.path.exists(os.path.join(self.t.dir, "Trash", "a.ts")))
+        self.assertIn("loops/a.ts", self.app._backdrop_set())
+
+    def test_a_rename_is_taken_back(self):
+        self.app.rename_backdrop("loops/a.ts", "Stage left")
+        self.app.undo_backdrop()
+        self.assertTrue(os.path.isfile(os.path.join(self.loops, "a.ts"))); self.assertFalse(os.path.exists(os.path.join(self.loops, "Stage left.ts")))
+        self.assertIn("loops/a.ts", self.app._backdrop_set())
+
+    def test_an_added_one_is_taken_back_to_the_trash_and_the_offer_runs_out(self):
+        touch(os.path.join(self.loops, "n.ts")); self.app.reload_assets()
+        self.app._lib_undo("Added n", kind="add", id="loops/n.ts")
+        self.app.undo_backdrop()
+        self.assertFalse(os.path.exists(os.path.join(self.loops, "n.ts"))); self.assertTrue(os.path.isfile(os.path.join(self.t.dir, "Trash", "n.ts")))
+        self.app.rename_backdrop("loops/b.ts", "z")
+        self.app.now = lambda: time.time() + self.app.UNDO_S + 5
+        self.assertEqual("", self.app.backdrop_undo_label())
+        with self.assertRaises(ValueError):
+            self.app.undo_backdrop()
 
 
 if __name__ == "__main__":

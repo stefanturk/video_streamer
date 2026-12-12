@@ -198,7 +198,7 @@ body{display:grid;grid-template-columns:clamp(150px,15vw,210px) minmax(0,1fr) cl
 .linkbtn{background:none;border:0;color:#8fb8ff;font-size:13px;padding:8px 0;cursor:pointer}
 .sheet .seg:not(.eq){display:flex;width:100%}.sheet .seg:not(.eq) button{flex:1 1 0;min-width:0}
 .sheet label{display:block;font-size:10.5px;text-transform:uppercase;letter-spacing:1px;color:var(--dim);margin:14px 0 6px}
-.sheet input[type=text]{width:100%;background:var(--panel2);border:1px solid var(--line);border-radius:10px;color:var(--text);padding:11px;font-size:17px;-webkit-user-select:text;user-select:text}
+.sheet input[type=text],.sheet input[type=password]{width:100%;background:var(--panel2);border:1px solid var(--line);border-radius:10px;color:var(--text);padding:11px;font-size:17px;-webkit-user-select:text;user-select:text}
 .chs{display:grid;grid-template-columns:repeat(10,minmax(0,1fr));gap:4px}
 .ch{position:relative;overflow:hidden;background:var(--panel2);border:2px solid var(--line);border-radius:8px;min-height:46px;font-weight:700;color:var(--dim)}
 .ch.on{border-color:#fff;color:#fff}
@@ -1431,6 +1431,7 @@ function streamHtml(){
     <div id="maccam" hidden><label style="margin-top:14px">This Mac's camera</label>
       <div class="hint">Use this Mac's own camera as an angle: it streams and records with the show and appears as a tile, with no browser tab to keep open. It records its own file on this Mac.</div>
       <div class="row"><button class="btn" id="maccam_b"></button></div></div>
+    <div class="folder" style="margin-top:14px">STREAM OUT</div><div id="sout"></div>
     ${((S.filters || {}).available || (S.greenscreen || {}).available) ? `<div class="folder" style="margin-top:14px">EFFECTS</div><div id="fxslot"></div>` : ""}
     <div id="addrs"></div>
     <div id="roster"></div>
@@ -1446,6 +1447,7 @@ async function wireMacCam(){
 async function openWatch(){
   showSheet(streamHtml());
   mountFx();
+  paintStreamOut();
   wireMacCam();
   // who is filming from a link right now, with a Block button each (a blocked guest stays on screen but is never put on air)
   const guests = (S.angles || []).filter(x => x.guest && !x.screen);     // screen shares have their own tiles and their own 2 places
@@ -1493,6 +1495,34 @@ async function openWatch(){
     draw();
   } catch (e) { $("#qrs").innerHTML = `<div class="hint">could not list addresses</div>`; }
 }
+// Stream out (RTMP/RTMPS, up to two places at once). A saved key never comes back to the page: only that there is one (and its last 4).
+const SOUT_CHIP = {off: ["Off", ""], waiting: ["Waiting for the program", ""], connecting: ["Connecting…", ""], live: ["Live", "live"], retrying: ["Reconnecting…", "bad"]};
+function soutChip(d, so){ const [t, c] = d.enabled ? (SOUT_CHIP[so.status] || SOUT_CHIP.off) : SOUT_CHIP.off;
+  return `<span class="chip ${c}" style="${c === "live" ? "background:#0d3b17;color:#5fe37a" : ""}${d.enabled ? "" : ";opacity:.6"}">${t}</span>`; }
+function paintStreamOut(){
+  const box = $("#sout"); if (!box) return;
+  const so = S.stream_out; if (!so) { box.innerHTML = `<div class="hint">Stream out is not available.</div>`; return; }
+  box.innerHTML = `<div class="hint">Sends the program (picture as it is, sound as AAC) to up to two places at once. Keys are kept only on this computer and are never shown again.</div>`
+    + (so.error ? `<div class="hint"><b>${esc(so.error)}</b></div>` : "")
+    + so.dests.map((d, i) => `<div class="soutrow" data-i="${i}" style="margin:10px 0">
+      <div class="row" style="align-items:center;gap:8px"><b style="flex:1">${esc(d.name)}</b><span data-chip>${soutChip(d, so)}</span>
+        <button class="btn${d.enabled ? " on" : ""}" data-live${!d.enabled && !(d.url && d.has_key) ? " disabled" : ""}>${d.enabled ? "Live: tap to stop" : "Go live"}</button></div>
+      <div class="row" style="gap:8px;margin-top:6px"><input type="text" data-url value="${esc(d.url)}" placeholder="rtmps://server/app" autocomplete="off" style="flex:2;min-width:0">
+        <input type="password" data-key value="" placeholder="${d.has_key ? esc(d.key_mask) + " (saved)" : "stream key"}" autocomplete="new-password" style="flex:1;min-width:0">
+        <button class="btn" data-save>Save</button></div></div>`).join("");
+  box.onclick = async e => { const b = e.target.closest("button"), row = e.target.closest(".soutrow"); if (!b || !row) return;
+    const i = +row.dataset.i, d = so.dests[i];
+    try {
+      if (b.dataset.save != null) { const body = {i, url: $("[data-url]", row).value.trim()}, k = $("[data-key]", row).value.trim(); if (k) body.key = k;
+        await api("/api/stream_out", body); toast("Saved"); }
+      else if (b.dataset.live != null) {
+        if (!d.enabled && !confirm("Go live on " + d.name + "? Everyone there will see the program.")) return;
+        await api("/api/stream_out", {i, enabled: !d.enabled}); }
+    } catch (x) { return; }
+    paintStreamOut(); };
+}
+setInterval(() => { const box = $("#sout"); if (!box || !S || !S.stream_out) return;      // the chips follow the stream while the sheet is open
+  box.querySelectorAll(".soutrow").forEach(r => { const d = S.stream_out.dests[+r.dataset.i]; if (d) $("[data-chip]", r).innerHTML = soutChip(d, S.stream_out); }); }, 1000);
 // ── Files (storage) sheet and the Show over checklist. One renderer, two modes. The data comes from /api/files and refreshes while open.
 let filesMode = null, filesKey = "";
 const filesOpen = new Set(); let macFormOpen = false;      // phones whose file list is unfolded; the "Other destinations" form

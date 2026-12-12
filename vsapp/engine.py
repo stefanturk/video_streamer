@@ -1022,6 +1022,20 @@ class Engine:
         if n:
             self.log(f"outputs restarted ({n}): {why}")
 
+    def set_stream_out(self, cmd: Optional[str]):
+        """Stream out (vsapp/streamout.py): its ffmpeg command while a destination is live, None when none is. Off = no "rtmp" sink
+        and no ffmpeg. The sinks dict is replaced, never changed in place, so _fan/status/health never see it change mid-loop."""
+        old = self.sinks.get("rtmp")
+        if old is not None and old.cmd == cmd:
+            return
+        sinks = {k: v for k, v in self.sinks.items() if k != "rtmp"}
+        if cmd:
+            s = Sink("rtmp", cmd); s.start()
+            sinks["rtmp"] = s
+        self.sinks = sinks
+        if old is not None:
+            old.close(); old.thread = None
+
     def _fan(self, data: bytes):
         for key, s in self.sinks.items():
             if s.thread is not None:

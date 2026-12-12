@@ -31,6 +31,7 @@ from . import retention
 from . import setnames
 from . import showfile as showfile_mod
 from . import audio_map as audio_map_mod
+from . import streamout as streamout_mod
 from .collect import Collector
 from .trash import Trash
 from vsswitch.durable import write_atomic
@@ -4552,6 +4553,36 @@ class App:
             self.gs_notice = "Green screen turned off: its background is gone"
             self.changed.notify_all()
 
+    def stream_out(self) -> "streamout_mod.StreamOut":
+        """Stream out to up to two RTMP/RTMPS destinations (vsapp/streamout.py). Made on first use; every destination starts off."""
+        so = getattr(self, "_streamout", None)
+        if so is None:
+            so = self._streamout = streamout_mod.StreamOut()
+        return so
+
+    def set_stream_out(self, body: dict):
+        """The Settings sheet's Stream out row i: name, URL, a new key (never sent back) and the Go live switch. Keys are never logged."""
+        i = body.get("i")
+        if not isinstance(i, int) or isinstance(i, bool):
+            raise ValueError("bad destination")
+        for k in ("name", "url", "key"):
+            if body.get(k) is not None and not isinstance(body[k], str):
+                raise ValueError(f"bad {k}")
+        on = body.get("enabled")
+        with self.lock:
+            so = self.stream_out()
+            so.update(i, name=body.get("name"), url=body.get("url"), key=body.get("key") or None,
+                      enabled=None if on is None else bool(on))
+            fn = getattr(self.engine, "set_stream_out", None)
+            if fn is not None:
+                fn(so.command(getattr(self.engine, "pull_ffmpeg", "ffmpeg")))
+            self.log("stream_out", dest=so.dests[i]["name"], live=so.dests[i]["enabled"])
+            self.changed.notify_all()
+
+    def stream_out_view(self) -> dict:
+        sinks = getattr(self.engine, "sinks", None) or {}
+        return self.stream_out().public(sinks.get("rtmp"))
+
     def set_fade(self, on: bool):
         """Fade cuts: every cut crossfades from the outgoing camera over about a second (stream only, Mac only; off when the app starts)."""
         if not self.filters_ok:
@@ -4793,7 +4824,7 @@ class App:
                     "audio": {"online": bool(getattr(self.audio, "online", True)), "levels": levels, "no_signal": no_signal,
                               "silent": self.silence.silent, "meter": self._meter_state()},
                     "alert_count": n_alerts, "server_time": self.now(), "interval": self.s["interval"], "size": self.s["size"], "auto_logo": self.director.auto_logo, "film_code": self.s.get("film_code") or "", "guests_open": bool(self.s.get("guests_open", True)), "film_no_code": bool(self.s.get("film_no_code")), "public_open": self.public_open(), "turn": self.turn_view(), "code_locked": self.code_locked(), "rig": self.rig_health(), "test_tvs": bool(self._test_until), "ready": self.readiness(), "report": self.show_report(),
-                    "airtime": {k: round(v, 1) for k, v in self._airtime.items()}, "keep_recordings": self.s["keep_recordings"], "copy_paused": bool(self.s.get("copy_paused")), "auto_copy": bool(self.s.get("auto_copy")), "pin_set": self.pin_is_set(), "pi_record": self._pi_record_state(), "drives": self.drives_view(), "needs": self.needs_view(), "sending": self.send_view(), "storage": self._storage_badge(), "mac": (self.mac.public() if self.mac and hasattr(self.mac, "public") else None), "targets": self.targets_view(), "target": self.s.get("target") if self.s.get("target") in self.targets else next((k for k, v in self.targets.items() if v is self.mac), ""), "webrtc": "webrtc" in (getattr(self.engine, "sinks", None) or {}),
+                    "airtime": {k: round(v, 1) for k, v in self._airtime.items()}, "keep_recordings": self.s["keep_recordings"], "copy_paused": bool(self.s.get("copy_paused")), "auto_copy": bool(self.s.get("auto_copy")), "pin_set": self.pin_is_set(), "pi_record": self._pi_record_state(), "drives": self.drives_view(), "needs": self.needs_view(), "sending": self.send_view(), "storage": self._storage_badge(), "mac": (self.mac.public() if self.mac and hasattr(self.mac, "public") else None), "targets": self.targets_view(), "target": self.s.get("target") if self.s.get("target") in self.targets else next((k for k, v in self.targets.items() if v is self.mac), ""), "webrtc": "webrtc" in (getattr(self.engine, "sinks", None) or {}), "stream_out": self._safe(self.stream_out_view),
                     "director": self.director.status(), "why": list(getattr(self, "_why_recent", [])), "photo_every": self._photo_every({}), "smart_ok": self.picker is not None and bool(levels)}
 
     OPENING_NOTE_S = 30.0

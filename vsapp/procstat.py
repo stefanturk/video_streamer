@@ -59,11 +59,12 @@ class CpuMeter:
             out.append(p); todo.extend(kids.get(p, []))
         return out
 
-    def _by_cmdline(self, needle: str) -> List[int]:
-        hit = self._cmd_cache.get(needle)
+    def _cmdlines(self) -> Dict[int, bytes]:
+        """Every process's command line (NULs as spaces), read ONCE per 5 s however many jobs ask: each job used to scan them all."""
+        hit = getattr(self, "_cmd_all", None)
         if hit and self.clock() - hit[0] < 5:          # a restarted ffmpeg has a new pid: look again often
             return hit[1]
-        pids = []
+        out: Dict[int, bytes] = {}
         try:
             names = os.listdir(self.root)
         except OSError:
@@ -73,12 +74,15 @@ class CpuMeter:
                 continue
             try:
                 with open(os.path.join(self.root, n, "cmdline"), "rb") as fh:
-                    if needle.encode() in fh.read().replace(b"\0", b" "):
-                        pids.append(int(n))
+                    out[int(n)] = fh.read().replace(b"\0", b" ")
             except OSError:
                 pass
-        self._cmd_cache[needle] = (self.clock(), pids)
-        return pids
+        self._cmd_all = (self.clock(), out)
+        return out
+
+    def _by_cmdline(self, needle: str) -> List[int]:
+        key = needle.encode()
+        return [pid for pid, cmd in self._cmdlines().items() if key in cmd]
 
     def _total(self) -> Optional[Tuple[int, int]]:
         try:

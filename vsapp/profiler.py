@@ -110,7 +110,14 @@ def sample(secs: float = DEFAULT_SECS, interval: float = INTERVAL, thread_cpu: O
             while frame.f_back is not None and frame.f_code.co_name in ("<genexpr>", "<listcomp>", "<dictcomp>", "<setcomp>"):
                 frame = frame.f_back                                     # a comprehension is reported as the function that holds it
             code = frame.f_code
-            counts[name][(code.co_name, "%s:%d" % (os.path.basename(code.co_filename), frame.f_lineno))] += 1
+            via, f = "", frame
+            while f is not None:                                       # the nearest function of ours: who asked for this work
+                fn = f.f_code.co_filename
+                if os.sep + "vsapp" + os.sep in fn or os.sep + "vsswitch" + os.sep in fn or fn.endswith("test_profiler.py"):
+                    via = "%s %s:%d" % (f.f_code.co_name, os.path.basename(fn), f.f_lineno)
+                    break
+                f = f.f_back
+            counts[name][(code.co_name, "%s:%d" % (os.path.basename(code.co_filename), frame.f_lineno), via)] += 1
         if now_cpu is not None:
             last_cpu = now_cpu
     dt = time.monotonic() - t0
@@ -123,7 +130,7 @@ def sample(secs: float = DEFAULT_SECS, interval: float = INTERVAL, thread_cpu: O
                 by_name_cpu[native[tid]] = by_name_cpu.get(native[tid], 0.0) + (v - start_cpu[tid]) / dt * 100.0
     rows = []
     for name, c in on_cpu.items():
-        tops = [{"function": fn, "where": where, "pct": round(100.0 * k / c, 1)} for (fn, where), k in counts[name].most_common(top)]
+        tops = [{"function": fn, "where": where, "via": via, "pct": round(100.0 * k / c, 1)} for (fn, where, via), k in counts[name].most_common(top)]
         rows.append({"thread": name, "entry": entries.get(name, ""), "cpu_pct": round(by_name_cpu[name], 1) if name in by_name_cpu else None,
                      "samples_on_cpu": c, "top": tops})
     for name, v in by_name_cpu.items():                                         # a busy thread that never showed up in a sample

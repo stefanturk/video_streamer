@@ -17,6 +17,13 @@ def sleep_here(stop):
         time.sleep(0.01)
 
 
+def calls_the_library_here(stop):
+    import json
+    blob = {"a": list(range(300))}
+    while not stop.is_set():
+        json.loads(json.dumps(blob))
+
+
 class ProfilerTests(unittest.TestCase):
     def test_a_busy_thread_is_named_with_the_function_that_burns_and_a_sleeping_one_is_not_reported_busy(self):
         stop = threading.Event()
@@ -35,6 +42,17 @@ class ProfilerTests(unittest.TestCase):
         self.assertLess(by.get("sleeper", {"cpu_pct": 0})["cpu_pct"], 5)
         self.assertEqual("burner", r["threads"][0]["thread"])                      # busiest first
         self.assertGreater(r["samples"], 10)
+
+    def test_a_hot_spot_inside_the_standard_library_names_the_app_function_that_called_it(self):
+        stop = threading.Event()
+        a = threading.Thread(target=calls_the_library_here, args=(stop,), name="caller", daemon=True)
+        a.start()
+        try:
+            r = profiler.sample(secs=0.6, interval=0.01, thread_cpu=profiler.fake_thread_cpu({"caller": 1.0}))
+        finally:
+            stop.set()
+        top = {t["thread"]: t for t in r["threads"]}["caller"]["top"]
+        self.assertTrue(any(x["via"].startswith("calls_the_library_here") for x in top), top)
 
     def test_without_proc_the_cpu_numbers_are_none_and_nothing_raises(self):
         r = profiler.sample(secs=0.1, interval=0.01, thread_cpu=lambda: None)

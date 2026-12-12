@@ -18,6 +18,32 @@ def write_total(root, busy, idle):
     open(os.path.join(root, "stat"), "w").write(f"cpu  {busy} 0 0 {idle} 0 0 0 0 0 0\ncpu0 1 1 1 1\n")
 
 
+class CmdlineScanTests(unittest.TestCase):
+    def test_several_jobs_found_by_name_share_one_pass_over_the_processes(self):
+        # 2026-12-11: every job read every process's command line every 5 s (the health sampler was 5% of a core on the Pi)
+        root = tempfile.mkdtemp(); NAMES = ("ffmpeg a", "ffmpeg b", "mediamtx x", "run.py y")
+        try:
+            for i, c in enumerate(NAMES):
+                write_proc(root, 10 + i, 1, 0, 0, c)
+            write_total(root, 0, 0)
+            m = CpuMeter(root, clock=lambda: 100.0, hz=100)
+            opened = []
+            real = open
+            import builtins
+            def counting(path, *a, **k):
+                if str(path).endswith("cmdline"):
+                    opened.append(path)
+                return real(path, *a, **k)
+            builtins.open = counting
+            try:
+                m.measure({}, by_cmdline={"a": "ffmpeg a", "b": "ffmpeg b", "c": "mediamtx", "d": "run.py"})
+            finally:
+                builtins.open = real
+            self.assertEqual(len(NAMES), len(opened))                  # one read per process, not one per process per job
+        finally:
+            shutil.rmtree(root)
+
+
 class CpuMeterTests(unittest.TestCase):
     def setUp(self):
         self.root = tempfile.mkdtemp(); self.addCleanup(shutil.rmtree, self.root)

@@ -1359,7 +1359,7 @@ function fillSheet(html){
   sh.dataset.title = title;
   sh.innerHTML = `<div class="sbody">${html}</div><div class="sfoot"></div>`;
   const body = sh.querySelector(".sbody"), foot = sh.querySelector(".sfoot");
-  const done = [...body.querySelectorAll("button")].reverse().find(b => /^(Done|Cancel|Close)$/.test(b.textContent.trim()));
+  const done = [...body.querySelectorAll("button")].reverse().find(b => /^(Done|Cancel|Close|Keep them)$/.test(b.textContent.trim()));
   const row = done && (done.closest(".row") || done);
   if (row) foot.appendChild(row); else foot.remove();
   if (same && top) {

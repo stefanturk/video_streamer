@@ -1070,6 +1070,7 @@ class EffectsLiveInSettingsTests(unittest.TestCase):
 
     def test_a_redraw_or_close_parks_the_rows_first_so_the_page_does_not_throw_them_away(self):
         self.assertIn("function fillSheet(html){\n  parkFx();", self.src)
+        self.assertIn("Done|Cancel|Close|Keep them", self.src)                          # 2026-12-12: the two "Keep them / Delete" confirms are pinned like the rest
         self.assertIn("function closeSheet(){ parkFx();", self.src)
 
 

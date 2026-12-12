@@ -61,9 +61,14 @@ def stream_cmd(ffmpeg: str, device: str, target: str, snap: str, latency_ms: int
             ["-f", "mpegts", f"srt://{target}?mode=caller&latency={latency_ms}&pkt_size=1316"] + _snap(snap))
 
 
-def record_cmd(ffmpeg: str, device: str, path: str, snap: str) -> List[str]:
-    """This Mac's own recording: fragmented, so a crash or a pulled plug still leaves a playable file."""
-    return (_input(ffmpeg, device) + ["-map", "0:v"] + _encode() +
+def record_cmd(ffmpeg: str, device: str, path: str, snap: str, audio: bool = True) -> List[str]:
+    """This Mac's own recording: fragmented, so a crash or a pulled plug still leaves a playable file. With the Mac's own sound (2026-12-11) so it can
+    be lined up with the other cameras later; `audio=False` is the picture alone (the microphone was refused)."""
+    if not audio:
+        return (_input(ffmpeg, device) + ["-map", "0:v"] + _encode() +
+                ["-f", "mov", "-movflags", "frag_keyframe+empty_moov", path] + _snap(snap))
+    cmd = _input(ffmpeg, device + ":default")
+    return (cmd + ["-map", "0:v", "-map", "0:a"] + _encode() + ["-c:a", "aac", "-b:a", "128k", "-ar", "48000"] +
             ["-f", "mov", "-movflags", "frag_keyframe+empty_moov", path] + _snap(snap))
 
 
@@ -139,8 +144,11 @@ class MacCamera:
         self.snap_every = 0
         self.last_ok = 0.0
         self.error = ""
+        self.rec_audio, self.rec_at, self.audio_ok = True, 0.0, True       # sound in the recording; off for good if the microphone is refused
 
     # --- what we are doing now -----------------------------------------------------------------------------------------------
+    AUDIO_TRY_S = 8.0
+
     @staticmethod
     def _alive(p) -> bool:
         return p is not None and p.poll() is None
@@ -149,7 +157,7 @@ class MacCamera:
         streaming = self._alive(self.stream_p)
         return {"id": self.id, "model": self.model, "app": "Mac camera", "battery_pct": self.battery(), "recording": self._alive(self.rec_p),
                 "streaming": streaming, "stream_ok": streaming, "follows_record": True, "camera": True, "error": self.error or None,
-                "stream_size": "1080p", "files": []}
+                "stream_size": "1080p", "files": [], "audio": self.audio_ok}
 
     def tick(self) -> Optional[dict]:
         """One round: tell the show what we are doing, do what it wants. Returns its reply (None when it cannot be reached)."""
@@ -182,9 +190,12 @@ class MacCamera:
         elif not stream:
             self._stop_stream()
         if record and not self._alive(self.rec_p):
+            if self.rec_p is not None and self.rec_audio and self.now() - self.rec_at < self.AUDIO_TRY_S:
+                self.audio_ok = False                  # it ended almost at once with sound: the microphone is refused, so the picture alone
             os.makedirs(self.rec_dir, exist_ok=True)
             self.rec_path = os.path.join(self.rec_dir, time.strftime("Mac camera %Y-%m-%d %H.%M.%S", time.localtime(self.now())) + ".mov")
-            self.rec_p = self._start(record_cmd(self.ffmpeg, self.device, self.rec_path, self.snap))
+            self.rec_audio, self.rec_at = self.audio_ok, self.now()
+            self.rec_p = self._start(record_cmd(self.ffmpeg, self.device, self.rec_path, self.snap, audio=self.audio_ok))
         elif not record:
             self._stop_rec()
 

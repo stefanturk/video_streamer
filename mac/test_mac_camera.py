@@ -116,6 +116,31 @@ class CameraTests(unittest.TestCase):
         self.assertEqual(c[c.index("-i") + 1], "0"); self.assertIn("1920x1080", c)
 
 
+class AudioTests(CameraTests):
+    """2026-12-11 (the owner): the Mac's own recording carries the Mac's sound too, to line it up with the other cameras later."""
+    def test_the_recording_has_a_sound_track_and_the_picture_to_the_show_does_not(self):
+        self.reply.update(record=True, stream=True); self.cam.tick()
+        rec = [p.cmd for p in self.procs if "mov" in p.cmd][0]; stream = [p.cmd for p in self.procs if "mpegts" in p.cmd][0]
+        self.assertEqual("0:default", rec[rec.index("-i") + 1]); self.assertIn("aac", rec)
+        self.assertEqual("0", stream[stream.index("-i") + 1]); self.assertNotIn("aac", stream)
+        self.assertIn("0:a", rec)                                                    # mapped, not dropped
+
+    def test_a_recording_that_dies_at_once_with_sound_is_started_again_without_sound_so_the_picture_is_never_lost(self):
+        self.reply.update(record=True); self.cam.tick()
+        first = self.procs[0]; self.assertIn("aac", first.cmd)
+        first.alive = False; self.t[0] += 2                                          # the microphone was refused: it ended in 2 s
+        self.cam.tick()
+        second = self.procs[1]
+        self.assertNotIn("aac", second.cmd); self.assertEqual("0", second.cmd[second.cmd.index("-i") + 1])
+        self.assertFalse(self.cam.report().get("audio", True))
+
+    def test_a_recording_that_ran_a_while_is_restarted_with_sound_again(self):
+        self.reply.update(record=True); self.cam.tick()
+        self.procs[0].alive = False; self.t[0] += 60                                 # a long take that ended for another reason
+        self.cam.tick()
+        self.assertIn("aac", self.procs[1].cmd)
+
+
 class LeftoverTests(unittest.TestCase):
     """2026-12-08: the Mac's camera light stayed on after the app was closed: a snapshot-watcher ffmpeg outlived its parent (1.5 h)."""
     def test_every_camera_process_gets_a_reaper_that_ends_it_when_this_app_is_gone(self):

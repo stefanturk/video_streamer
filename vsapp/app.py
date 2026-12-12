@@ -9,6 +9,7 @@ import random
 import re
 import secrets
 import shutil
+import ipaddress
 import socket
 import subprocess
 import threading
@@ -33,6 +34,7 @@ from .collect import Collector
 from .trash import Trash
 from vsswitch.durable import write_atomic
 from .maclink import MacLink
+from . import maclink as maclink_mod
 from .brain import AutoDim, SilenceDetector, SmartPicker
 from .director import MODES as CONTROLS, Director
 from .engine import OUTPUTS
@@ -264,6 +266,8 @@ class App:
         self.collector.paused = bool(self.s.get("copy_paused"))
         self._meter = cw_mod.Meter(lambda: self.now())          # bytes the Mac says landed: the stall watch (2026-12-12)
         self._watch_wanted = False
+        self._speedtest: Optional[dict] = None                  # the last "Test copy speed" result (2026-12-12)
+        self._speedtest_running = False
         self._drive_shows: list = []                           # the recording drive's show names, kept by refresh_activity (the gate must not read the drive)
         self._send_yield = threading.Event()                   # a prioritized set is waiting: the running send stops after the file it is on
         self._clear_told: Dict[tuple, float] = {}  # (phone, file id) -> when the phone was last asked to clear that copied file
@@ -2252,12 +2256,63 @@ class App:
                     if len(held_on_air) > 1:
                         line = f"Waiting for {', '.join(held_on_air)}: they are on air · put another camera or the Logo on air, then they copy"
         return {"state": state, "line": line, "hint": why if stalled and why else self._wifi_hint(n, ready, link, rate=rate, trying=trying), "files_left": n, "left_gb": gb,
+                "speedtest": self._speedtest_view(ph_left + pi_left), "testing": bool(self._speedtest_running),
                 "stalled": bool(stalled), "why": why, "why_code": why_code, "retry_in_s": round(retry_in) if retry_in is not None else None,
                 "can_retry": bool(stalled or retry_in is not None), "rate_bps": round(rate) if rate else 0,
                 "eta_s": round(eta) if eta else 0,
                 "next": [{k: x[k] for k in ("from", "to", "source", "name") if k in x} | {"size_gb": round(x["size"] / 1e9, 2),
                           "note": "phone not connected" if x.get("away") else ""} for x in (ph + pi)[:10]],
                 "paused": bool(self.collector.paused)}
+
+    def copy_speed_test(self, mb: int = 32) -> dict:
+        """The "Test copy speed" button (2026-12-12): send a throwaway body to the Mac and measure Mbit/s, round trip and loss, and say whether the
+        Pi reached it over a cable or Wi-Fi. Never during a show or a copy (it would only compete with them)."""
+        with self.lock:
+            if self.s["show"]:
+                raise ValueError("a show is on: test the copy speed after Stop show")
+            if self._send.get("running") or self._speedtest_running:
+                raise ValueError("a copy or a test is running: try again when it is done")
+            link = self.targets.get("mac")
+            if link is None or not link.ready():
+                raise ValueError("no Mac helper is ready: start it on the Mac first")
+            self._speedtest_running = True
+            self.changed.notify_all()
+        def run():
+            try:
+                r = sender_mod.speed_test(lambda: link.base, link.key, mb=mb)
+            except Exception as e:                               # a test must never break the app
+                r = {"ok": False, "mbit_s": 0.0, "error": str(e)[:120]}
+            r["at"] = self.now(); r["via"] = self._via(link)
+            with self.lock:
+                self._speedtest, self._speedtest_running = r, False
+                self.changed.notify_all()
+            self.log("copy_speed_test", **{k: v for k, v in r.items() if k != "at"})
+        threading.Thread(target=run, daemon=True, name="speed-test").start()
+        return {"started": True}
+
+    def _via(self, link) -> str:
+        """"cable" when the Mac is reached at an address on one of this computer's wired networks, else "wifi"."""
+        m = re.match(r"https?://([^/:]+)", str(getattr(link, "base", "")))
+        try:
+            a = ipaddress.ip_address(m.group(1)) if m else None
+        except ValueError:
+            a = None
+        nets = (getattr(link, "nets", None) or maclink_mod.local_nets)()
+        return "cable" if a is not None and any(i.startswith(maclink_mod.WIRED) and a in n.network for i, n in nets) else "wifi"
+
+    def _speedtest_view(self, left_bytes: int) -> Optional[dict]:
+        r = self._speedtest
+        if not r or not r.get("ok") or self.now() - r.get("at", 0) > 1800:
+            return None
+        bps = r["mbit_s"] * 1e6 / 8 * 0.8                         # a real copy gets about 80% of what a bare test does
+        how = "Cable" if r.get("via") == "cable" else "Wi-Fi"
+        line = f"{how} · {r['mbit_s']:g} Mbit/s"
+        if r.get("rtt_ms") is not None:
+            line += f" · {r['rtt_ms']} ms" + (f" · {r['loss_pct']}% lost" if r.get("loss_pct") else "")
+        if left_bytes > 1e7 and bps > 0:
+            mins = max(1, round(left_bytes / bps / 60))
+            line += f" · what is left ({round(left_bytes / 1e9, 1)} GB) takes about {mins} min"
+        return {"mbit_s": r["mbit_s"], "rtt_ms": r.get("rtt_ms"), "loss_pct": r.get("loss_pct", 0), "via": r.get("via"), "line": line}
 
     def _retry_in_s(self) -> Optional[float]:
         """Seconds until the soonest file that failed is tried again (its back-off), or None when none is waiting."""
@@ -2959,7 +3014,8 @@ class App:
                 r = sender_mod.send_show(folder, base, key, secret, delete_after=bool(delete_after), progress=progress, cancelled=stop_when,
                                          extras=extras, skip=skip, _before_piece=self._piece_sent,
                                          between=(self._send_yield.is_set if auto else None),
-                                         base_fn=lambda: getattr(link, "base", base), on_fail=getattr(link, "failover", None))       # 2026-12-12: the Mac's address is asked for on every call
+                                         base_fn=lambda: getattr(link, "base", base), on_fail=getattr(link, "failover", None),
+                                         on_file=lambda s: self.log("send_file", show=show, **s))      # 2026-12-12: MB/s and where the time went, per file       # 2026-12-12: the Mac's address is asked for on every call
                 out = {"verified": r.verified, "failed": [list(f) for f in r.failed], "deleted": r.deleted, "cancelled": r.cancelled}
                 bo = getattr(self, "_send_backoff", {})
                 self._send_backoff = bo

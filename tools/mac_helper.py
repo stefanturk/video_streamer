@@ -30,6 +30,7 @@ CHUNK = 1 << 20
 EXPIRE_S = 7 * 86400          # an announced upload nobody has touched for a week lets go of its reserved space and its part file
 DONE_KEEP_S = 90 * 86400      # a phone may ask "was it received?" long after the Pi has acknowledged it
 _RAMFS = {"tmpfs", "ramfs", "devtmpfs"}
+MAX_SPEEDTEST = 128 << 20     # the Pi's speed test sends at most this much in one go (it is thrown away)
 MAX_PUT = 256 << 20           # one PUT carries at most this much (the phone sends 16-64 MB pieces)
 SAFE = re.compile(r"[^A-Za-z0-9._-]")
 
@@ -705,6 +706,21 @@ def make_handler(helper: Helper):
 
         def do_POST(self):
             path = urlparse(self.path).path
+            if path == "/speedtest" and self._key_ok():                           # 2026-12-12: swallow a body and say how long it took
+                try:
+                    n = int(self.headers.get("Content-Length") or -1)
+                except ValueError:
+                    n = -1
+                if n < 0 or n > MAX_SPEEDTEST:
+                    self.close_connection = True
+                    return self._send(400, {"error": "bad size"})
+                t0, left = time.monotonic(), n
+                while left > 0:
+                    blk = self.rfile.read(min(CHUNK, left))
+                    if not blk:
+                        break
+                    left -= len(blk)
+                return self._send(200, {"bytes": n - left, "s": round(time.monotonic() - t0, 4)})
             if not self._key_ok() or path not in ("/announce", "/ack", "/have"):
                 return self._send(404, {"error": "not found"})
             try:
@@ -771,6 +787,7 @@ def make_handler(helper: Helper):
                 if offset > have:
                     return self._refuse(409, {"error": "gap"}, {"X-Received": have})
                 helper.busy_until = time.time() + 30
+                t_body = time.monotonic()                                    # how long reading the body and writing it takes (2026-12-12)
                 os.makedirs(os.path.dirname(helper.part_path(t)), exist_ok=True)
                 helper.hasher_at(t, offset)                                  # rebuilt from the part if we were restarted
                 try:
@@ -792,10 +809,13 @@ def make_handler(helper: Helper):
                     self.close_connection = True
                     return self._send(400, {"error": "short body"}, {"X-Received": helper.part_size(t)})
                 got = helper.part_size(t)
+                body_s = round(time.monotonic() - t_body, 4)
                 if got == a["size"]:
+                    t_check = time.monotonic()
                     code, msg = helper.finish(t, self.headers.get("X-Sha256", ""))
-                    return self._send(code, {"state": msg}, {"X-Received": got if code in (200, 503) else 0})
-                return self._send(200, {"state": "partial"}, {"X-Received": got})
+                    return self._send(code, {"state": msg}, {"X-Received": got if code in (200, 503) else 0, "X-Body-S": body_s,
+                                                              "X-Verify-S": round(time.monotonic() - t_check, 4)})
+                return self._send(200, {"state": "partial"}, {"X-Received": got, "X-Body-S": body_s})
             finally:
                 lock.release()
     return H

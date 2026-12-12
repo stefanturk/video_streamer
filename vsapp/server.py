@@ -651,6 +651,11 @@ def make_handler(app):
                     app.stop_collect()
                 elif path == "/api/copy/pause":                        # Pause / Resume all copying (it runs by itself otherwise)
                     app.pause_copy(body.get("on") is True)
+                elif path == "/api/copy/speedtest":                    # the Test copy speed button: runs by itself, the answer rides the activity line
+                    try:
+                        app.copy_speed_test()
+                    except ValueError as e:
+                        return self._send(400, {"error": str(e)})
                 elif path == "/api/copy/retry":                        # Retry now: files waiting out a back-off are tried at the next look (2026-12-12)
                     app.retry_copy_now()
                 elif path == "/api/angle/stop_sharing":                # Stop sharing: a shared screen leaves the show and its page ends the capture

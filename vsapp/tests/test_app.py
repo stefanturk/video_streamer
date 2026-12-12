@@ -1160,6 +1160,37 @@ class AppTests(unittest.TestCase):
         self.assertEqual("", line("5 GHz", 3e6))                          # already on 5 GHz: nothing to suggest
         self.assertEqual("", line("2.4 GHz", 12e6))                       # copies are fast: say nothing
 
+    def test_the_copy_speed_test_measures_the_link_remembers_it_and_says_cable_or_wifi_and_how_long_a_copy_would_take(self):
+        """2026-12-12: compare Wi-Fi with the cable without a real copy; the Files card says what the rest would take."""
+        self._auto_setup(archive=True)
+        link = self.app.targets["mac"]; link.ready = lambda: True
+        link.nets = lambda: [("eth0", __import__("ipaddress").ip_interface("127.0.0.1/8"))]                    # this "network" is the wired one
+        link.reachable = lambda: True
+        self.app.copy_speed_test(mb=2)
+        for _ in range(100):
+            if self.app._speedtest and not self.app._speedtest_running: break
+            time.sleep(0.1)
+        r = self.app._speedtest
+        self.assertTrue(r["ok"]); self.assertEqual("cable", r["via"]); self.assertGreater(r["mbit_s"], 0)
+        ev = [x for x in (json.loads(l) for l in open(self.app.log_path)) if x["ev"] == "copy_speed_test"]
+        self.assertEqual(1, len(ev)); self.assertEqual("cable", ev[0]["via"])
+        a = self.app._activity_view()
+        self.assertIn("Cable", a["speedtest"]["line"]); self.assertIn("Mbit/s", a["speedtest"]["line"])
+        link.nets = lambda: [("wlan0", __import__("ipaddress").ip_interface("10.9.9.0/24"))]
+        self.app.copy_speed_test(mb=2)
+        for _ in range(100):
+            if not self.app._speedtest_running: break
+            time.sleep(0.1)
+        self.assertEqual("wifi", self.app._speedtest["via"]); self.assertIn("Wi-Fi", self.app._activity_view()["speedtest"]["line"])
+
+    def test_the_speed_test_waits_for_the_show_to_end_and_for_a_running_copy(self):
+        self._auto_setup(archive=True)
+        link = self.app.targets["mac"]; link.ready = lambda: True
+        self.app._send = {"running": True}
+        with self.assertRaises(ValueError): self.app.copy_speed_test(mb=1)
+        self.app._send = {"running": False}; self.app.start_show()
+        with self.assertRaises(ValueError): self.app.copy_speed_test(mb=1)
+
     def test_a_slow_copy_on_5_ghz_wifi_says_so_plainly_after_half_a_minute_and_how_much_faster_a_cable_would_be(self):
         """2026-12-12: the Mac was on a congested 5 GHz channel, the copy crawled at 0.3 MB/s, and nothing said anything (the old hint wanted 2.4 GHz)."""
         link = self._watch_setup()
@@ -1210,6 +1241,16 @@ class AppTests(unittest.TestCase):
         self.app.refresh_activity()
         a = self.app.state()["activity"]
         self.assertEqual(("done", 0), (a["state"], a["files_left"])); self.assertIn("Computer", a["line"]); self.assertNotIn("2TB", a["line"])
+
+    def test_each_file_sent_to_the_mac_leaves_a_log_line_with_its_speed_and_where_the_time_went(self):
+        """2026-12-12: one cabled run must say whether the limit is the wire, the hash, the pieces or the Mac's disk."""
+        self._auto_setup(archive=True)
+        self.assertTrue(self.app.auto_send_tick()); self._wait_send()
+        lines = [x for x in (json.loads(l) for l in open(self.app.log_path)) if x["ev"] == "send_file"]
+        self.assertTrue(lines)
+        l = lines[0]
+        for k in ("show", "file", "size", "mbps", "hash_s", "read_s", "send_s", "body_s", "verify_s", "total_s", "pieces"):
+            self.assertIn(k, l)
 
     def test_a_show_card_groups_its_video_and_audio_and_says_where_each_copy_is(self):
         show = self._auto_setup(archive=True)

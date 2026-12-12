@@ -11,6 +11,8 @@ import http.client
 import json
 import os
 import re
+import subprocess
+import sys
 import time
 import urllib.parse
 from dataclasses import dataclass, field
@@ -20,6 +22,52 @@ PIECE = 8 << 20                 # bytes per PUT, like the phones (the helper tak
 MANIFEST = "vs-manifest.json"
 SKIP_NAMES = {".DS_Store", ".fseventsd", ".Spotlight-V100", ".Trashes", "Thumbs.db"}
 SAFE = re.compile(r"[^A-Za-z0-9._-]")
+
+
+def lower_priority() -> None:
+    """The thread that sends a show to the Mac works at the lowest ordinary CPU and disk priority (Linux, the Pi): a live show is never
+    slowed by a copy (2026-12-12). A system that will not (or is not Linux) simply carries on."""
+    if not sys.platform.startswith("linux"):
+        return
+    try:
+        import threading
+        tid = threading.get_native_id()
+        os.setpriority(os.PRIO_PROCESS, tid, 19)
+        subprocess.run(["ionice", "-c2", "-n7", "-p", str(tid)], capture_output=True, timeout=5)
+    except Exception:
+        pass
+
+
+def speed_test(base_fn: Callable[[], str], key: str, mb: int = 32, piece: int = 4 << 20, pings: int = 6, stall_s: float = 20.0) -> dict:
+    """How fast is the link to the Mac right now? A few tiny status calls (round trip, and how many are lost), then `mb` MB of a throwaway
+    body the helper swallows (nothing is written). {ok, mbit_s, rtt_ms, loss_pct, bytes, seconds, error}. Never raises (2026-12-12)."""
+    link = _Link(base_fn(), key, base_fn=base_fn, stall_s=stall_s)
+    rtts, lost = [], 0
+    for _ in range(max(1, pings)):
+        t0 = time.monotonic()
+        try:
+            link.call("GET", "/status"); rtts.append(time.monotonic() - t0)
+        except (OSError, http.client.HTTPException):
+            lost += 1
+        time.sleep(0.05)
+    out = {"ok": False, "mbit_s": 0.0, "rtt_ms": round(sorted(rtts)[len(rtts) // 2] * 1000) if rtts else None,
+           "loss_pct": round(100 * lost / max(1, pings)), "bytes": 0, "seconds": 0.0, "error": ""}
+    if not rtts:
+        out["error"] = "the Mac is not answering"
+        return out
+    body, sent, t_all = b"\0" * piece, 0, time.monotonic()
+    try:
+        while sent < mb * (1 << 20):
+            st, _, _ = link.call("POST", "/speedtest", body, {"Content-Type": "application/octet-stream"})
+            if st != 200:
+                out["error"] = f"the helper refused the test ({st})"
+                break
+            sent += len(body)
+    except (OSError, http.client.HTTPException) as e:
+        out["error"] = f"the link stopped during the test: {e}"
+    secs = time.monotonic() - t_all
+    out.update(bytes=sent, seconds=round(secs, 2), mbit_s=round(sent * 8 / 1e6 / max(secs, 1e-6), 1), ok=bool(sent) and not out["error"])
+    return out
 
 
 class SenderError(Exception):
@@ -33,6 +81,7 @@ class Result:
     deleted: List[str] = field(default_factory=list)        # names removed from this drive (only ever verified ones)
     cancelled: bool = False
     failed_rels: List[str] = field(default_factory=list)    # the rel of each failed file (so a retry can back off per file)
+    stats: Dict[str, dict] = field(default_factory=dict)    # file name -> where its time went (see send_file); only files that were really sent
     sent: Dict[str, list] = field(default_factory=dict)     # rel -> [size, mtime] of each verified file as it was sent (to skip it next time)
 
 
@@ -114,7 +163,7 @@ def _try(fn, retries: int, wait: float, what: str, on_fail: Optional[Callable[[]
 
 def send_file(link: _Link, token: str, pid: str, fid: int, name: str, path: str, size: int, sha: str, piece: int = PIECE,
               cancelled: Callable[[], bool] = lambda: False, before_piece: Optional[Callable] = None, retries: int = 5, wait: float = 2.0,
-              on_fail: Optional[Callable[[], None]] = None) -> str:
+              on_fail: Optional[Callable[[], None]] = None, stats: Optional[dict] = None) -> str:
     """One file to the helper. Returns 'verified', or 'cancelled'. Raises SenderError with a plain reason."""
     def announce():
         body = json.dumps({"token": token, "pid": pid, "id": fid, "name": name, "size": size, "sha": sha}).encode()
@@ -149,15 +198,27 @@ def send_file(link: _Link, token: str, pid: str, fid: int, name: str, path: str,
                 raise SenderError("the file changed while it was being sent")
             if before_piece:
                 before_piece(path, got)
+            t_read = time.monotonic()
             fh.seek(got)
             data = fh.read(min(piece, size - got))
+            if stats is not None:
+                stats["read_s"] = stats.get("read_s", 0.0) + (time.monotonic() - t_read)
             if not data:
                 raise SenderError("the file is shorter than it was")
             last = got + len(data) == size
             hdrs = {"Content-Type": "application/octet-stream"}
             if last:
                 hdrs["X-Sha256"] = sha
+            t_put = time.monotonic()
             st, hd, _ = _try(lambda: link.call("PUT", f"/put/{token}?offset={got}", data, hdrs), retries, wait, "the helper stopped answering", on_fail)
+            if stats is not None:
+                stats["send_s"] = stats.get("send_s", 0.0) + (time.monotonic() - t_put)      # includes the helper's own write and check
+                stats["pieces"] = stats.get("pieces", 0) + 1
+                for k, h in (("body_s", "x-body-s"), ("verify_s", "x-verify-s")):
+                    try:
+                        stats[k] = stats.get(k, 0.0) + float(hd.get(h) or 0.0)
+                    except ValueError:
+                        pass
             if st == 200:
                 got = int(hd.get("x-received", got + len(data)) or got + len(data))
                 if last and got >= size:
@@ -185,10 +246,12 @@ def send_show(show_dir: str, base: str, key: str, secret: str, delete_after: boo
               retries: int = 5, wait: float = 2.0, _before_piece: Optional[Callable] = None,
               extras: Optional[Dict[str, str]] = None, skip: Optional[Dict[str, list]] = None, filing_wait_s: float = FILING_WAIT_S,
               between: Optional[Callable[[], bool]] = None, base_fn: Optional[Callable[[], str]] = None,
-              on_fail: Optional[Callable[[], None]] = None, stall_s: Optional[float] = None) -> Result:
+              on_fail: Optional[Callable[[], None]] = None, stall_s: Optional[float] = None,
+              on_file: Optional[Callable[[dict], None]] = None) -> Result:
     """Send every finished file of a show folder, one file at a time. Files go to the helper under the show's folder name.
     `extras` {rel: path}: files that live elsewhere but belong to this show (its phones' 4K as "Phones/<phone>/<name>").
     `skip` {rel: [size, mtime]}: files already sent as they are now (a Result.sent from before) are not sent again."""
+    lower_priority()                                                            # the sending thread only: nothing else of the app is touched
     res = Result()
     show = os.path.basename(os.path.normpath(show_dir))
     link = _Link(base, key, base_fn=base_fn, stall_s=stall_s)
@@ -220,12 +283,15 @@ def send_show(show_dir: str, base: str, key: str, secret: str, delete_after: boo
             size = os.path.getsize(path)
             if size <= 0:
                 res.failed.append((name, "empty file: nothing to send")); res.failed_rels.append(rel); continue
+            t_all = time.monotonic()
             sha = _sha(path)
+            hash_s = time.monotonic() - t_all
             token = token_for(secret, show, rel, size, sha)
             if progress:
                 progress(name, idx, len(order))
+            fstats: dict = {}
             out = send_file(link, token, show, idx, name, path, size, sha, piece=piece, cancelled=cancelled, before_piece=_before_piece,
-                            retries=retries, wait=wait, on_fail=on_fail)
+                            retries=retries, wait=wait, on_fail=on_fail, stats=fstats)
         except (SenderError, OSError) as e:
             res.failed.append((name, str(e))); res.failed_rels.append(rel)
             continue
@@ -233,6 +299,17 @@ def send_show(show_dir: str, base: str, key: str, secret: str, delete_after: boo
             res.cancelled = True
             break
         res.verified.append(name)
+        total_s = time.monotonic() - t_all
+        if fstats.get("pieces"):                                    # 2026-12-12: where the time went, so one cabled run says what the limit is
+            st_ = {"file": name, "size": size, "pieces": fstats["pieces"], "hash_s": round(hash_s, 3), "read_s": round(fstats.get("read_s", 0.0), 3),
+                   "send_s": round(fstats.get("send_s", 0.0), 3), "body_s": round(fstats.get("body_s", 0.0), 3),
+                   "verify_s": round(fstats.get("verify_s", 0.0), 3), "total_s": round(total_s, 3), "mbps": round(size / max(total_s, 1e-6) / 1e6, 2)}
+            res.stats[name] = st_
+            if on_file is not None:
+                try:
+                    on_file(st_)
+                except Exception:
+                    pass
         # Is THIS file on the archive (the 2TB) right now? Asked per file, after it is verified: the 2TB can be unplugged mid-send and the
         # Mac-disk helper take the same port within seconds (2026-11-24 review). A changed helper run (X-Boot) clears nothing more.
         on_archive, label = False, ""

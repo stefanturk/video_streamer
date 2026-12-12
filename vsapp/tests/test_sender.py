@@ -167,6 +167,56 @@ class SenderTests(unittest.TestCase):
         sender.send_show(self.show, self.base, self.h.key, secret="s3cret", piece=512 * 1024, base_fn=base_fn)
         self.assertGreater(len(seen), 8)
 
+    # --- 2026-12-12: make the copy measurable: where does the time go (read / hash / send / the helper's write / its check)? --------------
+    def test_every_file_reports_its_speed_and_where_its_time_went(self):
+        got = []
+        r = self._send(on_file=got.append)
+        by = {s["file"]: s for s in got}
+        front = by["The_Band_Video__Front.ts"]
+        self.assertEqual(len(DATA) * 2, front["size"]); self.assertEqual(4, front["pieces"])
+        for k in ("read_s", "hash_s", "send_s", "body_s", "verify_s", "total_s", "mbps"):
+            self.assertIn(k, front); self.assertGreaterEqual(front[k], 0.0)
+        self.assertGreater(front["mbps"], 0); self.assertGreaterEqual(front["total_s"], front["send_s"])
+        self.assertGreater(front["body_s"], 0)                                                   # the helper said how long writing the pieces took
+        self.assertEqual(sorted(by), sorted(r.stats))                                              # and the result keeps them too (by file)
+
+    def test_a_file_that_is_skipped_has_no_speed_line(self):
+        first = self._send()
+        got = []
+        self._send(skip=first.sent, on_file=got.append)
+        self.assertEqual([], got)                                                                   # nothing was sent again: nothing to report
+
+    def test_the_sending_thread_runs_at_the_lowest_ordinary_priority_so_a_live_show_is_never_slowed(self):
+        calls = []
+        real_set, real_run = getattr(os, "setpriority", None), sender.subprocess.run
+        os.setpriority = lambda which, who, prio: calls.append(("nice", which, who, prio))
+        sender.subprocess.run = lambda cmd, **kw: calls.append(("run", cmd))
+        self.addCleanup(lambda: (setattr(os, "setpriority", real_set) if real_set else delattr(os, "setpriority"), setattr(sender.subprocess, "run", real_run)))
+        sender.lower_priority()
+        kinds = [c[0] for c in calls]
+        if sys.platform.startswith("linux"):
+            self.assertEqual(["nice", "run"], kinds)
+            self.assertEqual(19, calls[0][3]); self.assertEqual(["ionice", "-c2", "-n7", "-p"], calls[1][1][:4])
+        else:
+            self.assertEqual([], calls)                                                   # only the Pi's Linux has per-thread priorities
+
+    def test_a_system_that_refuses_to_lower_the_priority_just_carries_on(self):
+        def boom(*a, **k): raise OSError("no")
+        real_set, real_run = getattr(os, "setpriority", None), sender.subprocess.run
+        os.setpriority = boom; sender.subprocess.run = boom
+        self.addCleanup(lambda: (setattr(os, "setpriority", real_set) if real_set else delattr(os, "setpriority"), setattr(sender.subprocess, "run", real_run)))
+        sender.lower_priority()                                                             # no exception
+
+    def test_the_speed_test_sends_a_throwaway_body_and_reports_speed_round_trip_and_loss(self):
+        r = sender.speed_test(lambda: self.base, self.h.key, mb=4, piece=1 << 20, pings=4)
+        self.assertTrue(r["ok"]); self.assertEqual(4 << 20, r["bytes"])
+        self.assertGreater(r["mbit_s"], 0); self.assertGreaterEqual(r["rtt_ms"], 0); self.assertEqual(0, r["loss_pct"])
+        self.assertEqual(0, self.h.status()["rx_bytes"])                                      # nothing was kept or counted as a copy
+
+    def test_a_speed_test_to_a_helper_that_is_away_says_so_and_does_not_raise(self):
+        r = sender.speed_test(lambda: "http://127.0.0.1:1", "k", mb=2, piece=1 << 20, pings=3, stall_s=1.0)
+        self.assertFalse(r["ok"]); self.assertEqual(100, r["loss_pct"]); self.assertTrue(r["error"])
+
     def test_the_mac_vanishing_between_pieces_and_coming_back_carries_on_and_the_file_arrives_whole(self):
         import threading, time as _t
         port = self.srv.server_address[1]; state = {"n": 0}

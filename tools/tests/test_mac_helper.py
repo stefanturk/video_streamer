@@ -704,6 +704,32 @@ class BytesLandedTests(HelperTests):
         self.assertEqual(25.0, self.h.status()["rx_idle_s"])
 
 
+class TimingHeadersTests(HelperTests):
+    """2026-12-12: the helper says how long it took to write each piece and, on the last one, to check and file the whole file."""
+
+    def test_a_piece_answers_with_how_long_the_write_took_and_the_last_one_with_the_check(self):
+        self.assertEqual(200, self.announce())
+        c = http.client.HTTPConnection("127.0.0.1", self.port)
+        c.request("PUT", f"/put/{TOKEN}?offset=0", DATA[:500000]); r = c.getresponse(); r.read()
+        self.assertIsNotNone(r.getheader("X-Body-S")); self.assertIsNone(r.getheader("X-Verify-S"))
+        c.request("PUT", f"/put/{TOKEN}?offset=500000", DATA[500000:], {"X-Sha256": hashlib.sha256(DATA).hexdigest()}); r = c.getresponse(); r.read()
+        self.assertEqual(200, r.status); self.assertGreaterEqual(float(r.getheader("X-Body-S")), 0.0); self.assertGreaterEqual(float(r.getheader("X-Verify-S")), 0.0)
+
+
+class SpeedTestTests(HelperTests):
+    """2026-12-12: /speedtest takes a body and throws it away (nothing is written or counted as a copy), so the Pi can measure the link."""
+
+    def test_it_swallows_the_body_writes_nothing_and_says_how_long_it_took(self):
+        before = os.listdir(self.root)
+        code, data, _ = self.req("POST", "/speedtest", b"x" * 2_000_000, {"X-Helper-Key": self.h.key, "Content-Type": "application/octet-stream"})
+        self.assertEqual(200, code); self.assertEqual(2_000_000, json.loads(data)["bytes"])
+        self.assertEqual(before, os.listdir(self.root)); self.assertEqual(0, self.h.status()["rx_bytes"])
+
+    def test_it_needs_the_key_and_refuses_a_huge_body(self):
+        self.assertEqual(404, self.req("POST", "/speedtest", b"x" * 10)[0])
+        self.assertEqual(400, self.req("POST", "/speedtest", b"x", {"X-Helper-Key": self.h.key, "Content-Length": str(mh.MAX_SPEEDTEST + 1)})[0])
+
+
 class AddressListTests(unittest.TestCase):
     """2026-12-12: the Pi resolved "showmac.local" to the Mac's OLD Wi-Fi address after the Mac changed network and every send failed. The helper
     now says every address it has on each answer, so the Pi can keep the list and try them all, the wired one first."""

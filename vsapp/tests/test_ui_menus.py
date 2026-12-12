@@ -416,6 +416,8 @@ class StalledCopyShownTests(unittest.TestCase):
         self.assertIn('post("/api/copy/retry"', src)
         self.assertIn("a.stalled", src)                                                  # the stalled line is shown even while bars are
         self.assertIn('stalled: "warn"', src)                                            # the top bar goes amber too
+        self.assertIn('id="speedtest"', src); self.assertIn('post("/api/copy/speedtest"', src)       # 2026-12-12: the Test copy speed button and its line
+        self.assertIn("a.speedtest.line", src)
 
 
 class WifiHintShownTests(unittest.TestCase):

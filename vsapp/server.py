@@ -454,6 +454,10 @@ def make_handler(app):
                 if self.headers.get("If-None-Match") == tag:
                     return self._send(304, b"", "image/jpeg", {"ETag": tag})
                 return self._send(200, data, "image/jpeg", {"ETag": tag})
+            if path == "/api/profile":                # which threads of this app use the CPU, and in which functions (2026-12-11): read-only, capped
+                from . import profiler
+                q = urllib.parse.parse_qs(self.path.partition("?")[2])
+                return self._send(200, profiler.sample(secs=profiler.clamp_secs((q.get("secs") or [profiler.DEFAULT_SECS])[0])))
             if path == "/health":
                 return self._send(200, {"ok": True})
             if path == "/api/health":                 # the 48 h health history (2026-11-24): mostly read by Claude; the Health sheet draws it

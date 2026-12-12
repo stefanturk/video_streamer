@@ -52,6 +52,13 @@ class ServerTests(unittest.TestCase):
         self.assertEqual(200, code); self.assertIn("lag_webrtc_s", r["columns"]); self.assertEqual(1, len(r["rows"]))
         self.assertEqual([], self.js("/api/health?past=1")[1]["past"])
 
+    def test_the_profile_route_samples_the_running_app_for_the_asked_time(self):
+        code, r = self.js("/api/profile?secs=1")
+        self.assertEqual(200, code)
+        self.assertGreaterEqual(r["samples"], 5)
+        self.assertIn("threads", r); self.assertIn("cpu_known", r)
+        self.assertLess(r["secs"], 5)
+
     def test_a_viewer_reports_its_own_lag_and_gets_the_pis_time(self):
         self.with_health()
         code, r = self.js("/api/viewer_stats", {"id": "ipad", "page": "control", "mode": "webrtc", "lag_s": 4.5, "buffer_s": 4.0})

@@ -41,6 +41,11 @@ class WifiGuardTests(unittest.TestCase):
         # the owner, 2026-11-19: lights (9000) and the mixer (8200 -> tools/mixer_relay.py -> 192.168.8.200) from the home network
         self.assertTrue({9000, 8200} <= accepted("tcp"))
 
+    def test_the_ports_the_live_pi_has_open_on_the_wifi_are_all_in_the_generator_so_a_rerun_never_closes_one(self):
+        # 2026-12-12: the live /etc/nftables.d/vs_wifi_guard.nft was hand-edited to {80, 443, 8889, 9000, 9200, 9300}: the Mac lights app finds the
+        # Pi from the house Wi-Fi through 9000. Re-running tools/pi_firewall.sh must keep every one of them (it adds 9301, 9302 and 8200 on top).
+        self.assertTrue({80, 443, 8889, 9000, 9200, 9300} <= accepted("tcp"))
+
     def test_everything_else_from_the_wifi_is_dropped_after_the_accepts(self):
         wl = [l for l in RULES if l.startswith('iifname "wlan0"')]
         self.assertTrue(wl[-1].endswith("drop"))

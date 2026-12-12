@@ -3009,7 +3009,7 @@ class App:
             for c in cards:
                 if c.get("state") == "done":
                     entry = {"id": c["id"], "title": c["title"], "when": c.get("when") or "", "length_s": c.get("length_s"),
-                             "files": sorted({str(v["name"]) for v in c.get("video") or []}), "channels": int((c.get("audio") or {}).get("channels") or 0)}
+                             "files": sorted({f"{v.get('source') or '?'} \u00b7 {v['name']}" for v in c.get("video") or []}), "channels": int((c.get("audio") or {}).get("channels") or 0)}
                     if arch.get(c["id"]) != entry:
                         arch[c["id"]] = entry; changed = True
                 elif c["id"] in arch:

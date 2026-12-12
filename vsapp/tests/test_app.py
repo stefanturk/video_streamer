@@ -1137,6 +1137,17 @@ class AppTests(unittest.TestCase):
         self.assertNotEqual("on_mac", card["status"])
         self.assertIn(card["state"], ("waiting", "held", "copying"))
 
+    def test_the_archive_names_each_file_by_its_device_first(self):
+        """2026-12-11 (the owner): he scans the archive for the device ("Pixel 8a", "USB camera 2"), not for VS_2026...mp4."""
+        self._auto_setup(archive=True)
+        self.app.auto_send_tick(); self._wait_send()
+        card = self.app.shows_view()[0]
+        self.assertEqual("done", card["state"])
+        entry = self.app._archive_view([card])[0]
+        for v in card["video"]:
+            self.assertIn(f"{v['source']} \u00b7 {v['name']}", entry["files"])
+        self.assertTrue(all(" \u00b7 " in f for f in entry["files"]))
+
     def test_a_phone_file_with_no_set_time_lands_in_the_last_show_and_says_so(self):
         """2026-12-02 (the owner): a file that matches no set (a guest upload, no VS_ time) goes in the last show recorded, never vanishes."""
         self._auto_setup(archive=True)
@@ -1163,7 +1174,7 @@ class AppTests(unittest.TestCase):
         self.assertEqual("done", card["state"])
         arch = self.app.files_view(fresh=True)["archive"]
         files = {f for a in arch for f in a["files"]}
-        self.assertIn("VS_20261124_212152.mp4", files); self.assertIn("Front.ts", files)
+        self.assertTrue(any(f.endswith("\u00b7 VS_20261124_212152.mp4") for f in files)); self.assertTrue(any(f.endswith("\u00b7 Front.ts") for f in files))
 
     def test_an_old_set_that_finishes_moving_enters_the_archive_instead_of_vanishing(self):
         self._auto_setup(archive=True)
@@ -1232,7 +1243,7 @@ class AppTests(unittest.TestCase):
         self.app.auto_send_tick(); self._wait_send()
         [a] = self.app.files_view(fresh=True)["archive"]
         self.assertEqual("20261124-212149", a["id"]); self.assertEqual(2, a["channels"])
-        self.assertIn("Front.ts", a["files"]); self.assertTrue(any(f.endswith(".mp4") for f in a["files"]))
+        self.assertTrue(any(f.endswith("\u00b7 Front.ts") for f in a["files"])); self.assertTrue(any(f.endswith(".mp4") for f in a["files"]))
         self.assertFalse(os.path.exists(os.path.join(show, "Front.ts")))                 # the Pi let go of it, the archive remembers it
         self.assertEqual(1, len(self.app.files_view(fresh=True)["archive"]))
         self.assertIn("20261124-212149", self.app.s["archive"])                          # saved with the settings, so a restart keeps it

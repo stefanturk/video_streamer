@@ -1787,7 +1787,7 @@ async function refreshFiles(force, fast){
   if (!filesMode) return;
   if (filesBusy && !force) return;                                    // the full look is slow on a big drive: never stack another on top of it
   filesBusy = true;
-  let j; try { j = await (await fetch("/api/files" + (fast ? "?fast=1" : ""), {cache: "no-store"})).json(); } catch (e) { return; } finally { filesBusy = false; }
+  let j; try { j = await (await fetch("/api/files" + (fast ? "?fast=1" : force ? "?fresh=1" : ""), {cache: "no-store"})).json(); } catch (e) { return; } finally { filesBusy = false; }
   if (!filesMode || filesMode === "busy") return;
   const key = JSON.stringify(j) + filesMode;
   if (!force && key === filesKey) return;

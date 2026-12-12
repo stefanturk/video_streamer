@@ -2862,7 +2862,33 @@ class App:
                         "pct": pct or 0, "bps": getattr(self, "_mac_bps", None), "eta_s": None, "file": f"file {sd.get('n')} of {sd.get('of')}"})
         return out
 
-    def files_view(self, fast: bool = False) -> dict:
+    SHOWS_TTL_S = 4.0                    # how old the scan of the recorded shows may be before it is redone in the background
+
+    def _shows_cached(self, fresh: bool = False) -> List[dict]:
+        """The cards of the recorded shows, without making the Files sheet wait for the slow scan of every file (2026-12-11: the sheet asked
+        every 2 s, each scan took 0.5-6 s on a busy Pi, and the scans themselves kept the app busy). The first look scans; after that the last
+        scan is returned at once and, when it is older than SHOWS_TTL_S, ONE background scan replaces it. fresh=True (a button was pressed, the
+        screen must show the result of it) scans now."""
+        last = getattr(self, "_shows_last", None)
+        if fresh or last is None:
+            shows = self.shows_view()
+            self._shows_last, self._shows_at = shows, time.time()
+            return shows
+        if time.time() - getattr(self, "_shows_at", 0.0) > self.SHOWS_TTL_S and not getattr(self, "_shows_busy", False):
+            self._shows_busy = True
+
+            def work():
+                try:
+                    shows = self.shows_view()
+                    self._shows_last, self._shows_at = shows, time.time()
+                except Exception as e:                        # the cards must never break the Files sheet
+                    print("shows_view error:", e, flush=True)
+                finally:
+                    self._shows_busy = False
+            threading.Thread(target=work, daemon=True).start()
+        return last
+
+    def files_view(self, fast: bool = False, fresh: bool = False) -> dict:
         """Everything the Files sheet and the Show over checklist need: per phone, each file with where it is, and what blocks it.
         fast=True (the sheet's first look): skips the slow scan of every recorded file and uses the last scan's sets, or none yet
         ("shows_pending": true); the sheet then asks again without it."""
@@ -2874,8 +2900,7 @@ class App:
             shows = shows or []
         else:
             try:
-                shows = self.shows_view()
-                self._shows_last = shows
+                shows = self._shows_cached(fresh)
             except Exception as e:                            # the cards must never break the Files sheet
                 print("shows_view error:", e, flush=True); shows = []
         with self.lock:

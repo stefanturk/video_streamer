@@ -400,7 +400,7 @@ class AppTests(unittest.TestCase):
 
     # --- storage step 6: what the Files sheet and the Show over checklist show ------------------------------------------------
     def _view(self, pid="a"):
-        return next(x for x in self.app.files_view()["phones"] if x["id"] == pid)
+        return next(x for x in self.app.files_view(fresh=True)["phones"] if x["id"] == pid)
 
     def test_files_view_says_where_each_file_is_and_why_a_phone_is_stuck(self):
         self.app.report(rep("a", recording=False, streaming=False, files=self._files(1, 2, 3)), "1.2.3.4")
@@ -414,7 +414,7 @@ class AppTests(unittest.TestCase):
         self.assertEqual(["copying", "queued", "queued"], [f["state"] for f in sorted(self._view()["files"], key=lambda f: f["id"])])
         self.app.collector.verified("a", 1, "VS_1.mp4", 5_000_000_000, "f" * 64)
         self.assertEqual("safe", next(f for f in self._view()["files"] if f["id"] == 1)["state"])
-        self.assertEqual((2, 10.0), (self.app.files_view()["unsafe_files"], self.app.files_view()["unsafe_gb"]))
+        self.assertEqual((2, 10.0), (self.app.files_view(fresh=True)["unsafe_files"], self.app.files_view(fresh=True)["unsafe_gb"]))
 
     def test_files_view_fast_skips_the_scan_and_says_sets_are_still_loading_then_reuses_the_last_scan(self):
         calls = []
@@ -422,16 +422,16 @@ class AppTests(unittest.TestCase):
         self.app.shows_view = lambda *a, **k: calls.append(1) or real(*a, **k)
         j = self.app.files_view(fast=True)
         self.assertEqual(([], True, 0), (j["shows"], j["shows_pending"], len(calls)))          # nothing scanned yet: empty, flagged
-        self.app.files_view()                                                                # the full look scans once
+        self.app.files_view(fresh=True)                                                                # the full look scans once
         j = self.app.files_view(fast=True)
         self.assertEqual((False, 1), (j["shows_pending"], len(calls)))                       # the fast look reuses it and does not scan
 
     def test_files_view_says_how_many_guest_videos_came_in_for_this_show(self):
-        self.assertEqual({"count": 0, "show": None}, self.app.files_view()["guest_videos"])         # no drive, no show: quietly nothing
+        self.assertEqual({"count": 0, "show": None}, self.app.files_view(fresh=True)["guest_videos"])         # no drive, no show: quietly nothing
         class U:
             def count(self, tag): return 3 if tag else 0
         self.app.uploads = U(); self.app.start_show()
-        g = self.app.files_view()["guest_videos"]; self.assertEqual(3, g["count"]); self.assertEqual(self.app.show_tag(), g["show"])
+        g = self.app.files_view(fresh=True)["guest_videos"]; self.assertEqual(3, g["count"]); self.assertEqual(self.app.show_tag(), g["show"])
 
     def test_files_view_carries_speed_and_time_left_once_bytes_are_moving(self):
         self.app.mac = self._Mac()
@@ -1077,7 +1077,7 @@ class AppTests(unittest.TestCase):
         self.app.auto_send_tick(); self._wait_send()
         card = self.app.shows_view()[0]
         self.assertEqual("done", card["state"])
-        arch = self.app.files_view()["archive"]
+        arch = self.app.files_view(fresh=True)["archive"]
         files = {f for a in arch for f in a["files"]}
         self.assertIn("VS_20261124_212152.mp4", files); self.assertIn("Front.ts", files)
 
@@ -1087,7 +1087,7 @@ class AppTests(unittest.TestCase):
             d = os.path.join(self.rec_root, f"202612{i + 1:02d}-100000"); os.makedirs(d)
             open(os.path.join(d, "Front.ts"), "wb").write(b"x" * 1000)
         self.app.auto_send_tick(); self._wait_send()
-        fv = self.app.files_view()
+        fv = self.app.files_view(fresh=True)
         self.assertNotIn("20261124-212149", [c["id"] for c in fv["shows"]])
         self.assertIn("20261124-212149", [a["id"] for a in fv["archive"]])
 
@@ -1144,23 +1144,23 @@ class AppTests(unittest.TestCase):
         os.makedirs(os.path.join(show, "20261124-212149 Audio"))
         for ch in (1, 2):
             open(os.path.join(show, "20261124-212149 Audio", f"Ch{ch:02d}.wav"), "wb").write(b"w" * 1000)
-        self.assertEqual([], self.app.files_view()["archive"])                           # not on Computer yet: not archived
+        self.assertEqual([], self.app.files_view(fresh=True)["archive"])                           # not on Computer yet: not archived
         self.app.auto_send_tick(); self._wait_send()
-        [a] = self.app.files_view()["archive"]
+        [a] = self.app.files_view(fresh=True)["archive"]
         self.assertEqual("20261124-212149", a["id"]); self.assertEqual(2, a["channels"])
         self.assertIn("Front.ts", a["files"]); self.assertTrue(any(f.endswith(".mp4") for f in a["files"]))
         self.assertFalse(os.path.exists(os.path.join(show, "Front.ts")))                 # the Pi let go of it, the archive remembers it
-        self.assertEqual(1, len(self.app.files_view()["archive"]))
+        self.assertEqual(1, len(self.app.files_view(fresh=True)["archive"]))
         self.assertIn("20261124-212149", self.app.s["archive"])                          # saved with the settings, so a restart keeps it
 
     def test_the_archive_keeps_a_show_the_cards_no_longer_list(self):
         self.app.s["archive"] = {"20260101-100000": {"id": "20260101-100000", "title": "Old set", "when": "Thu 1 Jan", "length_s": 60.0, "files": ["a.mp4"], "channels": 0}}
-        self.assertEqual(["Old set"], [x["title"] for x in self.app.files_view()["archive"]])
+        self.assertEqual(["Old set"], [x["title"] for x in self.app.files_view(fresh=True)["archive"]])
 
     def test_a_show_still_on_a_phone_is_never_archived(self):
         self._auto_setup(archive=True)
         self.app.report(rep("a", recording=False, files=[{"id": 9, "name": "VS_20261124_212151.mp4", "size": 30_000_000, "t": 1}]), "1.2.3.4")
-        self.assertEqual([], self.app.files_view()["archive"])
+        self.assertEqual([], self.app.files_view(fresh=True)["archive"])
 
     # --- 2026-11-30 (the owner): Delete set -------------------------------------------------------------------------------------------
     SET = "20261124-212149"
@@ -1177,7 +1177,7 @@ class AppTests(unittest.TestCase):
         self.assertEqual([self.SET], [e["show"] for e in self.app.trash.entries()])
         self.assertEqual(2, r["trashed"])
         self.assertNotIn(self.SET, [c["id"] for c in self.app.shows_view()])
-        self.assertNotIn(self.SET, [x["id"] for x in self.app.files_view()["archive"]])
+        self.assertNotIn(self.SET, [x["id"] for x in self.app.files_view(fresh=True)["archive"]])
         self.assertNotIn(self.SET, self.app._shows_on_drive())                          # no empty folder is left to list
         self.assertTrue(os.path.isdir(os.path.dirname(self.rec_root)))
 
@@ -1209,7 +1209,7 @@ class AppTests(unittest.TestCase):
         self.assertEqual([], [c["id"] for c in self.app.shows_view() if c["id"] == self.SET])
         cmds = self._phone_with_files("VS_20261124_212151.mp4")["commands"]
         self.assertEqual(["100"], [c["id"] for c in cmds if c["cmd"] == "delete"])
-        view = self.app.files_view()
+        view = self.app.files_view(fresh=True)
         self.assertFalse([c for c in view["shows"] if c["id"].startswith("Other")])    # and it does not turn up as 'Phone videos from no set'
         self.assertNotIn(self.SET, [c["id"] for c in view["shows"]])
 
@@ -1239,7 +1239,7 @@ class AppTests(unittest.TestCase):
     def test_the_files_sheet_lists_recent_deletes_with_their_undo_time(self):
         self._auto_setup(archive=False)
         self.app.delete_set(self.SET)
-        [d] = self.app.files_view()["deleted"]
+        [d] = self.app.files_view(fresh=True)["deleted"]
         self.assertEqual(self.SET, d["show"]); self.assertEqual(2, d["count"]); self.assertAlmostEqual(24 * 3600, d["expires_in_s"], delta=5)
 
     def test_the_preview_names_what_is_not_on_computer_yet(self):
@@ -4511,14 +4511,14 @@ class SyncRuleTests(unittest.TestCase):
             os.makedirs(os.path.join(rec, n))
         self.app.engine.recorder = type("R", (), {"root": rec})()
         self.app.registry.report({"id": "a", "model": "Pixel", "streaming": False, "files": [self.f1, self.f2]})
-        v = self.app.files_view()
+        v = self.app.files_view(fresh=True)
         self.assertEqual([], v["now"])
         self.assertTrue(all(c["state"] == "held" and not c["allowed"] for c in v["shows"]))
         self.app.sync(first=self.SET2)
         self.app.collector.state_for("a", False)                                  # the phone is handed the prioritized file
         self.app.registry.report({"id": "a", "model": "Pixel", "streaming": False, "files": [self.f1, self.f2],
                                   "uploads": [{"id": 2, "name": "VS_20261125_212152.mp4", "sent": 2, "size": 5}]})
-        v = self.app.files_view()
+        v = self.app.files_view(fresh=True)
         by = {c["id"]: c for c in v["shows"]}
         self.assertEqual(("held", False), (by[self.SET1]["state"], by[self.SET1]["allowed"]))
         self.assertEqual(("copying", True, True), (by[self.SET2]["state"], by[self.SET2]["allowed"], by[self.SET2]["first"]))

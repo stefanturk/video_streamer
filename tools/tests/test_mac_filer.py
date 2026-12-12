@@ -408,3 +408,74 @@ class AgreesWithThePiTests(unittest.TestCase):
 
 if __name__ == "__main__":
     unittest.main()
+
+
+class MacCameraTests(unittest.TestCase):
+    """2026-12-11: the Mac's own camera recording (kept in ~/Movies by the Mac app) is copied into the show's Video folder on the 2TB."""
+    START, STOP = 1797050902.0, 1797050966.0
+
+    def setUp(self):
+        self.root = tempfile.mkdtemp(); self.addCleanup(shutil.rmtree, self.root, ignore_errors=True)
+        self.cam = os.path.join(self.root, "Movies", "Mac camera"); os.makedirs(self.cam)
+        self.folder = os.path.join(self.root, "2tb", "TEST Shows", "2026-12-11 Venue 4"); os.makedirs(os.path.join(self.folder, "2026-12-11 Venue 4 Video"))
+        json.dump({"id": "20261211-204822", "start": self.START, "stop": self.STOP, "cameras": {"mac-x": "host"}}, open(os.path.join(self.folder, "show.json"), "w"))
+        self.f = mf.Filer(os.path.join(self.root, "2tb"), os.path.join(self.root, "state"), mac_camera_dir=self.cam)
+        self.f.state["sets"]["20261211-204822"] = self.folder
+
+    def rec(self, at, body=b"m" * 5000):
+        p = os.path.join(self.cam, "Mac camera " + __import__("time").strftime("%Y-%m-%d %H.%M.%S", __import__("time").localtime(at)) + ".mov")
+        open(p, "wb").write(body); return p
+
+    def vdir(self):
+        return os.path.join(self.folder, "2026-12-11 Venue 4 Video")
+
+    def test_a_recording_made_during_the_show_is_copied_into_its_video_folder_and_the_original_is_untouched(self):
+        src = self.rec(self.START + 2); mt = os.path.getmtime(src)
+        self.assertEqual([("Mac camera.mov", src)], [(os.path.basename(d), s) for s, d in self.f.carry_mac_camera()])
+        self.assertEqual(b"m" * 5000, open(os.path.join(self.vdir(), "Mac camera.mov"), "rb").read())
+        self.assertTrue(os.path.exists(src)); self.assertEqual(mt, os.path.getmtime(src))
+        self.assertEqual([], [n for n in os.listdir(self.vdir()) if n.endswith(".part")])
+
+    def test_asking_again_copies_nothing_more(self):
+        self.rec(self.START + 2); self.f.carry_mac_camera()
+        self.assertEqual([], self.f.carry_mac_camera()); self.assertEqual(["Mac camera.mov"], os.listdir(self.vdir()))
+
+    def test_a_file_already_filed_by_hand_under_any_name_is_not_copied_again(self):
+        self.rec(self.START + 2)
+        shutil.copy(os.path.join(self.cam, os.listdir(self.cam)[0]), os.path.join(self.vdir(), "Hand filed camera.mov"))
+        self.assertEqual([], self.f.carry_mac_camera()); self.assertEqual(["Hand filed camera.mov"], os.listdir(self.vdir()))
+
+    def test_a_recording_outside_the_show_is_left_alone(self):
+        self.rec(self.START - 3600); self.rec(self.STOP + 3600)
+        self.assertEqual([], self.f.carry_mac_camera()); self.assertEqual([], os.listdir(self.vdir()))
+
+    def test_two_recordings_in_one_show_become_mac_camera_and_mac_camera_2(self):
+        self.rec(self.START + 2, b"a" * 100); self.rec(self.START + 30, b"b" * 200)
+        self.f.carry_mac_camera()
+        self.assertEqual(["Mac camera 2.mov", "Mac camera.mov"], sorted(os.listdir(self.vdir())))
+        self.assertEqual(100, os.path.getsize(os.path.join(self.vdir(), "Mac camera.mov")))
+
+    def test_a_dry_run_lists_what_it_would_copy_and_writes_nothing(self):
+        self.rec(self.START + 2)
+        plan = self.f.carry_mac_camera(dry=True)
+        self.assertEqual(1, len(plan)); self.assertEqual([], os.listdir(self.vdir()))
+
+    def test_a_copy_that_does_not_match_is_not_kept(self):
+        self.rec(self.START + 2)
+        real = shutil.copyfile
+        def bad(src, dst, *a, **k):
+            real(src, dst, *a, **k); open(dst, "ab").write(b"!")
+        mf.shutil.copyfile = bad
+        try:
+            self.assertEqual([], self.f.carry_mac_camera())
+        finally:
+            mf.shutil.copyfile = real
+        self.assertEqual([], os.listdir(self.vdir()))
+
+    def test_the_status_says_which_recordings_each_show_has_on_the_drive(self):
+        self.rec(self.START + 2); self.f.carry_mac_camera()
+        self.assertEqual({"20261211-204822": [{"name": "Mac camera.mov", "size": 5000}]}, self.f.status()["mac_camera"])
+
+    def test_no_folder_set_or_no_recordings_is_quietly_nothing(self):
+        self.assertEqual([], self.f.carry_mac_camera())
+        self.assertEqual([], mf.Filer(os.path.join(self.root, "2tb"), os.path.join(self.root, "state2")).carry_mac_camera())

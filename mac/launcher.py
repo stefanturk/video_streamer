@@ -190,7 +190,9 @@ def background_plan(vol_present: bool, vol: str = ARCHIVE_VOL, home: str = os.pa
         dest = os.path.join(root, ".incoming")          # hidden staging: files are filed into <Band> Shows/<date> <Where>/ as they verify
         st = os.path.join(state, "mac")
         extra = ["--label", "Mac disk"]
-    return dest, st, ["--dest", dest, "--state", st, "--port", str(HELPER_PORT), "--kind", "mac", "--archive", "--file-into", root] + extra
+    cam = os.path.join(home, "Movies", "Video Streamer", "Mac camera")     # where mac_camera records (2026-12-11: the helper files them into their shows)
+    return dest, st, ["--dest", dest, "--state", st, "--port", str(HELPER_PORT), "--kind", "mac", "--archive", "--file-into", root,
+                      "--mac-camera-dir", cam] + extra
 
 
 def share_key(state: str = HELPER_STATE) -> str:

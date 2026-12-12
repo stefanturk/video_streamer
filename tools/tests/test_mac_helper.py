@@ -1,5 +1,6 @@
 import hashlib
 import http.client
+import io
 import json
 import os
 import shutil
@@ -418,6 +419,40 @@ class HardeningTests(unittest.TestCase):
         self.assertEqual(200, self.ann(token="tok_" + "c" * 20, ip="127.0.0.1"))
         self.assertEqual(200, self.put(DATA[:1000], 0, token="tok_" + "c" * 20)[0])
 
+
+
+class CarryMacCameraTests(unittest.TestCase):
+    """2026-12-11: after each pass of filing, this Mac's own camera recordings go into their shows (tools/mac_filer.carry_mac_camera)."""
+    def setUp(self):
+        self.root = tempfile.mkdtemp(); self.addCleanup(shutil.rmtree, self.root, ignore_errors=True)
+        self.h = mh.Helper(os.path.join(self.root, "dest"), os.path.join(self.root, "state"), floor_gb=0, archive=True)
+        self.calls = []
+        class _F:
+            mac_camera_dir = "/x"
+            def file_all(s, recs): return 0
+        self.f = _F(); self.h.filer = self.f
+
+    def test_filing_also_carries_the_macs_own_camera_recordings(self):
+        self.f.carry_mac_camera = lambda dry=False: self.calls.append(dry) or []
+        self.h.file_now()
+        self.assertEqual([False], self.calls)
+
+    def test_no_camera_folder_means_no_attempt_and_a_failure_never_stops_filing(self):
+        self.f.mac_camera_dir = ""
+        self.f.carry_mac_camera = lambda dry=False: self.calls.append(dry) or []
+        self.h.file_now(); self.assertEqual([], self.calls)
+        self.f.mac_camera_dir = "/x"
+        def boom(dry=False): raise RuntimeError("drive went")
+        self.f.carry_mac_camera = boom
+        self.h.file_now()                                   # does not raise
+
+    def test_the_command_line_has_the_camera_folder_and_a_dry_run(self):
+        out = io.StringIO()
+        import contextlib
+        with contextlib.redirect_stdout(out):
+            rc = mh.main(["--dest", os.path.join(self.root, "d2"), "--state", os.path.join(self.root, "s2"), "--file-into", os.path.join(self.root, "2tb"),
+                          "--mac-camera-dir", os.path.join(self.root, "cam"), "--carry-dry-run"])
+        self.assertEqual(0, rc); self.assertIn("nothing to file", out.getvalue())
 
 
 class LookTests(unittest.TestCase):

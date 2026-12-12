@@ -1159,6 +1159,16 @@ class AppTests(unittest.TestCase):
         self.assertEqual({"Moto", "Pixel 8a"}, {r[0] for r in rows})
         self.assertNotEqual("done", self.app.shows_view()[0]["state"])
 
+    def test_this_macs_own_camera_recording_is_a_row_with_the_check_once_the_helper_says_it_is_in_the_show(self):
+        """2026-12-11: the Mac camera reports no files; the helper that files them says which show holds one."""
+        self._auto_setup(archive=True)
+        self.app.targets["mac"].info = {"archive": True, "filer": {"mac_camera": {"20261124-212149": [{"name": "Mac camera.mov", "size": 95_000_000}]}}}
+        rows = [v for v in self.app.shows_view()[0]["video"] if v["source"] == "Mac camera"]
+        self.assertEqual(1, len(rows)); self.assertEqual(("Mac camera.mov", "2tb", False), (rows[0]["name"], rows[0]["mac"], rows[0]["phone"]))
+        self.assertAlmostEqual(0.1, rows[0]["size_gb"], places=1)
+        self.app.targets["mac"].info = {"archive": True}
+        self.assertEqual([], [v for v in self.app.shows_view()[0]["video"] if v["source"] == "Mac camera"])
+
     def test_a_phone_file_with_no_set_time_lands_in_the_last_show_and_says_so(self):
         """2026-12-02 (the owner): a file that matches no set (a guest upload, no VS_ time) goes in the last show recorded, never vanishes."""
         self._auto_setup(archive=True)

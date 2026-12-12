@@ -2297,6 +2297,9 @@ class App:
                     video.append({"dev": src_raw, "source": src, "name": os.path.basename(rel), "size_gb": round(size / 1e9, 2), "phone": False,
                                   "pi": here, "mac": place(rel) if (not here or rel in r) else None,
                                   "dur_s": self._length_of(path) if here and not live_show and n_seen < limit else None})
+            for x in (((getattr(self.targets.get("mac"), "info", None) or {}).get("filer") or {}).get("mac_camera") or {}).get(show, []):
+                video.append({"dev": "mac-camera", "source": "Mac camera", "name": str(x.get("name")), "size_gb": round(int(x.get("size") or 0) / 1e9, 2),
+                              "phone": False, "pi": False, "mac": "2tb"})       # this Mac's own camera: the helper that files it says it is in the show (2026-12-11)
             for x in direct.get(show, []):                 # went straight from the phone to a Mac (not through the Pi's drive)
                 if not any(v["name"] == x["name"] and v.get("dev") == x.get("dev") for v in video):      # same device AND name: two phones can name a file alike (2026-12-11)
                     video.append(x)

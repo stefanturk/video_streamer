@@ -261,3 +261,11 @@ class BackdropDropTests(unittest.TestCase):
     def test_paths_come_out_of_a_drop_event(self):
         ev = {"dataTransfer": {"files": [{"pywebviewFullPath": "/a/b.mov"}, {"name": "no path"}]}}
         self.assertEqual(["/a/b.mov"], launcher.drop_paths(ev)); self.assertEqual([], launcher.drop_paths({}))
+
+
+class BackgroundPlanTests(unittest.TestCase):
+    """2026-12-11: the helper files this Mac's own camera recordings into their shows, on the 2TB and on the Mac's disk alike."""
+    def test_the_helper_is_told_where_this_macs_camera_recordings_are_kept(self):
+        for present in (True, False):
+            _, _, args = launcher.background_plan(present, vol="/Volumes/X", home="/Users/h", state="/s")
+            self.assertEqual("/Users/h/Movies/Video Streamer/Mac camera", args[args.index("--mac-camera-dir") + 1])

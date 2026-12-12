@@ -148,6 +148,11 @@ class Helper:
                     continue
                 recs["file:" + p] = {"pid": pid, "name": name, "dest": p, "size": os.path.getsize(p), "t": os.path.getmtime(p)}
         n = self.filer.file_all(recs)
+        if getattr(self.filer, "mac_camera_dir", ""):
+            try:
+                self.filer.carry_mac_camera()                      # this Mac's own camera recordings go into their shows too (2026-12-11)
+            except Exception as e:                                 # never stops the filing
+                self.log("mac camera filing error", e)
         with self.lock:
             for t, r in recs.items():
                 if t in self.done:
@@ -696,13 +701,23 @@ def main(argv=None):
                                                     "(the 2TB's root: '<Band> Shows/<date> <Where>/...', tools/mac_filer.py)")
     ap.add_argument("--adopt-from", default="", help="the archive only: the state folder of the helper that received on the Mac's own disk while this drive was away")
     ap.add_argument("--adopt-root", default="", help="with --adopt-from: that helper's filing folder; what moved from it to --file-into is taken over")
+    ap.add_argument("--mac-camera-dir", default="", help="with --file-into: where this Mac's own camera recordings are kept; each one made during a show "
+                                                         "is copied into that show's Video folder as 'Mac camera.mov' (the original stays)")
+    ap.add_argument("--carry-dry-run", action="store_true", help="with --mac-camera-dir: print what would be copied into the shows and exit; writes nothing")
     ap.add_argument("--ffmpeg", default="ffmpeg"); ap.add_argument("--ffprobe", default="ffprobe")
     a = ap.parse_args(argv)
     h = Helper(a.dest, a.state, a.floor_gb, require_mount=a.require_mount, allow_root=a.allow_root, label=a.label, kind=a.kind, archive=a.archive)
     if a.file_into:
         sys.path.insert(0, os.path.dirname(os.path.abspath(__file__)))
         import mac_filer
-        h.filer = mac_filer.Filer(a.file_into, a.state, log=h.log, ffmpeg=a.ffmpeg, ffprobe=a.ffprobe)
+        h.filer = mac_filer.Filer(a.file_into, a.state, log=h.log, ffmpeg=a.ffmpeg, ffprobe=a.ffprobe, mac_camera_dir=a.mac_camera_dir)
+        if a.carry_dry_run:
+            plan = h.filer.carry_mac_camera(dry=True)
+            for src, dest in plan:
+                print(f"would copy {src}\n      -> {dest}")
+            if not plan:
+                print("nothing to file")
+            return 0
         h.start_filer()
     if a.adopt_from and a.file_into:
         def adopting():

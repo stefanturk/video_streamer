@@ -303,8 +303,10 @@ def migrate(src_root: str, dst_root: str, log: Callable = lambda *a: None, skip=
 
 
 class Filer:
-    def __init__(self, root: str, state_dir: str, log: Callable = lambda *a: None, ffmpeg: str = "ffmpeg", ffprobe: str = "ffprobe"):
+    def __init__(self, root: str, state_dir: str, log: Callable = lambda *a: None, ffmpeg: str = "ffmpeg", ffprobe: str = "ffprobe",
+                 mac_camera_dir: str = ""):
         self.root, self.state_dir, self.log, self.ffmpeg, self.ffprobe = root, state_dir, log, ffmpeg, ffprobe
+        self.mac_camera_dir = mac_camera_dir                # where the Mac app keeps this Mac's own camera recordings ("" = none)
         self.state_path = os.path.join(state_dir, "filer.json")
         try:
             self.state = json.load(open(self.state_path))
@@ -552,4 +554,105 @@ class Filer:
                 r["filed_size"] = os.path.getsize(r["dest"])     # the file grew: the helper's "is it really there" check (is_safe) compares this
 
     def status(self) -> dict:
-        return {"root": self.root, "sets": dict(self.state.get("sets") or {}), "refused": dict(self.refused), "problems": dict(self.problems)}
+        return {"root": self.root, "sets": dict(self.state.get("sets") or {}), "refused": dict(self.refused), "problems": dict(self.problems),
+                "mac_camera": self.mac_camera_filed()}
+
+    # --- this Mac's own camera (2026-12-11) -------------------------------------------------------------------------------------
+    MAC_CAM = re.compile(r"Mac camera (\d{4}-\d{2}-\d{2} \d{2}\.\d{2}\.\d{2})\.mov")
+    CAM_EARLY_S, CAM_LATE_S = 90.0, 10.0       # a recording starts when the show starts; allow for a slow start and clock differences
+
+    def _recordings(self):
+        out = []
+        try:
+            names = sorted(os.listdir(self.mac_camera_dir)) if self.mac_camera_dir else []
+        except OSError:
+            names = []
+        for n in names:
+            m = self.MAC_CAM.fullmatch(n)
+            if not m:
+                continue
+            try:
+                t0 = time.mktime(time.strptime(m.group(1), "%Y-%m-%d %H.%M.%S"))
+                out.append((t0, os.path.join(self.mac_camera_dir, n), os.path.getsize(os.path.join(self.mac_camera_dir, n))))
+            except (ValueError, OverflowError, OSError):
+                continue
+        return out
+
+    @staticmethod
+    def _video_dir(folder: str) -> str:
+        return os.path.join(folder, os.path.basename(folder) + " Video")
+
+    @staticmethod
+    def _show_window(folder: str):
+        try:
+            d = json.load(open(os.path.join(folder, "show.json")))
+            return float(d["start"]), float(d["stop"])
+        except (OSError, ValueError, KeyError, TypeError):
+            return None
+
+    @staticmethod
+    def _sha(path: str) -> str:
+        h = hashlib.sha256()
+        with open(path, "rb") as fh:
+            for b in iter(lambda: fh.read(1 << 20), b""):
+                h.update(b)
+        return h.hexdigest()
+
+    def carry_mac_camera(self, dry: bool = False):
+        """Copy each of this Mac's own camera recordings made during a show into that show's Video folder on the drive as "Mac camera.mov"
+        ("Mac camera 2.mov" for a second one), checked by SHA-256. The original is never touched. A recording the drive already holds at the same
+        size under any name (filed by hand) is skipped, so asking again copies nothing. Returns [(source, destination)] copied (or, `dry`, that
+        would be copied)."""
+        recs = self._recordings()
+        done = []
+        if not recs:
+            return done
+        for show, folder in sorted((self.state.get("sets") or {}).items()):
+            win = self._show_window(folder) if folder and os.path.isdir(folder) else None
+            vdir = self._video_dir(folder) if win else ""
+            if not win or not os.path.isdir(vdir):
+                continue
+            have = {}
+            for n in os.listdir(vdir):
+                try:
+                    have.setdefault(os.path.getsize(os.path.join(vdir, n)), []).append(n)
+                except OSError:
+                    pass
+            for t0, src, size in recs:
+                if not (win[0] - self.CAM_EARLY_S <= t0 <= win[1] + self.CAM_LATE_S) or size in have:
+                    continue
+                n, dest = 1, os.path.join(vdir, "Mac camera.mov")
+                while os.path.exists(dest):
+                    n += 1; dest = os.path.join(vdir, f"Mac camera {n}.mov")
+                done.append((src, dest))
+                if dry:
+                    continue
+                part = dest + ".part"
+                try:
+                    shutil.copyfile(src, part)
+                    if os.path.getsize(part) != size or self._sha(part) != self._sha(src):
+                        raise OSError("the copy does not match")
+                    os.replace(part, dest)
+                    have.setdefault(size, []).append(os.path.basename(dest))
+                    self.log("filed the Mac camera recording", src, "->", dest)
+                except OSError as e:
+                    done.pop()
+                    self.log("could not file the Mac camera recording", src, e)
+                    try:
+                        os.remove(part)
+                    except OSError:
+                        pass
+        return done
+
+    def mac_camera_filed(self) -> dict:
+        """{show id: [{name, size}]}: this Mac's camera files that are in each show's Video folder (what the Pi's card shows)."""
+        out = {}
+        for show, folder in (self.state.get("sets") or {}).items():
+            vdir = self._video_dir(folder) if folder else ""
+            try:
+                names = sorted(n for n in os.listdir(vdir) if re.fullmatch(r"Mac camera( \d+)?\.mov", n))
+            except OSError:
+                continue
+            if names:
+                out[show] = [{"name": n, "size": os.path.getsize(os.path.join(vdir, n))} for n in names]
+        return out

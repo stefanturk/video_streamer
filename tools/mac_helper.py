@@ -214,9 +214,14 @@ class Helper:
                 self.log("took over", n, "files the Mac moved here from its own disk")
         return n
 
-    def have(self, items: list) -> list:
-        """Per item {pid, name, size}: {"have": bool, "label": str}. True only on the archive, with the file really on this drive at its filed size."""
-        out = []
+    VIDEO_EXTS = (".mp4", ".mov", ".m4v", ".ts", ".mkv")
+
+    def have(self, items: list, dry: bool = False) -> list:
+        """Per item {pid, name, size[, show, label]}: {"have": bool, "label": str}. True only on the archive, with the file really on this drive at
+        its filed size. An item with no record of ours but a `show` and a camera `label` is also looked for in that show's own folder (see
+        _look): found there at exactly that size, a record is ADDED (never a file moved, renamed or deleted). `dry`: say what would be added
+        ({"would_adopt": path}) and write nothing."""
+        out, added = [], 0
         with self.lock:
             ready = self.archive and self.ready()
             idx = {}
@@ -225,16 +230,58 @@ class Helper:
                     if r.get("pid") and r.get("name"):
                         idx.setdefault((r["pid"], r["name"], r.get("size")), []).append(r)
             for it in items[:500]:
-                ok = False
+                ok, found = False, ""
                 try:
                     for r in idx.get((str(it.get("pid")), str(it.get("name")), it.get("size")), []):
                         p = r.get("dest")
                         if p and os.path.isfile(p) and os.path.getsize(p) == r.get("filed_size", r["size"]):
                             ok = True; break
-                except (OSError, AttributeError, TypeError):
+                    if not ok and ready:
+                        found = self._look(it)
+                        if found and not dry:
+                            self._adopt_found(it, found); added += 1
+                            ok, found = True, ""
+                except (OSError, AttributeError, TypeError, ValueError):
                     ok = False
-                out.append({"have": ok, "label": self.label if ok else ""})
+                row = {"have": ok, "label": self.label if ok else ""}
+                if found:
+                    row["would_adopt"] = found
+                out.append(row)
+            if added:
+                self._save()
         return out
+
+    def _look(self, it: dict) -> str:
+        """The path of the file the Pi means, found by sight: this show's folder (the filer knows it), its "<folder> Video" folder, the camera's
+        name (plus a number for a second take) and the exact byte size. "" when it is not plainly there."""
+        show, label, size = str(it.get("show") or ""), str(it.get("label") or ""), it.get("size")
+        sets = ((self.filer.state.get("sets") or {}) if self.filer is not None and hasattr(self.filer, "state") else {})
+        folder = sets.get(show)
+        if not (folder and label and isinstance(size, int)) or "/" in label or "\\" in label or label.startswith(".") or not os.path.isdir(folder):
+            return ""
+        vdir = os.path.join(folder, os.path.basename(folder) + " Video")
+        for name in self._listdir(vdir):
+            stem, ext = os.path.splitext(name)
+            if ext.lower() not in self.VIDEO_EXTS or name.startswith("."):
+                continue
+            if stem != label and not (stem.startswith(label + " ") and stem[len(label) + 1:].isdigit()):
+                continue
+            p = os.path.join(vdir, name)
+            try:
+                if os.path.isfile(p) and os.path.getsize(p) == size:
+                    return p
+            except OSError:
+                continue
+        return ""
+
+    def _adopt_found(self, it: dict, path: str):
+        """Add the record that lets have() say yes from now on. Same shape as a received file's, marked `adopted`; nothing is re-hashed."""
+        token = "found-" + hashlib.sha1(("%s|%s|%s" % (it.get("pid"), it.get("name"), it.get("size"))).encode()).hexdigest()[:24]
+        if token in self.done:
+            return
+        self.done[token] = {"pid": str(it.get("pid")), "name": str(it.get("name")), "size": int(it["size"]), "t": self.now(), "dest": path,
+                            "filed": True, "filed_size": int(it["size"]), "adopted": True}
+        self.log("found on the drive", it.get("pid"), it.get("name"), "->", path)
 
     # --- persistence ----------------------------------------------------------------------------
     def _key(self) -> str:
@@ -540,7 +587,7 @@ def make_handler(helper: Helper):
                                            str(b.get("sha") or ""), str(b.get("ip") or ""))
                     return self._send(code, {"ok": code == 200})
                 if path == "/have":
-                    return self._send(200, {"items": helper.have([x for x in b.get("items", []) if isinstance(x, dict)])})
+                    return self._send(200, {"items": helper.have([x for x in b.get("items", []) if isinstance(x, dict)], dry=bool(b.get("dry")))})
                 helper.ack([t for t in b.get("tokens", []) if isinstance(t, str)][:200])
                 return self._send(200, {"ok": True})
             except (ValueError, TypeError, AttributeError):

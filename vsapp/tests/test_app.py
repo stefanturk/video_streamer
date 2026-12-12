@@ -1117,6 +1117,26 @@ class AppTests(unittest.TestCase):
         self.assertTrue(all(v["mac"] == "2tb" and not v["pi"] for v in card["video"]))   # moved: listed from the record
         self.assertEqual("2tb", card["audio"]["mac"]); self.assertEqual("safe", card["status"])
 
+    def test_a_set_whose_files_are_all_on_a_computer_but_not_confirmed_on_the_2tb_is_not_waiting_to_copy(self):
+        """2026-12-11: five files on the 2TB, two with no record the helper could confirm: the card said "waiting" with Prioritize for ever."""
+        show = self._auto_setup(archive=True)
+        self.app.auto_send_tick(); self._wait_send()
+        rec = self.app._sent_record()
+        for files in rec.values():
+            for v in files.values():
+                v[2:] = [True, "Mac disk"]                                              # on a Mac's disk: the helper has not said "the 2TB"
+        with open(self.app._sent_path(), "w") as fh:
+            json.dump(rec, fh)
+        card = self.app.shows_view()[0]
+        self.assertEqual("on_mac", card["status"]); self.assertEqual("mac", card["state"])      # nothing left to copy: not "waiting"
+        self.assertTrue(card["allowed"])                                                         # (it was allowed to copy: that alone is not work)
+
+    def test_a_set_with_a_file_still_on_a_phone_or_the_pi_is_still_waiting_when_allowed(self):
+        self._auto_setup(archive=True)
+        card = self.app.shows_view()[0]
+        self.assertNotEqual("on_mac", card["status"])
+        self.assertIn(card["state"], ("waiting", "held", "copying"))
+
     def test_a_phone_file_with_no_set_time_lands_in_the_last_show_and_says_so(self):
         """2026-12-02 (the owner): a file that matches no set (a guest upload, no VS_ time) goes in the last show recorded, never vanishes."""
         self._auto_setup(archive=True)
@@ -4451,8 +4471,11 @@ class PlacesTests(unittest.TestCase):
             json.dump({"show": self.SET, "files": {"Phones__Pixel_7a__a.mp4": "Phones/Pixel 7a/a.mp4"}}, fh)
         self.asked = []
         self.answer = lambda items: [{"have": True, "label": "2TB"} for _ in items]
-        def have(items):
-            self.asked.append(items); return self.answer(items)
+        self.dry_calls = []
+        def have(items, dry=False):
+            if dry: self.dry_calls.append(items)
+            else: self.asked.append(items)
+            return self.answer(items)
         self.link = type("L", (), {"base": "http://x", "key": "k", "ready": lambda s: True, "have": staticmethod(have),
                                    "info": {"archive": True, "label": "2TB"}, "label": "2TB"})()
         self.app.targets["mac"] = self.link
@@ -4468,6 +4491,38 @@ class PlacesTests(unittest.TestCase):
         self.assertEqual({("Phones__Pixel_7a__a.mp4", 100), ("b.ts", 9)}, asked)                  # Front.ts is already on the 2TB: not asked
         rec = self.app._sent_record()[self.SET]
         self.assertEqual([100, 5.0, True, "2TB"], rec["Phones/Pixel 7a/a.mp4"]); self.assertEqual([9, 7.0, True, "2TB"], rec["b.ts"])
+
+    def phone_file(self):
+        """A phone's file that went straight to a Mac's disk on the show's night (the Pi's own ledger of verified copies)."""
+        self.app.s["angles"]["pixel-7a-e071"] = {"name": "Pixel 7a", "port": 9001}
+        k = "pixel-7a-e071|1000008263|VS_20261124_210638.mp4|169449617"
+        self.app.collector._copied[k] = {"dest": "/Users/x/inbox/pixel-7a-e071/VS_20261124_210638.mp4", "kind": "mac", "archive": False}
+
+    def test_a_phones_file_is_asked_about_with_its_show_and_its_cameras_name_so_the_helper_can_find_it_by_sight(self):
+        self.phone_file()
+        self.app.refresh_places()
+        phone = [x for x in self.asked[0] if x["pid"] == "pixel-7a-e071"]
+        self.assertEqual([{"pid": "pixel-7a-e071", "name": "VS_20261124_210638.mp4", "size": 169449617, "show": self.SET, "label": "Pixel 7a"}], phone)
+
+    def test_the_preview_asks_with_dry_set_returns_what_would_be_adopted_and_changes_nothing(self):
+        self.phone_file()
+        self.answer = lambda items: [{"have": False, "label": "", "would_adopt": "/2tb/%s" % x["name"]} for x in items]
+        before = dict(self.app.collector._copied); rec = self.app._sent_record()
+        out = self.app.places_preview()
+        self.assertEqual([], self.asked); self.assertEqual(1, len(self.dry_calls))
+        self.assertEqual([{"pid": "pixel-7a-e071", "name": "VS_20261124_210638.mp4", "size": 169449617, "show": self.SET, "label": "Pixel 7a",
+                           "would_adopt": "/2tb/VS_20261124_210638.mp4"}], out)
+        self.assertEqual(before, self.app.collector._copied); self.assertEqual(rec, self.app._sent_record())
+
+    def test_check_the_2tb_asks_the_helper_now_and_says_how_many_it_confirmed(self):
+        self.assertEqual({"ok": True, "changed": 2}, self.app.check_places())
+        self.assertEqual(1, len(self.asked))
+        self.link.ready = lambda: False
+        self.assertEqual({"ok": False, "error": "the 2TB is not connected right now"}, self.app.check_places())
+
+    def test_the_preview_says_why_when_it_cannot_ask(self):
+        self.link.ready = lambda: False
+        self.assertEqual({"error": "the 2TB helper is not ready"}, self.app.places_preview())
 
     def test_a_no_changes_nothing_and_an_unreachable_helper_changes_nothing(self):
         before = self.app._sent_record()

@@ -420,6 +420,89 @@ class HardeningTests(unittest.TestCase):
 
 
 
+class LookTests(unittest.TestCase):
+    """2026-12-11: a file the Mac moved onto the 2TB, whose record is gone, is vouched for when it is plainly there: the show's folder,
+    the camera's name, the exact byte size. The helper only ADDS a record; it never moves, renames or deletes a file."""
+    SHOW = "20261124-215113"
+
+    def setUp(self):
+        self.root = tempfile.mkdtemp(); self.addCleanup(shutil.rmtree, self.root, ignore_errors=True)
+        self.drive = os.path.join(self.root, "2tb")
+        self.folder = os.path.join(self.drive, "Band Shows", "2026-11-24 Venue 5")
+        self.vdir = os.path.join(self.folder, "2026-11-24 Venue 5 Video")
+        os.makedirs(self.vdir)
+        self.h = mh.Helper(os.path.join(self.drive, "video_streamer", "inbox"), os.path.join(self.root, "state"), label="2TB", archive=True)
+        class _F:
+            state = {"sets": {self.SHOW: self.folder}}
+        self.h.filer = _F()
+        self.h.filer.status = lambda: {}
+
+    def put(self, name, size, folder=None):
+        p = os.path.join(folder or self.vdir, name)
+        with open(p, "wb") as fh:
+            fh.write(b"x" * size)
+        return p
+
+    def ask(self, **kw):
+        it = {"pid": "pixel-7a-e071", "name": "VS_20261124_215119.mp4", "size": 100, "show": self.SHOW, "label": "Pixel 7a"}
+        it.update(kw)
+        return self.h.have([it])[0]
+
+    def test_a_file_in_the_shows_video_folder_under_the_cameras_name_at_the_exact_size_is_vouched_for_and_remembered(self):
+        p = self.put("Pixel 7a.mp4", 100)
+        self.assertTrue(self.ask()["have"])
+        self.assertEqual("2TB", self.ask()["label"])
+        rows = [r for r in self.h.done.values() if r.get("adopted")]
+        self.assertEqual(1, len(rows)); self.assertEqual(p, rows[0]["dest"])
+        self.assertEqual(("pixel-7a-e071", "VS_20261124_215119.mp4", 100), (rows[0]["pid"], rows[0]["name"], rows[0]["size"]))
+        self.assertTrue(self.h.have([{"pid": "pixel-7a-e071", "name": "VS_20261124_215119.mp4", "size": 100}])[0]["have"])     # no hint needed next time
+
+    def test_asking_again_adds_no_second_record_and_the_file_is_untouched(self):
+        p = self.put("Pixel 7a.mp4", 100); mt = os.path.getmtime(p)
+        self.ask(); self.ask()
+        self.assertEqual(1, len(self.h.done)); self.assertEqual(mt, os.path.getmtime(p)); self.assertEqual(["Pixel 7a.mp4"], os.listdir(self.vdir))
+
+    def test_a_different_size_another_camera_another_show_or_no_hint_is_not_vouched_for(self):
+        self.put("Pixel 7a.mp4", 99)
+        self.assertFalse(self.ask()["have"])                               # same name, other bytes
+        self.assertFalse(self.ask(label="Pixel 8a", size=99)["have"])      # not that camera's name
+        self.assertFalse(self.ask(show="20261125-000000", size=99)["have"])   # a show the filer does not know
+        self.assertFalse(self.h.have([{"pid": "pixel-7a-e071", "name": "VS_20261124_215119.mp4", "size": 99}])[0]["have"])   # no hint
+        self.assertEqual({}, self.h.done)
+
+    def test_a_cameras_second_take_is_found_by_its_size(self):
+        self.put("Pixel 7a.mp4", 50); self.put("Pixel 7a 2.mp4", 100)
+        self.assertTrue(self.ask()["have"])
+
+    def test_the_cameras_name_cannot_walk_out_of_the_folder(self):
+        self.put("secret.mp4", 100, folder=self.folder)
+        for lab in ("../secret", "..", "/etc/passwd", "a/../../secret", ""):
+            self.assertFalse(self.ask(label=lab)["have"])
+
+    def test_not_the_archive_or_the_drive_away_means_no(self):
+        self.put("Pixel 7a.mp4", 100)
+        self.h.archive = False
+        self.assertFalse(self.ask()["have"])
+        self.h.archive = True
+        shutil.rmtree(self.drive)
+        self.assertFalse(self.ask()["have"])
+
+    def test_a_dry_run_lists_what_it_would_adopt_and_writes_nothing(self):
+        p = self.put("Pixel 7a.mp4", 100)
+        out = self.h.have([{"pid": "pixel-7a-e071", "name": "VS_20261124_215119.mp4", "size": 100, "show": self.SHOW, "label": "Pixel 7a"}], dry=True)
+        self.assertEqual([{"have": False, "label": "", "would_adopt": p}], out)
+        self.assertEqual({}, self.h.done)
+
+    def test_the_http_have_route_takes_the_hints_and_the_dry_flag(self):
+        import urllib.request
+        self.put("Pixel 7a.mp4", 100)
+        httpd = mh.serve(self.h, 0, "127.0.0.1"); self.addCleanup(httpd.shutdown)
+        body = json.dumps({"dry": True, "items": [{"pid": "pixel-7a-e071", "name": "VS_20261124_215119.mp4", "size": 100, "show": self.SHOW, "label": "Pixel 7a"}]}).encode()
+        req = urllib.request.Request("http://127.0.0.1:%d/have" % httpd.server_address[1], body, {"X-Helper-Key": self.h.key, "Content-Type": "application/json"})
+        got = json.load(urllib.request.urlopen(req, timeout=5))
+        self.assertTrue(got["items"][0].get("would_adopt")); self.assertEqual({}, self.h.done)
+
+
 class AdoptTests(unittest.TestCase):
     """2026-11-30: files the Mac received on its own disk and later moved to the 2TB are the 2TB helper's to answer for (the Pi asks)."""
     def setUp(self):

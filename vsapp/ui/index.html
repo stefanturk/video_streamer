@@ -1612,7 +1612,7 @@ function videoGroups(sh){
     if (cp.length) chip = `<span class="fchip copying">copying ${Math.round(cp.reduce((a, v) => a + (v.pct || 0), 0) / cp.length)}%</span>`;
     else if (vs.some(v => v.phone)) chip = `<span class="fchip ${vs.some(v => v.state === "queued") ? "queued" : "todo"}">${vs.some(v => v.state === "queued") ? "waiting" : "on the phone only"}</span>`;
     else if (vs.some(v => !v.mac)) chip = `<span class="fchip queued">on PI RECORD</span>`;
-    else chip = vs.every(v => v.mac === "2tb") ? `<span class="fchip safe">On Computer ✓</span>` : `<span class="fchip queued">On Computer</span>`;
+    else chip = vs.every(v => v.mac === "2tb") ? `<span class="fchip safe">On Computer ✓</span>` : `<span class="fchip queued" title="A Mac has it, but the 2TB has not said it holds it">On the Mac's disk, not on the 2TB</span>`;
     const secs = vs.every(v => v.dur_s) ? fmtLen(vs.reduce((a, v) => a + v.dur_s, 0)) : "";       // a camera's length, when every piece of it is measured
     return `<div class="frow"><span class="fn">${esc(src)} · ${vs.length} video${vs.length === 1 ? "" : "s"} · ${gbs.toFixed(gbs >= 10 ? 0 : 1)} GB${secs ? " · " + secs : ""}${vs.some(v => v.placed) ? " · put here: it matched no set" : ""}</span>${chip}</div>`;
   }).join("");
@@ -1634,15 +1634,15 @@ function showCardsHtml(shows){
   return (shows || []).map(sh => {
     const vids = videoGroups(sh) || `<div class="frow"><span class="fn" style="color:var(--dim)">No video</span></div>`;
     const au = sh.audio
-      ? `<div class="frow"><span class="fn">Multitrack audio package · ${sh.audio.channels} channels · ${sh.audio.size_gb} GB${sh.audio.gaps ? ` · <span class="warnred">${sh.audio.gaps} tiny gaps</span>` : ""}</span>${sh.audio.mac === "2tb" ? `<span class="fchip safe">On Computer ✓</span>` : sh.state === "copying" && sh.audio.pct ? `<span class="fchip copying">${sh.audio.pct}%</span>` : sh.audio.mac ? `<span class="fchip queued">On Computer</span>` : `<span class="fchip queued">on PI RECORD</span>`}</div>`
+      ? `<div class="frow"><span class="fn">Multitrack audio package · ${sh.audio.channels} channels · ${sh.audio.size_gb} GB${sh.audio.gaps ? ` · <span class="warnred">${sh.audio.gaps} tiny gaps</span>` : ""}</span>${sh.audio.mac === "2tb" ? `<span class="fchip safe">On Computer ✓</span>` : sh.state === "copying" && sh.audio.pct ? `<span class="fchip copying">${sh.audio.pct}%</span>` : sh.audio.mac ? `<span class="fchip queued" title="A Mac has it, but the 2TB has not said it holds it">On the Mac's disk, not on the 2TB</span>` : `<span class="fchip queued">on PI RECORD</span>`}</div>`
       : sh.audio_on_mac ? `<div class="frow"><span class="fn" style="color:var(--dim)">This set\u2019s audio was recorded straight to the Mac: nothing to move</span></div>`
       : `<div class="frow"><span class="fn" style="color:var(--dim)">No audio recorded: no audio interface sent any sound</span></div>`;
     const chip = {done: `<span class="fchip safe">On Computer ✓</span>`, copying: `<span class="fchip copying">${sh.first ? "going first" : "copying"}</span>`,
-                  waiting: `<span class="fchip queued">${sh.first ? "next" : "waiting"}</span>`, mac: `<span class="fchip queued">On Computer</span>`, held: `<span class="fchip todo">not started</span>`}[sh.state] || "";
+                  waiting: `<span class="fchip queued">${sh.first ? "next" : "waiting"}</span>`, mac: `<span class="fchip queued" title="Nothing is left to copy, but the 2TB has not said it holds all of it">On the Mac's disk</span>`, held: `<span class="fchip todo">not started</span>`}[sh.state] || "";
     const prio = sh.state !== "done" && sh.state !== "mac" && !(sh.first && sh.state === "copying") ? `<button class="btn go" data-prio="${esc(sh.id)}">Prioritize</button>` : "";
     const tick = sh.id && !String(sh.id).startsWith("Other ") ? `<button class="tick ${ticked.has(sh.id) ? "on" : ""}" data-tick="${esc(sh.id)}" title="Tick to give it a band or where">${ticked.has(sh.id) ? "✓" : ""}</button>` : "";
     const key = "set:" + sh.id, open = foldOpen[key] ?? false;                      // 2026-11-30 (the owner): every set starts folded
-    const body = open ? `${sh.set ? `<div class="fsum" style="margin:2px 0 4px">📁 ${esc(sh.set)}</div>` : ""}${sh.state === "mac" ? `<div class="fsum" style="margin:2px 0 4px">On the Mac's disk (the 2TB is not plugged in)</div>` : ""}<div class="sub">VIDEO</div>${vids}<div class="sub">AUDIO</div>${au}${String(sh.id).startsWith("Other ") ? "" : `<div class="row" style="margin-top:8px"><button class="btn" style="margin-left:auto;color:var(--bad)" data-delset="${esc(sh.id)}">Delete set…</button></div>`}` : "";
+    const body = open ? `${sh.set ? `<div class="fsum" style="margin:2px 0 4px">📁 ${esc(sh.set)}</div>` : ""}${sh.state === "mac" ? `<div class="fsum" style="margin:2px 0 4px">On the Mac's disk, not on the 2TB yet. <button class="btn" data-check="1">Check the 2TB</button></div>` : ""}<div class="sub">VIDEO</div>${vids}<div class="sub">AUDIO</div>${au}${String(sh.id).startsWith("Other ") ? "" : `<div class="row" style="margin-top:8px"><button class="btn" style="margin-left:auto;color:var(--bad)" data-delset="${esc(sh.id)}">Delete set…</button></div>`}` : "";
     return `<div class="fcard setcard ${sh.state === "done" ? "safe" : ""}"><div class="fhead">${tick}<button class="linkbtn setname" data-fold="${esc(key)}"><b>${open ? "▾" : "▸"} ${esc(sh.title)}</b></button><span class="fsum">${esc(sh.when || "")}</span>${fmtLen(sh.length_s) ? `<span class="fsum" title="How long the set ran">⏱ ${fmtLen(sh.length_s)}</span>` : ""}${sh.lengths_differ ? `<span class="fchip todo" title="A phone, the USB camera or the recording mixer's audio is much shorter than the rest">lengths differ</span>` : ""}${sh.send_held ? `<span class="fchip todo" title="You stopped this send. Prioritize or Start syncing sends it again.">send stopped</span>` : ""}${chip}${prio}</div>${body}</div>`;
   }).join("") || `<div class="hint">No sets recorded yet.</div>`;
 }
@@ -1762,6 +1762,7 @@ function wireFiles(j, mode){
     if (r.ok) { ticked.clear(); renameBand = null; } refreshFiles(true);
   };
   sh.onclick = e => {
+    const ck = e.target.closest("button[data-check]"); if (ck) { ck.disabled = true; post("/api/places/check", {}).then(r => { toast(r.ok && r.j.ok ? (r.j.changed ? `The 2TB confirmed ${r.j.changed} file${r.j.changed === 1 ? "" : "s"}` : "The 2TB does not hold any more of them yet") : (r.j.error || "error")); refreshFiles(true); }); return; }
     const pr = e.target.closest("button[data-prio]"); if (pr) { post("/api/sync", {first: pr.dataset.prio}).then(r => { toast(r.ok ? "Copying this set next" : (r.j.error || "error")); refreshFiles(true); }); return; }
     const bd = e.target.closest("button[data-bd]"); if (bd) {
       const band = bd.dataset.bd;

@@ -61,12 +61,13 @@ class MacLink:
         except (urllib.error.URLError, OSError, ValueError):
             return False                                  # 507 (no room) lands here too: the file simply waits
 
-    def have(self, items: list) -> list:
-        """Ask the helper which of these files {pid, name, size} it holds on its archive drive now: [{have, label}], same order. [] if it can't say."""
+    def have(self, items: list, dry: bool = False) -> list:
+        """Ask the helper which of these files {pid, name, size[, show, label]} it holds on its archive drive now: [{have, label}], same order.
+        [] if it can't say. `dry`: it only says what it would add a record for ("would_adopt") and writes nothing."""
         out: list = []
         try:
             for i in range(0, len(items), 200):
-                _, r = self._call("POST", "/have", {"items": items[i:i + 200]})
+                _, r = self._call("POST", "/have", dict({"items": items[i:i + 200]}, **({"dry": True} if dry else {})))
                 part = r.get("items")
                 if not isinstance(part, list) or len(part) != len(items[i:i + 200]):
                     return []

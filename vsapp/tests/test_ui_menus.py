@@ -243,6 +243,18 @@ class FilesMenuTests(unittest.TestCase):
             must(soon, "40 min");
         """)
 
+    def test_a_set_on_a_mac_but_not_confirmed_on_the_2tb_offers_check_the_2tb_and_never_prioritize(self):
+        # 2026-12-11: grey "On Computer" said nothing; two files the 2TB held but could not confirm sat there for good
+        self.check(r"""
+            const sh = {id: "m", title: "T", state: "mac", status: "on_mac", audio: null,
+                        video: [{source: "Pixel 7a", name: "a.mp4", size_gb: 0.6, phone: false, pi: false, mac: "mac"}]};
+            const h = files({mode: "logo"}, {shows: [sh]}, [], {"set:m": true});
+            must(h, 'data-check="1"'); must(h, "Check the 2TB"); must(h, "On the Mac's disk, not on the 2TB"); mustNot(h, 'data-prio="m"');
+            const done = Object.assign({}, sh, {state: "done", status: "safe", video: [Object.assign({}, sh.video[0], {mac: "2tb"})]});
+            const h2 = files({mode: "logo"}, {shows: [done]}, [], {"set:m": true});
+            mustNot(h2, "Check the 2TB"); mustNot(h2, "not on the 2TB");
+        """)
+
     def test_a_set_whose_send_you_stopped_says_so(self):
         self.check(r"""
             const mk = (id, extra) => Object.assign({id, title: "T" + id, when: "x", state: "waiting", status: "on_pi", video: [], audio: null}, extra);
@@ -255,9 +267,9 @@ class FilesMenuTests(unittest.TestCase):
         # found live 2026-11-30: five sets on the Mac showed "not started" + Prioritize with nothing left to copy
         self.check(r"""
             const h = files({mode: "logo"}, {shows: [{id: "m", title: "TEST at Boom Boom Room", state: "mac", status: "on_mac", video: [], audio: null}]}, [], {});
-            must(h, "On Computer"); mustNot(h, "on the Mac"); mustNot(h, "2TB"); mustNot(h, "not started"); mustNot(h, 'data-prio="m"'); mustNot(h, 'id="syncall"');
+            must(h, "On the Mac's disk"); mustNot(h, "not started"); mustNot(h, "plugged in"); mustNot(h, 'data-prio="m"'); mustNot(h, 'id="syncall"');
             must(files({mode: "logo"}, {shows: [{id: "m", title: "TEST at Boom Boom Room", state: "mac", status: "on_mac", video: [], audio: null}]}, [],
-                       Object.assign({}, OPEN, {"set:m": true})), "2TB is not plugged in");
+                       Object.assign({}, OPEN, {"set:m": true})), "not on the 2TB yet");
         """)
 
     def test_start_syncing_shows_only_while_a_set_waits_and_nothing_says_safe(self):

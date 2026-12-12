@@ -458,6 +458,9 @@ def make_handler(app):
                 from . import profiler
                 q = urllib.parse.parse_qs(self.path.partition("?")[2])
                 return self._send(200, profiler.sample(secs=profiler.clamp_secs((q.get("secs") or [profiler.DEFAULT_SECS])[0])))
+            if path == "/api/places":                 # what the 2TB helper would add a record for, by sight (2026-12-11): read-only, writes nothing
+                r = app.places_preview()
+                return self._send(200, {"would_adopt": r} if isinstance(r, list) else r)
             if path == "/health":
                 return self._send(200, {"ok": True})
             if path == "/api/health":                 # the 48 h health history (2026-11-24): mostly read by Claude; the Health sheet draws it
@@ -648,6 +651,8 @@ def make_handler(app):
                     app.stop_collect()
                 elif path == "/api/copy/pause":                        # Pause / Resume all copying (it runs by itself otherwise)
                     app.pause_copy(body.get("on") is True)
+                elif path == "/api/places/check":                      # Check the 2TB: ask its helper now which files it holds (2026-12-11)
+                    return self._send(200, app.check_places())
                 elif path == "/api/sync":                              # Start syncing (all) / Prioritize (first = a set id): copying waits for it
                     app.sync(all=body.get("all") is True, first=body.get("first"))
                 elif path == "/api/band/delete":                       # Delete band in the Files pickers: no PIN, it can be typed again

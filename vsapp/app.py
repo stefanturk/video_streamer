@@ -1887,6 +1887,53 @@ class App:
         except (OSError, ValueError):
             return {}
 
+    def _phone_place_items(self):
+        """The phone files that went straight to a Mac's disk and are not On Computer (the 2TB) yet, and what the helper is asked about each:
+        {pid, name, size} plus the show it belongs to and the camera's name, so the helper can find a file the Mac moved onto the 2TB by
+        sight (its folder, that name, the exact size) when it has no record of it any more (2026-12-11)."""
+        phone = [c for c in self.collector.copied_items() if not c["archive"] and c["kind"] not in ("pi-record", "pi-sd", "pi-guest", "pi-drive")
+                 and not str(c["dest"]).startswith(("/mnt/", "/home/"))][:self.PLACES_PER_PASS]      # phone files that went straight to the Mac's disk
+        shows = sorted((set(self._shows_on_drive()) | set(self._sent_record())) - set(self.s.get("deleted_sets") or {}),
+                       key=lambda n: autosend_mod.show_start(n) or 0)
+        items = []
+        for c in phone:
+            it = {"pid": c["pid"], "name": c["name"], "size": c["size"]}
+            t = autosend_mod.name_time(c["name"])
+            home = None
+            for sh in shows:
+                st = autosend_mod.show_start(sh)
+                if t is not None and st is not None and st - autosend_mod.EARLY_S <= t <= st + autosend_mod.LONGEST_S:
+                    home = sh
+            label = (self.s["angles"].get(c["pid"]) or {}).get("name") or ""
+            if home and label:
+                it.update(show=home, label=label)
+            items.append(it)
+        return phone, items
+
+    def check_places(self) -> dict:
+        """The Files sheet's "Check the 2TB": ask the 2TB helper which files it holds right now instead of at the next 2-minute pass."""
+        link = self.targets.get("mac")
+        info = getattr(link, "info", None) or {}
+        if link is None or not link.ready() or not info.get("archive") or not str(info.get("label") or "").upper().startswith("2TB"):
+            return {"ok": False, "error": "the 2TB is not connected right now"}
+        n = self.refresh_places()
+        with self.changed:
+            self.changed.notify_all()
+        return {"ok": True, "changed": n}
+
+    def places_preview(self):
+        """What the 2TB helper would add a record for if asked now (nothing is written, here or there): the phone files it finds by sight."""
+        link = self.targets.get("mac")
+        have = getattr(link, "have", None)
+        info = getattr(link, "info", None) or {}
+        if link is None or have is None or not link.ready() or not info.get("archive") or not str(info.get("label") or "").upper().startswith("2TB"):
+            return {"error": "the 2TB helper is not ready"}
+        _, items = self._phone_place_items()
+        answers = have(items, dry=True) if items else []
+        if len(answers) != len(items):
+            return {"error": "the 2TB helper did not answer"}
+        return [dict(it, would_adopt=a["would_adopt"]) for it, a in zip(items, answers) if isinstance(a, dict) and a.get("would_adopt")]
+
     PLACES_EVERY_S = 120.0       # how often the Pi asks the 2TB helper which files it now holds (2026-11-30)
     PLACES_PER_PASS = 400
 
@@ -1917,9 +1964,7 @@ class App:
                     break
             if len(items) >= self.PLACES_PER_PASS:
                 break
-        phone = [c for c in self.collector.copied_items() if not c["archive"] and c["kind"] not in ("pi-record", "pi-sd", "pi-guest", "pi-drive")
-                 and not str(c["dest"]).startswith(("/mnt/", "/home/"))][:self.PLACES_PER_PASS]      # phone files that went straight to the Mac's disk
-        p_items = [{"pid": c["pid"], "name": c["name"], "size": c["size"]} for c in phone]
+        phone, p_items = self._phone_place_items()
         p_answers = have(p_items) if p_items else []
         changed = 0
         if len(p_answers) == len(p_items):
@@ -2279,7 +2324,7 @@ class App:
                      ("Phone videos from no set" if show.startswith("Other ") else setnames.UNNAMED_SET))
             level = self._show_level(show)
             copying = moving or any(v.get("state") == "copying" for v in video)
-            state = ("done" if status == "safe" else "copying" if copying else "mac" if status == "on_mac" and not level else
+            state = ("done" if status == "safe" else "copying" if copying else "mac" if status == "on_mac" else      # 2026-12-11: all on a computer = nothing to copy, queued or not
                      "waiting" if level else "held")
             known = [v["dur_s"] for v in video if v.get("dur_s")]
             if wav_secs:

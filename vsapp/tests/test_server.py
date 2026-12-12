@@ -59,6 +59,17 @@ class ServerTests(unittest.TestCase):
         self.assertIn("threads", r); self.assertIn("cpu_known", r)
         self.assertLess(r["secs"], 5)
 
+    def test_the_places_preview_route_is_read_only_and_lists_what_the_2tb_helper_would_adopt(self):
+        calls = []
+        self.app.places_preview = lambda: calls.append(1) or [{"pid": "p", "name": "n", "would_adopt": "/x"}]
+        code, r = self.js("/api/places")
+        self.assertEqual(200, code); self.assertEqual([{"pid": "p", "name": "n", "would_adopt": "/x"}], r["would_adopt"]); self.assertEqual([1], calls)
+
+    def test_check_the_2tb_route_runs_the_check_and_returns_its_answer(self):
+        self.app.check_places = lambda: {"ok": True, "changed": 3}
+        code, r = self.js("/api/places/check", {})
+        self.assertEqual(200, code); self.assertEqual(3, r["changed"])
+
     def test_a_viewer_reports_its_own_lag_and_gets_the_pis_time(self):
         self.with_health()
         code, r = self.js("/api/viewer_stats", {"id": "ipad", "page": "control", "mode": "webrtc", "lag_s": 4.5, "buffer_s": 4.0})

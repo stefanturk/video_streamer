@@ -55,6 +55,16 @@ class ScanTests(unittest.TestCase):
         found[0] = []; app.calls.clear(); sc.scan(); sc.scan()
         self.assertEqual({("gone", "/dev/a"), ("gone", "/dev/b")}, {c for c in app.calls if c[0] == "gone"})
 
+    def test_the_unplug_delay_is_in_scans_so_a_faster_scan_keeps_the_same_patience(self):
+        from vsapp.webcam import Scanner
+        app, found = self._App(), [["/dev/a"]]
+        sc = Scanner(app, find=lambda: found[0], gone_after=7)          # every 3 s: 21 s, as 2 scans were at every 10 s
+        sc.scan(); found[0] = []; app.calls.clear()
+        for _ in range(6): sc.scan()
+        self.assertEqual([], app.calls)
+        sc.scan()
+        self.assertEqual([("gone", "/dev/a")], app.calls)
+
     def test_a_pinned_device_is_used_without_looking(self):
         from vsapp.webcam import Scanner
         app = self._App()

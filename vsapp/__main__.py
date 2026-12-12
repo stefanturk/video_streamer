@@ -201,7 +201,7 @@ def main(argv=None):
     if not a.no_webcam and not a.sim:
         from .webcam import Scanner, cycle_port
         threading.Thread(target=Scanner(app, pinned=a.webcam, revive=lambda p: (app.log("usb_revive", port=f"{p[0]} port {p[1]}"), cycle_port(p)),
-                                        recording=app.recording_now, saved_port=app.usb_cam_port, save_port=app.set_usb_cam_port).run, args=(stop_cam := threading.Event(),), daemon=True).start()
+                                        recording=app.recording_now, saved_port=app.usb_cam_port, save_port=app.set_usb_cam_port, gone_after=7).run, args=(stop_cam := threading.Event(), 3.0), daemon=True).start()   # looks every 3 s: a camera plugged in later is an angle within seconds; 21 s away before it is called unplugged
     stop = threading.Event()
     if drive_scanner is not None:
         threading.Thread(target=drive_scanner.run, args=(stop,), daemon=True, name="drives").start()

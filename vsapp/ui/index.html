@@ -171,6 +171,8 @@ body{display:grid;grid-template-columns:clamp(150px,15vw,210px) minmax(0,1fr) cl
 @keyframes tflash{from{box-shadow:0 0 0 2px #ff3b3b,0 0 10px 2px rgba(255,59,59,.5)}to{box-shadow:0 0 0 4px #ff3b3b,0 0 26px 8px rgba(255,59,59,.9)}}
 .tile.offline .shot img{display:none}.tile.offline .shot{background:#0b0b0b}.tile.offline .none{display:none!important}
 .tile.away{opacity:.45}.tile.away .shot img,.tile.away .none{display:none!important}
+.tile.missing{opacity:.45}.tile.missing .shot img,.tile.missing .none{display:none!important}
+.tile.missing .shot::before{content:"NOT PLUGGED IN";position:absolute;inset:0;display:flex;align-items:center;justify-content:center;color:#9aa0ad;font-size:13px;font-weight:800;letter-spacing:2px}
 .tile.away .shot::before{content:"NOT HERE YET";position:absolute;inset:0;display:flex;align-items:center;justify-content:center;color:#9aa0ad;font-size:13px;font-weight:800;letter-spacing:2px}
 .tile.offline .shot::before{content:"NOT CONNECTED";position:absolute;inset:0;display:flex;align-items:center;justify-content:center;color:#c9a0a0;font-size:13px;font-weight:800;letter-spacing:2px}
 .tile.failed .shot::after{content:"didn't start";position:absolute;inset:auto 0 0 0;background:rgba(90,10,14,.85);color:#fff;font-size:11px;font-weight:800;text-align:center;padding:3px;letter-spacing:1px;text-transform:uppercase}
@@ -678,6 +680,7 @@ function renderTile(a, d){
   const off = !!(a.phone && a.phone.offline);
   el.classList.toggle("offline", off);
   el.classList.toggle("away", !!a.away);
+  el.classList.toggle("missing", !!a.missing); el.title = a.missing ? a.missing_text : "";
   // a phone from last time that has not come 2 min after power-up hides by itself (a.hidden); "Hide offline" also tucks away the silent ones
   el.style.display = (a.hidden && !showAway) || (hideOffline && (off || a.away)) ? "none" : "";
   el.classList.toggle("failed", !!a.failed && !off && !a.guest);       // "didn't start" says nothing about a phone we cannot hear, or a guest
@@ -1142,7 +1145,7 @@ function armLook(S){
   const ab = !S.auto_backdrop ? "" : (au.online === false || !au.meter) ? "dead" : au.silent ? "active" : "armed";
   let ctl = "";
   if (S.control === "auto" || S.control === "smart") {
-    const cams = (S.angles || []).filter(a => a.enabled && !a.away && (a.phone ? !a.phone.offline : a.kind === "usb")).length;
+    const cams = (S.angles || []).filter(a => a.enabled && !a.away && !a.missing && (a.phone ? !a.phone.offline : a.kind === "usb")).length;
     if (cams < 2 || (S.control === "smart" && !S.smart_ok)) ctl = "dead";
     else if (!S.live || S.on_air === "logo" || d.held || (d.featured || []).length) ctl = "armed";
     else ctl = "active";
@@ -1232,7 +1235,7 @@ function gsSend(extra){
 }
 function gsShowChoose(){ const c = $("#gschoose"); if (c) c.hidden = $("#gsbg").value !== "clip"; }
 // only cameras that are here now (a phone from last time is not offered); one that is already picked stays in its menu, marked offline, so the setting never changes by itself
-function gsHere(a){ return a.enabled !== false && !a.away && (a.phone ? !a.phone.offline : a.kind === "usb"); }
+function gsHere(a){ return a.enabled !== false && !a.away && !a.missing && (a.phone ? !a.phone.offline : a.kind === "usb"); }
 function gsAngleList(angles, pick){
   return (angles || []).filter(a => gsHere(a) || a.id === pick).map(a => [a.id, (a.name || a.id) + (gsHere(a) ? "" : " (offline)")]);
 }

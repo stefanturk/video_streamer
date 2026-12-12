@@ -47,17 +47,18 @@ def cycle_port(port, run=subprocess.run) -> bool:
 
 
 class Scanner:
-    """Looks for the cameras and tells the app about each one. Two empty scans in a row (20 s) before a camera is called unplugged:
-    a USB hiccup is not an unplug.
+    """Looks for the cameras and tells the app about each one. `gone_after` empty scans in a row (about 20 s) before a camera is called
+    unplugged: a USB hiccup is not an unplug (the camera's own reader keeps retrying every second meanwhile).
 
     A camera that never appeared since the app started is given a power cycle of the hub port it was last seen on (`saved_port`,
     kept by `save_port`): after REVIVE_AFTER_S, never while recording, at most REVIVE_TRIES times. A camera seen once is not this problem."""
 
     def __init__(self, app, find=find_webcams, pinned: str = "", revive=None, recording=lambda: False,
-                 saved_port=lambda: None, save_port=lambda p: None, clock=time.monotonic, port_of=port_of_device):
+                 saved_port=lambda: None, save_port=lambda p: None, clock=time.monotonic, port_of=port_of_device,
+                 gone_after: int = 2):
         self.app, self.find, self.pinned = app, find, pinned
         self.revive, self.recording, self.saved_port, self.save_port = revive, recording, saved_port, save_port
-        self.clock, self.port_of = clock, port_of
+        self.clock, self.port_of, self.gone_after = clock, port_of, gone_after
         self.missing: dict = {}                     # device -> empty scans in a row (only for devices seen and not yet told gone)
         self.ever_seen, self.revives, self.revive_at = False, 0, clock() + REVIVE_AFTER_S
 
@@ -94,7 +95,7 @@ class Scanner:
             self._maybe_revive()
         for dev in [d for d in self.missing if d not in found]:
             self.missing[dev] += 1
-            if self.missing[dev] >= 2:
+            if self.missing[dev] >= self.gone_after:
                 del self.missing[dev]
                 self.app.usb_gone(dev)
 

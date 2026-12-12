@@ -114,7 +114,8 @@ WATCHERS_MAX = 200
 WATCHER_ID = re.compile(r"w-[a-z0-9]{6,16}")
 AWAY_HIDE_S = 120.0       # a phone from last time that has not come this long after power-up leaves the strip, without a word
 MISSED_SHOWS_FORGET = 3   # shows in a row without a phone, then it is forgotten
-DEFAULTS = {"usb_controls": {"default": {"exposure_dynamic_framerate": 0}},   # a USB camera's own settings, put back each time it starts: {"default": {...}, "<part of its by-id name, e.g. its serial>": {"zoom_absolute": 25}}
+DEFAULTS = {"usb_known": {},   # every USB camera ever plugged in, by serial: {"<serial>": {"id", "name", "order", "enabled", "device"}}; it comes back as the same angle
+            "usb_controls": {"default": {"exposure_dynamic_framerate": 0}},   # a USB camera's own settings, put back each time it starts: {"default": {...}, "<part of its by-id name, e.g. its serial>": {"zoom_absolute": 25}}
             "show": False, "live": False, "record_only": False, "show_started": None, "output": "hdmi", "control": "auto", "band": None, "interval": 6.0, "silence_s": 4.0, "snapshot_every": 30,
             "size": "1080p", "angles": {}, "backdrop_set": {}, "auto_backdrop": True, "logo_on": {}, "backdrop_seeded": {}, "greenscreen": {}, "greenscreen_set": {}, "filters": {}, "watch_access": "off", "view_access": "open", "view_code": "", "audio_delay_ms": 0, "hdmi_force": False, "hdmi_mode": "auto", "usb_cam_port": None, "quiet_mute": True, "film_code": "", "film_no_code": False, "guests_open": True, "public_open": False, "film_open": False,
             "copy_paused": False,       # the Pause button for copying (2026-11-24)
@@ -352,6 +353,12 @@ class App:
         # every filter's full settings (strength, Always on, colours, speeds, trail and pulse length...) are always in the file, so they can be read and edited there
         saved = s.get("filters") if isinstance(s.get("filters"), dict) else {}
         s["filters"] = {l["id"]: filters_mod.params(l["id"], saved.get(l["id"]) if isinstance(saved.get(l["id"]), dict) else None) for l in filters_mod.FILTERS}
+        known = s.get("usb_known") if isinstance(s.get("usb_known"), dict) else {}
+        s["usb_known"] = known
+        for k in known.values():                          # a camera seen before is listed from the start, as "not plugged in", until it is found
+            if isinstance(k, dict) and k.get("id") and k.get("device") and k["id"] not in s["angles"]:
+                s["angles"][k["id"]] = {"name": k.get("name") or "USB camera", "port": None, "audio_channels": [], "enabled": k.get("enabled", True),
+                                        "order": k.get("order", -9), "usb": True, "device": k["device"], "missing": True}
         return s
 
     HEALTH_EVENTS = {"show": "SHOW", "corner_logo": "LOGO", "filter": "FILTER", "greenscreen": "GREEN", "fade": "FADE", "cut": "CUT", "mode": "MODE", "usb": "USB", "guest": "GUEST", "backdrop": "BACKDROP", "sound_pause": "SOUND"}
@@ -425,6 +432,10 @@ class App:
             self._why_recent = (getattr(self, "_why_recent", []) + [{"t": round(self.now(), 1), "logo": silent, "why": reason}])[-20:]
 
     def _save(self):
+        for aid, a in self.s["angles"].items():           # a USB camera is remembered by its serial: same id, name and place when it is plugged in again
+            if a.get("usb") and a.get("device"):
+                self.s.setdefault("usb_known", {})[usb_key(a["device"])] = {"id": aid, "name": a.get("name"), "order": a.get("order", -9),
+                                                                          "enabled": a.get("enabled", True), "device": a["device"]}
         s = dict(self.s, angles={k: v for k, v in self.s["angles"].items() if not v.get("guest") and not v.get("usb")})   # guests come and go; the camera comes back when plugged in
         write_atomic(self.path, json.dumps(s, indent=1))                  # synced: a power cut must not leave the settings (PIN, targets) empty
 
@@ -985,7 +996,7 @@ class App:
         return not str(a.get("device") or "").startswith("avfoundation:")      # the Mac stand-in camera is not a 4K dongle
 
     def _usb_ids(self) -> List[str]:
-        return [aid for aid, a in self.s["angles"].items() if a.get("usb")]
+        return [aid for aid, a in self.s["angles"].items() if a.get("usb") and not a.get("missing")]
 
     def _usb_size(self) -> tuple:
         rs = getattr(self.engine, "record_status", None)
@@ -1056,10 +1067,22 @@ class App:
         self.registry.report(rep)
 
     def usb_seen(self, device: str):
-        """A camera is plugged in (the scanner calls this every 10 s for each one). First time: a new angle, first in the tile order."""
+        """A camera is plugged in (the scanner calls this every few seconds for each one). A camera seen before comes back as the same
+        angle (same id, name, place: matched by its serial, not by /dev/videoN); a new one is a new angle, first in the tile order."""
+        key = usb_key(device)
         with self.lock:
-            if any(a.get("usb") and a.get("device") == device for a in self.s["angles"].values()):
-                return
+            for aid, a in self.s["angles"].items():
+                if a.get("usb") and usb_key(a.get("device", "")) == key:
+                    if not a.get("missing") and a.get("device") == device:
+                        return
+                    a.pop("missing", None); a["device"] = device
+                    self.log("usb", on=True, device=device, angle=aid, back=True)
+                    self.engine.define(aid, "usb", path=device, size=self._usb_size())
+                    self.director.set_kept_out(self._kept_out())
+                    self._rebuild_picker()
+                    self._save()
+                    self.changed.notify_all()
+                    return
             n = 1
             while (("usb" if n == 1 else f"usb{n}") in self.s["angles"]):
                 n += 1
@@ -1070,14 +1093,16 @@ class App:
             self.engine.define(aid, "usb", path=device, size=self._usb_size())
             self.director.set_kept_out(self._kept_out())
             self._rebuild_picker()
+            self._save()
             self.changed.notify_all()
 
     def usb_gone(self, device: Optional[str] = None):
-        """Unplugged for a while (None: every camera): its tile goes quietly (no alert); plugging it back in brings it back."""
+        """Unplugged for a while (None: every camera): it stops, and its tile says "not plugged in" (no alert); it stays listed with its
+        name, so plugging it back in brings the same angle back."""
         with self.lock:
             gone = [aid for aid in self._usb_ids() if device is None or self.s["angles"][aid].get("device") == device]
             for aid in gone:
-                del self.s["angles"][aid]
+                self.s["angles"][aid]["missing"] = True
                 self.engine.undefine(aid)
                 self.registry.forget(aid)
                 self.director.feature(aid, False)
@@ -4289,7 +4314,7 @@ class App:
         if a.get("guest") or not a.get("usb"):
             v = self.registry.view(bg, False, "idle", a.get("tilt_zero", 0.0))
             return v is None or bool(v.get("offline"))
-        return False
+        return bool(a.get("missing"))
 
     def _gs_check_bg(self):
         """Turn the green screen off (and say so) when its background has been lost for GS_LOST_S, instead of holding a still picture. It stays off."""
@@ -4521,7 +4546,8 @@ class App:
                                "phone": v, "live": aid in live, "on_air": st.get("current") == aid,
                                "streaming": self._want_stream(aid), "gs_bg": aid == self._gs_bg_angle(), "failed": bool(self._decision and aid in self._decision.failed),
                                "featured": self._featured(aid),
-                               "away": away, "hidden": away and self.now() - self._boot_t >= AWAY_HIDE_S})
+                               "away": away, "hidden": away and self.now() - self._boot_t >= AWAY_HIDE_S,
+                               "missing": bool(a.get("missing")), "missing_text": f"{a['name']}: not plugged in" if a.get("missing") else ""})
             levels, no_signal = self._last_audio
             q = self._quiet()
             return {"show": self.s["show"], "live": self._streaming(), "record_only": bool(self.s.get("record_only")) and bool(self.s["show"]), "mode": self._mode(), "output": self.s["output"], "control": self.s["control"], "band": self.s["band"], "bands": sorted(self.assets), "naming": self._safe(self.naming_view) or {},

@@ -3664,7 +3664,8 @@ class UsbCameraTests(unittest.TestCase):
         self.assertEqual(("usb", None, dev2), self.eng.defined["usb2"]); self.assertEqual((1920, 1080), self.eng.sizes["usb2"])
         self.app.set_mode("record"); self.assertEqual((3840, 2160), self.eng.sizes["usb"]); self.assertEqual((3840, 2160), self.eng.sizes["usb2"])
         self.app.usb_gone(self.DEV)
-        self.assertEqual(["usb2"], [a["id"] for a in self.app.state()["angles"]]); self.assertNotIn("usb", self.eng.defined)
+        self.assertEqual(["usb", "usb2"], [a["id"] for a in self.app.state()["angles"]]); self.assertNotIn("usb", self.eng.defined)   # still listed, just not running
+        self.assertEqual([True, False], [a["missing"] for a in self.app.state()["angles"]])
 
     def _on_air_ready(self):
         self.app.report(rep("p1"), "192.168.8.161"); self.app.usb_seen(self.DEV)
@@ -3703,7 +3704,52 @@ class UsbCameraTests(unittest.TestCase):
         v = self.app.state()
         self.assertEqual(0, v["alert_count"]); self.assertEqual([], v["angles"][0]["phone"]["alerts"])
         self.app.usb_gone(self.DEV)
-        self.assertEqual([], self.app.state()["angles"]); self.assertNotIn("usb", self.eng.defined)
+        a = self.app.state()["angles"][0]
+        self.assertTrue(a["missing"]); self.assertEqual(0, self.app.state()["alert_count"]); self.assertNotIn("usb", self.eng.defined)
+
+    # --- hot-plug (2026-12-12): a camera is known by its serial, so it comes back as the same angle with the same name ---------------
+    def test_an_unplugged_camera_stays_listed_as_not_plugged_in(self):
+        self.app.usb_seen(self.DEV); self.app.usb_gone(self.DEV)
+        a = self.app.state()["angles"][0]
+        self.assertEqual("usb", a["id"]); self.assertTrue(a["missing"]); self.assertFalse(a["live"]); self.assertFalse(a["away"])
+        self.assertEqual("USB camera: not plugged in", a["missing_text"])
+        self.assertNotIn("usb", self.eng.defined)                      # nothing is running for it
+        self.app.usb_seen(self.DEV)
+        a = self.app.state()["angles"][0]
+        self.assertFalse(a["missing"]); self.assertEqual(("usb", None, self.DEV), self.eng.defined["usb"])
+
+    def test_a_replugged_camera_keeps_its_id_name_and_place_even_when_the_other_one_comes_first(self):
+        dev2 = self.DEV.replace("_X-", "_Y-")
+        self.app.usb_seen(self.DEV); self.app.usb_seen(dev2)
+        self.app.set_angle("usb2", {"name": "Drummer"})
+        self.app.usb_gone(self.DEV); self.app.usb_gone(dev2)
+        self.app.usb_seen(dev2); self.app.usb_seen(self.DEV)           # the other order this time
+        names = {a["id"]: a["name"] for a in self.app.state()["angles"]}
+        self.assertEqual({"usb": "USB camera", "usb2": "Drummer"}, names)
+        self.assertEqual(("usb", None, dev2), self.eng.defined["usb2"]); self.assertEqual(("usb", None, self.DEV), self.eng.defined["usb"])
+
+    def test_cameras_are_remembered_across_an_app_restart(self):
+        dev2 = self.DEV.replace("_X-", "_Y-")
+        self.app.usb_seen(self.DEV); self.app.usb_seen(dev2)
+        self.app.set_angle("usb2", {"name": "Drummer"})
+        app2 = App(os.path.join(self.dir, "settings.json"), FakeEngine(), Registry(now=lambda: self.t[0]), FakeAudio(),
+                   assets_dir=os.path.join(self.dir, "assets"), now=lambda: self.t[0], srt_base=9000)
+        self.assertEqual({"usb": True, "usb2": True}, {a["id"]: a["missing"] for a in app2.state()["angles"]})     # known, not plugged in yet
+        app2.usb_seen(dev2)                                             # the fisheye is found first after the reboot
+        got = {a["id"]: (a["name"], a["missing"]) for a in app2.state()["angles"]}
+        self.assertEqual(("Drummer", False), got["usb2"]); self.assertTrue(got["usb"][1])
+
+    def test_a_camera_that_is_not_plugged_in_is_not_started_again_by_a_size_change(self):
+        self.app.usb_seen(self.DEV); self.app.usb_gone(self.DEV)
+        self.app.set_mode("record")
+        self.assertNotIn("usb", self.eng.defined)
+
+    def test_a_missing_camera_never_counts_as_on_air_or_live_and_a_lost_green_screen_background_turns_off(self):
+        self.app.usb_seen(self.DEV)
+        self.app.s["greenscreen"] = {"bg": "usb"}
+        self.assertFalse(self.app._gs_bg_lost())
+        self.app.usb_gone(self.DEV)
+        self.assertTrue(self.app._gs_bg_lost())
 
     def test_it_is_not_a_phone(self):
         self.app.usb_seen(self.DEV); self.eng.live = ["usb"]; self._tick()

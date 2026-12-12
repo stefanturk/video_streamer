@@ -394,6 +394,14 @@ class AnglesMissingChipTests(unittest.TestCase):
         self.assertIn("(sh.missing || []).length", src); self.assertIn("missing</span>", src); self.assertIn("No video from: ", src)
 
 
+class UsbMissingTileTests(unittest.TestCase):
+    def test_a_known_camera_that_is_not_plugged_in_shows_grey_with_its_reason_and_is_not_counted_as_here(self):
+        src = open(PAGE, encoding="utf-8").read()
+        self.assertIn('el.classList.toggle("missing", !!a.missing)', src)
+        self.assertIn('content:"NOT PLUGGED IN"', src)
+        self.assertIn("!a.missing && (a.phone ? !a.phone.offline", src)               # the auto-rotation count and the green-screen picker
+
+
 class WifiHintShownTests(unittest.TestCase):
     def test_both_activity_cards_show_the_slow_copy_hint(self):
         src = open(PAGE, encoding="utf-8").read()

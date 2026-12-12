@@ -148,8 +148,12 @@ def main(argv=None):
     if a.multitrack_port and a.record_dir:
         from vsswitch.multitrack import MultitrackRecorder
         _show_mix = tuple(_audio_map.stream_channels(app.audio_map()))          # the shared list's show mix, as this start found it
-        app.multitrack = MultitrackRecorder(port=a.multitrack_port, floor_bytes=int(a.record_floor_gb * 1e9), allow_root=a.record_allow_root, log=print,
-                                            trash=app.trash_put, protect=_show_mix)     # the 50 dB check: dead channels wait 24 h in the trash
+        _udp = MultitrackRecorder(port=a.multitrack_port, floor_bytes=int(a.record_floor_gb * 1e9), allow_root=a.record_allow_root, log=print,
+                                  trash=app.trash_put, protect=_show_mix)               # the 50 dB check: dead channels wait 24 h in the trash
+        from vsswitch.alsarec import AlsaRecorder, ChosenRecorder       # the same channels from ALSA's shared capture (settings multitrack_source: udp | alsa | both)
+        _alsa = AlsaRecorder(device=str(app.s.get("multitrack_device") or "desk_shared"), ffmpeg_cmd=a.ffmpeg_cmd, protect=_show_mix,
+                             floor_bytes=int(a.record_floor_gb * 1e9), allow_root=a.record_allow_root, log=print)
+        app.multitrack = ChosenRecorder(_udp, _alsa, lambda: app.s.get("multitrack_source") or "udp")
         from .deskname import read_names
         app.desk_names = read_names            # the desk's channel names for the WAVs (listen only)
     from .textlogo import make as _make_text_logo

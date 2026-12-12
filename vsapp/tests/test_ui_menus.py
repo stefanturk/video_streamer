@@ -388,6 +388,12 @@ class StopSharingButtonTests(unittest.TestCase):
         self.assertIn('"/api/angle/stop_sharing"', src)
 
 
+class AnglesMissingChipTests(unittest.TestCase):
+    def test_a_set_card_shows_how_many_angles_left_no_video_and_names_them(self):
+        src = open(PAGE, encoding="utf-8").read()
+        self.assertIn("(sh.missing || []).length", src); self.assertIn("missing</span>", src); self.assertIn("No video from: ", src)
+
+
 class WifiHintShownTests(unittest.TestCase):
     def test_both_activity_cards_show_the_slow_copy_hint(self):
         src = open(PAGE, encoding="utf-8").read()

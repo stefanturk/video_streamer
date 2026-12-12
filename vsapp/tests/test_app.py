@@ -1184,6 +1184,32 @@ class AppTests(unittest.TestCase):
         self.app.targets["mac"].info = {"archive": True}
         self.assertEqual([], [v for v in self.app.shows_view()[0]["video"] if v["source"] == "Mac camera"])
 
+    def test_a_finished_set_names_the_angles_that_were_expected_but_have_no_video(self):
+        """2026-12-11: "N angles missing": the cameras that were on when the set started and left no video row, never the screens or guests."""
+        self._auto_setup(archive=True)
+        sid = "20261124-212149"
+        row = self.app.shows_view()[0]["video"][0]["source"]                           # the camera that did leave a file
+        st = self.app.s.setdefault("sets", {}).setdefault(sid, {"start": 1.0, "band": "", "where": "", "cameras": {}})
+        st.update(stop=2.0, expect=[row, "Keys", "Drums"])
+        card = self.app.shows_view()[0]
+        self.assertEqual(["Keys", "Drums"], card["missing"])
+        st["expect"] = [row.upper()]                                                   # names compare without regard to case
+        self.assertEqual([], self.app.shows_view()[0]["missing"])
+        st.update(expect=["Keys"], stop=None)                                          # still recording: nothing is missing yet
+        self.assertEqual([], self.app.shows_view()[0]["missing"])
+        st.pop("expect"); st["stop"] = 2.0                                             # an older set that never kept the list
+        self.assertEqual([], self.app.shows_view()[0]["missing"])
+
+    def test_a_show_starting_keeps_the_names_of_the_cameras_that_will_record(self):
+        self.app.report(rep("a"), "1.2.3.4"); self.app.report(rep("b"), "1.2.3.5")
+        self.app.set_angle("a", {"name": "Front"}); self.app.set_angle("b", {"name": "Keys"})
+        self.app.s["angles"]["b"]["enabled"] = False
+        self.app.s["angles"]["g"] = {"name": "Guest", "guest": True, "enabled": True}
+        self.app.s["angles"]["sc"] = {"name": "Slides", "guest": True, "screen": True, "enabled": True}
+        self.app.start_show()
+        st = list((self.app.s["sets"]).values())[-1]
+        self.assertEqual(["Front"], st["expect"])                                       # not a switched-off phone, a guest or a shared screen
+
     def test_a_phone_file_with_no_set_time_lands_in_the_last_show_and_says_so(self):
         """2026-12-02 (the owner): a file that matches no set (a guest upload, no VS_ time) goes in the last show recorded, never vanishes."""
         self._auto_setup(archive=True)

@@ -1162,6 +1162,8 @@ class App:
             self.s.setdefault("sets", {})[setnames.stamp(t0)] = {
                 "start": t0, "stop": None, "band": nxt.get("band") or "", "where": nxt.get("where") or "",
                 "cameras": {aid: a.get("name") or aid for aid, a in self.s["angles"].items()},
+                "expect": [a.get("name") or aid for aid, a in self.s["angles"].items()          # 2026-12-11: who should leave a video ("N angles missing")
+                           if a.get("enabled", True) and not a.get("guest") and not a.get("screen")],
                 "audio": self._audio_of(self.audio_map())}           # 2026-12-02: the set keeps the channel list it was recorded with
             self._save()
             self._pi_rec_why = ""
@@ -2241,6 +2243,10 @@ class App:
         self._len_cache[key] = self._probe_ffprobe(path)
         return self._len_cache[key]
 
+    def _streaming_set(self, show: str) -> bool:
+        """Is this the set recording right now?"""
+        return bool(self.s["show"]) and self._show_t0 is not None and setnames.stamp(self._show_t0) == show
+
     def shows_view(self, limit: int = 8) -> List[dict]:
         """The Files menu: one card per show, newest first: its video (each camera, each phone) and its mixer audio, and where each copy is
         (phone, PI RECORD, the 2TB or a Mac's own disk), from the recording drive, the phones' reports and the record of what was sent."""
@@ -2371,7 +2377,10 @@ class App:
             longest = max(known + ([set_len] if set_len else []), default=None)
             steady = [v["dur_s"] for v in video if v.get("dur_s") and not str(v["name"]).startswith("guest-")] + ([wav_secs] if wav_secs else [])
             differs = bool(longest) and any(x < longest - self.LENGTH_DIFFERS_S for x in steady)      # a guest's visit is shorter by nature: not counted
-            cards.append({"id": show, "length_s": round(longest, 1) if longest else None, "lengths_differ": differs,
+            have = {str(v.get("source") or "").strip().lower() for v in video}
+            missing = ([n for n in (st.get("expect") or []) if str(n).strip().lower() not in have]
+                       if st.get("stop") and not self._streaming_set(show) else [])        # only a finished set: while it records, files are still coming
+            cards.append({"id": show, "length_s": round(longest, 1) if longest else None, "lengths_differ": differs, "missing": missing,
                           "send_held": show in (self.s.get("send_hold") or []),
                           "title": title, "when": setnames.title(t0) if t0 else show, "band": band, "where": where,
                           "set": folder_name, "video": video, "audio": audio, "status": status,

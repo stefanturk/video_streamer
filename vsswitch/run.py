@@ -194,7 +194,7 @@ def webcam_reader(name, device, size, ffmpeg_cmd, q, stop, retry_s=1.0, tap=None
             _kill_group(cur[0]) if group else cur[0].kill()
     threading.Thread(target=_stopper, daemon=True).start()
     while not stop.is_set():
-        if controls is not None:                   # zoom, fixed frame rate: the camera forgets them on every replug, so put them back each start
+        if controls is not None and os.path.exists(device):   # zoom, fixed frame rate: the camera forgets them on every replug, so put them back each start (not while its node is gone: a half-enumerated camera hangs each call)
             apply_camera_controls(device, camera_controls_for(controls() if callable(controls) else controls, device), v4l2_cmd)
         p = cur[0] = subprocess.Popen(argv, stdin=subprocess.DEVNULL, stdout=subprocess.PIPE, stderr=subprocess.DEVNULL,
                                       start_new_session=group)
@@ -219,7 +219,12 @@ def webcam_reader(name, device, size, ffmpeg_cmd, q, stop, retry_s=1.0, tap=None
                     q.put((name, f))
         _kill_group(p) if group else p.kill()
         p.wait()
-        stop.wait(retry_s)
+        node_was_there = os.path.exists(device)
+        end = time.monotonic() + retry_s
+        while not stop.is_set() and time.monotonic() < end:     # the pause is cut short the moment a missing camera node comes back (a re-enumeration takes the node away for ~15 s)
+            stop.wait(0.1)
+            if not node_was_there and os.path.exists(device):
+                break
 
 
 def file_reader(name, path, q, stop, loop=True):

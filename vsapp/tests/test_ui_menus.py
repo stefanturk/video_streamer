@@ -401,6 +401,11 @@ class UsbMissingTileTests(unittest.TestCase):
         self.assertIn('content:"NOT PLUGGED IN"', src)
         self.assertIn("!a.missing && (a.phone ? !a.phone.offline", src)               # the auto-rotation count and the green-screen picker
 
+    def test_a_camera_that_dropped_says_reconnecting_not_didnt_start(self):
+        src = open(PAGE, encoding="utf-8").read()
+        self.assertIn('el.classList.toggle("reconnecting", !!a.reconnecting)', src)
+        self.assertIn(".tile.reconnecting .shot::after{content:\"reconnecting", src)
+
 
 class WifiHintShownTests(unittest.TestCase):
     def test_both_activity_cards_show_the_slow_copy_hint(self):

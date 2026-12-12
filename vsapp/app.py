@@ -92,6 +92,7 @@ ZOOM_MOVE_RAMP_S = 0.5 # holding to pan: each step glides to the next
 FEED_GAP_HOLD_S = 8.0  # the lights' feed stops mid-quiet (it reads as unknown 3 s in): the quiet holds this long after the last reading
 ZOOM_IDLE_S = 45.0     # zoomed and untouched this long: it eases back out by itself (a forgotten zoom must not freeze the show)
 APP_VERSION = "0.21"   # the phone app this server ships (dist/videostreamer-debug.apk); older ones are named in the ready check
+USB_RECONNECT_SHOW_S = 5.0   # a camera that was streaming and stopped says "reconnecting" only after this long (a short dropout shows nothing)
 MAX_PHONES = 16        # real phones (the Video Streamer server app); a new id beyond this is refused, known ones keep working
 GUEST_COMMANDS = ("zoom", "crop", "keyframe", "level")     # all a browser can do; never purge, delete or record
 GUEST_MAX_LOCAL = 8    # guests filming from the show's own Wi-Fi at once (they never touch the internet link)
@@ -215,6 +216,8 @@ class App:
         self.changed = threading.Condition(self.lock)        # long-polls wait on this
         self.v4l2 = self._run_v4l2                # v4l2-ctl calls (a test swaps it)
         self._usb_caps: Dict[str, Optional[int]] = {}   # device -> top of its own zoom, or None
+        self._usb_ever: set = set()               # usb angles that have delivered a frame since their pipeline was last (re)started
+        self._usb_up: Dict[str, float] = {}       # usb angle -> when it last delivered a frame
         self.s = self._load()
         self.director = Director(interval=self.s["interval"], start_timeout=6.0, retry_after=10.0, now=now)  # real phones: SRT handshake + keyframe can take 3-5 s
         self.director.set_mode(self.s["control"])
@@ -1077,6 +1080,7 @@ class App:
                         return
                     a.pop("missing", None); a["device"] = device
                     self.log("usb", on=True, device=device, angle=aid, back=True)
+                    self._usb_ever.discard(aid); self._usb_up.pop(aid, None)
                     self.engine.define(aid, "usb", path=device, size=self._usb_size())
                     self.director.set_kept_out(self._kept_out())
                     self._rebuild_picker()
@@ -1117,6 +1121,7 @@ class App:
         live = set(self.engine.status().get("live", []))
         for aid in self._usb_ids():
             if aid in live:
+                self._usb_ever.add(aid); self._usb_up[aid] = self.now()
                 self._usb_tick_report(aid)
                 self._key_photo(aid, self.s["angles"][aid])
 
@@ -4537,6 +4542,7 @@ class App:
                 if v:
                     n_alerts += len(v["alerts"])
                 away = v is None and not a.get("guest") and not a.get("usb")     # a phone from last time, not here (yet) this power-up
+                dropped = bool(a.get("usb")) and not a.get("missing") and aid in self._usb_ever and aid not in live     # it HAD started and stopped: never "didn't start"
                 angles.append({"id": aid, "name": a["name"], "kind": "guest" if a.get("guest") else "usb" if a.get("usb") else "phone", "port": a["port"],
                                "guest": bool(a.get("guest")), "remote": bool(a.get("remote")), "unlimited": bool(a.get("unlimited")),
                                "in_rotation": self._in_rotation(a), "rotation_locked": bool(a.get("guest")) and bool(a.get("instruments")),
@@ -4544,7 +4550,8 @@ class App:
                                "rec_only": self._rec_only(a),
                                "audio_channels": a["audio_channels"], "enabled": a.get("enabled", True), "stream_mode": a.get("stream_mode") or ("both" if a.get("enabled", True) else "record_only"),
                                "phone": v, "live": aid in live, "on_air": st.get("current") == aid,
-                               "streaming": self._want_stream(aid), "gs_bg": aid == self._gs_bg_angle(), "failed": bool(self._decision and aid in self._decision.failed),
+                               "streaming": self._want_stream(aid), "gs_bg": aid == self._gs_bg_angle(), "failed": bool(self._decision and aid in self._decision.failed) and not dropped,
+                               "reconnecting": dropped and self.now() - self._usb_up.get(aid, 0.0) > USB_RECONNECT_SHOW_S,
                                "featured": self._featured(aid),
                                "away": away, "hidden": away and self.now() - self._boot_t >= AWAY_HIDE_S,
                                "missing": bool(a.get("missing")), "missing_text": f"{a['name']}: not plugged in" if a.get("missing") else ""})

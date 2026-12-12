@@ -163,6 +163,43 @@ class WebcamTests(unittest.TestCase):
         self.assertFalse(th.is_alive())
 
 
+class WebcamReaderComesBackFastTests(unittest.TestCase):
+    def test_it_starts_again_within_a_fraction_of_a_second_of_the_camera_node_coming_back(self):
+        """2026-12-12: the working camera drops and re-enumerates when another device is plugged into the same hub; the camera's
+        node is gone for about 15 s. The reader must not sit out a full retry pause once the node is back."""
+        import os, queue, sys, tempfile, threading, time
+        from vsswitch.run import webcam_reader
+        d = tempfile.mkdtemp(); count = os.path.join(d, "n"); dev = os.path.join(d, "video-index0")
+        fake = os.path.join(d, "fake.py")
+        with open(fake, "w") as fh:
+            fh.write(f"import time\nopen({count!r}, 'a').write('%.3f\\n' % time.time())\n")
+        stop = threading.Event()
+        th = threading.Thread(target=webcam_reader, args=("usb", dev, (1920, 1080), f"{sys.executable} {fake}", queue.Queue(), stop),
+                              kwargs={"retry_s": 3.0, "v4l2_cmd": "true"}, daemon=True)
+        th.start(); time.sleep(0.5)                                      # first try: no node, exits at once; now waiting out the pause
+        open(dev, "w").close(); back = time.time()
+        for _ in range(40):
+            if len(open(count).read().split()) >= 2:
+                break
+            time.sleep(0.05)
+        stop.set(); th.join(3)
+        starts = [float(x) for x in open(count).read().split()]
+        self.assertGreaterEqual(len(starts), 2)
+        self.assertLess(starts[1] - back, 0.6)                          # not the 3 s pause
+
+    def test_no_control_call_is_made_while_the_node_is_missing(self):
+        import os, queue, tempfile, threading, time
+        from vsswitch import run
+        dev = os.path.join(tempfile.mkdtemp(), "gone"); calls = []
+        stop = threading.Event()
+        from unittest import mock
+        with mock.patch.object(run, "apply_camera_controls", lambda *a, **k: calls.append(a)), mock.patch.object(run, "webcam_cmd", lambda *a, **k: ["true"]):
+            th = threading.Thread(target=run.webcam_reader, args=("usb", dev, (1920, 1080), "ffmpeg", queue.Queue(), stop),
+                                  kwargs={"retry_s": 0.05, "controls": {"default": {"gain": 1}}}, daemon=True)
+            th.start(); time.sleep(0.4); stop.set(); th.join(2)
+        self.assertEqual([], calls)                                      # a half-enumerated camera would hang each call for seconds
+
+
 class FileReaderTests(unittest.TestCase):
     """The backdrop loop (2026-11-22, the owner: "the occasional view of the band even when there is silence"). Each wrap re-read and
     re-parsed the whole file: 2.55 s for the 65 MB backdrop on the Pi, longer than the switch's 2 s dead_after, so the backdrop went

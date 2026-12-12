@@ -3751,6 +3751,33 @@ class UsbCameraTests(unittest.TestCase):
         self.app.usb_gone(self.DEV)
         self.assertTrue(self.app._gs_bg_lost())
 
+    # --- wording (2026-12-12): a camera that was streaming and dropped is "reconnecting", only one that never delivered "didn't start" ---
+    def _fail(self, aid="usb"):
+        from types import SimpleNamespace
+        self.app._decision = SimpleNamespace(failed={aid}, target=None, streaming=set(), held=None, logo=False, landed=False, next=None)
+
+    def test_a_camera_that_was_live_and_drops_is_reconnecting_after_5_seconds_and_never_didnt_start(self):
+        self.app.usb_seen(self.DEV); self.eng.live = ["usb"]; self._tick()
+        self.eng.live = []
+        self._tick(3.0); self._fail(); a = self.app.state()["angles"][0]
+        self.assertFalse(a["reconnecting"]); self.assertFalse(a["failed"])        # a short dropout shows nothing at all
+        self._tick(3.0); self._fail(); a = self.app.state()["angles"][0]
+        self.assertTrue(a["reconnecting"]); self.assertFalse(a["failed"])          # it HAD started, so never "didn't start"
+        self.eng.live = ["usb"]; self._tick()
+        a = self.app.state()["angles"][0]
+        self.assertFalse(a["reconnecting"])                                         # frames again: back to normal
+
+    def test_a_camera_that_never_delivered_a_frame_still_says_didnt_start(self):
+        self.app.usb_seen(self.DEV); self.eng.live = []
+        self._tick(8.0); self._fail(); a = self.app.state()["angles"][0]
+        self.assertTrue(a["failed"]); self.assertFalse(a["reconnecting"])
+
+    def test_a_replugged_camera_starts_the_count_again(self):
+        self.app.usb_seen(self.DEV); self.eng.live = ["usb"]; self._tick()
+        self.eng.live = []; self.app.usb_gone(self.DEV); self.app.usb_seen(self.DEV); self._tick(8.0); self._fail()
+        a = self.app.state()["angles"][0]
+        self.assertTrue(a["failed"]); self.assertFalse(a["reconnecting"])           # a new pipeline that has not delivered yet
+
     def test_it_is_not_a_phone(self):
         self.app.usb_seen(self.DEV); self.eng.live = ["usb"]; self._tick()
         self.assertIn("no phones connected yet", self.app.readiness()["problems"])

@@ -151,6 +151,9 @@ UNIT
   sudo install -m 644 /tmp/video_helper_pirecord.service /etc/systemd/system/video_helper_pirecord.service && rm /tmp/video_helper_pirecord.service
   sudo install -m 644 /tmp/video_helper_guest.service /etc/systemd/system/video_helper_guest.service && rm /tmp/video_helper_guest.service
 fi
+# When nginx is running on the Pi it owns port 80 and forwards to this app on 9200: the app must not also bind 80, or it crash-loops
+# with "Address already in use".
+systemctl is-active --quiet nginx && sed -i 's| --also-port 80||' /tmp/video_streamer.service
 sudo install -m 644 /tmp/video_streamer.service /etc/systemd/system/video_streamer.service && rm /tmp/video_streamer.service
 if [ -x ~/video_streamer/tools/mediamtx/bin/mediamtx ]; then
 cat > /tmp/video_mediamtx.service <<'UNIT'

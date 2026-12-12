@@ -1169,6 +1169,7 @@ class App:
                 self.multitrack.protect = tuple(audio_map_mod.stream_channels(self.audio_map()))     # the 50 dB check never trashes the stream pair
             except Exception:
                 pass
+            self.multitrack.first_channel = max(1, int(self.s.get("multitrack_first_channel", 11) or 1))   # 11: the mixer's mixes (1-10) are not recorded
             rec = getattr(self.engine, "recorder", None)
             base = getattr(rec, "dir", None) if getattr(rec, "show", None) else None     # the folder of THIS show, never an old one
             if base:

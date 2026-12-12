@@ -102,13 +102,14 @@ def find_dead(peaks: Dict[int, int], protect=(), limit_db: float = QUIET_LIMIT_D
     return sorted(ch for ch, d in db.items() if ch not in protect and (d is None or top - d > limit_db))
 
 
-def split_channels(pcm: bytes, n: int) -> List[bytes]:
-    """Interleaved 24-bit samples of n channels -> n mono byte strings. Six C-level slices per channel, no per-sample Python."""
+def split_channels(pcm: bytes, n: int, start: int = 0) -> List[bytes]:
+    """Interleaved 24-bit samples of n channels -> the mono byte strings of channels start..n-1 (all of them by default). Six C-level
+    slices per channel, no per-sample Python; the channels before `start` cost nothing."""
     if n == 1:
         return [pcm]
     stride = 3 * n
     out = []
-    for c in range(n):
+    for c in range(start, n):
         b0, b1, b2 = pcm[3 * c::stride], pcm[3 * c + 1::stride], pcm[3 * c + 2::stride]
         mono = bytearray(3 * len(b0))
         mono[0::3], mono[1::3], mono[2::3] = b0, b1, b2
@@ -149,9 +150,11 @@ class MultitrackRecorder:
                  free: Callable[[str], int] = lambda p: shutil.disk_usage(p).free, mount_ok: Optional[Callable[[str], bool]] = None,
                  opener: Optional[Callable] = None, max_packets: int = 4096, sync_s: float = SYNC_S, check_s: float = CHECK_S,
                  rotate_bytes: int = ROTATE_BYTES, now: Callable[[], float] = time.monotonic, log: Callable = lambda *a: None,
-                 trash: Optional[Callable[[List[str], str], str]] = None, protect=(), quiet_limit_db: float = QUIET_LIMIT_DB):
+                 trash: Optional[Callable[[List[str], str], str]] = None, protect=(), quiet_limit_db: float = QUIET_LIMIT_DB,
+                 first_channel: int = 1):
         self.port, self.host, self.name, self.floor, self.free = port, host, name, floor_bytes, free
         self.allow_root = allow_root
+        self.first_channel = max(1, int(first_channel))     # channels below it (the mixer's own mixes) are received but never written
         self.mount_ok = mount_ok or (lambda p: _record.mount_ok(p, self.allow_root))
         self.sock_factory = sock_factory or self._udp
         self.opener = opener or (lambda p: open(p, "w+b"))
@@ -404,14 +407,18 @@ class MultitrackRecorder:
         if pos is None:
             return
         block = 3 * p.frames
-        chans = range(p.first, p.first + p.channels)
+        skip = max(0, self.first_channel - p.first)          # leading channels of this packet that are not recorded
+        if skip >= p.channels:
+            st.pos = pos + 1; st.last_t = self.now()
+            return
+        chans = range(p.first + skip, p.first + p.channels)
         if pos > st.pos:
             fill = pos - st.pos
             if not new:
                 self.gaps += 1; self.lost += fill
             for ch in chans:
                 self._silence(ch, p.rate, fill * block)
-        for ch, mono in zip(chans, split_channels(p.pcm, p.channels)):
+        for ch, mono in zip(chans, split_channels(p.pcm, p.channels, skip)):
             self._write(ch, p.rate, mono)
         st.pos = pos + 1
         st.last_t = self.now()

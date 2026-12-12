@@ -534,6 +534,18 @@ class AppTests(unittest.TestCase):
         self.app.stop_show()
         self.assertEqual(("stop",), mt.calls[-1])
 
+    def test_the_recorder_is_told_to_skip_the_mixers_own_mixes(self):
+        # 2026-12-11 (the owner): channels 1-10 are mixes used in the programs, not recorded; 11 and up are the inputs
+        root = tempfile.mkdtemp()
+        self.app.engine.recorder = type("R", (), {"root": root, "dir": os.path.join(root, "20261121-200000"), "show": "20261121-200000"})()
+        mt = self._MT(); self.app.multitrack = mt
+        self.app.start_show()
+        self.assertEqual(11, mt.first_channel)
+        self.app.stop_show()
+        self.app.s["multitrack_first_channel"] = 1                  # a setting, for a rig that wants everything
+        self.app.start_show()
+        self.assertEqual(1, mt.first_channel)
+
     def test_a_service_stop_during_a_show_finishes_the_recordings_first(self):
         # 2026-11-29: SIGTERM mid-show left the 32 mixer channels as .wav.part for good
         mt = self._MT(); self.app.multitrack = mt

@@ -120,6 +120,36 @@ class RecorderTests(unittest.TestCase):
     def path(self, name):
         return os.path.join(self.folder, name)
 
+    def test_channels_below_the_first_one_to_record_are_not_written(self):
+        """2026-12-11 (the owner): channels 1-10 are the mixer's own mixes, used in the programs but not recorded; 11-32 are the inputs."""
+        r = self.rec(first_channel=11)
+        self.assertEqual("", r.start(self.folder))
+        self.sock.feed(pkt(0, 9, [100, 200, 300, 400]), pkt(1, 9, [100, 200, 300, 400]))     # channels 9, 10, 11, 12 in one packet
+        self.assertTrue(self.sock.drained())
+        r.stop()
+        names = sorted(os.listdir(self.folder))
+        self.assertEqual(["Ch11.wav", "Ch12.wav"], [n for n in names if n.endswith(".wav")])
+        with wave.open(self.path("Ch11.wav")) as w:
+            self.assertEqual(2 * FRAMES, w.getnframes())
+
+    def test_a_gap_is_filled_only_for_the_channels_that_are_recorded(self):
+        r = self.rec(first_channel=11)
+        self.assertEqual("", r.start(self.folder))
+        self.sock.feed(pkt(0, 9, [1, 2, 3, 4]), pkt(3, 9, [1, 2, 3, 4]))                     # two blocks missing in between
+        self.assertTrue(self.sock.drained())
+        r.stop()
+        self.assertEqual(["Ch11.wav", "Ch12.wav"], sorted(n for n in os.listdir(self.folder) if n.endswith(".wav")))
+        with wave.open(self.path("Ch12.wav")) as w:
+            self.assertEqual(4 * FRAMES, w.getnframes())
+
+    def test_by_default_every_channel_is_recorded(self):
+        r = self.rec()
+        self.assertEqual("", r.start(self.folder))
+        self.sock.feed(pkt(0, 1, [1, 2]))
+        self.assertTrue(self.sock.drained())
+        r.stop()
+        self.assertEqual(["Ch01.wav", "Ch02.wav"], sorted(n for n in os.listdir(self.folder) if n.endswith(".wav")))
+
     def test_a_show_where_nothing_arrived_leaves_no_empty_audio_folder(self):
         """2026-12-03 (recording follows what is plugged in): no audio interface = no audio, and nothing left behind to explain."""
         r = self.rec()

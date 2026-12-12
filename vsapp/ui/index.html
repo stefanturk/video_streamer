@@ -1890,10 +1890,10 @@ function sheetHtml(a){
     ${a.screen ? "" : `<label>Mixer channels for this angle</label>
     <div class="hint">Tap the channels of the people this phone films. Smart mode follows them, and the bars move with the live mixer (needs the mixer multitrack).</div>
     <div class="chs" id="s_chs"></div>`}
-    <label>Lens</label>
-    <div class="hint">The phone's own lens buttons. The zoom applies to the 4K recording too. The phone sets its level by itself when the show starts.</div>
+    ${a.kind === "usb" && (a.phone || {}).zoom_max == null ? "" : `<label>Lens</label>
+    <div class="hint">${a.kind === "usb" ? "This camera's own zoom: 1× is the widest. It is kept for this camera, even after it is unplugged." : "The phone's own lens buttons. The zoom applies to the 4K recording too. The phone sets its level by itself when the show starts."}</div>
     <div class="seg" id="s_lens" style="display:flex">
-      <button data-z="0.5">0.5×</button><button data-z="1">1×</button><button data-z="2">2×</button><button data-z="3">3×</button></div>
+      ${(a.kind === "usb" ? [1, 1.3, 1.6, 2] : [0.5, 1, 2, 3]).map(z => `<button data-z="${z}">${z}×</button>`).join("")}</div>`}
     ${a.kind === "phone" ? `<label>Angle</label>
     <div class="hint">Set the phone up the way you want it, then tap the button. That tilt counts as right, and "tipped over" is judged from it.</div>
     <div class="row"><button class="btn" id="s_tilt">This phone is angled correctly</button></div>` : ""}
@@ -1910,7 +1910,7 @@ function openSheet(id){
   showSheet(sheetHtml(a));
   const sh = $("#sheet");
   $("#s_name").onchange = e => api("/api/angle", {id, name:e.target.value});
-  $("#s_lens").onclick = e => { const b = e.target.closest("button"); if (!b) return;
+  if ($("#s_lens")) $("#s_lens").onclick = e => { const b = e.target.closest("button"); if (!b) return;      // a USB camera with no zoom has no Lens row
     lensWant = {id, z:+b.dataset.z, until:Date.now() + 4000};      // lit at once; the phone's report confirms it
     api("/api/cmd", {id, cmd:"zoom", value:+b.dataset.z}).then(() => updateSheetLive()); updateSheetLive(); };
   const tl = $("#s_tilt");

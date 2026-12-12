@@ -40,6 +40,38 @@ from .webcam import HD, UHD
 from . import drives as drives_mod
 
 COMMANDS = ("rec_start", "rec_stop", "zoom", "snapshot", "set_snapshot_every", "level", "keyframe")
+
+# A USB camera with its own zoom (zoom_absolute 0..50): the Lens buttons. Measured 2026-12-11 on the fisheye (feature matching between snapshots):
+# zoom 0 = 1.0x, 23 = 1.3x, 37 = 1.6x, 50 = 2.0x. A camera with another range is scaled.
+USB_LENS = ((1.0, 0), (1.3, 23), (1.6, 37), (2.0, 50))
+
+
+def usb_zoom_for(lens: float, zmax: int = 50) -> int:
+    """The camera's zoom_absolute for a lens button (a straight line between the measured points, the ends hold)."""
+    pts = USB_LENS
+    if lens <= pts[0][0]:
+        z = pts[0][1]
+    elif lens >= pts[-1][0]:
+        z = pts[-1][1]
+    else:
+        z = pts[-1][1]
+        for (l0, z0), (l1, z1) in zip(pts, pts[1:]):
+            if l0 <= lens <= l1:
+                z = z0 + (z1 - z0) * (lens - l0) / (l1 - l0)
+                break
+    return int(round(z * zmax / 50.0))
+
+
+def usb_lens_for(zoom: int, zmax: int = 50) -> float:
+    """The lens button nearest to a camera zoom_absolute."""
+    z50 = zoom * 50.0 / max(1, zmax)
+    return min(USB_LENS, key=lambda p: abs(p[1] - z50))[0]
+
+
+def usb_key(device: str) -> str:
+    """What names one camera in settings usb_controls: its serial from the /dev/v4l/by-id name (the same on every port and replug)."""
+    m = re.search(r"_([0-9A-Za-z]+)-video-index\d+$", str(device))
+    return m.group(1) if m else os.path.basename(str(device))
 TEST_PATTERN = "testpattern"   # engine source name of the test pattern clip ("Test the TVs")
 TEST_PATTERN_S = 60.0          # ... which takes itself off after this long
 STREAM_MODES = ("both", "either", "record_only")   # per phone: Stream AND Record, Stream OR Record, Record Only
@@ -179,6 +211,8 @@ class App:
         self._deskmux_skip: set = set()           # (path, size) of camera files that need nothing or failed: not probed again
         self._watchers: Dict[str, dict] = {}      # watch pages: id -> {name, remote, at}
         self.changed = threading.Condition(self.lock)        # long-polls wait on this
+        self.v4l2 = self._run_v4l2                # v4l2-ctl calls (a test swaps it)
+        self._usb_caps: Dict[str, Optional[int]] = {}   # device -> top of its own zoom, or None
         self.s = self._load()
         self.director = Director(interval=self.s["interval"], start_timeout=6.0, retry_after=10.0, now=now)  # real phones: SRT handshake + keyframe can take 3-5 s
         self.director.set_mode(self.s["control"])
@@ -877,6 +911,9 @@ class App:
     def command(self, aid: str, cmd: dict):
         if cmd.get("cmd") not in COMMANDS:
             raise ValueError("unknown command")
+        a = self.s["angles"].get(aid)
+        if a and a.get("usb") and cmd.get("cmd") == "zoom":           # a USB camera has no app to tell: its own zoom is set here
+            return self._usb_lens(aid, a, float(cmd.get("value") or 1))
         with self.lock:
             self.registry.queue(aid, {k: v for k, v in cmd.items() if k in ("cmd", "value", "seconds")})
             self.changed.notify_all()
@@ -958,6 +995,49 @@ class App:
         for aid in self._usb_ids():
             self.engine.define(aid, "usb", path=self.s["angles"][aid]["device"], size=self._usb_size())
 
+    @staticmethod
+    def _run_v4l2(argv, **kw) -> str:
+        return subprocess.run(argv, capture_output=True, text=True, timeout=5, **kw).stdout
+
+    def _usb_zoom_max(self, a: dict) -> Optional[int]:
+        """The top of this camera's own zoom (zoom_absolute), or None when it has none (asked once per camera, then remembered)."""
+        dev = str(a.get("device") or "")
+        if not dev or dev.startswith("avfoundation:"):
+            return None
+        if dev not in self._usb_caps:
+            zmax = None
+            try:
+                m = re.search(r"zoom_absolute .*?min=(-?\d+) max=(\d+)", self.v4l2(["v4l2-ctl", "-d", dev, "--list-ctrls"]))
+                zmax = int(m.group(2)) if m and int(m.group(2)) > int(m.group(1)) else None
+            except Exception:
+                pass
+            self._usb_caps[dev] = zmax
+        return self._usb_caps[dev]
+
+    def _usb_lens(self, aid: str, a: dict, lens: float):
+        """A Lens button on a USB camera: set its zoom now, and save it for that camera so it comes back after a replug or a restart."""
+        zmax = self._usb_zoom_max(a)
+        if not zmax:
+            raise ValueError("this camera has no zoom")
+        z = usb_zoom_for(lens, zmax)
+        self.v4l2(["v4l2-ctl", "-d", a["device"], f"--set-ctrl=zoom_absolute={z}"])
+        with self.lock:
+            self.s.setdefault("usb_controls", {}).setdefault(usb_key(a["device"]), {})["zoom_absolute"] = z
+            self.engine.usb_controls = self.s["usb_controls"]
+            self._save()
+            self._usb_tick_report(aid)
+            self.changed.notify_all()
+
+    def _usb_tick_report(self, aid: str, streaming: bool = True):
+        """What a USB camera tells the registry about itself: that it is here, and which Lens it is on when it has a zoom."""
+        a = self.s["angles"].get(aid) or {}
+        rep = {"id": aid, "model": "USB camera", "streaming": streaming}
+        zmax = self._usb_zoom_max(a)
+        if zmax:
+            saved = ((self.s.get("usb_controls") or {}).get(usb_key(a.get("device", "")), {}) or {}).get("zoom_absolute", 0)
+            rep.update({"zoom_min": USB_LENS[0][0], "zoom_max": USB_LENS[-1][0], "zoom": usb_lens_for(int(saved), zmax)})
+        self.registry.report(rep)
+
     def usb_seen(self, device: str):
         """A camera is plugged in (the scanner calls this every 10 s for each one). First time: a new angle, first in the tile order."""
         with self.lock:
@@ -995,7 +1075,7 @@ class App:
         live = set(self.engine.status().get("live", []))
         for aid in self._usb_ids():
             if aid in live:
-                self.registry.report({"id": aid, "model": "USB camera", "streaming": True})
+                self._usb_tick_report(aid)
                 self._key_photo(aid, self.s["angles"][aid])
 
     def _screen_photos(self):

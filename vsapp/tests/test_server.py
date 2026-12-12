@@ -70,6 +70,12 @@ class ServerTests(unittest.TestCase):
         code, r = self.js("/api/places/check", {})
         self.assertEqual(200, code); self.assertEqual(3, r["changed"])
 
+    def test_the_stop_sharing_route_calls_the_app(self):
+        calls = []
+        self.app.stop_sharing = lambda aid: calls.append(aid) or True
+        code, r = self.js("/api/angle/stop_sharing", {"id": "s1"})
+        self.assertEqual(200, code); self.assertEqual(["s1"], calls)
+
     def test_a_viewer_reports_its_own_lag_and_gets_the_pis_time(self):
         self.with_health()
         code, r = self.js("/api/viewer_stats", {"id": "ipad", "page": "control", "mode": "webrtc", "lag_s": 4.5, "buffer_s": 4.0})

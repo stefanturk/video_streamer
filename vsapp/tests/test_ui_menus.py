@@ -367,6 +367,27 @@ def run_stall(check):
     return r.returncode, r.stderr
 
 
+class StopSharingButtonTests(unittest.TestCase):
+    """2026-12-11 (the owner): Stop sharing for a shared screen, in two places: on its tile and in its settings."""
+    def check(self, js):
+        rc, err = run_fns(["esc", "screenRole"], js)
+        self.assertEqual(0, rc, err)
+
+    def test_a_screens_tile_has_a_stop_sharing_button_and_a_phone_has_none(self):
+        self.check(r"""
+            const h = screenRole({screen: true, screen_role: "backdrop", id: "s1"});
+            must(h.includes('data-stopshare="s1"') && h.includes("Stop sharing"), "the tile button");
+            must(screenRole({id: "a"}) === "", "a phone has no screen role row");
+        """)
+
+    def test_the_settings_sheet_of_a_shared_screen_has_it_too_and_no_other_angle_does(self):
+        src = open(PAGE, encoding="utf-8").read()
+        sheet = src[src.index("function sheetHtml(a){"):]
+        sheet = sheet[:sheet.index("\n}\n")]
+        self.assertRegex(sheet, r'a\.screen \? `[^`]*data-stopshare="\$\{esc\(a\.id\)\}"[^`]*Stop sharing')
+        self.assertIn('"/api/angle/stop_sharing"', src)
+
+
 class ProgramConnectingTests(unittest.TestCase):
     def check(self, js):
         rc, err = run_stall(js)

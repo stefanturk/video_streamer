@@ -2685,6 +2685,18 @@ class AppTests(unittest.TestCase):
         self.app.set_angle("a", {"audio_channels": [2, 3]})
         self.assertEqual([1], self.app.s["angles"]["a"]["audio_channels"])
 
+    def test_stop_sharing_takes_a_shared_screen_off_and_tells_the_page_to_stop(self):
+        """2026-12-11 (the owner): a Stop sharing button for a shared screen, on its tile and in its settings."""
+        self.app.report(rep("a"), "1.2.3.4")
+        with self.assertRaises(ValueError):
+            self.app.stop_sharing("a")                                                # a phone is not a shared screen
+        self.app.s["angles"]["a"].update(screen=True, guest=True)
+        self.assertTrue(self.app.stop_sharing("a"))
+        self.assertNotIn("a", self.app.s["angles"])
+        r = self.app._guest_report({"id": "a"})
+        self.assertTrue(r["booted"]); self.assertIn("stopped", r["why"].lower())      # the share page hears it on its next report and stops
+        self.assertFalse(self.app.stop_sharing("a"))                                  # already gone: nothing to do
+
     def test_angled_correctly_needs_a_reported_tilt(self):
         self.app.report(rep("a"), "1.2.3.4")
         self.app.registry._last["a"].pop("tilt_deg", None)

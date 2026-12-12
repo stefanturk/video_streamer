@@ -646,7 +646,7 @@ addEventListener("resize", () => { if (S) fitStrip(); });
 function screenRole(a){
   if (!a.screen) return "";
   const b = (r, t) => `<button class="srole${a.screen_role === r ? " on" : ""}" data-role="${r}">${t}</button>`;
-  return `<div class="srow">${b("backdrop", "Backdrop in silence")}${b("playing", "Show while playing")}</div>`;
+  return `<div class="srow">${b("backdrop", "Backdrop in silence")}${b("playing", "Show while playing")}<button class="srole stopshare" data-stopshare="${esc(a.id)}">Stop sharing</button></div>`;
 }
 // The name on a tile: the phone's name with its model ("Keys (7a)"), a guest's own name, on a line of its own.
 function tileName(a){
@@ -663,6 +663,7 @@ function ensureTile(a){
   el.dataset.id = a.id;
   $(".gear", el).addEventListener("click", e => { e.stopPropagation(); openSheet(a.id); });
   el.addEventListener("click", e => { const r = e.target.closest(".srole"); if (!r) return; e.stopPropagation();
+    if (r.dataset.stopshare) { api("/api/angle/stop_sharing", {id: r.dataset.stopshare}).catch(() => toast("Couldn't stop it")); return; }
     api("/api/angle", {id: a.id, screen_role: r.dataset.role}).catch(() => toast("Couldn't change it")); });
   bindDrag(el, $(".grip", el));
   bindPress(el, a.id);
@@ -1889,6 +1890,8 @@ function sheetHtml(a){
     <label>Name</label>
     <div class="hint">Shown on its tile and used to name its files.</div>
     <input type="text" id="s_name" value="${esc(a.name)}" autocomplete="off">
+    ${a.screen ? `<label>Sharing</label><div class="hint">Takes this shared screen off the show now. The computer's page stops sharing by itself.</div>
+    <button class="btn" id="s_stopshare" data-stopshare="${esc(a.id)}">Stop sharing</button>` : ""}
     ${a.screen ? "" : `<label>Mixer channels for this angle</label>
     <div class="hint">Tap the channels of the people this phone films. Smart mode follows them, and the bars move with the live mixer (needs the mixer multitrack).</div>
     <div class="chs" id="s_chs"></div>`}
@@ -1918,6 +1921,7 @@ function openSheet(id){
   const tl = $("#s_tilt");
   if (tl) tl.onclick = () => api("/api/angle", {id, tilt_here: true}).then(() => toast("Saved: this tilt is the right one")).catch(() => toast("This phone has not reported its tilt yet"));
   if ($("#s_smode")) $("#s_smode").onclick = e => { const b = e.target.closest("button"); if (b) api("/api/angle", {id, stream_mode: b.dataset.v}); };
+  if ($("#s_stopshare")) $("#s_stopshare").onclick = () => api("/api/angle/stop_sharing", {id}).then(() => { toast("Sharing stopped"); closeSheet && closeSheet(); }).catch(() => toast("Couldn't stop it"));
   if ($("#s_unl")) $("#s_unl").onclick = () => api("/api/angle", {id, unlimited: !S.angles.find(x => x.id === id).unlimited});
   if ($("#s_enable")) $("#s_enable").onclick = () => api("/api/angle", {id, enabled:!S.angles.find(x => x.id === id).enabled});
   $("#s_done").onclick = closeSheet;

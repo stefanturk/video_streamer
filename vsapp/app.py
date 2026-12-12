@@ -615,6 +615,22 @@ class App:
                     self._guest_wait[aid] = t + n
                 self.log("feature", angle=aid, on=False)
 
+    def stop_sharing(self, aid: str) -> bool:
+        """Stop a shared screen from the control room (2026-12-11): it leaves the show, and the share page, on its next report, is told it was
+        stopped and ends its own capture. False when it is already gone; ValueError when the angle is not a shared screen."""
+        with self.lock:
+            a = self.s["angles"].get(aid)
+            if a is None:
+                return False
+            if not a.get("screen"):
+                raise ValueError("that angle is not a shared screen")
+            self._booted[aid] = "The control room stopped your sharing."
+            self.log("screen_stop", angle=aid)
+            self._drop_guest(aid)
+            self._decide()
+            self.changed.notify_all()
+        return True
+
     def _drop_guest(self, aid: str):
         self._turn_release(aid)
         del self.s["angles"][aid]

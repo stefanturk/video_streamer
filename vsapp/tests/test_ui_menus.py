@@ -388,6 +388,13 @@ class StopSharingButtonTests(unittest.TestCase):
         self.assertIn('"/api/angle/stop_sharing"', src)
 
 
+class WifiHintShownTests(unittest.TestCase):
+    def test_both_activity_cards_show_the_slow_copy_hint(self):
+        src = open(PAGE, encoding="utf-8").read()
+        self.assertIn('a.line + (a.hint ? " · " + a.hint : "")', src)
+        self.assertIn("(a.hint ? `<div class=\"fsum\">${esc(a.hint)}</div>` : \"\")".replace('\\"','"'), src.replace('\\"','"'))
+
+
 class ProgramConnectingTests(unittest.TestCase):
     def check(self, js):
         rc, err = run_stall(js)

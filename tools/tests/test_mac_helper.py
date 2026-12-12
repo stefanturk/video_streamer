@@ -614,3 +614,45 @@ class AdoptTests(unittest.TestCase):
 if __name__ == "__main__":
     unittest.main()
 
+
+
+AIRPORT_5G = """Wi-Fi:
+      Interfaces:
+        en0:
+          Status: Connected
+          Current Network Information:
+            Venue Wifi:
+              PHY Mode: 802.11ax
+              Channel: 44 (5GHz, 160MHz)
+              Transmit Rate: 1297
+          Other Local Wi-Fi Networks:
+            Neighbour:
+              Channel: 11 (2GHz, 20MHz)
+"""
+AIRPORT_24 = AIRPORT_5G.replace("Venue Wifi", "Venue Old").replace("Channel: 44 (5GHz, 160MHz)", "Channel: 6 (2GHz, 20MHz)").replace("1297", "72")
+
+
+class WifiInfoTests(unittest.TestCase):
+    """2026-12-11 (E2): the helper reports which Wi-Fi network and band this Mac is on, so the Pi can say when a slow copy is on 2.4 GHz."""
+
+    def test_the_current_network_name_band_and_rate_are_read_not_the_neighbours(self):
+        self.assertEqual({"name": "Venue Wifi", "band": "5 GHz", "rate": 1297}, mh.parse_wifi(AIRPORT_5G))
+        self.assertEqual({"name": "Venue Old", "band": "2.4 GHz", "rate": 72}, mh.parse_wifi(AIRPORT_24))
+
+    def test_a_mac_that_is_not_on_wifi_reports_nothing(self):
+        self.assertIsNone(mh.parse_wifi("Wi-Fi:\n      Interfaces:\n        en0:\n          Status: Off\n"))
+        self.assertIsNone(mh.parse_wifi(""))
+
+    def test_it_is_read_at_most_once_a_minute_and_a_failing_read_is_not_an_error(self):
+        calls = []; now = [1000.0]
+        w = mh.WifiWatch(read=lambda: calls.append(1) or AIRPORT_5G, now=lambda: now[0])
+        self.assertEqual("5 GHz", w.get()["band"]); self.assertEqual("5 GHz", w.get()["band"])
+        self.assertEqual(1, len(calls))
+        now[0] += 61; w.get(); self.assertEqual(2, len(calls))
+        def boom(): raise OSError("no system_profiler")
+        self.assertIsNone(mh.WifiWatch(read=boom, now=lambda: 0).get())
+
+    def test_status_carries_it(self):
+        h = mh.Helper(os.path.join(tempfile.mkdtemp(), "dest"), os.path.join(tempfile.mkdtemp(), "state"))
+        h.wifi = mh.WifiWatch(read=lambda: AIRPORT_24, now=lambda: 0)
+        self.assertEqual("2.4 GHz", h.status()["wifi"]["band"])

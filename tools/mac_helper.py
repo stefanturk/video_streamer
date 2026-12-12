@@ -85,6 +85,57 @@ def _write_atomic(path, text):
     _fsync_dir(os.path.dirname(os.path.abspath(path)))
 
 
+def parse_wifi(text: str):
+    """The Mac's current Wi-Fi from `system_profiler SPAirPortDataType`: {name, band, rate} of the network it is on, never a neighbour's.
+    None when it is not on Wi-Fi (2026-12-11, E2: the Pi suggests the faster band when a copy is slow)."""
+    lines = text.splitlines()
+    for n, ln in enumerate(lines):
+        if ln.strip() != "Current Network Information:":
+            continue
+        base = len(ln) - len(ln.lstrip())
+        out = {}
+        for m in lines[n + 1:]:
+            ind = len(m) - len(m.lstrip())
+            if m.strip() and ind <= base:
+                break
+            s = m.strip()
+            if ind == base + 2 and s.endswith(":") and "name" not in out:
+                out["name"] = s[:-1]
+            elif s.startswith("Channel:"):
+                band = re.search(r"\((\d(?:\.\d)?)\s?GHz", s)
+                out["band"] = "2.4 GHz" if band and band.group(1) == "2" else (band.group(1) + " GHz" if band else "")
+            elif s.startswith("Transmit Rate:"):
+                try:
+                    out["rate"] = int(float(s.split(":", 1)[1].split()[0]))
+                except (ValueError, IndexError):
+                    pass
+        return {"name": out.get("name", ""), "band": out.get("band", ""), "rate": out.get("rate", 0)} if out.get("name") else None
+    return None
+
+
+class WifiWatch:
+    """Reads the Mac's Wi-Fi at most once a minute (system_profiler is slow); any failure is just 'unknown'."""
+    EVERY_S = 60.0
+
+    def __init__(self, read=None, now=time.time):
+        self._read = read or self._system_profiler
+        self._now = now; self._at = None; self._val = None
+
+    @staticmethod
+    def _system_profiler() -> str:
+        return subprocess.run(["system_profiler", "SPAirPortDataType"], capture_output=True, text=True, timeout=20).stdout
+
+    def get(self):
+        t = self._now()
+        if self._at is None or t - self._at >= self.EVERY_S:
+            self._at = t
+            try:
+                self._val = parse_wifi(self._read())
+            except (OSError, subprocess.SubprocessError, ValueError):
+                self._val = None
+        return self._val
+
+
 class Helper:
     def __init__(self, dest: str, state_dir: str, floor_gb: float = 20.0, key: str = "", require_mount: bool = False,
                  allow_root: bool = False, mount_ok=None, now=time.time, label: str = "", kind: str = "", archive: bool = False):
@@ -106,6 +157,7 @@ class Helper:
         self.verified = self._load("verified.json")      # token -> {pid,id,name,size,sha,dest,probe,t}  (until the Pi acks it)
         self.done = self._load("done.json")              # token -> {size,sha,t}: kept after the ack so the phone can still hear "verified"
         self.busy_until = 0.0
+        self.wifi = WifiWatch()                # this Mac's Wi-Fi network and band, for the Pi's slow-copy hint
         self.log_path = os.path.join(state_dir, "helper.log")
         self.filer = None                     # tools/mac_filer.Filer on the Mac (--file-into): each checked file goes to its final place
         self._file_kick = threading.Event()
@@ -388,7 +440,7 @@ class Helper:
             ok = self.ready()
             return {"ok": True, "ready": ok, "mounted": ok, "label": self.label, "kind": self.kind, "archive": bool(self.archive),
                     "free_gb": round(self.free() / 1e9, 1) if ok else 0, "floor_gb": round(self.floor / 1e9, 1), "dest": self.dest,
-                    "busy": time.time() < self.busy_until,
+                    "busy": time.time() < self.busy_until, "wifi": self.wifi.get(),
                     "active": [{"pid": a["pid"], "name": a["name"], "got": self.part_size(t), "size": a["size"]} for t, a in self.announced.items()],
                     "verified": [dict(v, token=t) for t, v in self.verified.items()],
                     **({"filer": self.filer.status()} if self.filer is not None else {})}

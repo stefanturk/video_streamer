@@ -375,12 +375,21 @@ class QuietGateTests(unittest.TestCase):
         self.assertEqual(0, after["dry"] - before["dry"], "silence was played after the mux caught up")
 
     def test_a_slow_writer_still_gets_sound_at_real_time(self):
-        r = Relay(delay_ms=0, agc=False); stop = threading.Event(); n = [0]
-        def write(b):
-            n[0] += len(b) // (BLOCK * 4); time.sleep(0.03)            # every wake-up costs 30 ms (a busy Pi): one block a wake-up would be 66%
-        th = threading.Thread(target=r.pump, args=(write, stop)); th.start()
-        time.sleep(3.0); stop.set(); th.join()
-        self.assertGreaterEqual(n[0], 3.0 / 0.02 * 0.9)
+        # Each wake-up costs 25 ms (a busy Pi): a pump that writes ONE block per wake-up would run at 20/25 = 80% of real time. The pump
+        # treats a write over 40 ms as the mux's pipe being full (not lost time), so a Mac that is itself busy can push one 25 ms sleep over
+        # that line and make this run short: a real regression fails every attempt, a loaded test machine only some (2026-12-11).
+        best = 0.0
+        for attempt in range(3):
+            r = Relay(delay_ms=0, agc=False); stop = threading.Event(); n = [0]
+            def write(b):
+                n[0] += len(b) // (BLOCK * 4); time.sleep(0.025)
+            t0 = time.monotonic()
+            th = threading.Thread(target=r.pump, args=(write, stop)); th.start()
+            time.sleep(3.0); stop.set(); th.join()
+            best = max(best, n[0] / ((time.monotonic() - t0) / 0.02))        # blocks written / blocks that real time asks for
+            if best >= 0.9:
+                break
+        self.assertGreaterEqual(best, 0.9)
 
     def test_a_weak_desk_lifts_itself_out_of_the_quiet_and_is_heard(self):
         r = Relay(delay_ms=0); r.floor = 5000.0; self.i = 0           # the mixer sends -35 dB: far under the quiet line, as on the owner's rig

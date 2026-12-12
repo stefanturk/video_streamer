@@ -2184,10 +2184,28 @@ class App:
                     line = f"Waiting for {', '.join(held_on_air)}: it is on air · put another camera or the Logo on air, then it copies"
                     if len(held_on_air) > 1:
                         line = f"Waiting for {', '.join(held_on_air)}: they are on air · put another camera or the Logo on air, then they copy"
-        return {"state": state, "line": line, "files_left": n, "left_gb": gb, "eta_s": round(eta) if eta else 0,
+        return {"state": state, "line": line, "hint": self._wifi_hint(n, ready, link), "files_left": n, "left_gb": gb, "eta_s": round(eta) if eta else 0,
                 "next": [{k: x[k] for k in ("from", "to", "source", "name") if k in x} | {"size_gb": round(x["size"] / 1e9, 2),
                           "note": "phone not connected" if x.get("away") else ""} for x in (ph + pi)[:10]],
                 "paused": bool(self.collector.paused)}
+
+    SLOW_BPS = 8e6              # a copy below this for SLOW_FOR_S is "slow" (the wired path did 12 MB/s; a 2.4 GHz link far less)
+    SLOW_FOR_S = 180.0
+
+    def _wifi_hint(self, n_left: int, ready: bool, link) -> str:
+        """2026-12-11 (E2): when copies to the Mac have been slow for a few minutes and the Mac says it is on 2.4 GHz, say which to switch to.
+        Only a sentence: nothing is ever switched for you."""
+        bps = getattr(self, "_mac_bps", None)
+        if not (n_left and ready and bps and bps < self.SLOW_BPS):
+            self._slow_since = None
+            return ""
+        now = self.now()
+        if getattr(self, "_slow_since", None) is None:
+            self._slow_since = now
+        w = ((getattr(link, "info", None) or {}).get("wifi")) or {}
+        if now - self._slow_since < self.SLOW_FOR_S or w.get("band") != "2.4 GHz":
+            return ""
+        return f"Copies to the Mac are slow: it is on {w.get('name') or 'a'} 2.4 GHz Wi-Fi. Switching it to a 5 GHz network is faster."
 
     VIDEO_EXT = (".ts", ".mp4", ".mov", ".m4v", ".mkv")
     LEN_CACHE_MAX = 500

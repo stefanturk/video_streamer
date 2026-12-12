@@ -1156,7 +1156,7 @@ function paintActivity(){
   if (!a || !a.line || a.state === "idle" || a.state === "done") { c.hidden = true; return; }
   c.hidden = false;
   c.className = "actcard " + ({done: "ok", copying: "ok", recording: "rec", paused: "warn", held: "warn"}[a.state] || "");
-  $("#actline").textContent = a.line;
+  $("#actline").textContent = a.line + (a.hint ? " · " + a.hint : "");       // E2: "the Mac is on 2.4 GHz" when copies are slow
   actMax = a.left_gb > 0 ? Math.max(actMax, a.left_gb) : 0;                  // the bar fills as the pile shrinks
   $("#actfill").style.width = a.state === "done" ? "100%" : actMax ? Math.round(100 * (1 - a.left_gb / actMax)) + "%" : "0%";
 }
@@ -1569,7 +1569,7 @@ function nowHtml(j, syncBtn){
   const pause = a.state === "copying" || a.state === "waiting" || a.state === "paused" ? `<button class="btn" id="copypause">${a.paused ? "Resume" : "Pause"}</button>` : "";
   const bars = now.map(n => `<div class="nowrow"><b>${esc(n.set)} · ${esc(n.what)} → ${esc(n.to)}</b><div class="bar"><i style="width:${Math.max(2, n.pct || 0)}%"></i></div><div class="fsum">${n.pct || 0}%${n.bps ? " · " + mbps(n.bps) : ""}${n.eta_s ? " · " + dur(n.eta_s) + " left" : ""}${n.file ? " · " + esc(n.file) : ""}</div></div>`).join("");
   const cls = now.length ? "ok" : (a.state === "held" || a.state === "paused" ? "warn" : a.state === "done" ? "ok" : "");
-  const line = now.length ? "" : `<b>${esc(a.line || "Nothing is copying")}</b>`;
+  const line = (now.length ? "" : `<b>${esc(a.line || "Nothing is copying")}</b>`) + (a.hint ? `<div class="fsum">${esc(a.hint)}</div>` : "");
   if (!bars && !a.line && !syncBtn) return "";
   return `<div class="macbox act nowcard ${cls}"><span class="dot"></span><div style="flex:1;min-width:0">${bars}${line}</div>${syncBtn}${pause}</div>`;
 }

@@ -1075,6 +1075,21 @@ class AppTests(unittest.TestCase):
         self.app.start_show()
         self.assertEqual("recording", self.app.state()["activity"]["state"])
 
+    def test_a_slow_copy_to_a_mac_on_2_4_ghz_suggests_the_faster_wifi_and_never_when_it_is_fast_or_on_5(self):
+        """2026-12-11 (E2): it only suggests; nothing is switched."""
+        self._auto_setup(archive=True)
+        self.app.mac = self._Mac()
+        self.app.report(rep("a", recording=False, files=[{"id": 9, "name": "VS_20261124_212151.mp4", "size": 30_000_000, "t": 1}]), "1.2.3.4")
+        def line(band, bps):
+            self.app.targets["mac"].info = {"archive": True, "label": "2TB", "wifi": {"name": "Venue Old", "band": band, "rate": 72}}
+            self.app._mac_bps = bps
+            self.app._slow_since = None if bps > 8e6 else 0.0
+            self.app.now = lambda: 600.0                                  # slow for ten minutes
+            self.app.refresh_activity(); return self.app.state()["activity"].get("hint", "")
+        self.assertIn("2.4 GHz", line("2.4 GHz", 3e6)); self.assertIn("Venue Old", line("2.4 GHz", 3e6))
+        self.assertEqual("", line("5 GHz", 3e6))                          # already on 5 GHz: nothing to suggest
+        self.assertEqual("", line("2.4 GHz", 12e6))                       # copies are fast: say nothing
+
     def test_the_activity_bar_says_which_phone_is_held_back_because_it_is_on_air(self):
         # 2026-12-11: the Pixel stayed on air (manual control, no show) and its files never moved; the bar only said "Copying"
         self._auto_setup(archive=True)

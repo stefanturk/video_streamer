@@ -3565,6 +3565,21 @@ class UsbCameraTests(unittest.TestCase):
         watched_tick(3)
         self.assertEqual(2, len(made))
 
+    def test_while_a_show_records_the_tile_photos_come_at_most_every_12_seconds(self):
+        # 2026-12-11: a fresh ffmpeg per photo (about 0.9 s on the busy Pi, 2 cameras) took CPU from the recordings; recording comes first
+        self.app.usb_seen(self.DEV); self.eng.live = ["usb"]
+        self.eng.keyframes["usb"] = b"TS"
+        made = []
+        self.app.make_snapshot = lambda ts: made.append(1) or b"JPEG"
+        self.app.usb_snap_sync = True
+        self.app.s["show"] = True
+        def watched_tick(dt):
+            self.t[0] += dt; self.app._viewer_t = self.t[0]; self.app.tick()
+        watched_tick(0.3); watched_tick(6); watched_tick(4)
+        self.assertEqual(1, len(made))                         # 10 s after the first: still too soon
+        watched_tick(3)
+        self.assertEqual(2, len(made))
+
     def test_the_photo_job_runs_at_the_lowest_priority_on_one_thread(self):
         seen = []
         class R: returncode = 0; stdout = b"\xff\xd8x"

@@ -82,6 +82,7 @@ POLL_WAIT = 4.0        # long-poll: answer at once on a change, else after this 
 STREAM_GRACE_S = 8.0   # a phone just asked to stream is not "down" until this long has passed
 LIVE_PHOTO_S = 1       # tile photo rate while an iPad has the control room open ...
 VIEWER_S = 6.0         # ... i.e. fetched /state within this many seconds
+KEY_PHOTO_SHOW_S = 12.0  # ... and while a show records, twice as seldom: the recordings come before the tile photos (2026-12-11)
 KEY_PHOTO_MIN_S = 6.0   # a camera's tile photo is made by a fresh ffmpeg (about half a core): never more often than this (2026-11-24)
 IDLE_PHOTO_S = 30      # tile photo rate when no iPad is open (not a setting any more)
 ZOOM_SCALE = 2.0       # tap on the program view: the stream zooms 2x on that spot ...
@@ -1089,7 +1090,7 @@ class App:
     def _key_photo(self, aid: str, a: dict):
         kf = getattr(self.engine, "key_frame", None)
         every = self._photo_every(a)
-        if kf is None or every <= 0 or self._usb_snapping or self.now() - self._snap_at.get(aid, -1e9) < max(KEY_PHOTO_MIN_S, every):
+        if kf is None or every <= 0 or self._usb_snapping or self.now() - self._snap_at.get(aid, -1e9) < max(KEY_PHOTO_SHOW_S if self.s.get("show") else KEY_PHOTO_MIN_S, every):
             return
         ts = kf(aid)
         if not ts:

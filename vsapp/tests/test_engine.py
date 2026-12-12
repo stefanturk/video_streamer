@@ -237,9 +237,51 @@ class UsbCameraSourceTests(unittest.TestCase):
             wait_for(lambda: "args" in seen, 3)
         a = seen["args"]
         self.assertEqual(("usb", dev, (3840, 2160)), a[:3])
-        self.assertEqual(spy.tap, a[7])
+        self.assertTrue(callable(a[7]))                                  # a gate in front of the recorder's tap (see the tests below)
         self.assertEqual(spy.note_lost, a[8])                            # frames lost before the recorder get counted too
         self.assertEqual({"default": {"zoom_absolute": 25}}, seen["kw"]["controls"]())     # the camera's saved settings, read fresh at each start
+
+    def _usb_tap(self):
+        """The tap the engine hands the camera reader, and the chunks that reached the recorder through it."""
+        from unittest import mock
+        import vsapp.engine as eng
+        got = []
+        spy = _SpyRecorder(); spy.tap = lambda name, data: got.append(data); spy.note_lost = lambda name, n, gap: None
+        e = Engine(hold=1.0, recorder=spy)
+        e.define("usb", "usb", path="/dev/x", size=(1920, 1080))
+        seen = {}
+        with mock.patch.object(eng, "webcam_reader", lambda *a, **kw: seen.update(args=a)):
+            e._start_source("usb")
+            wait_for(lambda: "args" in seen, 3)
+        return e, seen["args"][7], got
+
+    def test_the_recorder_only_hears_a_camera_reader_that_is_still_running(self):
+        # 2026-12-11: a 4K recording began with 5 frames of 1080p because the old reader was still tapping while it was being replaced
+        e, tap, got = self._usb_tap()
+        tap("usb", b"a"); self.assertEqual([b"a"], got)
+        e._stop_source("usb")
+        tap("usb", b"b"); self.assertEqual([b"a"], got)                  # the reader that was stopped is not heard any more
+
+    def test_a_camera_can_be_held_back_from_the_recorder_until_its_new_size_is_settled(self):
+        e, tap, got = self._usb_tap()
+        e.hold_usb_taps()
+        tap("usb", b"old size"); self.assertEqual([], got)
+        e.release_usb_taps()
+        tap("usb", b"new size"); self.assertEqual([b"new size"], got)
+
+    def test_a_reader_started_after_the_restart_is_heard_even_while_the_hold_is_released_later(self):
+        from unittest import mock
+        import vsapp.engine as eng
+        e, old_tap, got = self._usb_tap()
+        e.hold_usb_taps()
+        e.define("usb", "usb", path="/dev/x", size=(3840, 2160))         # the size change: the old reader stops, a new one starts
+        seen = {}
+        with mock.patch.object(eng, "webcam_reader", lambda *a, **kw: seen.update(args=a)):
+            e._start_source("usb"); wait_for(lambda: "args" in seen, 3)
+        e.release_usb_taps()
+        old_tap("usb", b"1080p")
+        seen["args"][7]("usb", b"4k")
+        self.assertEqual([b"4k"], got)
 
     def test_a_new_size_restarts_the_camera_so_the_picture_changes(self):
         e = Engine(hold=1.0)

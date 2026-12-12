@@ -434,6 +434,7 @@ class Engine:
         self.sim_start_delay = sim_start_delay      # dev: how long a sim phone takes to start sending once told
         self.srt_latency_ms = srt_latency_ms
         self.usb_controls = {}                      # {"default": {...}, "<camera serial>": {...}}: the app fills it from settings.json
+        self._tap_hold = False                      # while True the USB cameras' bytes do not reach the recorder (a size change is being settled)
         self.streaming: Set[str] = set()            # phones the Director wants sending (real phones are told via the uplink)
         self.sw = Switcher(hold=hold, dead_after=dead_after)
         self.sw.on_catchup = lambda lead: log(f"picture: {lead:.1f} s of it had piled up in front of the show sound; skipped ahead to the next keyframe to catch up")
@@ -867,12 +868,35 @@ class Engine:
             target, args = pull_reader, (name, src["path"], self.pull_ffmpeg, _Gated(self.q, ev), ev, 1.0, None)
         elif src["kind"] == "usb":
             target, args = webcam_reader, (name, src["path"], src.get("size") or (1920, 1080), self.pull_ffmpeg, _Gated(self.q, ev), ev, 1.0,
-                                           self.recorder.tap if self.recorder else None,
+                                           self._usb_tap(ev),
                                            getattr(self.recorder, "note_lost", None))     # the Pi has no copy of it anywhere else: it is recorded like a guest
             kwargs = {"controls": lambda: self.usb_controls}     # zoom / fixed frame rate, put back each time the camera starts (settings.json usb_controls)
         else:
             target, args = srt_reader, (name, src["port"], self.ffmpeg_cmd, _Gated(self.q, ev), ev, self.srt_latency_ms, None)     # a phone's 4K on the phone is its copy: the Pi records guests only
         threading.Thread(target=target, args=args, kwargs=kwargs, daemon=True).start()
+
+    def _usb_tap(self, ev: threading.Event):
+        """The recorder's tap behind a gate for ONE camera reader (2026-12-11: a 4K recording began with 5 frames of 1080p; the reader being
+        replaced was still heard). The gate is shut once that reader is stopped, and while the app holds the cameras back (hold_usb_taps)
+        until the new size is settled, so a recorded file never holds a size change."""
+        rec = self.recorder
+        if rec is None:
+            return None
+        tap = rec.tap
+
+        def gated(name, data):
+            if ev.is_set() or self._tap_hold:
+                return
+            tap(name, data)
+        return gated
+
+    def hold_usb_taps(self):
+        """Nothing from the USB cameras reaches the recorder until release_usb_taps(): called before a recording starts, because the cameras
+        change size when it does."""
+        self._tap_hold = True
+
+    def release_usb_taps(self):
+        self._tap_hold = False
 
     def _stop_source(self, name: str):
         ev = self._stops.pop(name, None)

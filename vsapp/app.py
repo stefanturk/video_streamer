@@ -1149,13 +1149,21 @@ class App:
                 "audio": self._audio_of(self.audio_map())}           # 2026-12-02: the set keeps the channel list it was recorded with
             self._save()
             self._pi_rec_why = ""
-            rs = getattr(self.engine, "record_start", None)
-            if rs is not None:
-                self._pi_rec_why = rs(setnames.stamp(t0)) or ""
-                if self._pi_rec_why:
-                    self.log("pi_record_off", why=self._pi_rec_why)
-            self._start_multitrack()
-            self._usb_resize()                        # 4K while the Pi records it (and then off the live picture)
+            hold = getattr(self.engine, "hold_usb_taps", None)
+            if hold is not None:
+                hold()                                # the cameras change size when the recording starts: none of the old size may reach the file
+            try:
+                rs = getattr(self.engine, "record_start", None)
+                if rs is not None:
+                    self._pi_rec_why = rs(setnames.stamp(t0)) or ""
+                    if self._pi_rec_why:
+                        self.log("pi_record_off", why=self._pi_rec_why)
+                self._start_multitrack()
+                self._usb_resize()                    # 4K while the Pi records it (and then off the live picture)
+            finally:
+                release = getattr(self.engine, "release_usb_taps", None)
+                if release is not None:
+                    release()
             self._decide()
             self.changed.notify_all()                 # every phone hears record=true now, not at its next poll
 
@@ -1311,6 +1319,9 @@ class App:
             for aid, a in self.s["angles"].items():
                 if not a.get("usb"):
                     self.registry.queue(aid, {"cmd": "rec_stop"})
+            hold = getattr(self.engine, "hold_usb_taps", None)
+            if hold is not None:
+                hold()                                # the cameras change size now, and the recording is still open: none of it may reach the file
             self._usb_resize()                        # back to 1080p, live again
             self._decide()
             self.changed.notify_all()
@@ -1345,6 +1356,9 @@ class App:
                     stop()
                 except Exception as e:                    # a drive that went away: say so, carry on closing
                     self.log("finish_recordings_failed", error=str(e)[:200])
+        release = getattr(self.engine, "release_usb_taps", None)
+        if release is not None:
+            release()                                 # (nothing records now; the next Start show holds them again before it starts)
 
     def audio_map(self) -> dict:
         """The shared channel list (2026-12-02), read fresh each time (the lights may have changed it). A broken file is said once in the

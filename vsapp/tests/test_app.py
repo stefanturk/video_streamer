@@ -546,6 +546,39 @@ class AppTests(unittest.TestCase):
         self.app.start_show()
         self.assertEqual(1, mt.first_channel)
 
+    def test_the_usb_cameras_are_held_back_from_the_recording_until_they_have_their_4k_size(self):
+        # 2026-12-11: the first frames of a 4K recording were 1080p (the old reader was heard until it was replaced)
+        order = []
+        eng = self.app.engine
+        eng.hold_usb_taps = lambda: order.append("hold")
+        eng.release_usb_taps = lambda: order.append("release")
+        real_rs, real_define = eng.record_start, eng.define
+        eng.record_start = lambda sid: order.append("record_start") or real_rs(sid)
+        eng.define = lambda *a, **k: order.append("define") or real_define(*a, **k)
+        self.app.start_show()
+        self.assertEqual("hold", order[0])
+        self.assertLess(order.index("hold"), order.index("record_start"))
+        self.assertEqual("release", order[-1])
+        if "define" in order:
+            self.assertLess(order.index("define"), order.index("release"))
+
+    def test_the_recording_is_closed_before_the_usb_cameras_go_back_to_1080p(self):
+        # 2026-12-11: the last frames of a 4K recording were 1080p (the cameras switched back while the file was still open)
+        self.app.start_show()
+        order = []
+        eng = self.app.engine
+        eng.hold_usb_taps = lambda: order.append("hold")
+        eng.release_usb_taps = lambda: order.append("release")
+        real_stop, real_define = eng.record_stop, eng.define
+        eng.record_stop = lambda: order.append("record_stop") or real_stop()
+        eng.define = lambda *a, **k: order.append("define") or real_define(*a, **k)
+        self.app.stop_show()
+        self.assertEqual("hold", order[0])
+        self.assertLess(order.index("hold"), order.index("record_stop"))
+        self.assertLess(order.index("record_stop"), order.index("release"))
+        if "define" in order:
+            self.assertGreater(order.index("define"), order.index("hold"))
+
     def test_a_service_stop_during_a_show_finishes_the_recordings_first(self):
         # 2026-11-29: SIGTERM mid-show left the 32 mixer channels as .wav.part for good
         mt = self._MT(); self.app.multitrack = mt

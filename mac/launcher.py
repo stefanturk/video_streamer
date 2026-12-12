@@ -472,15 +472,116 @@ def make_start(run_here, opener=urllib.request.urlopen):
                    lambda url: P.looks_like(url, P.video_state, opener=opener), run_here, "the show")
 
 
-def find_saved_pi(P, data: str, opener=urllib.request.urlopen) -> str:
-    """The page of the Pi this app used before, if it answers now ("" otherwise). No page is shown while looking (a
-    few seconds at most, all addresses asked at once); with no Pi ever used there is no search at all."""
+def pi_history(P, data: str) -> bool:
+    """Has a Pi ever been used from this app? (its address saved, last used, or any address it answered on). If so, a Pi that does not
+    answer at launch is NOT a reason to start a program of our own on this Mac: it is probably just on another network (2026-12-12)."""
+    import reconnect
     mem = P.load_memory(data)
-    if not mem.get("pi"):
+    return bool(mem.get("pi") or mem.get("last") == "pi" or reconnect.seen(data))
+
+
+def pi_candidates(P, data: str, origin: str = "") -> list:
+    import reconnect
+    return reconnect.candidates(origin, data, saved=P.load_memory(data).get("pi", ""), defaults=list(PI_ADDRESSES) + PiWatch.NAMES)
+
+
+def find_saved_pi(P, data: str, opener=urllib.request.urlopen, deadline: float = 3.0) -> str:
+    """The page of the Pi this app used before, if any known address answers now ("" otherwise): the saved address, every address it has
+    answered on (one per network), and its usual name, all asked at once (a few seconds at most). The one that answers is remembered, so the
+    next launch on this network goes straight to it. With no Pi ever used there is no search at all."""
+    import reconnect
+    if not pi_history(P, data):
         return ""
     probe = lambda url: P.looks_like(url, P.video_state, opener=opener)
-    found = P.find_pi([mem["pi"]] + PI_ADDRESSES, probe)
-    return found.rstrip("/") + "/" if found else ""
+    found = P.find_pi(pi_candidates(P, data), probe, deadline=deadline)
+    if not found:
+        return ""
+    reconnect.remember(data, found)
+    return found.rstrip("/") + "/"
+
+
+def choose_start(P, data: str, local, opener=urllib.request.urlopen, option: bool = False) -> tuple:
+    """What the app opens on: ("choose", "") the full choice (Option held); ("pi", url); ("seek", "") a Pi was used before but does not answer
+    yet, so keep looking and never start our own program by ourselves; ("mac", url) first ever launch or no Pi: this Mac's own program;
+    ("problem", message) this Mac's program could not start."""
+    if option:
+        return "choose", ""
+    where = find_saved_pi(P, data, opener)
+    if where:
+        P.save_memory(data, last="pi")
+        return "pi", where
+    if pi_history(P, data):
+        return "seek", ""
+    ok, where = local()
+    return ("mac", where) if ok else ("problem", where)
+
+
+class Seeker:
+    """The window while a Pi that was used before does not answer (on another network, off, or not up yet): "Looking for your Pi…", asking every
+    known address again every few seconds, forever, and going to it the moment one answers. "Run on this Mac instead" is the only way to start
+    a program of our own from here. The page may call only look() and run_here(), by exact name (the same rule as pi_or_mac.Start)."""
+    FUNCTIONS = ("look", "run_here")
+
+    def __init__(self, data: str, local, P=None, opener=urllib.request.urlopen):
+        self.data, self.local, self.P, self.opener = data, local, P or _shared(), opener
+        self.window, self.left = None, False
+
+    def attach(self, window) -> None:
+        self.window = window
+        if hasattr(window, "expose"):
+            if getattr(window, "_js_api", None) is self:
+                window._js_api = None
+            def named(fn, name):
+                def call(*a): return fn(*a)
+                call.__name__ = call.__qualname__ = name
+                return call
+            window.expose(*[named(getattr(self, n), n) for n in self.FUNCTIONS])
+
+    def _go(self, url: str) -> None:
+        self.left = True
+        self.window.load_url(url)
+
+    def look(self) -> dict:
+        if self.left:
+            return {"found": "", "left": True}
+        where = find_saved_pi(self.P, self.data, self.opener)
+        if where:
+            self.P.save_memory(self.data, last="pi")
+            self._go(where)
+        return {"found": where}
+
+    def run_here(self) -> dict:
+        if self.left:
+            return {"ok": False, "message": "This window has moved on."}
+        try:
+            ok, where = self.local()
+        except Exception as e:
+            ok, where = False, "%s could not start: %s" % (APP_NAME, e)
+        if not ok:
+            return {"ok": False, "message": where}
+        self.P.save_memory(self.data, last="mac")
+        self._go(where)
+        return {"ok": True}
+
+
+SEEK_PAGE = """<!doctype html><meta charset="utf-8"><title>__APP__</title>
+<body style="margin:0;height:100vh;display:flex;align-items:center;justify-content:center;background:#16171b;color:#e9e7e2;font:15px/1.5 -apple-system,system-ui,sans-serif">
+<div style="width:min(480px,90vw);text-align:center;display:flex;flex-direction:column;gap:14px">
+<div style="font-size:20px;font-weight:700">Looking for your Pi…</div>
+<div id="s" style="color:#8b8d95">It is not answering on this network yet. Trying every address it has used; this window opens it by itself the moment it answers.</div>
+<div><button id="mac" style="font:inherit;font-weight:600;border-radius:7px;padding:9px 18px;cursor:pointer;border:1px solid #a78bfa;background:transparent;color:#a78bfa">Run on this Mac instead</button></div>
+<div id="m" style="color:#ff6b5e;font-size:13px;min-height:18px"></div></div>
+<script>
+ let stop = false;
+ async function loop() { while (!stop) { try { const r = await pywebview.api.look(); if (r && (r.found || r.left)) return; } catch (e) {} await new Promise(r => setTimeout(r, 2500)); } }
+ document.getElementById("mac").onclick = async () => { stop = true; document.getElementById("s").textContent = "Starting on this Mac…";
+   try { const r = await pywebview.api.run_here(); if (!r || !r.ok) { document.getElementById("m").textContent = (r && r.message) || ""; stop = false; loop(); } } catch (e) { stop = false; loop(); } };
+ if (window.pywebview && window.pywebview.api) loop(); else window.addEventListener("pywebviewready", loop);
+</script>"""
+
+
+def seek_page() -> str:
+    return SEEK_PAGE.replace("__APP__", APP_NAME)
 
 
 def local_origin(win) -> str:
@@ -592,8 +693,7 @@ class PiWatch:
     def _on_back(self, found: str):
         self.lost = False
         print("the Pi answers again at", found, flush=True)
-        self.rc.remember(self.data, found)
-        self.P.save_memory(self.data, pi=found, last="pi")
+        self.rc.remember(self.data, found)                      # the saved name stays as it was: it may be the one that works on the other network
         self.win.load_url(self.rc.same_view(self.before, found))
 
     def tick(self) -> float:
@@ -697,22 +797,23 @@ def main(argv: list) -> int:
         size = dict(width=1280, height=860, min_size=(800, 560))
         P = _shared()
         data = data_dir()
-        if P.option_held():
+        what, where = choose_start(P, data, local, option=P.option_held())
+        if what == "choose":
             # Option held at launch: the Pi-or-Mac page, the one place the choice is still shown
             start = make_start(local)
             # attach() takes `start` back out of pywebview and exposes only the start page's four functions by
             # name (pi_or_mac.Start.attach): a js_api object would let any page in this window walk to its internals.
             win = webview.create_window(APP_NAME, html=P.page(APP_NAME), js_api=start, **size)
             start.attach(win)
+        elif what == "seek":
+            # a Pi was used before but does not answer here (another network?): keep looking, never start a program of our own by ourselves
+            seeker = Seeker(data, local, P)
+            win = webview.create_window(APP_NAME, html=seek_page(), js_api=seeker, **size)
+            seeker.attach(win)
+        elif what == "problem":
+            show_problem(where)
+            return 1
         else:
-            where = find_saved_pi(P, data)
-            if where:
-                P.save_memory(data, last="pi")
-            else:
-                ok, where = local()
-                if not ok:
-                    show_problem(where)
-                    return 1
             win = webview.create_window(APP_NAME, where, **size)
         menu = None
         try:

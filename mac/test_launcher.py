@@ -192,7 +192,7 @@ class T(unittest.TestCase):
             Start=lambda *a: types.SimpleNamespace(attach=lambda w: None),
             load_memory=lambda dd: dict(mem), save_memory=lambda dd, **c: saved.update(c),
             looks_like=lambda *a, **k: True, video_state=None,
-            find_pi=lambda cands, probe: ("http://pi.lan" if pi_up else None))
+            find_pi=lambda cands, probe, deadline=3.0: ("http://pi.lan" if pi_up else None))
         local = lambda: (True, "http://127.0.0.1:9200/")
         local.stop = lambda: None
         old = (launcher._shared, launcher.Local)
@@ -209,11 +209,11 @@ class T(unittest.TestCase):
         made, saved, rc = self._run_main()
         self.assertEqual(0, rc); self.assertEqual("http://127.0.0.1:9200/", made[0][0][1]); self.assertNotIn("html", made[0][1])
 
-    def test_a_saved_pi_that_answers_opens_without_any_page_and_one_that_does_not_falls_back_to_the_mac(self):
+    def test_a_saved_pi_that_answers_opens_without_any_page_and_one_that_does_not_gets_a_looking_page_not_this_macs_program(self):
         made, saved, rc = self._run_main(saved_pi="http://pi.lan", pi_up=True)
         self.assertEqual("http://pi.lan/", made[0][0][1]); self.assertNotIn("html", made[0][1]); self.assertEqual({"last": "pi"}, saved)
         made, saved, rc = self._run_main(saved_pi="http://pi.lan", pi_up=False)
-        self.assertEqual("http://127.0.0.1:9200/", made[0][0][1]); self.assertEqual({}, saved)
+        self.assertIn("Looking for your Pi", made[0][1]["html"]); self.assertIn("js_api", made[0][1]); self.assertEqual({}, saved)     # no program of our own is started
 
     def test_option_held_still_shows_the_pi_or_mac_page(self):
         made, saved, rc = self._run_main(option=True, saved_pi="http://pi.lan", pi_up=True)
@@ -309,7 +309,8 @@ class PiWatchTests(unittest.TestCase):
         self.run_ticks(6)
         self.assertEqual(("url", "http://192.168.68.53/files#tab=2"), self.win.calls[-1])
         import pi_or_mac
-        self.assertEqual("http://192.168.68.53", pi_or_mac.load_memory(self.d)["pi"])   # and the start page remembers it
+        self.assertIn("http://192.168.68.53", reconnect.seen(self.d))
+        self.assertNotIn("pi", pi_or_mac.load_memory(self.d))                            # the saved name is left alone (it may be the one that works elsewhere)
 
     def test_a_pi_answering_under_a_name_is_found_too(self):
         import reconnect
@@ -332,6 +333,79 @@ class PiWatchTests(unittest.TestCase):
         import reconnect
         self.run_ticks(1)
         self.assertEqual([self.PI], reconnect.seen(self.d))
+
+
+class LaunchOnAnotherNetworkTests(unittest.TestCase):
+    """2026-12-12: the Pi was used on one network (saved as a name that only resolves there); the Mac opens on another network."""
+    WIFI = "http://192.168.68.53:9200"
+
+    def setUp(self):
+        self.d = tempfile.mkdtemp(); self.P = launcher._shared()
+        self.started = []
+        self.local = lambda: (self.started.append(1) or True, "http://127.0.0.1:9200/")
+
+    def opener(self, answers):
+        return lambda url, timeout=None: opener_for(answers)(url, timeout)
+
+    def use_before(self):
+        self.P.save_memory(self.d, pi="http://video-name", last="pi")
+
+    def test_a_known_pi_that_answers_only_on_its_wifi_address_is_used_and_remembered(self):
+        import reconnect
+        self.use_before(); reconnect.remember(self.d, self.WIFI)
+        what, where = launcher.choose_start(self.P, self.d, self.local, self.opener({self.WIFI + "/state": VIDEO}))
+        self.assertEqual(("pi", self.WIFI + "/"), (what, where)); self.assertEqual([], self.started)
+        self.assertIn(self.WIFI, reconnect.seen(self.d))                  # the next launch on this network goes straight to it
+
+    def test_a_pi_answering_by_its_mdns_name_is_found_with_no_address_ever_saved(self):
+        self.P.save_memory(self.d, last="pi")
+        what, where = launcher.choose_start(self.P, self.d, self.local, self.opener({"http://raspberrypi.local/state": VIDEO}))
+        self.assertEqual("pi", what); self.assertEqual([], self.started)
+
+    def test_a_pi_used_before_that_does_not_answer_never_starts_a_program_on_this_mac_by_itself(self):
+        self.use_before()
+        what, where = launcher.choose_start(self.P, self.d, self.local, self.opener({}))
+        self.assertEqual("seek", what); self.assertEqual([], self.started)
+        import reconnect
+        reconnect.remember(self.d, self.WIFI)                              # only an address seen before counts as history too
+        d2 = tempfile.mkdtemp(); reconnect.remember(d2, self.WIFI)
+        self.assertEqual("seek", launcher.choose_start(self.P, d2, self.local, self.opener({}))[0]); self.assertEqual([], self.started)
+
+    def test_the_first_ever_launch_with_no_history_starts_this_macs_program_as_before(self):
+        what, where = launcher.choose_start(self.P, self.d, self.local, self.opener({}))
+        self.assertEqual(("mac", "http://127.0.0.1:9200/"), (what, where)); self.assertEqual([1], self.started)
+
+    def test_option_held_still_gives_the_full_choice(self):
+        self.use_before()
+        self.assertEqual(("choose", ""), launcher.choose_start(self.P, self.d, self.local, self.opener({}), option=True)); self.assertEqual([], self.started)
+
+    def test_the_seeker_keeps_looking_then_goes_to_the_pi_when_it_appears(self):
+        class Win:
+            calls = []
+            def load_url(self, u): self.calls.append(u)
+        import reconnect
+        self.use_before(); reconnect.remember(self.d, self.WIFI)
+        answers = {}
+        s = launcher.Seeker(self.d, self.local, self.P, self.opener(answers)); s.window = Win()
+        self.assertEqual("", s.look()["found"]); self.assertEqual([], Win.calls)
+        answers[self.WIFI + "/state"] = VIDEO
+        self.assertEqual(self.WIFI + "/", s.look()["found"]); self.assertEqual([self.WIFI + "/"], Win.calls)
+        self.assertTrue(s.look().get("left")); self.assertEqual([], self.started)
+
+    def test_run_on_this_mac_instead_is_the_only_way_to_start_our_own_program_from_the_seeker(self):
+        class Win:
+            calls = []
+            def load_url(self, u): self.calls.append(u)
+        self.use_before()
+        s = launcher.Seeker(self.d, self.local, self.P, self.opener({})); s.window = Win()
+        self.assertEqual({"ok": True}, s.run_here())
+        self.assertEqual([1], self.started); self.assertEqual(["http://127.0.0.1:9200/"], Win.calls)
+        self.assertEqual("mac", self.P.load_memory(self.d)["last"])
+
+    def test_the_seek_page_says_looking_and_offers_run_here_and_reaches_only_two_functions(self):
+        h = launcher.seek_page()
+        self.assertIn("Looking for your Pi", h); self.assertIn("Run on this Mac instead", h)
+        self.assertEqual(("look", "run_here"), launcher.Seeker.FUNCTIONS)
 
 
 if __name__ == "__main__":

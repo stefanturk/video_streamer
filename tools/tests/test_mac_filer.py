@@ -2,6 +2,7 @@
 import json
 import os
 import shutil
+import stat
 import subprocess
 import sys
 import tempfile
@@ -479,3 +480,43 @@ class MacCameraTests(unittest.TestCase):
     def test_no_folder_set_or_no_recordings_is_quietly_nothing(self):
         self.assertEqual([], self.f.carry_mac_camera())
         self.assertEqual([], mf.Filer(os.path.join(self.root, "2tb"), os.path.join(self.root, "state2")).carry_mac_camera())
+
+
+@unittest.skipUnless(sys.platform == "darwin", "the hidden flag is macOS's")
+class HideShowFilesTests(unittest.TestCase):
+    """2026-12-11 (manager): show.json and its copies never show in a set's Finder window; the pass is safe to repeat and never renames anything."""
+
+    def setUp(self):
+        self.root = tempfile.mkdtemp(); self.addCleanup(shutil.rmtree, self.root, ignore_errors=True)
+        self.a = os.path.join(self.root, "TEST Shows", "2026-12-11 Venue 4"); os.makedirs(self.a)
+        self.b = os.path.join(self.root, "Band Shows", "2026-11-20 Venue 5"); os.makedirs(self.b)
+        for d in (self.a, self.b):
+            json.dump({"id": os.path.basename(d)[:10], "set": os.path.basename(d)}, open(os.path.join(d, "show.json"), "w"))
+        json.dump({"id": "x", "set": "y"}, open(os.path.join(self.b, "show_2.json"), "w"))          # a second copy a receiver saved
+        json.dump({"unrelated": 1}, open(os.path.join(self.root, "TEST Shows", "show.json"), "w"))      # not a show note (no id/set)
+        open(os.path.join(self.a, "show.json.bak"), "w").write("{}")                                    # looks similar, is not one
+        self.f = mf.Filer(self.root, os.path.join(self.root, "state"))
+
+    def hidden(self, p):
+        return bool(os.stat(p).st_flags & stat.UF_HIDDEN)
+
+    def test_a_dry_run_lists_them_and_changes_nothing(self):
+        got = self.f.hide_show_files(dry=True)
+        self.assertEqual({os.path.join(self.a, "show.json"), os.path.join(self.b, "show.json"), os.path.join(self.b, "show_2.json")}, set(got))
+        self.assertFalse(self.hidden(os.path.join(self.a, "show.json")))
+
+    def test_the_real_pass_hides_them_keeps_every_name_and_is_idempotent(self):
+        before = sorted(os.listdir(self.a) + os.listdir(self.b))
+        self.assertEqual(3, len(self.f.hide_show_files()))
+        for p in (os.path.join(self.a, "show.json"), os.path.join(self.b, "show.json"), os.path.join(self.b, "show_2.json")):
+            self.assertTrue(self.hidden(p), p)
+        self.assertEqual(before, sorted(os.listdir(self.a) + os.listdir(self.b)))                  # nothing renamed or removed
+        self.assertFalse(self.hidden(os.path.join(self.a, "show.json.bak")))
+        self.assertFalse(self.hidden(os.path.join(self.root, "TEST Shows", "show.json")))
+        self.assertEqual([], self.f.hide_show_files())                                              # the second pass finds nothing to do
+
+    def test_a_file_rewritten_by_an_atomic_replace_is_hidden_again_by_the_next_pass(self):
+        p = os.path.join(self.a, "show.json"); self.f.hide_show_files()
+        tmp = p + ".new"; json.dump({"id": "z", "set": "z"}, open(tmp, "w")); os.replace(tmp, p)      # the flag stays with the old file
+        self.assertFalse(self.hidden(p))
+        self.assertEqual([p], self.f.hide_show_files()); self.assertTrue(self.hidden(p))

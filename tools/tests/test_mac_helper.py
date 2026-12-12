@@ -455,6 +455,38 @@ class CarryMacCameraTests(unittest.TestCase):
         self.assertEqual(0, rc); self.assertIn("nothing to file", out.getvalue())
 
 
+class HideShowFilesWiringTests(unittest.TestCase):
+    """2026-12-11: every filing pass also hides the set notes (never stopping the filing), and --hide-dry-run lists them without touching anything."""
+    def setUp(self):
+        self.root = tempfile.mkdtemp(); self.addCleanup(shutil.rmtree, self.root, ignore_errors=True)
+        self.h = mh.Helper(os.path.join(self.root, "dest"), os.path.join(self.root, "state"), floor_gb=0, archive=True)
+        self.calls = []
+        class _F:
+            mac_camera_dir = ""
+            def file_all(s, recs): return 0
+        self.f = _F(); self.h.filer = self.f
+
+    def test_filing_also_hides_the_set_notes_and_a_failure_never_stops_it(self):
+        self.f.hide_show_files = lambda dry=False: self.calls.append(dry) or []
+        self.h.file_now(); self.assertEqual([False], self.calls)
+        def boom(dry=False): raise RuntimeError("drive went")
+        self.f.hide_show_files = boom
+        self.h.file_now()
+
+    def test_the_command_line_dry_run_lists_and_writes_nothing(self):
+        import contextlib
+        shows = os.path.join(self.root, "2tb", "Band Shows", "2026-11-20 Venue 5"); os.makedirs(shows)
+        p = os.path.join(shows, "show.json"); json.dump({"id": "a", "set": "b"}, open(p, "w"))
+        out = io.StringIO()
+        with contextlib.redirect_stdout(out):
+            rc = mh.main(["--dest", os.path.join(self.root, "d2"), "--state", os.path.join(self.root, "s2"),
+                          "--file-into", os.path.join(self.root, "2tb"), "--hide-dry-run"])
+        self.assertEqual(0, rc)
+        if sys.platform == "darwin":
+            self.assertIn("would hide " + p, out.getvalue())
+            self.assertFalse(os.stat(p).st_flags & 0x8000)                      # UF_HIDDEN: untouched
+
+
 class LookTests(unittest.TestCase):
     """2026-12-11: a file the Mac moved onto the 2TB, whose record is gone, is vouched for when it is plainly there: the show's folder,
     the camera's name, the exact byte size. The helper only ADDS a record; it never moves, renames or deletes a file."""

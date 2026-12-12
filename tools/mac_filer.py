@@ -21,10 +21,11 @@ import json
 import os
 import re
 import shutil
+import stat
 import subprocess
 import time
 import wave
-from typing import Callable, Dict, Optional, Tuple
+from typing import Callable, Dict, List, Optional, Tuple
 
 SHOW_JSON = "show.json"
 
@@ -35,6 +36,10 @@ def hide_file(path: str) -> None:
         subprocess.run(["chflags", "hidden", path], check=False, capture_output=True, timeout=5)
     except Exception:
         pass
+
+
+def _is_hidden(path: str) -> bool:
+    return bool(getattr(os.stat(path), "st_flags", 0) & getattr(stat, "UF_HIDDEN", 0))
 
 
 _SHOW_JSON = re.compile(r"show(_\d+)?\.json")    # a second copy saved by a receiver that never overwrites (2026-11-25)
@@ -364,6 +369,45 @@ class Filer:
             if e:
                 return j, e
         return None, None
+
+    def hide_show_files(self, dry: bool = False) -> List[str]:
+        """2026-12-11: the set notes (show.json, and the show_2.json a receiver saves instead of overwriting) get the macOS hidden flag, so a
+        set's Finder window shows only the footage. Looks in every set the filer knows and two levels under the root (<shows folder>/<set>);
+        only a file that parses as a show note (has "id" or "set") is touched, and only its flag: nothing is renamed, moved or deleted. A file
+        that is already hidden is left alone, so a pass is safe to repeat and re-hides one an atomic rewrite replaced. `dry` lists and changes
+        nothing. Returns the paths hidden (or that would be). Not macOS: nothing to do."""
+        if not hasattr(os.stat(self.root), "st_flags"):
+            return []
+        folders = set(self.state["sets"].values())
+        try:
+            for a in os.scandir(self.root):
+                if a.is_dir(follow_symlinks=False) and not a.name.startswith("."):
+                    for b in os.scandir(a.path):
+                        if b.is_dir(follow_symlinks=False) and not b.name.startswith("."):
+                            folders.add(b.path)
+        except OSError:
+            pass
+        done: List[str] = []
+        for folder in sorted(folders):
+            try:
+                names = [n for n in os.listdir(folder) if _SHOW_JSON.fullmatch(n)]
+            except OSError:
+                continue
+            for n in sorted(names):
+                p = os.path.join(folder, n)
+                try:
+                    if _is_hidden(p):
+                        continue
+                    with open(p, encoding="utf-8") as fh:
+                        d = json.load(fh)
+                    if not isinstance(d, dict) or not ("id" in d or "set" in d):
+                        continue
+                except (OSError, ValueError):
+                    continue
+                if not dry:
+                    hide_file(p)
+                done.append(p)
+        return done
 
     def set_folder(self, j: dict) -> str:
         return os.path.join(self.root, j["shows_folder"], j["set"])

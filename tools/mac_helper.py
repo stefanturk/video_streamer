@@ -205,6 +205,10 @@ class Helper:
                 self.filer.carry_mac_camera()                      # this Mac's own camera recordings go into their shows too (2026-12-11)
             except Exception as e:                                 # never stops the filing
                 self.log("mac camera filing error", e)
+        try:
+            self.filer.hide_show_files()                           # the set notes never show in Finder (2026-12-11); safe to repeat every pass
+        except Exception as e:                                     # never stops the filing
+            self.log("hide show.json error", e)
         with self.lock:
             for t, r in recs.items():
                 if t in self.done:
@@ -755,6 +759,7 @@ def main(argv=None):
     ap.add_argument("--adopt-root", default="", help="with --adopt-from: that helper's filing folder; what moved from it to --file-into is taken over")
     ap.add_argument("--mac-camera-dir", default="", help="with --file-into: where this Mac's own camera recordings are kept; each one made during a show "
                                                          "is copied into that show's Video folder as 'Mac camera.mov' (the original stays)")
+    ap.add_argument("--hide-dry-run", action="store_true", help="print which show.json files would get the macOS hidden flag and exit; writes nothing")
     ap.add_argument("--carry-dry-run", action="store_true", help="with --mac-camera-dir: print what would be copied into the shows and exit; writes nothing")
     ap.add_argument("--ffmpeg", default="ffmpeg"); ap.add_argument("--ffprobe", default="ffprobe")
     a = ap.parse_args(argv)
@@ -763,6 +768,13 @@ def main(argv=None):
         sys.path.insert(0, os.path.dirname(os.path.abspath(__file__)))
         import mac_filer
         h.filer = mac_filer.Filer(a.file_into, a.state, log=h.log, ffmpeg=a.ffmpeg, ffprobe=a.ffprobe, mac_camera_dir=a.mac_camera_dir)
+        if a.hide_dry_run:
+            plan = h.filer.hide_show_files(dry=True)
+            for p in plan:
+                print("would hide " + p)
+            if not plan:
+                print("nothing to hide")
+            return 0
         if a.carry_dry_run:
             plan = h.filer.carry_mac_camera(dry=True)
             for src, dest in plan:

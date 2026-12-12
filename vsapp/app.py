@@ -2241,7 +2241,7 @@ class App:
                 if t is not None and st is not None and st - autosend_mod.EARLY_S <= t <= st + autosend_mod.LONGEST_S:
                     home = sh
             if home:
-                direct.setdefault(home, []).append({"source": (self.s["angles"].get(c["pid"]) or {}).get("name") or c["pid"], "name": c["name"],
+                direct.setdefault(home, []).append({"dev": c["pid"], "source": (self.s["angles"].get(c["pid"]) or {}).get("name") or c["pid"], "name": c["name"],
                                                     "size_gb": round(c["size"] / 1e9, 2), "phone": False, "pi": False,
                                                     "mac": "2tb" if c["archive"] else "mac"})
         names = (set(self._shows_on_drive() if root else []) | set(rec) | set(on_phone)) - set(self.s.get("deleted_sets") or {})
@@ -2291,17 +2291,18 @@ class App:
                             pass
                     continue
                 if rel.lower().endswith(self.VIDEO_EXT):
-                    src = rel.split("/")[1] if rel.startswith("Phones/") else os.path.splitext(os.path.basename(rel))[0]
+                    src_raw = rel.split("/")[1] if rel.startswith("Phones/") else os.path.splitext(os.path.basename(rel))[0]
+                    src = src_raw
                     src = (self.s["angles"].get(src) or {}).get("name") or ("USB camera" if src.startswith("usb") else src)
-                    video.append({"source": src, "name": os.path.basename(rel), "size_gb": round(size / 1e9, 2), "phone": False,
+                    video.append({"dev": src_raw, "source": src, "name": os.path.basename(rel), "size_gb": round(size / 1e9, 2), "phone": False,
                                   "pi": here, "mac": place(rel) if (not here or rel in r) else None,
                                   "dur_s": self._length_of(path) if here and not live_show and n_seen < limit else None})
             for x in direct.get(show, []):                 # went straight from the phone to a Mac (not through the Pi's drive)
-                if not any(v["name"] == x["name"] for v in video):
+                if not any(v["name"] == x["name"] and v.get("dev") == x.get("dev") for v in video):      # same device AND name: two phones can name a file alike (2026-12-11)
                     video.append(x)
             for x in on_phone.get(show, []):
-                if not any(v["name"] == x["name"] for v in video):
-                    video.append({"source": x["source"], "name": x["name"], "size_gb": round(x["size"] / 1e9, 2), "phone": True,
+                if not any(v["name"] == x["name"] and v.get("dev") == x["pid"] for v in video):
+                    video.append({"dev": x["pid"], "source": x["source"], "name": x["name"], "size_gb": round(x["size"] / 1e9, 2), "phone": True,
                                   "pi": False, "mac": None, "state": x["state"],
                                   "pct": round(100 * (x["size"] - x["left"]) / x["size"]) if x["size"] else 0,
                                   **({"placed": True} if x.get("placed") else {})})

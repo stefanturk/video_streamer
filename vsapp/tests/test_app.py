@@ -1148,6 +1148,17 @@ class AppTests(unittest.TestCase):
             self.assertIn(f"{v['source']} \u00b7 {v['name']}", entry["files"])
         self.assertTrue(all(" \u00b7 " in f for f in entry["files"]))
 
+    def test_two_phones_files_with_the_same_name_are_both_listed(self):
+        """2026-12-11: a Pixel 8a and a moto both named their file VS_..._204822.mp4; the card kept one, so a set with a file still on a phone said "good"."""
+        self._auto_setup(archive=True)
+        self.app.s["angles"]["pixel-8a"] = {"name": "Pixel 8a", "port": 9001}; self.app.s["angles"]["moto"] = {"name": "Moto", "port": 9002}
+        self.app.report(rep("pixel-8a", recording=False, files=[{"id": 9, "name": "VS_20261124_212152.mp4", "size": 30_000_000, "t": 1}]), "1.2.3.4")
+        self.app.report(rep("moto", recording=False, files=[{"id": 4, "name": "VS_20261124_212152.mp4", "size": 40_000_000, "t": 1}]), "1.2.3.5")
+        rows = [(v["source"], v["name"], v["phone"]) for v in self.app.shows_view()[0]["video"] if v["name"] == "VS_20261124_212152.mp4"]
+        self.assertEqual(2, len(rows), rows)
+        self.assertEqual({"Moto", "Pixel 8a"}, {r[0] for r in rows})
+        self.assertNotEqual("done", self.app.shows_view()[0]["state"])
+
     def test_a_phone_file_with_no_set_time_lands_in_the_last_show_and_says_so(self):
         """2026-12-02 (the owner): a file that matches no set (a guest upload, no VS_ time) goes in the last show recorded, never vanishes."""
         self._auto_setup(archive=True)

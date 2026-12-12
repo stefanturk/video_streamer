@@ -175,6 +175,28 @@ class RecorderTests(unittest.TestCase):
         self.assertEqual(sorted(a), sorted(b))
         self.assertEqual(a, b)
 
+    def test_the_show_mix_channels_are_still_recorded_when_the_rest_of_1_to_10_are_skipped(self):
+        """The Pi puts the show mix (channels 7 and 8) on the USB camera's file after Stop (vsapp/deskmux.py), so those two files must exist."""
+        r = self.rec(first_channel=11, protect=(7, 8))
+        self.assertEqual("", r.start(self.folder))
+        self.sock.feed(*[pkt(i, 1, [c * 1000 for c in range(1, 13)]) for i in range(2)])      # channels 1..12 in one packet
+        self.assertTrue(self.sock.drained())
+        r.stop()
+        self.assertEqual(["Ch07.wav", "Ch08.wav", "Ch11.wav", "Ch12.wav"], sorted(n for n in os.listdir(self.folder) if n.endswith(".wav")))
+        for c in (7, 8, 11, 12):
+            with wave.open(self.path(f"Ch{c:02d}.wav")) as w:
+                self.assertEqual(2 * FRAMES, w.getnframes())
+                self.assertEqual(c * 1000, decode_s24(w.readframes(1))[0])
+
+    def test_a_gap_is_filled_for_the_show_mix_channels_too(self):
+        r = self.rec(first_channel=11, protect=(7, 8))
+        self.assertEqual("", r.start(self.folder))
+        self.sock.feed(pkt(0, 1, [5] * 12), pkt(3, 1, [5] * 12))
+        self.assertTrue(self.sock.drained())
+        r.stop()
+        with wave.open(self.path("Ch08.wav")) as w:
+            self.assertEqual(4 * FRAMES, w.getnframes())
+
     def test_by_default_every_channel_is_recorded(self):
         r = self.rec()
         self.assertEqual("", r.start(self.folder))

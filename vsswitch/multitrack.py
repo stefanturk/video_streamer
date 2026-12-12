@@ -102,14 +102,14 @@ def find_dead(peaks: Dict[int, int], protect=(), limit_db: float = QUIET_LIMIT_D
     return sorted(ch for ch, d in db.items() if ch not in protect and (d is None or top - d > limit_db))
 
 
-def split_channels(pcm: bytes, n: int, start: int = 0) -> List[bytes]:
-    """Interleaved 24-bit samples of n channels -> the mono byte strings of channels start..n-1 (all of them by default). Six C-level
-    slices per channel, no per-sample Python; the channels before `start` cost nothing."""
+def split_channels(pcm: bytes, n: int, which=None) -> List[bytes]:
+    """Interleaved 24-bit samples of n channels -> the mono byte strings of the channels at positions `which` (all of them by default).
+    Six C-level slices per channel, no per-sample Python; a channel not asked for costs nothing."""
     if n == 1:
         return [pcm]
     stride = 3 * n
     out = []
-    for c in range(start, n):
+    for c in (range(n) if which is None else which):
         b0, b1, b2 = pcm[3 * c::stride], pcm[3 * c + 1::stride], pcm[3 * c + 2::stride]
         mono = bytearray(3 * len(b0))
         mono[0::3], mono[1::3], mono[2::3] = b0, b1, b2
@@ -407,18 +407,20 @@ class MultitrackRecorder:
         if pos is None:
             return
         block = 3 * p.frames
-        skip = max(0, self.first_channel - p.first)          # leading channels of this packet that are not recorded
-        if skip >= p.channels:
+        # the channels of this packet that are recorded: from first_channel up, plus the protected ones (the show mix, which the Pi puts on
+        # the USB camera's file, vsapp/deskmux.py)
+        which = [i for i in range(p.channels) if p.first + i >= self.first_channel or (p.first + i) in self.protect]
+        if not which:
             st.pos = pos + 1; st.last_t = self.now()
             return
-        chans = range(p.first + skip, p.first + p.channels)
+        chans = [p.first + i for i in which]
         if pos > st.pos:
             fill = pos - st.pos
             if not new:
                 self.gaps += 1; self.lost += fill
             for ch in chans:
                 self._silence(ch, p.rate, fill * block)
-        for ch, mono in zip(chans, split_channels(p.pcm, p.channels, skip)):
+        for ch, mono in zip(chans, split_channels(p.pcm, p.channels, which)):
             self._write(ch, p.rate, mono)
         st.pos = pos + 1
         st.last_t = self.now()

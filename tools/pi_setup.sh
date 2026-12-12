@@ -34,6 +34,7 @@
 #   --cloudflared          install cloudflared (a public door needs your own Cloudflare account: see the last lines printed)
 #   --no-sd-storage        do not record onto the SD card when no drive is there
 #   --no-harden            skip noatime on / and /boot and fsck.repair=yes at boot
+#   --no-port-80           the control room stays on :9200 only (for a Pi where another web server, e.g. nginx, owns port 80)
 # How it runs:
 #   --dry-run              look at the Pi and print every change it would make; changes nothing, sends no code
 #   --only STEP[,STEP]     run only these steps: packages, system, wifi, journal, code, units, drive, firewall, cloudflared
@@ -58,12 +59,11 @@ set -euo pipefail
 PI_USER=""; ADDRESS=""; APPS="video,lights"; NEW_HOSTNAME=""; COUNTRY=""
 HOTSPOT=""; HOTSPOT_BAND="a"; JOIN=""; WIFI_ROUTE="auto"; JOURNAL="auto"
 MIXER=""; DRIVE=0; MULTITRACK=0; FIREWALL=0; CLOUDFLARED=0; SD_STORAGE=1; HARDEN=1
-DRY=0; ONLY=""; NO_CODE=0; SSH_VIA=""; YES=0; ON_PI=0; SECRETS_ON_STDIN=0
-VIDEO_SHA=""; LIGHTS_SHA=""; HEAVY_SHA=""
+PORT80=1; DRY=0; ONLY=""; NO_CODE=0; SSH_VIA=""; YES=0; ON_PI=0; SECRETS_ON_STDIN=0
+VIDEO_SHA=""; LIGHTS_SHA=""; HEAVY_SHA=""; VIDEO_TGZ_SHA=""; LIGHTS_TGZ_SHA=""
 
 die() { echo "pi_setup: $*" >&2; exit 2; }
 need_arg() { [ $# -ge 2 ] && [ -n "$2" ] || die "$1 needs a value"; }
-ORIG_ARGS=("$@")
 while [ $# -gt 0 ]; do
     case "$1" in
         --user) need_arg "$@"; PI_USER="$2"; shift;;
@@ -83,6 +83,7 @@ while [ $# -gt 0 ]; do
         --cloudflared) CLOUDFLARED=1;;
         --no-sd-storage) SD_STORAGE=0;;
         --no-harden) HARDEN=0;;
+        --no-port-80) PORT80=0;;
         --dry-run) DRY=1;;
         --only) need_arg "$@"; ONLY="$2"; shift;;
         --no-code) NO_CODE=1;;
@@ -93,7 +94,9 @@ while [ $# -gt 0 ]; do
         --video-sha) need_arg "$@"; VIDEO_SHA="$2"; shift;;
         --lights-sha) need_arg "$@"; LIGHTS_SHA="$2"; shift;;
         --heavy-sha) need_arg "$@"; HEAVY_SHA="$2"; shift;;
-        -h|--help) sed -n '2,58p' "$0"; exit 0;;
+        --video-tgz-sha) need_arg "$@"; VIDEO_TGZ_SHA="$2"; shift;;
+        --lights-tgz-sha) need_arg "$@"; LIGHTS_TGZ_SHA="$2"; shift;;
+        -h|--help) sed -n '2,53p' "$0"; exit 0;;
         *) die "unknown option $1 (see --help)";;
     esac
     shift
@@ -126,7 +129,7 @@ want() {  # want STEP: is this step part of this run?
 # =====================================================================================================================
 if [ "$ON_PI" = 1 ]; then
 U="$PI_USER"
-H="$(getent passwd "$U" | cut -d: -f6)"
+H="$(getent passwd "$U" | cut -d: -f6 || true)"
 WIFI_PSK=""; HOTSPOT_PSK=""
 if [ "$SECRETS_ON_STDIN" = 1 ]; then
     while IFS='=' read -r k v; do
@@ -142,7 +145,7 @@ say()  { printf '%s\n' "$*"; }
 step() { printf '\n== %s\n' "$*"; }
 note() { NOTES+=("$*"); }
 run()  {  # run a command, or with --dry-run just say it
-    if [ "$DRY" = 1 ]; then printf '  would run: %s\n' "$*"; else "$@"; fi
+    if [ "$DRY" = 1 ]; then printf '  would run:'; printf ' %q' "$@"; printf '\n'; else "$@"; fi
     CHANGES=$((CHANGES+1))
 }
 # put_file DEST MODE  (content on stdin): writes only when different; backs up an existing file once (DEST.steezy-bak)
@@ -167,20 +170,23 @@ put_file() {
     sudo install -m "$mode" "$tmp" "$dest"; rm -f "$tmp"
     say "  wrote: $dest"
 }
-pkg_ok() { dpkg-query -W -f='${Status}' "$1" 2>/dev/null | grep -q 'install ok installed'; }
+pkg_ok() { [ "$(dpkg-query -W -f='${Status}' "$1" 2>/dev/null || true)" = 'install ok installed' ]; }
 via_wlan() {  # does this SSH session come in over Wi-Fi? (then never take the Wi-Fi down or firewall it)
     local ip=${SSH_CONNECTION:-}; ip=${ip%% *}
     [ -n "$ip" ] || return 1
-    ip -o route get "$ip" 2>/dev/null | grep -q ' dev wlan'
+    case "$(ip -o route get "$ip" 2>/dev/null || true)" in *' dev wlan'*) return 0;; esac
+    return 1
 }
 
 # ---- 0. look first (read-only) --------------------------------------------------------------------------------------
 step "the Pi"
-say "  $(tr -d '\0' < /proc/device-tree/model 2>/dev/null || uname -m), $(. /etc/os-release; echo "$PRETTY_NAME"), $(python3 --version 2>&1)"
+# shellcheck disable=SC1091
+say "  $(tr -d '\0' 2>/dev/null < /proc/device-tree/model || uname -m), $(. /etc/os-release; echo "$PRETTY_NAME"), $(python3 --version 2>&1)"
 [ "$(id -un)" = "$U" ] || die "logged in as $(id -un), but --user is $U"
 [ -n "$H" ] && [ -d "$H" ] || die "no home folder for $U"
 sudo -n true 2>/dev/null || die "$U needs passwordless sudo (Raspberry Pi Imager's user has it; or add /etc/sudoers.d/010_$U-nopasswd)"
 [ "$(uname -m)" = aarch64 ] || die "this needs 64-bit Raspberry Pi OS (found $(uname -m)): MediaMTX and the tests assume arm64"
+# shellcheck disable=SC1091
 CODENAME="$(. /etc/os-release; echo "${VERSION_CODENAME:-}")"
 [ "$CODENAME" = bookworm ] || note "OS is '$CODENAME', not bookworm: only bookworm has been tried"
 # audioop (video + lights) and ossaudiodev (lights) were removed from Python in 3.13 (Trixie). Stop before installing anything.
@@ -190,7 +196,9 @@ python3 -c 'import audioop' 2>/dev/null || die "python3 has no audioop module"
 command -v nmcli >/dev/null || die "NetworkManager (nmcli) is missing: Bookworm images have it; this script needs it for Wi-Fi"
 say "  user $U ($H), sudo ok, $(free -m | awk '/^Mem:/{print $2" MB RAM"}'), $(df -h / | awk 'NR==2{print $4" free on /"}')"
 via_wlan && say "  (this SSH session comes in over Wi-Fi: the Wi-Fi will be saved, not restarted)"
-WIRED_ROUTE=0; ip route show default 2>/dev/null | grep -q ' dev eth' && WIRED_ROUTE=1
+# A Pi whose port 80 belongs to nginx (a front door by name) must not get --also-port 80: vsapp would crash-loop on it
+if [ "$PORT80" = 1 ] && systemctl is-active -q nginx 2>/dev/null; then PORT80=0; say "  nginx is running here: port 80 stays with it"; fi
+WIRED_ROUTE=0; case "$(ip route show default 2>/dev/null || true)" in *' dev eth'*) WIRED_ROUTE=1;; esac
 
 # ---- 1. packages ----------------------------------------------------------------------------------------------------
 if want packages; then
@@ -209,7 +217,8 @@ if want packages; then
     else
         say "  all there"
     fi
-    if has_app video && command -v ffmpeg >/dev/null && ! ffmpeg -hide_banner -protocols 2>/dev/null | grep -qx ' *srt'; then
+    # (output read whole first: grep -q in a pipe can cut ffmpeg off, and pipefail would call that a failure)
+    if has_app video && command -v ffmpeg >/dev/null && ! grep -qx ' *srt' <<<"$(ffmpeg -hide_banner -protocols 2>/dev/null || true)"; then
         die "this ffmpeg has no SRT (the phones' video needs it): use Raspberry Pi OS's own ffmpeg package"
     fi
     if has_app lights; then
@@ -224,7 +233,7 @@ fi
 if want system; then
     step "user, name, card"
     for g in video render audio dialout; do   # HDMI/DRM, ALSA, and dialout for the USB DMX adapter (/dev/ttyUSB*)
-        if id -nG "$U" | tr ' ' '\n' | grep -qx "$g"; then :; else run sudo usermod -aG "$g" "$U"; fi
+        case " $(id -nG "$U") " in *" $g "*) ;; *) run sudo usermod -aG "$g" "$U";; esac
     done
     # logind would remove the user's shared memory and semaphores whenever the last SSH session closes (2026-11-16: it blanked the
     # iPad's program view). Takes effect at the next boot; nothing is restarted here.
@@ -276,13 +285,13 @@ if want wifi; then
         say "  country: ${CUR_COUNTRY:-not set}"
     fi
     if [ -n "$HOTSPOT" ] || [ -n "$JOIN" ]; then
-        if rfkill list wifi 2>/dev/null | grep -q 'Soft blocked: yes'; then run sudo rfkill unblock wifi; fi
+        case "$(rfkill list wifi 2>/dev/null || true)" in *'Soft blocked: yes'*) run sudo rfkill unblock wifi;; esac
         [ "$(nmcli radio wifi)" = enabled ] || run sudo nmcli radio wifi on
     fi
     # nm_profile NAME ARGS...: add the profile, or modify it in place if it exists (never delete-and-add: that would drop a live link)
     nm_profile() {
         local name=$1; shift
-        if nmcli -t -f NAME connection show | grep -qxF "$name"; then
+        if grep -qxF -- "$name" <<<"$(nmcli -t -f NAME connection show)"; then
             run sudo nmcli connection modify "$name" "$@"
         else
             run sudo nmcli connection add type wifi ifname wlan0 con-name "$name" "$@"
@@ -385,8 +394,8 @@ if want code; then
         if [ "$(cat "$H/stage_lighting/.setup_sha" 2>/dev/null)" = "$LIGHTS_SHA" ]; then say "  lights: unchanged"
         elif [ "$DRY" = 1 ]; then say "  would install the lights into $H/stage_lighting"; CHANGES=$((CHANGES+1)); LIGHTS_CODE_CHANGED=1
         else
-            install_pkg "$H/stage_lighting" "$STAGE/lights.tgz" "$LIGHTS_SHA" \
-                run.py stage_lighting.py strip_worker.py ui24_audio.py audio_map.py parts ui scripts systemd
+            install_pkg "$H/stage_lighting" "$STAGE/lights.tgz" "$LIGHTS_TGZ_SHA" \
+                run.py stage_lighting.py strip_worker.py ui24_audio.py audio_map.py parts ui scripts/router_syslog.py systemd
             echo "$LIGHTS_SHA" > "$H/stage_lighting/.setup_sha"; LIGHTS_CODE_CHANGED=1; CHANGES=$((CHANGES+1))
             say "  lights: installed in $H/stage_lighting"
         fi
@@ -416,17 +425,17 @@ PY
         else
             mkdir -p "$H/video_streamer"
             # MediaMTX (115 MB) and the loop clips (66 MB) are only sent when they changed: keep the Pi's own copy otherwise
-            if [ -f "$STAGE/video.tgz" ] && ! tar tzf "$STAGE/video.tgz" | grep -q '^tools/mediamtx/bin/' && [ -d "$H/video_streamer/tools/mediamtx/bin" ]; then
+            if ! grep -q '^tools/mediamtx/bin/' <<<"$(tar tzf "$STAGE/video.tgz")" && [ -d "$H/video_streamer/tools/mediamtx/bin" ]; then
                 KEEP_MTX="$(mktemp -d)"; cp -a "$H/video_streamer/tools/mediamtx/bin" "$KEEP_MTX/"
             else KEEP_MTX=""; fi
-            install_pkg "$H/video_streamer" "$STAGE/video.tgz" "$VIDEO_SHA" vsapp vsswitch tools assets
+            install_pkg "$H/video_streamer" "$STAGE/video.tgz" "$VIDEO_TGZ_SHA" vsapp vsswitch tools assets
             if [ -n "$KEEP_MTX" ]; then mkdir -p "$H/video_streamer/tools/mediamtx"; rm -rf "$H/video_streamer/tools/mediamtx/bin"; mv "$KEEP_MTX/bin" "$H/video_streamer/tools/mediamtx/bin"; rm -rf "$KEEP_MTX"; fi
-            [ -n "$HEAVY_SHA" ] && echo "$HEAVY_SHA" > "$H/video_streamer/.heavy_sha"
+            if [ -n "$HEAVY_SHA" ]; then echo "$HEAVY_SHA" > "$H/video_streamer/.heavy_sha"; fi
             echo "$VIDEO_SHA" > "$H/video_streamer/.setup_sha"; VIDEO_CODE_CHANGED=1; CHANGES=$((CHANGES+1))
             say "  video: installed in $H/video_streamer"
         fi
     fi
-    [ "$DRY" = 1 ] || rm -rf "$STAGE"
+    [ "$DRY" = 1 ] || rm -rf "$STAGE" 2>/dev/null || true
 fi
 
 # ---- 6. systemd units -----------------------------------------------------------------------------------------------
@@ -452,6 +461,9 @@ WorkingDirectory=$H/stage_lighting
 ExecStart=/usr/bin/python3 -u $H/stage_lighting/run.py --strip-workers auto
 Restart=always
 RestartSec=5
+# The journal, not a file: every line gets a timestamp, it rotates, and with
+# journald-persistent.conf it survives a power-off. Read it with
+#   journalctl -u stage_lighting --since "yesterday 18:00"
 StandardOutput=journal
 StandardError=journal
 
@@ -460,13 +472,18 @@ WantedBy=multi-user.target
 EOF
     fi
     if has_app video; then
-        X=""; AFTER="network-online.target"
-        has_app lights && { X="$X --lights http://127.0.0.1:9000/state --show-audio 9410"; AFTER="$AFTER stage_lighting.service"; }
-        [ "$MULTITRACK" = 1 ] && X="$X --multitrack-port 9411"
+        # Same flags, same order as the rig's unit (so a re-run there finds nothing to change)
+        A="-u -m vsapp --port 9200"; [ "$PORT80" = 1 ] && A="$A --also-port 80"
+        A="$A --srt-base 9100 --hdmi pi"; AFTER="network-online.target"
+        has_app lights && { A="$A --lights http://127.0.0.1:9000/state"; AFTER="$AFTER stage_lighting.service"; }
+        A="$A --hls-dir /run/video_lan/hls --webrtc-srt srt://127.0.0.1:8890 --tls-port 443"
+        has_app lights && A="$A --show-audio 9410"
+        X=""
         if [ "$SD_STORAGE" = 1 ]; then
             X="$X --store sd=http://127.0.0.1:9300,$H/vs_store/state/key --record-dir $H/vs_store/guests --record-allow-root --record-floor-gb 2"
             AFTER="$AFTER video_helper_sd.service"
         fi
+        [ "$MULTITRACK" = 1 ] && X="$X --multitrack-port 9411"
         [ "$DRIVE" = 1 ] && X="$X --drives --store pirecord=http://127.0.0.1:9301,$H/vs_store/state_pirecord/key --store guest=http://127.0.0.1:9302,$H/vs_store/state_guest/key"
         unit video_streamer <<EOF
 [Unit]
@@ -477,12 +494,16 @@ Wants=network-online.target
 [Service]
 User=$U
 WorkingDirectory=$H/video_streamer
-ExecStart=/usr/bin/python3 -u -m vsapp --port 9200 --also-port 80 --srt-base 9100 --hdmi pi --hls-dir /run/video_lan/hls --webrtc-srt srt://127.0.0.1:8890 --tls-port 443$X
+ExecStart=/usr/bin/python3 $A$X
 Restart=always
 RestartSec=3
-# Two malloc arenas keep ~32 threads flat at ~100 MB instead of creeping past 200 MB; the cap means the lights never starve.
+# glibc gives each thread its own malloc arena; with ~32 threads that crept from 120 to 220+ MB in 12 min on the Pi.
+# Two arenas held it flat at 95-130 MB over 15 min (2026-11-16). The cap is a backstop so the lights never starve.
 Environment=MALLOC_ARENA_MAX=2
+# The USB camera's reader runs a little ahead of the rest of the app (still below the lights): see vsswitch/run.py cam_nice_prefix.
 Environment=VS_CAM_NICE=-3
+# The program segments live in RAM here. Not /dev/shm: logind (RemoveIPC) wipes $U's /dev/shm files whenever his last ssh
+# session closes, which left the iPad program view black (2026-11-16).
 RuntimeDirectory=video_lan
 MemoryMax=500M
 MemorySwapMax=0
@@ -491,6 +512,7 @@ Nice=5
 IOSchedulingClass=best-effort
 IOSchedulingPriority=6
 SupplementaryGroups=video render audio
+$( [ "$PORT80" = 1 ] && echo "# Port 80 so a bare http://<the Pi> opens the control room." || echo "# Port 80 is left to another program on this Pi (--no-port-80); 443 still needs the capability.")
 AmbientCapabilities=CAP_NET_BIND_SERVICE CAP_SYS_NICE
 
 [Install]
@@ -507,6 +529,7 @@ Wants=network-online.target
 [Service]
 User=$U
 WorkingDirectory=$M
+# the config that runs = the repo's, plus Cloudflare relay servers when this Pi has a key (render_conf.py never fails: worst case it is a plain copy)
 RuntimeDirectory=video_mediamtx
 RuntimeDirectoryMode=0700
 ExecStartPre=/bin/sh -c '/usr/bin/python3 $M/render_conf.py $M/mediamtx.yml /run/video_mediamtx/mediamtx.yml || cp $M/mediamtx.yml /run/video_mediamtx/mediamtx.yml'
@@ -515,6 +538,7 @@ Restart=always
 RestartSec=3
 MemoryMax=200M
 MemorySwapMax=0
+# Live preview only: it yields to the app and the USB camera's recording (2026-12-01: it took a whole core while phones reconnected).
 Nice=10
 
 [Install]
@@ -523,16 +547,16 @@ EOF
         else
             note "no MediaMTX on the Pi: the iPad preview uses HLS (run tools/fetch_mediamtx.sh on the Mac, then run this again)"
         fi
-        helper() {  # helper NAME DEST STATE PORT FLOOR LABEL KIND
+        helper() {  # helper NAME DEST STATE PORT FLOOR LABEL KIND DESCRIPTION
             unit "video_helper_$1" <<EOF
 [Unit]
-Description=Video Streamer storage helper ($6)
+Description=Video Streamer storage helper ($8)
 After=network-online.target
 
 [Service]
 User=$U
 WorkingDirectory=$H/video_streamer
-ExecStart=/usr/bin/python3 -u tools/mac_helper.py --dest $2 --state $3 --port $4 --floor-gb $5 --require-mount$( [ "$1" = sd ] && printf ' --allow-root') --label '$6' --kind $7
+ExecStart=/usr/bin/python3 -u tools/mac_helper.py --dest $2 --state $3 --port $4 --floor-gb $5 --require-mount$( [ "$1" = sd ] && printf ' --allow-root') --label $(case "$6" in *' '*) printf "'%s'" "$6";; *) printf '%s' "$6";; esac) --kind $7
 Restart=always
 RestartSec=3
 MemoryMax=200M
@@ -547,12 +571,12 @@ EOF
         }
         if [ "$SD_STORAGE" = 1 ]; then
             [ "$DRY" = 1 ] || mkdir -p "$H/vs_store/phones" "$H/vs_store/guests" "$H/vs_store/state"
-            helper sd "$H/vs_store/phones" "$H/vs_store/state" 9300 2 'Pi SD card' pi-sd
+            helper sd "$H/vs_store/phones" "$H/vs_store/state" 9300 2 'Pi SD card' pi-sd 'SD card'
         fi
         if [ "$DRIVE" = 1 ]; then
             [ "$DRY" = 1 ] || mkdir -p "$H/vs_store/state_pirecord" "$H/vs_store/state_guest"
-            helper pirecord /mnt/vs/pirecord/video_streamer/phones "$H/vs_store/state_pirecord" 9301 20 'PI RECORD' pi-record
-            helper guest /mnt/vs/guest/video_streamer/phones "$H/vs_store/state_guest" 9302 20 'Guest' pi-guest
+            helper pirecord /mnt/vs/pirecord/video_streamer/phones "$H/vs_store/state_pirecord" 9301 20 'PI RECORD' pi-record 'PI RECORD drive'
+            helper guest /mnt/vs/guest/video_streamer/phones "$H/vs_store/state_guest" 9302 20 Guest pi-guest 'lent guest drive'
         fi
         if [ -n "$MIXER" ]; then
             unit video_mixer_relay <<EOF
@@ -622,7 +646,7 @@ if want firewall && [ "$FIREWALL" = 1 ]; then
     else
         RULES="$(cat "$SRC")"
         # The hotspot gives phones addresses and names (DHCP 67, DNS 53); the repo's rules only expect a joined Wi-Fi
-        if nmcli -t -f NAME connection show | grep -qx steezy-hotspot || [ -n "$HOTSPOT" ]; then
+        if grep -qx steezy-hotspot <<<"$(nmcli -t -f NAME connection show)" || [ -n "$HOTSPOT" ]; then
             RULES="$(printf '%s\n' "$RULES" | sed '/iifname "wlan0" udp dport 68 accept/a\    iifname "wlan0" udp dport { 53, 67 } accept\n    iifname "wlan0" tcp dport 53 accept')"
         fi
         printf '%s\n' "$RULES" | put_file /etc/nftables.d/vs_wifi_guard.nft 644
@@ -658,7 +682,6 @@ if [ "$DRY" = 0 ] && want units; then
     has_app video && say "  control room :9200 -> $(curl -s -m 5 -o /dev/null -w '%{http_code}' http://127.0.0.1:9200/ || echo none)"
 fi
 say "  the Pi: $(hostname).local  $(hostname -I 2>/dev/null)"
-for n in ${NOTES[@]+"${NOTES[@]}"}; do :; done
 if [ "${#NOTES[@]}" -gt 0 ]; then for n in "${NOTES[@]}"; do say "  note: $n"; done; fi
 if [ "$DRY" = 1 ]; then say "  dry run: $CHANGES change(s) would be made; nothing was changed"; else say "  done ($CHANGES change(s))"; fi
 exit 0
@@ -683,7 +706,8 @@ cleanup() {
 }
 trap cleanup EXIT
 SSH_OPTS=(-o ConnectTimeout=10 -o StrictHostKeyChecking=accept-new -o ControlMaster=auto -o ControlPath="$CTL/c" -o ControlPersist=300)
-on_pi() {  # on_pi COMMAND  (stdin passes through)
+on_pi() {  # on_pi COMMAND  (stdin passes through; the command is meant to expand here, on the Mac)
+    # shellcheck disable=SC2029
     if [ -n "$SSH_VIA" ]; then "$SSH_VIA" "$1"; else ssh "${SSH_OPTS[@]}" "$PI_USER@$ADDRESS" "$1"; fi
 }
 
@@ -701,13 +725,12 @@ fi
 # ---- the code packages ----------------------------------------------------------------------------------------------
 sha() { shasum -a 256 "$1" | cut -d' ' -f1; }
 tree_sha() { for h in "$@"; do find "$h" -type f ! -name .DS_Store ! -path '*/__pycache__/*' | LC_ALL=C sort | while read -r f; do shasum -a 256 "$f"; done; done | shasum -a 256 | cut -d' ' -f1; }
-PASS=()
 if want code; then
     if has_app lights; then
         L_ITEMS="run.py stage_lighting.py strip_worker.py ui24_audio.py audio_map.py parts ui scripts/router_syslog.py systemd"
         # The lights' package is described by its content, so an unchanged checkout is not re-sent or restarted
+        # shellcheck disable=SC2086  # (item lists split on purpose, here and below)
         LIGHTS_SHA="$(cd "$SL" && tree_sha $L_ITEMS)"
-        PASS+=(--lights-sha "$LIGHTS_SHA")
     fi
     if has_app video; then
         V_ITEMS="vsapp vsswitch tools/soak.py tools/pi_preflight.sh tools/mac_helper.py tools/mixer_relay.py tools/pi_drive.sh tools/pi_avahi_videostreamer.service tools/pi_nftables.conf tools/pi_tunnel.sh tools/cloudflared"
@@ -719,12 +742,14 @@ if want code; then
         HEAVY=""
         [ -d "$VS/assets" ] && HEAVY="$HEAVY assets" || echo "note: no assets/ folder in $VS (loop clips and logos): the Pi runs without them"
         [ -x "$VS/tools/mediamtx/bin/mediamtx" ] && HEAVY="$HEAVY tools/mediamtx/bin"
-        HEAVY_SHA=""; [ -n "$HEAVY" ] && HEAVY_SHA="$(cd "$VS" && tree_sha $HEAVY)"
+        HEAVY_SHA=""
+        # shellcheck disable=SC2086
+        if [ -n "$HEAVY" ]; then HEAVY_SHA="$(cd "$VS" && tree_sha $HEAVY)"; fi
         PI_HEAVY="$(on_pi "cat ~/video_streamer/.heavy_sha 2>/dev/null; true" | tr -d '[:space:]')"
         if [ -n "$HEAVY" ] && [ "$HEAVY_SHA" != "$PI_HEAVY" ]; then V_ITEMS="$V_ITEMS $HEAVY"; else HEAVY_SHA="$PI_HEAVY"; fi
+        # shellcheck disable=SC2086
         VIDEO_SHA="$( (cd "$VS" && tree_sha $V_ITEMS); echo "$HEAVY_SHA")"
         VIDEO_SHA="$(printf '%s' "$VIDEO_SHA" | shasum -a 256 | cut -d' ' -f1)"
-        PASS+=(--video-sha "$VIDEO_SHA" --heavy-sha "${HEAVY_SHA:-none}")
     fi
     if [ "$DRY" = 1 ]; then
         has_app lights && echo "would send the lights: $L_ITEMS"
@@ -735,13 +760,12 @@ if want code; then
         if has_app lights; then
             # shellcheck disable=SC2086
             (cd "$SL" && COPYFILE_DISABLE=1 tar czf "$WORK/lights.tgz" --no-xattrs --exclude __pycache__ $L_ITEMS)
-            PASS[1]="$LIGHTS_SHA"   # keep the content id as the "already installed" marker...
-            PASS+=(--lights-tgz-sha "$(sha "$WORK/lights.tgz")")
+            LIGHTS_TGZ_SHA="$(sha "$WORK/lights.tgz")"
         fi
         if has_app video; then
             # shellcheck disable=SC2086
             (cd "$VS" && COPYFILE_DISABLE=1 tar czf "$WORK/video.tgz" --no-xattrs --exclude __pycache__ --exclude tests --exclude showlog.jsonl $V_ITEMS)
-            PASS+=(--video-tgz-sha "$(sha "$WORK/video.tgz")")
+            VIDEO_TGZ_SHA="$(sha "$WORK/video.tgz")"
         fi
         echo "sending: $(cd "$WORK" && du -h ./*.tgz | tr '\n' ' ')"
         scp -q "${SSH_OPTS[@]}" "$WORK"/*.tgz "$PI_USER@$ADDRESS:/tmp/steezy_setup/"
@@ -765,12 +789,15 @@ FWD=(--on-pi --secrets-on-stdin --user "$PI_USER" --apps "$APPS" --journal "$JOU
 [ "$CLOUDFLARED" = 1 ] && FWD+=(--cloudflared)
 [ "$SD_STORAGE" = 0 ] && FWD+=(--no-sd-storage)
 [ "$HARDEN" = 0 ] && FWD+=(--no-harden)
+[ "$PORT80" = 0 ] && FWD+=(--no-port-80)
 [ "$DRY" = 1 ] && FWD+=(--dry-run)
 [ -n "$ONLY" ] && FWD+=(--only "$ONLY")
 [ "$NO_CODE" = 1 ] && FWD+=(--no-code)
 [ -n "$VIDEO_SHA" ] && FWD+=(--video-sha "$VIDEO_SHA")
 [ -n "$LIGHTS_SHA" ] && FWD+=(--lights-sha "$LIGHTS_SHA")
 [ -n "$HEAVY_SHA" ] && FWD+=(--heavy-sha "$HEAVY_SHA")
+[ -n "$VIDEO_TGZ_SHA" ] && FWD+=(--video-tgz-sha "$VIDEO_TGZ_SHA")
+[ -n "$LIGHTS_TGZ_SHA" ] && FWD+=(--lights-tgz-sha "$LIGHTS_TGZ_SHA")
 ARGS_Q="$(printf '%q ' "${FWD[@]}")"
 SELF_B64="$(base64 < "$0" | tr -d '\n')"
 REMOTE="set -e; f=\$(mktemp); trap 'rm -f \$f' EXIT; echo $SELF_B64 | base64 -d > \$f; bash \$f $ARGS_Q"

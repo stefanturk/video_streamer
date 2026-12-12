@@ -1160,7 +1160,7 @@ function paintActivity(){
   const a = S && S.activity, c = $("#actcard");
   if (!a || !a.line || a.state === "idle" || a.state === "done") { c.hidden = true; return; }
   c.hidden = false;
-  c.className = "actcard " + ({done: "ok", copying: "ok", recording: "rec", paused: "warn", held: "warn"}[a.state] || "");
+  c.className = "actcard " + ({done: "ok", copying: "ok", recording: "rec", paused: "warn", held: "warn", stalled: "warn"}[a.state] || "");
   $("#actline").textContent = a.line + (a.hint ? " · " + a.hint : "");       // E2: "the Mac is on 2.4 GHz" when copies are slow
   actMax = a.left_gb > 0 ? Math.max(actMax, a.left_gb) : 0;                  // the bar fills as the pile shrinks
   $("#actfill").style.width = a.state === "done" ? "100%" : actMax ? Math.round(100 * (1 - a.left_gb / actMax)) + "%" : "0%";
@@ -1571,12 +1571,13 @@ function autoCopyHtml(j){
 // The top card: what is copying right now (a bar and a %), else what waits. Start syncing sits beside it when sets wait.
 function nowHtml(j, syncBtn){
   const a = j.activity || {}, now = j.now || [];
-  const pause = a.state === "copying" || a.state === "waiting" || a.state === "paused" ? `<button class="btn" id="copypause">${a.paused ? "Resume" : "Pause"}</button>` : "";
+  const pause = a.state === "copying" || a.state === "waiting" || a.state === "paused" || a.state === "stalled" ? `<button class="btn" id="copypause">${a.paused ? "Resume" : "Pause"}</button>` : "";
+  const retry = a.can_retry ? `<button class="btn" id="copyretry">Retry now</button>` : "";     // 2026-12-12: a file waiting out its back-off, or a copy that stopped moving
   const bars = now.map(n => `<div class="nowrow"><b>${esc(n.set)} · ${esc(n.what)} → ${esc(n.to)}</b><div class="bar"><i style="width:${Math.max(2, n.pct || 0)}%"></i></div><div class="fsum">${n.pct || 0}%${n.bps ? " · " + mbps(n.bps) : ""}${n.eta_s ? " · " + dur(n.eta_s) + " left" : ""}${n.file ? " · " + esc(n.file) : ""}</div></div>`).join("");
-  const cls = now.length ? "ok" : (a.state === "held" || a.state === "paused" ? "warn" : a.state === "done" ? "ok" : "");
-  const line = (now.length ? "" : `<b>${esc(a.line || "Nothing is copying")}</b>`) + (a.hint ? `<div class="fsum">${esc(a.hint)}</div>` : "");
+  const cls = a.stalled ? "warn" : now.length ? "ok" : (a.state === "held" || a.state === "paused" ? "warn" : a.state === "done" ? "ok" : "");
+  const line = ((now.length && !a.stalled) ? "" : `<b>${esc(a.line || "Nothing is copying")}</b>`) + (a.hint ? `<div class="fsum">${esc(a.hint)}</div>` : "");
   if (!bars && !a.line && !syncBtn) return "";
-  return `<div class="macbox act nowcard ${cls}"><span class="dot"></span><div style="flex:1;min-width:0">${bars}${line}</div>${syncBtn}${pause}</div>`;
+  return `<div class="macbox act nowcard ${cls}"><span class="dot"></span><div style="flex:1;min-width:0">${bars}${line}</div>${syncBtn}${retry}${pause}</div>`;
 }
 // One card per show: each camera's and phone's video and the mixer audio, and where each copy is now.
 // 2026-11-25 (the owner): who plays and where, picked in Files with the logo; changeable before, during and after a set.
@@ -1741,6 +1742,7 @@ function wireFiles(j, mode){
   const ma = $("#macadd"); if (ma) ma.onclick = () => { macFormOpen = !macFormOpen; const f = $("#macform"); if (f) f.style.display = macFormOpen ? "" : "none"; };
   const ca = $("#collectall"); if (ca) ca.onclick = async () => { for (const p of j.phones) if (p.files.some(f => f.state === "todo")) await post("/api/collect", {id: p.id}); toast("Collecting"); refreshFiles(true); };
   const sc = $("#stopcopy"); if (sc) sc.onclick = async () => { await post("/api/copy/pause", {on: true}); toast("Copying paused"); refreshFiles(true); };
+  const cr = $("#copyretry"); if (cr) cr.onclick = async () => { const r = await post("/api/copy/retry", {}); toast(r.ok ? "Trying again now" : "Could not retry"); refreshFiles(true); };
   const cp = $("#copypause"); if (cp) cp.onclick = async () => { const on = !(j.activity && j.activity.paused); await post("/api/copy/pause", {on}); toast(on ? "Copying paused" : "Copying again"); refreshFiles(true); };
   const ss = $("#sendshow"); if (ss) ss.onclick = async () => { const r = await post("/api/send/start", {show: ss.dataset.show}); toast(r.ok ? "Sending" : (r.j.error || "could not start")); refreshFiles(true); };
   const sx = $("#sendclear"); if (sx) sx.onclick = async () => { const r = await pinnedPost("/api/send/start", {show: sx.dataset.show, delete_after: true}); if (r.ok) toast("Sending, then clearing what the Mac has verified"); refreshFiles(true); };

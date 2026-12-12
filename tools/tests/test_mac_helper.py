@@ -684,6 +684,26 @@ IP_ADDR = """1: lo    inet 127.0.0.1/8 scope host lo
 """
 
 
+class BytesLandedTests(HelperTests):
+    """2026-12-12: a running total of every byte received, so the Pi can tell "nothing has landed for 20 s" from "slow but moving"."""
+
+    def test_the_status_counts_every_byte_received_as_it_arrives(self):
+        self.assertEqual(0, self.h.status()["rx_bytes"])
+        self.assertEqual(200, self.announce())
+        self.put(DATA[:300000], 0)
+        self.assertEqual(300000, self.h.status()["rx_bytes"])
+        self.put(DATA[300000:], 300000, sha=hashlib.sha256(DATA).hexdigest())
+        self.assertEqual(len(DATA), self.h.status()["rx_bytes"])
+
+    def test_the_status_says_how_long_nothing_has_arrived_while_files_are_announced(self):
+        now = [1000.0]; self.h.now = lambda: now[0]
+        self.assertIsNone(self.h.status()["rx_idle_s"])                                  # nothing received yet in this run
+        self.assertEqual(200, self.announce())
+        self.put(DATA[:1000], 0)
+        self.h.rx_at = now[0]; now[0] += 25
+        self.assertEqual(25.0, self.h.status()["rx_idle_s"])
+
+
 class AddressListTests(unittest.TestCase):
     """2026-12-12: the Pi resolved "showmac.local" to the Mac's OLD Wi-Fi address after the Mac changed network and every send failed. The helper
     now says every address it has on each answer, so the Pi can keep the list and try them all, the wired one first."""

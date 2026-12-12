@@ -220,6 +220,8 @@ class ServerTests(unittest.TestCase):
         self.assertEqual(400, self.js("/api/sets/name", {"ids": "all", "band": "x"})[0])
         self.assertEqual(200, self.js("/api/copy/pause", {"on": True})[0]); self.assertTrue(self.app.collector.paused)
         self.assertEqual(200, self.js("/api/copy/pause", {"on": False})[0]); self.assertFalse(self.app.collector.paused)
+        self.app._send_backoff = {("s", "f"): (1, time.monotonic() + 99)}                                     # 2026-12-12: Retry now
+        self.assertEqual(200, self.js("/api/copy/retry", {})[0]); self.assertEqual({}, self.app._send_backoff)
         self.assertEqual(200, self.js("/api/sync", {"all": True})[0]); self.assertTrue(self.app.s["sync_until"])
         self.assertEqual(200, self.js("/api/sync", {"first": "20261124-212149"})[0]); self.assertEqual("20261124-212149", self.app.s["sync_first"])
         self.assertEqual(400, self.js("/api/sync", {"first": ["x"]})[0]); self.assertEqual(400, self.js("/api/sync", {"first": "../x"})[0])

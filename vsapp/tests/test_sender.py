@@ -167,6 +167,33 @@ class SenderTests(unittest.TestCase):
         sender.send_show(self.show, self.base, self.h.key, secret="s3cret", piece=512 * 1024, base_fn=base_fn)
         self.assertGreater(len(seen), 8)
 
+    def test_the_mac_vanishing_between_pieces_and_coming_back_carries_on_and_the_file_arrives_whole(self):
+        import threading, time as _t
+        port = self.srv.server_address[1]; state = {"n": 0}
+        def vanish(path, offset):
+            state["n"] += 1
+            if state["n"] == 3:                                         # in the middle of Front.ts
+                self.srv.shutdown(); self.srv.server_close()
+                def back():
+                    _t.sleep(0.6); self.srv = mh.serve(self.h, port, "127.0.0.1"); self.addCleanup(self.srv.shutdown)
+                threading.Thread(target=back, daemon=True).start()
+        r = self._send(_before_piece=vanish, retries=6, wait=0.3)
+        self.assertEqual([], r.failed); self.assertEqual(4, len(r.verified))
+        got = open(os.path.join(self.dest, "2026-11-21_The_Band", "The_Band_Video__Front.ts"), "rb").read()
+        self.assertEqual(DATA * 2, got)
+
+    def test_the_network_changing_in_the_middle_of_a_file_moves_the_rest_to_the_new_address(self):
+        now = {"base": self.base}; moved = []; state = {"n": 0}
+        def before(path, offset):
+            state["n"] += 1
+            if state["n"] == 3:
+                now["base"] = "http://127.0.0.1:1"                       # the address the Mac just left
+        def on_fail():
+            moved.append(1); now["base"] = self.base                     # the next one the failover finds
+        r = sender.send_show(self.show, self.base, self.h.key, secret="s3cret", piece=512 * 1024, retries=3, wait=0.01,
+                             base_fn=lambda: now["base"], on_fail=on_fail, _before_piece=before)
+        self.assertEqual([], r.failed); self.assertEqual(4, len(r.verified)); self.assertTrue(moved)
+
     def test_a_socket_that_stops_moving_fails_in_seconds_not_after_the_systems_own_minutes(self):
         import socket, threading, time as _t
         srv = socket.socket(); srv.bind(("127.0.0.1", 0)); srv.listen(5); self.addCleanup(srv.close)    # accepts and then says nothing, ever

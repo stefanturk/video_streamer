@@ -407,6 +407,17 @@ class UsbMissingTileTests(unittest.TestCase):
         self.assertIn(".tile.reconnecting .shot::after{content:\"reconnecting", src)
 
 
+class StalledCopyShownTests(unittest.TestCase):
+    """2026-12-12: a copy that stopped moving says so on the Files card, says why, and offers Retry now beside Pause."""
+
+    def test_the_card_shows_the_stalled_line_the_reason_and_a_retry_button_that_posts_to_the_server(self):
+        src = open(PAGE, encoding="utf-8").read()
+        self.assertIn('id="copyretry">Retry now', src)
+        self.assertIn('post("/api/copy/retry"', src)
+        self.assertIn("a.stalled", src)                                                  # the stalled line is shown even while bars are
+        self.assertIn('stalled: "warn"', src)                                            # the top bar goes amber too
+
+
 class WifiHintShownTests(unittest.TestCase):
     def test_both_activity_cards_show_the_slow_copy_hint(self):
         src = open(PAGE, encoding="utf-8").read()

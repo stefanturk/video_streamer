@@ -220,6 +220,8 @@ class Helper:
         self.verified = self._load("verified.json")      # token -> {pid,id,name,size,sha,dest,probe,t}  (until the Pi acks it)
         self.done = self._load("done.json")              # token -> {size,sha,t}: kept after the ack so the phone can still hear "verified"
         self.busy_until = 0.0
+        self.rx_at = None                      # when the last byte arrived (None: none yet in this run)
+        self.rx_bytes = 0                      # every byte received since this run began: the Pi's stall watch reads it (2026-12-12)
         self.ips = IpWatch()                   # every address of this computer, on each answer: the Pi tries them all (2026-12-12)
         self.wifi = None                       # a WifiWatch when run for real (main): this Mac's Wi-Fi network and band, for the Pi's slow-copy hint
         self.log_path = os.path.join(state_dir, "helper.log")
@@ -508,7 +510,7 @@ class Helper:
             ok = self.ready()
             return {"ok": True, "ready": ok, "mounted": ok, "label": self.label, "kind": self.kind, "archive": bool(self.archive),
                     "free_gb": round(self.free() / 1e9, 1) if ok else 0, "floor_gb": round(self.floor / 1e9, 1), "dest": self.dest,
-                    "busy": time.time() < self.busy_until, "wifi": self.wifi.get() if self.wifi is not None else None, "ips": self.ips.get(),
+                    "busy": time.time() < self.busy_until, "wifi": self.wifi.get() if self.wifi is not None else None, "ips": self.ips.get(), "rx_bytes": self.rx_bytes, "rx_idle_s": round(self.now() - self.rx_at, 1) if self.rx_at is not None else None,
                     "active": [{"pid": a["pid"], "name": a["name"], "got": self.part_size(t), "size": a["size"]} for t, a in self.announced.items()],
                     "verified": [dict(v, token=t) for t, v in self.verified.items()],
                     **({"filer": self.filer.status()} if self.filer is not None else {})}
@@ -779,7 +781,7 @@ def make_handler(helper: Helper):
                             blk = self.rfile.read(min(CHUNK, left))
                             if not blk:
                                 break
-                            fh.write(blk); helper.hash_into(t, at, blk); at += len(blk); left -= len(blk)
+                            fh.write(blk); helper.hash_into(t, at, blk); at += len(blk); left -= len(blk); helper.rx_bytes += len(blk); helper.rx_at = helper.now()
                         fh.flush(); os.fsync(fh.fileno())
                 except BaseException:
                     helper.hashers.pop(t, None)                              # out of step: rebuilt next time

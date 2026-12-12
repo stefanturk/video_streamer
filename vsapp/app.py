@@ -23,6 +23,7 @@ from . import filters as filters_mod
 from . import greenscreen as gs_mod
 from . import autosend as autosend_mod
 from . import sender as sender_mod
+from . import copywatch as cw_mod
 from . import deskmux as deskmux_mod
 from . import retention
 from . import setnames
@@ -138,7 +139,7 @@ DEFAULTS = {"usb_known": {},   # every USB camera ever plugged in, by serial: {"
                                   "Tom F", "Vox F", "Vox L", "Vox R", "Vox B", "Kick", "Snare", "OH L", "OH R", "Tom L", "Tom R", "Ipod L", "Ipod R"])),
             "keep_recordings": True,    # kept for old settings files: Stop show never deletes anything any more
             "drives_approved": [], "drives_ignored": [],   # lent drives the owner said yes / no to, by UUID
-            "pin_hash": "", "pin_salt": "", "mac_url": "", "mac_key": "", "mac_ips": [], "target": "",
+            "pin_hash": "", "pin_salt": "", "mac_url": "", "mac_key": "", "mac_ips": [], "fast_network": "", "target": "",
             "turn_month": "", "turn_gb": 0.0}   # the operator PIN (salted PBKDF2): deleting anything asks for it
 # The steezysound door's relay (Cloudflare TURN, free 1,000 GB a month): each internet guest costs about this much, and the door closes by
 # itself at the cap, well under what Cloudflare would charge for. Our own estimate: the owner's billing alert in Cloudflare is the real backstop.
@@ -261,6 +262,8 @@ class App:
         self.collector.blocked = lambda pid, f: bool(self._tombstoned(f))      # 2026-11-30: a deleted set's files are never copied, even by a phone short of room
         self.collector.gate = self._gate                       # 2026-11-30: but only what he started (Start syncing / Prioritize)
         self.collector.paused = bool(self.s.get("copy_paused"))
+        self._meter = cw_mod.Meter(lambda: self.now())          # bytes the Mac says landed: the stall watch (2026-12-12)
+        self._watch_wanted = False
         self._drive_shows: list = []                           # the recording drive's show names, kept by refresh_activity (the gate must not read the drive)
         self._send_yield = threading.Event()                   # a prioritized set is waiting: the running send stops after the file it is on
         self._clear_told: Dict[tuple, float] = {}  # (phone, file id) -> when the phone was last asked to clear that copied file
@@ -2203,6 +2206,23 @@ class App:
         mac_t = (ph_left + pi_left) / getattr(self, "_mac_bps", self.MAC_BPS) if ready else 0
         eta = max(phone_t, mac_t)
         n = len(ph) + len(pi)
+        # --- the copy watchdog (2026-12-12): what really lands, not what was hoped ---------------------------------------------
+        info = (getattr(link, "info", None) or {}) if link is not None else {}
+        retry_in = self._retry_in_s()
+        trying = bool(sd.get("running")) or bool(info.get("active")) or any(x["state"] == "copying" for x in ph)
+        wanted = bool(n) and not self.collector.paused and not self.s["show"] and (trying or retry_in is not None)
+        if wanted and not self._watch_wanted:
+            self._meter.reset()                                  # a copy begins: the quiet time counts from now
+        self._watch_wanted = wanted
+        if link is not None and getattr(link, "reachable", lambda: ready)():
+            self._meter.feed(info.get("rx_bytes"))
+        stalled = self._meter.stalled(wanted)
+        rate = self._meter.rate()
+        why_code, why = "", ""
+        if stalled:
+            why_code, why = self._why_stalled(link, info, sd, retry_in, rate)
+        if trying or stalled:
+            eta = cw_mod.eta_s(ph_left + pi_left, rate, stalled) or 0        # measured recent speed only: never a time for a copy that is not moving
         gb = round((ph_left + pi_left) / 1e9, 1)
         tot = ph_left + pi_left
         amount = f"{gb} GB" if tot >= 1e8 else f"{max(1, round(tot / 1e6))} MB"
@@ -2222,35 +2242,112 @@ class App:
         else:
             moving = any(x["state"] == "copying" for x in ph) or bool(sd.get("running"))
             state = "copying" if moving else "waiting"
-            line = f"Copying · {nf} · {amount} left · about {mins} min" if moving else f"Waiting to copy · {nf}, {amount}"
+            line = (f"Copying · {nf} · {amount} left" + (f" · about {mins} min" if mins else "")) if moving else f"Waiting to copy · {nf}, {amount}"
+            if stalled:
+                state, line = "stalled", f"Copy stalled · {nf}, {amount} waiting"
             if not moving and ph:
                 held_on_air = sorted({x["source"] for x in ph if x["pid"] in {y["pid"] for y in ph} and self._on_air_held(x["pid"])})
                 if len(held_on_air) == len({x["pid"] for x in ph}):        # every phone with files waiting is held back by being on air
                     line = f"Waiting for {', '.join(held_on_air)}: it is on air · put another camera or the Logo on air, then it copies"
                     if len(held_on_air) > 1:
                         line = f"Waiting for {', '.join(held_on_air)}: they are on air · put another camera or the Logo on air, then they copy"
-        return {"state": state, "line": line, "hint": self._wifi_hint(n, ready, link), "files_left": n, "left_gb": gb, "eta_s": round(eta) if eta else 0,
+        return {"state": state, "line": line, "hint": why if stalled and why else self._wifi_hint(n, ready, link, rate=rate, trying=trying), "files_left": n, "left_gb": gb,
+                "stalled": bool(stalled), "why": why, "why_code": why_code, "retry_in_s": round(retry_in) if retry_in is not None else None,
+                "can_retry": bool(stalled or retry_in is not None), "rate_bps": round(rate) if rate else 0,
+                "eta_s": round(eta) if eta else 0,
                 "next": [{k: x[k] for k in ("from", "to", "source", "name") if k in x} | {"size_gb": round(x["size"] / 1e9, 2),
                           "note": "phone not connected" if x.get("away") else ""} for x in (ph + pi)[:10]],
                 "paused": bool(self.collector.paused)}
 
+    def _retry_in_s(self) -> Optional[float]:
+        """Seconds until the soonest file that failed is tried again (its back-off), or None when none is waiting."""
+        now = time.monotonic()
+        waits = [until - now for (_n, until) in (getattr(self, "_send_backoff", None) or {}).values() if until > now]
+        return min(waits) if waits else None
+
+    def retry_copy_now(self) -> int:
+        """The Retry now button: every file waiting out a back-off is tried at the next look. Returns how many were waiting."""
+        with self.lock:
+            bo = getattr(self, "_send_backoff", None) or {}
+            n = len(bo); bo.clear()
+            self.changed.notify_all()
+        if n:
+            self.log("retry_now", files=n)
+        return n
+
+    def _resolve(self, host: str) -> str:
+        """What the Pi's lookup says the name is right now ("" when it cannot say). Cached 15 s: a lookup can take seconds."""
+        c = getattr(self, "_resolved", None) or {}
+        hit = c.get(host)
+        if hit and time.monotonic() - hit[0] < 15.0:
+            return hit[1]
+        try:
+            ip = socket.gethostbyname(host)
+        except OSError:
+            ip = ""
+        self._resolved = dict(c, **{host: (time.monotonic(), ip)})
+        return ip
+
+    def _why_stalled(self, link, info: dict, sd: dict, retry_in: Optional[float], rate: Optional[float]):
+        host = (getattr(link, "name", "") or "") if link is not None else ""
+        if not host and link is not None:
+            m = re.match(r"https?://([^/:]+)", str(getattr(link, "base", "")))
+            host = m.group(1) if m else ""
+        reachable = link is not None and bool(getattr(link, "reachable", lambda: True)())
+        resolves = "" if (reachable or not host or re.fullmatch(r"\d+\.\d+\.\d+\.\d+", host)) else self._resolve(host)
+        failed = (sd.get("failed") or [["", ""]])[-1]
+        code, text = self._diagnose_stalled(link, info, sd, retry_in, rate, host, reachable, resolves, failed)
+        idle = info.get("rx_idle_s")
+        if code == "no_data" and info.get("active") and isinstance(idle, (int, float)) and idle >= cw_mod.STALL_S:
+            # the Mac's own side of it: files are announced and it has been waiting this long for the bytes
+            code, text = "waiting_for_sender", f"The Mac is waiting for {info['active'][0].get('name', 'a file')}: nothing has arrived for {int(idle)} s."
+        return code, text
+
+    def _diagnose_stalled(self, link, info, sd, retry_in, rate, host, reachable, resolves, failed):
+        return cw_mod.diagnose(
+            reachable=reachable, ready=bool(link is not None and link.ready()) if reachable else False, free_gb=info.get("free_gb"),
+            floor_gb=info.get("floor_gb"), host=host or "the Mac", resolves_to=resolves, known_ips=list(getattr(link, "ips", []) or []),
+            retry_in_s=retry_in, failed_why=str(failed[1] if len(failed) > 1 else ""), rtt_s=getattr(link, "rtt_s", None),
+            busy_other=bool(info.get("busy")) and not sd.get("running"), rate=rate)
+
     SLOW_BPS = 8e6              # a copy below this for SLOW_FOR_S is "slow" (the wired path did 12 MB/s; a 2.4 GHz link far less)
     SLOW_FOR_S = 180.0
 
-    def _wifi_hint(self, n_left: int, ready: bool, link) -> str:
-        """2026-12-11 (E2): when copies to the Mac have been slow for a few minutes and the Mac says it is on 2.4 GHz, say which to switch to.
-        Only a sentence: nothing is ever switched for you."""
+    CRAWL_BPS = 2.5e6           # 20 Mbit/s: below this, measured over the recent 30 s, a copy to the Mac is "slow" on any Wi-Fi (2026-12-12)
+    CRAWL_FOR_S = 30.0
+    CRAWL_RTT_S = 0.4           # a status answer that takes this long is a Wi-Fi in trouble, whatever the speed
+    WIRED_BPS = 12e6            # what the wired path did (the Pi to the Mac over a cable): the "about N times faster" is measured against it
+
+    def _wifi_hint(self, n_left: int, ready: bool, link, rate: Optional[float] = None, trying: bool = False) -> str:
+        """Why copies to the Mac are slow, in a sentence, and what to do. Two ways to trigger: (1) the old one, a long stretch under 8 MB/s on
+        a 2.4 GHz network (switch to 5 GHz); (2) 2026-12-12, ANY network: the recent measured speed under 20 Mbit/s, or answers slower than
+        0.4 s, for 30 s while a copy runs. Only a sentence: nothing is ever switched for you."""
         bps = getattr(self, "_mac_bps", None)
-        if not (n_left and ready and bps and bps < self.SLOW_BPS):
-            self._slow_since = None
-            return ""
-        now = self.now()
-        if getattr(self, "_slow_since", None) is None:
-            self._slow_since = now
         w = ((getattr(link, "info", None) or {}).get("wifi")) or {}
-        if now - self._slow_since < self.SLOW_FOR_S or w.get("band") != "2.4 GHz":
+        now = self.now()
+        old = bool(n_left and ready and bps and bps < self.SLOW_BPS)
+        if not old:
+            self._slow_since = None
+        elif getattr(self, "_slow_since", None) is None:
+            self._slow_since = now
+        if old and now - self._slow_since >= self.SLOW_FOR_S and w.get("band") == "2.4 GHz":
+            return f"Copies to the Mac are slow: it is on {w.get('name') or 'a'} 2.4 GHz Wi-Fi. Switching it to a 5 GHz network is faster."
+        rtt = getattr(link, "rtt_s", None)
+        crawl = bool(n_left and ready and trying and ((rate is not None and rate < self.CRAWL_BPS) or (rtt is not None and rtt > self.CRAWL_RTT_S)))
+        if not crawl:
+            self._crawl_since = None
             return ""
-        return f"Copies to the Mac are slow: it is on {w.get('name') or 'a'} 2.4 GHz Wi-Fi. Switching it to a 5 GHz network is faster."
+        if getattr(self, "_crawl_since", None) is None:
+            self._crawl_since = now
+        if now - self._crawl_since < self.CRAWL_FOR_S:
+            return ""
+        name = w.get("name") or "this Wi-Fi"
+        times = max(2, min(20, round(self.WIRED_BPS / max(rate or 0.0, 5e4)))) if rate is not None else 5
+        fast = str(self.s.get("fast_network") or "").strip()
+        how = (f"Join {fast} on this Mac, or plug the Mac into the router with a cable" if fast and fast != w.get("name")
+               else "Plug the Mac into the router with a cable (or join a faster Wi-Fi)")
+        speed = f" ({rate * 8 / 1e6:.1f} Mbit/s)" if rate is not None else ""
+        return f"Copying is slow on {name}{speed}. {how}, to copy about {times} times faster."
 
     VIDEO_EXT = (".ts", ".mp4", ".mov", ".m4v", ".mkv")
     LEN_CACHE_MAX = 500

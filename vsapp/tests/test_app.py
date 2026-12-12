@@ -1081,10 +1081,69 @@ class AppTests(unittest.TestCase):
         a = self.app.state()["activity"]
         self.assertEqual("copying", a["state"])
         self.assertEqual(3, a["files_left"])                                       # the phone's file, the Pi's Front.ts and its phone video
-        self.assertGreater(a["eta_s"], 0); self.assertIn("min", a["line"] + " min")
+        self.assertEqual(0, a["eta_s"]); self.assertNotIn("about", a["line"])        # 2026-12-12: a copy that has just begun has no measured speed yet: no guessed time
         self.assertEqual(["phone", "pi", "pi"], [x["from"] for x in a["next"]][:3])
         self.app.start_show()
         self.assertEqual("recording", self.app.state()["activity"]["state"])
+
+    # --- 2026-12-12: the copy watchdog: "2.1 GB left, done in 1 minute" while nothing moved --------------------------------------------
+    def _watch_setup(self):
+        self._auto_setup(archive=True)
+        link = self.app.targets["mac"]
+        link.info = {"archive": True, "label": "2TB", "ready": True, "free_gb": 500.0, "floor_gb": 20.0, "ips": ["192.168.8.130"], "rx_bytes": 1000,
+                     "active": [{"pid": "a", "name": "VS_1.mp4", "got": 100, "size": 5_000_000_000}]}
+        self.clock = [100.0]; link.ok_at = 100.0; link.ips = ["192.168.8.130"]; link.name = "showmac.local"; link.rtt_s = 0.05
+        link.now = lambda: self.clock[0]; self.app.now = lambda: self.clock[0]
+        link.reachable = lambda: link.clock_ok() ; link.clock_ok = lambda: self.clock[0] - link.ok_at <= 20.0
+        self.app.mac = self._Mac()
+        self.app.report(rep("a", recording=False, files=[{"id": 9, "name": "VS_20261124_212151.mp4", "size": 2_000_000_000, "t": 1}]), "1.2.3.4")
+        return link
+
+    def _look(self, secs=0.0, rx=None, up=True):
+        self.clock[0] += secs
+        link = self.app.targets["mac"]; link.ok_at = self.clock[0] if up else -1e9
+        if rx is not None:
+            link.info["rx_bytes"] = rx
+        self.app.refresh_activity(); return self.app.state()["activity"]
+
+    def test_a_copy_that_lands_no_bytes_for_twenty_seconds_says_stalled_and_never_a_time_left(self):
+        self._watch_setup()
+        a = self._look(0, 1000); self.assertFalse(a.get("stalled"))
+        a = self._look(10, 1000); self.assertFalse(a.get("stalled"))                    # ten quiet seconds: not yet
+        a = self._look(15, 1000)
+        self.assertTrue(a["stalled"]); self.assertEqual("stalled", a["state"])
+        self.assertEqual(0, a["eta_s"]); self.assertNotIn("min", a["line"].replace("Copying", ""))
+        self.assertTrue(a["why"])                                                        # and it says why, in words
+
+    def test_a_copy_that_moves_shows_a_time_from_the_recent_speed_not_a_default(self):
+        self._watch_setup()
+        self._look(0, 0); self._look(5, 10_000_000); a = self._look(5, 20_000_000)         # 2 MB/s
+        self.assertFalse(a.get("stalled")); self.assertGreater(a["eta_s"], 0)
+        left = a["left_gb"] * 1e9
+        self.assertAlmostEqual(left / 2e6, a["eta_s"], delta=left / 2e6 * 0.25 + 2)
+
+    def test_the_reason_names_a_name_that_points_at_an_old_address(self):
+        link = self._watch_setup()
+        link.base = "http://showmac.local:9300"; link.ips = ["192.168.8.130"]
+        self.app._resolve = lambda host: "192.168.68.51"                                  # what the Pi's lookup still says
+        self._look(0, 1000, up=False); a = self._look(25, 1000, up=False)
+        self.assertTrue(a["stalled"]); self.assertEqual("stale_name", a["why_code"]); self.assertIn("192.168.68.51", a["why"])
+
+    def test_the_macs_own_wait_for_a_file_is_named_when_nothing_else_explains_the_stall(self):
+        link = self._watch_setup()
+        link.info["rx_idle_s"] = 47.0
+        self._look(0, 1000); a = self._look(25, 1000)
+        self.assertEqual("waiting_for_sender", a["why_code"]); self.assertIn("VS_1.mp4", a["why"]); self.assertIn("47 s", a["why"])
+
+    def test_a_file_waiting_out_its_retry_counts_down_and_retry_now_clears_it(self):
+        self._watch_setup()
+        self.app._send_backoff = {("20261124-212149", "Front.ts"): (2, time.monotonic() + 120.0)}
+        self.app._send["failed"] = [["Front.ts", "No route to host"]]
+        self._look(0, 1000); a = self._look(25, 1000)
+        self.assertEqual("retry_wait", a["why_code"]); self.assertTrue(a["can_retry"]); self.assertGreater(a["retry_in_s"], 60)
+        self.assertEqual(1, self.app.retry_copy_now())
+        self.assertEqual({}, self.app._send_backoff)
+        self.assertEqual(0, self.app.retry_copy_now())
 
     def test_a_slow_copy_to_a_mac_on_2_4_ghz_suggests_the_faster_wifi_and_never_when_it_is_fast_or_on_5(self):
         """2026-12-11 (E2): it only suggests; nothing is switched."""
@@ -1100,6 +1159,31 @@ class AppTests(unittest.TestCase):
         self.assertIn("2.4 GHz", line("2.4 GHz", 3e6)); self.assertIn("Venue Old", line("2.4 GHz", 3e6))
         self.assertEqual("", line("5 GHz", 3e6))                          # already on 5 GHz: nothing to suggest
         self.assertEqual("", line("2.4 GHz", 12e6))                       # copies are fast: say nothing
+
+    def test_a_slow_copy_on_5_ghz_wifi_says_so_plainly_after_half_a_minute_and_how_much_faster_a_cable_would_be(self):
+        """2026-12-12: the Mac was on a congested 5 GHz channel, the copy crawled at 0.3 MB/s, and nothing said anything (the old hint wanted 2.4 GHz)."""
+        link = self._watch_setup()
+        link.info["wifi"] = {"name": "Venue Wifi", "band": "5 GHz", "rate": 1441}
+        def hint(secs, rate, rtt=0.05, fast=""):
+            self.clock[0] += secs; link.rtt_s = rtt; self.app.s["fast_network"] = fast
+            return self.app._wifi_hint(3, True, link, rate=rate, trying=True)
+        self.assertEqual("", hint(0, 300_000))                                           # just noticed: not yet
+        self.assertEqual("", hint(20, 300_000))
+        h = hint(15, 300_000)                                                            # 35 s of crawling
+        self.assertIn("slow on Venue Wifi", h); self.assertIn("cable", h); self.assertIn("20 times faster", h)
+        h2 = hint(1, 300_000, fast="Party Net 5G")
+        self.assertIn("Join Party Net 5G", h2); self.assertIn("cable", h2)
+        self.assertNotIn("Join", hint(1, 300_000, fast="Venue Wifi"))                     # already on it: only the cable is left to suggest
+        self.assertEqual("", hint(1, 6_000_000))                                         # fast again: nothing, and the timer starts over
+        self.assertEqual("", hint(40, 6_000_000))
+
+    def test_a_link_whose_answers_take_over_half_a_second_counts_as_slow_even_before_the_speed_is_known(self):
+        link = self._watch_setup()
+        link.info["wifi"] = {"name": "Venue Wifi", "band": "5 GHz", "rate": 300}
+        link.rtt_s = 1.2; self.app.s["fast_network"] = ""
+        self.assertEqual("", self.app._wifi_hint(3, True, link, rate=None, trying=True))
+        self.clock[0] += 40
+        self.assertIn("slow on Venue Wifi", self.app._wifi_hint(3, True, link, rate=None, trying=True))
 
     def test_the_activity_bar_says_which_phone_is_held_back_because_it_is_on_air(self):
         # 2026-12-11: the Pixel stayed on air (manual control, no show) and its files never moved; the bar only said "Copying"

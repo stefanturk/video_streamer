@@ -40,12 +40,12 @@
     let hls = null, pc = null, retry = null, wanted = false, fails = 0, noPicture = 0, gen = 0;
     const self = {mode: null, delay: null, lag: null};
     let startedAt = 0, recent = [];           // when this WebRTC connection began, and its last buffer readings
-    // Sound is on at full volume by default (the device's volume is the control). Browsers refuse unmuted autoplay until the page
+    // Sound is OFF by default (2026-12-11): the viewer's button turns it on at full volume (the device's volume is the control). Browsers refuse unmuted autoplay until the page
     // has been touched (iPhone/iPad always), so a refused play() falls back to muted, says so (sound().blocked, for a "Tap for
     // sound" button), and the first tap, click or key anywhere un-mutes it. The viewer's own Mute (setMuted) is never undone by that.
     // opts.silent (the control panel, 2026-11-25 the owner: it must never have sound): always muted, no sound asked for at all.
     const silent = !!opts.silent;
-    let userMuted = silent, blocked = false;
+    let userMuted = silent || opts.soundOn !== true, blocked = false;      // 2026-12-11 (the owner): sound is OFF until the viewer taps the button
     const tell = () => { if (opts.sound) opts.sound(self.sound()); };
     self.sound = () => ({muted: userMuted, blocked});
     function playLoud() {

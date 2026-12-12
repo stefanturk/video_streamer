@@ -404,6 +404,17 @@ class ViewerSoundTests(unittest.TestCase):
             must(!v.muted && v.volume === 1 && !p.sound().blocked, "a touch turns it on at full volume");
         """)
 
+    def test_sound_is_off_until_the_viewer_asks_for_it(self):
+        # 2026-12-11 (the owner): a viewer opening the page must not blast sound; the button turns it on
+        self.check(r"""
+            must(p.sound().muted && !p.sound().blocked, "muted from the start");
+            touch(); await tick();
+            must(v.volume === 0.3, "a touch anywhere does not raise the volume");
+            must(p.sound().muted, "still the viewer's choice after a touch");
+            p.setMuted(false); await tick();
+            must(!v.muted && v.volume === 1 && !p.sound().muted, "the button turns it on at full volume");
+        """)
+
     def test_the_viewers_mute_survives_touches_and_unmute_brings_it_back(self):
         self.check(r"""
             allow = true; p.setMuted(false); await tick();

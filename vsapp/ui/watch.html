@@ -33,7 +33,7 @@
 <video id="v" autoplay playsinline></video>
 <div id="msg">Video Streamer<small>waiting for the show…</small></div>
 <button id="anyway">Watch anyway</button>
-<button id="snd">🔊 Sound on</button>
+<button id="snd">🔇 Sound off: tap for sound</button>
 <button id="fs" onclick="full()">Full screen</button>
 <button id="menu">← Menu</button>
 <script src="/vendor/hls.min.js"></script>
@@ -67,11 +67,11 @@ function show(text) {
 async function webrtc() {
   try { const r = await fetch("/api/addresses", {cache: "no-store"}); return r.ok && !!(await r.json()).webrtc; } catch (e) { return false; }
 }
-// Sound: on at full volume unless the viewer mutes it. Where the browser blocks sound until a tap (iPhone, iPad) the button says so, big.
+// Sound: OFF until the viewer taps the button (2026-12-11), then at full volume. Where the browser blocks sound until a tap (iPhone, iPad) the button says so, big.
 const snd = document.getElementById("snd");
 function paintSound(s) {
   snd.classList.toggle("blocked", s.blocked);
-  snd.textContent = s.blocked ? "🔊 Tap for sound" : s.muted ? "🔇 Muted" : "🔊 Sound on";
+  snd.textContent = s.blocked ? "🔊 Tap for sound" : s.muted ? "🔇 Sound off: tap for sound" : "🔊 Sound on";
 }
 const program = ProgramPlayer(v, {webrtc, status: show, sound: paintSound, readout: t => { const r = document.getElementById("rd"); if (r) r.textContent = t; }});
 snd.onclick = () => { const s = program.sound(); program.setMuted(s.blocked ? false : !s.muted); };

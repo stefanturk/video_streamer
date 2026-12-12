@@ -17,6 +17,7 @@ class MacLink:
         self.info: Optional[dict] = None
         self.ok_at = -1e9
         self.fails = 0
+        self.recovered = 0                       # how many times it answered again after not answering (a Wi-Fi switch, a lid shut)
         self._stop = threading.Event()
 
     def _call(self, method: str, path: str, obj=None):
@@ -83,6 +84,8 @@ class MacLink:
         except (urllib.error.URLError, OSError, ValueError):
             self.fails += 1
             return False
+        if self.fails > 0:
+            self.recovered += 1
         self.info, self.ok_at, self.fails = st, self.now(), 0
         done = []
         for v in st.get("verified", []):

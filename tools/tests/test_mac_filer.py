@@ -437,6 +437,15 @@ class MacCameraTests(unittest.TestCase):
         self.assertTrue(os.path.exists(src)); self.assertEqual(mt, os.path.getmtime(src))
         self.assertEqual([], [n for n in os.listdir(self.vdir()) if n.endswith(".part")])
 
+    def test_a_recording_is_filed_even_before_any_other_file_of_the_set_has_arrived(self):
+        """2026-12-12: the Pi's 4K files can take minutes to cross a weak Wi-Fi; the Mac's own camera file must not wait for them (the Files
+        card said the Mac camera was missing until the first one landed)."""
+        shutil.rmtree(self.vdir())
+        src = self.rec(self.START + 2)
+        self.assertEqual([("Mac camera.mov", src)], [(os.path.basename(d), s) for s, d in self.f.carry_mac_camera()])
+        self.assertEqual(b"m" * 5000, open(os.path.join(self.vdir(), "Mac camera.mov"), "rb").read())
+        self.assertEqual({"20261211-204822": [{"name": "Mac camera.mov", "size": 5000}]}, self.f.mac_camera_filed())
+
     def test_asking_again_copies_nothing_more(self):
         self.rec(self.START + 2); self.f.carry_mac_camera()
         self.assertEqual([], self.f.carry_mac_camera()); self.assertEqual(["Mac camera.mov"], os.listdir(self.vdir()))

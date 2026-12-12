@@ -1315,6 +1315,11 @@ class App:
         """At Stop show: a phone that was not here for the whole show counts one missed show; one that came resets to 0. Three in a
         row and it is forgotten (2026-11-19: the rig learns which phones are at the venue, so a phone never brought again stops
         appearing). Guests and the USB camera are never counted."""
+        st = (self.s.get("sets") or {}).get(setnames.stamp(self._show_t0)) if self._show_t0 is not None else None
+        if st is not None and "expect" in st:         # 2026-12-12: who should leave a video = who was here for it (a phone off all night never can)
+            st["expect"] = [a.get("name") or aid for aid, a in self.s["angles"].items()
+                            if a.get("enabled", True) and not a.get("guest") and not a.get("screen")
+                            and ((a.get("usb") and not a.get("missing")) or (not a.get("usb") and aid in self._show_seen))]
         gone = []
         for aid, a in self.s["angles"].items():
             if a.get("guest") or a.get("usb"):
@@ -2761,11 +2766,22 @@ class App:
         self.log("auto_copy", on=on)
         return {"ok": True, "auto_copy": on}
 
+    def _forget_send_backoff_on_recovery(self):
+        """2026-12-12: the Mac was away (Wi-Fi switched, lid shut) and is answering again: files that failed meanwhile are tried now, not after
+        their 1, 2, 4... minute waits (a copy is resumable, so trying early costs nothing)."""
+        link = self.targets.get("mac")
+        n = getattr(link, "recovered", 0) if link is not None else 0
+        if n != getattr(self, "_recovered_seen", 0):
+            self._recovered_seen = n
+            if n and getattr(self, "_send_backoff", None):
+                self._send_backoff.clear(); self.log("send_backoff_cleared", why="the Mac is back")
+
     def auto_send_tick(self) -> bool:
         """2026-11-24 (the owner): whenever nothing records, the Mac helper is ready and copying is not paused, send the oldest show with
         anything not yet on the Mac (its folder plus its phones' 4K). The Pi's copy is cleared only when the helper is the archive (the 2TB).
         True when a send started."""
         with self.lock:
+            self._forget_send_backoff_on_recovery()
             link = self.targets.get("mac")
             if self.s["show"] or self.collector.paused or self._send.get("running") or link is None or not link.ready():
                 return False

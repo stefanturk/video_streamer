@@ -654,10 +654,15 @@ class Filer:
         for show, folder in sorted((self.state.get("sets") or {}).items()):
             win = self._show_window(folder) if folder and os.path.isdir(folder) else None
             vdir = self._video_dir(folder) if win else ""
-            if not win or not os.path.isdir(vdir):
+            if not win:
+                continue
+            try:
+                if not dry:
+                    os.makedirs(vdir, exist_ok=True)       # 2026-12-12: not after the Pi's 4K files arrive (minutes on a weak Wi-Fi): the Mac's own file need not wait
+            except OSError:
                 continue
             have = {}
-            for n in os.listdir(vdir):
+            for n in (os.listdir(vdir) if os.path.isdir(vdir) else []):
                 try:
                     have.setdefault(os.path.getsize(os.path.join(vdir, n)), []).append(n)
                 except OSError:

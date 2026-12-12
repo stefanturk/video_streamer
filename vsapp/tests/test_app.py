@@ -1210,6 +1210,30 @@ class AppTests(unittest.TestCase):
         st = list((self.app.s["sets"]).values())[-1]
         self.assertEqual(["Front"], st["expect"])                                       # not a switched-off phone, a guest or a shared screen
 
+    def test_a_finished_set_does_not_expect_a_phone_that_was_never_connected_during_it(self):
+        """2026-12-12: "2 videos missing" counted a phone that was off all night (it can never leave a video) next to the real gap."""
+        self.app.report(rep("a"), "1.2.3.4"); self.app.report(rep("off"), "1.2.3.5")
+        self.app.set_angle("a", {"name": "Front"}); self.app.set_angle("off", {"name": "Old phone"})
+        self.t[0] += 600                                                                  # "off" is not heard from again (a past night's phone)
+        self.app.report(rep("a"), "1.2.3.4"); self.t[0] += 1
+        self.app.start_show()
+        self.app.report(rep("late"), "1.2.3.6"); self.app.set_angle("late", {"name": "Late joiner"})    # came in after Record
+        self.app.stop_show()
+        st = list(self.app.s["sets"].values())[-1]
+        self.assertEqual(["Front", "Late joiner"], sorted(st["expect"]))
+
+    def test_when_the_mac_comes_back_the_files_that_failed_are_tried_at_once(self):
+        """2026-12-12: a file that failed while the Mac changed Wi-Fi waited out its back-off (1, 2, 4... minutes) after the Mac was back."""
+        self._auto_setup(archive=True)
+        link = self.app.targets["mac"]
+        self.app._send_backoff = {("20261212-140114", "usb.mp4"): (2, self.app.now() + 3000)}
+        link.recovered = 0; self.app._forget_send_backoff_on_recovery()           # the first look only notes the count
+        self.assertTrue(self.app._send_backoff)
+        link.recovered = 1; self.app._forget_send_backoff_on_recovery()
+        self.assertEqual({}, self.app._send_backoff)
+        self.app._send_backoff = {("x", "y"): (1, self.app.now() + 3000)}; self.app._forget_send_backoff_on_recovery()
+        self.assertTrue(self.app._send_backoff)                                    # the same recovery is not acted on twice
+
     def test_a_phone_file_with_no_set_time_lands_in_the_last_show_and_says_so(self):
         """2026-12-02 (the owner): a file that matches no set (a guest upload, no VS_ time) goes in the last show recorded, never vanishes."""
         self._auto_setup(archive=True)

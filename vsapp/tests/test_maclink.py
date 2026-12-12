@@ -38,6 +38,16 @@ class MacLinkTests(unittest.TestCase):
         self.link.now = lambda: time.time() + 60
         self.assertFalse(self.link.ready())
 
+    def test_coming_back_after_a_gap_is_counted_so_the_copy_can_start_again_at_once(self):
+        """2026-12-12: the Mac changed Wi-Fi mid-copy; a file that failed then waited 1, 2, 4 minutes even after the Mac was back."""
+        self.assertEqual(0, self.link.recovered)
+        self.assertTrue(self.link.poll_once()); self.assertEqual(0, self.link.recovered)           # the first answer is not a recovery
+        self.link.base = "http://127.0.0.1:9"; self.link.timeout = 0.5
+        self.assertFalse(self.link.poll_once()); self.assertFalse(self.link.poll_once()); self.assertEqual(0, self.link.recovered)
+        self.link.base = f"http://127.0.0.1:{self.port}"
+        self.assertTrue(self.link.poll_once()); self.assertEqual(1, self.link.recovered)
+        self.assertTrue(self.link.poll_once()); self.assertEqual(1, self.link.recovered)           # staying up is not another one
+
     def test_a_wrong_key_or_dead_helper_is_just_not_ready(self):
         bad = MacLink(f"http://127.0.0.1:{self.port}", "wrong", self.c, time.time); self.assertFalse(bad.poll_once())
         dead = MacLink("http://127.0.0.1:9", self.h.key, self.c, time.time, timeout=0.5); self.assertFalse(dead.poll_once()); self.assertFalse(dead.ready())

@@ -520,7 +520,7 @@ class Seeker:
     """The window while a Pi that was used before does not answer (on another network, off, or not up yet): "Looking for your Pi…", asking every
     known address again every few seconds, forever, and going to it the moment one answers. "Run on this Mac instead" is the only way to start
     a program of our own from here. The page may call only look() and run_here(), by exact name (the same rule as pi_or_mac.Start)."""
-    FUNCTIONS = ("look", "run_here")
+    FUNCTIONS = ("look", "run_here", "connect")
 
     def __init__(self, data: str, local, P=None, opener=urllib.request.urlopen):
         self.data, self.local, self.P, self.opener = data, local, P or _shared(), opener
@@ -550,6 +550,27 @@ class Seeker:
             self._go(where)
         return {"found": where}
 
+    def connect(self, addr: str) -> dict:
+        """"Connect to my Pi…": an address typed by hand, checked the same way as on the Option page (pi_or_mac.Start.connect): one plain address,
+        its usual ports tried when none is typed, and it must really be a Video Streamer. What the person chose is saved as the Pi."""
+        if self.left:
+            return {"ok": False, "message": "This window has moved on."}
+        P = self.P
+        url = P.normalize(addr if isinstance(addr, str) else "")
+        if not url:
+            return {"ok": False, "message": "That doesn't look like an address. Try something like 192.168.1.20 or mypi.local:9000."}
+        tries = [url]
+        if P.port_of(url) is None:                       # no port typed: also the one the control room answers on besides 80
+            tries.append("%s:%d" % (url, PORT))
+        found = P.find_pi(tries, lambda u: P.looks_like(u, P.video_state, opener=self.opener))
+        if not found:
+            return {"ok": False, "message": "Nothing at %s is running %s. Check the address and that the Pi is on." % (url, APP_NAME)}
+        import reconnect
+        reconnect.remember(self.data, found)
+        P.save_memory(self.data, pi=found, last="pi")
+        self._go(found.rstrip("/") + "/")
+        return {"ok": True}
+
     def run_here(self) -> dict:
         if self.left:
             return {"ok": False, "message": "This window has moved on."}
@@ -570,12 +591,19 @@ SEEK_PAGE = """<!doctype html><meta charset="utf-8"><title>__APP__</title>
 <div style="font-size:20px;font-weight:700">Looking for your Pi…</div>
 <div id="s" style="color:#8b8d95">It is not answering on this network yet. Trying every address it has used; this window opens it by itself the moment it answers.</div>
 <div><button id="mac" style="font:inherit;font-weight:600;border-radius:7px;padding:9px 18px;cursor:pointer;border:1px solid #a78bfa;background:transparent;color:#a78bfa">Run on this Mac instead</button></div>
+<div><button id="other" style="font:inherit;font-weight:600;border-radius:7px;padding:9px 18px;cursor:pointer;border:1px solid #a78bfa;background:transparent;color:#a78bfa">Connect to my Pi…</button></div>
+<div id="addr" hidden style="display:flex;gap:10px"><input id="where" placeholder="Pi address, e.g. 192.168.1.20 or mypi.local:9000" style="flex:1;min-width:0;background:#16171b;color:#e9e7e2;border:1px solid #2c2f37;border-radius:7px;padding:8px 10px;font:inherit"><button id="go" style="font:inherit;font-weight:600;border-radius:7px;padding:9px 18px;cursor:pointer;border:1px solid #a78bfa;background:#a78bfa;color:#16171b">Connect</button></div>
 <div id="m" style="color:#ff6b5e;font-size:13px;min-height:18px"></div></div>
 <script>
  let stop = false;
  async function loop() { while (!stop) { try { const r = await pywebview.api.look(); if (r && (r.found || r.left)) return; } catch (e) {} await new Promise(r => setTimeout(r, 2500)); } }
  document.getElementById("mac").onclick = async () => { stop = true; document.getElementById("s").textContent = "Starting on this Mac…";
    try { const r = await pywebview.api.run_here(); if (!r || !r.ok) { document.getElementById("m").textContent = (r && r.message) || ""; stop = false; loop(); } } catch (e) { stop = false; loop(); } };
+ document.getElementById("addr").style.display = "none";
+ document.getElementById("other").onclick = () => { document.getElementById("addr").style.display = "flex"; document.getElementById("where").focus(); };
+ document.getElementById("go").onclick = async () => { stop = true; document.getElementById("m").textContent = "Checking " + document.getElementById("where").value + "…";
+   try { const r = await pywebview.api.connect(document.getElementById("where").value); if (!r || !r.ok) { document.getElementById("m").textContent = (r && r.message) || ""; stop = false; loop(); } } catch (e) { stop = false; loop(); } };
+ document.getElementById("where").onkeydown = (e) => { if (e.key === "Enter") document.getElementById("go").click(); };
  if (window.pywebview && window.pywebview.api) loop(); else window.addEventListener("pywebviewready", loop);
 </script>"""
 

@@ -402,10 +402,38 @@ class LaunchOnAnotherNetworkTests(unittest.TestCase):
         self.assertEqual([1], self.started); self.assertEqual(["http://127.0.0.1:9200/"], Win.calls)
         self.assertEqual("mac", self.P.load_memory(self.d)["last"])
 
+    def seeker_with_window(self, answers):
+        class Win:
+            calls = []
+            def load_url(self, u): self.calls.append(u)
+        s = launcher.Seeker(self.d, self.local, self.P, self.opener(answers)); s.window = Win()
+        return s, Win
+
+    def test_connect_to_my_pi_goes_to_a_typed_address_that_is_a_video_streamer_and_saves_it(self):
+        import reconnect
+        self.use_before()
+        s, Win = self.seeker_with_window({self.WIFI + "/state": VIDEO})
+        self.assertEqual({"ok": True}, s.connect("192.168.68.53:9200"))
+        self.assertEqual([self.WIFI + "/"], Win.calls); self.assertEqual([], self.started)
+        self.assertEqual(self.WIFI, self.P.load_memory(self.d)["pi"]); self.assertIn(self.WIFI, reconnect.seen(self.d))
+
+    def test_connect_with_no_port_also_tries_the_dashboards_usual_port(self):
+        s, Win = self.seeker_with_window({self.WIFI + "/state": VIDEO})
+        self.assertEqual({"ok": True}, s.connect("192.168.68.53")); self.assertEqual([self.WIFI + "/"], Win.calls)
+
+    def test_connect_refuses_nonsense_and_something_that_is_not_a_video_streamer_and_stays_on_the_page(self):
+        s, Win = self.seeker_with_window({"http://192.168.68.9/state": LIGHTS})
+        for bad in ("", "a b", "user@host", "http://x:99999", 5):
+            r = s.connect(bad); self.assertFalse(r["ok"]); self.assertIn("address", r["message"])
+        r = s.connect("192.168.68.9")
+        self.assertFalse(r["ok"]); self.assertIn("Nothing at", r["message"])
+        self.assertEqual([], Win.calls); self.assertEqual([], self.started)
+
     def test_the_seek_page_says_looking_and_offers_run_here_and_reaches_only_two_functions(self):
         h = launcher.seek_page()
         self.assertIn("Looking for your Pi", h); self.assertIn("Run on this Mac instead", h)
-        self.assertEqual(("look", "run_here"), launcher.Seeker.FUNCTIONS)
+        self.assertEqual(("look", "run_here", "connect"), launcher.Seeker.FUNCTIONS)
+        self.assertIn("Connect to my Pi", h)
 
 
 if __name__ == "__main__":

@@ -269,3 +269,70 @@ class BackgroundPlanTests(unittest.TestCase):
         for present in (True, False):
             _, _, args = launcher.background_plan(present, vol="/Volumes/X", home="/Users/h", state="/s")
             self.assertEqual("/Users/h/Movies/Video Streamer/Mac camera", args[args.index("--mac-camera-dir") + 1])
+
+class PiWatchTests(unittest.TestCase):
+    """The Mac loses its Wi-Fi or changes network while the window shows the Pi."""
+    PI = "http://192.168.8.161"
+
+    class Win:
+        def __init__(self, url): self.url, self.calls = url, []
+        def get_current_url(self): return self.url
+        def load_html(self, h): self.calls.append(("html", h)); self.url = "about:blank"
+        def load_url(self, u): self.calls.append(("url", u)); self.url = u
+
+    def setUp(self):
+        self.d = tempfile.mkdtemp()
+        self.up = {self.PI + "/state": VIDEO}
+        self.win = self.Win(self.PI + "/files#tab=2")
+        self.w = launcher.PiWatch(self.win, self.d, opener=lambda url, timeout=None: opener_for(self.up)(url, timeout))
+
+    def run_ticks(self, n):
+        for _ in range(n): self.w.tick()
+
+    def test_a_pi_that_goes_away_puts_up_the_reconnecting_page_and_the_same_page_comes_back(self):
+        self.run_ticks(2)
+        self.assertEqual([], self.win.calls)
+        self.up.clear()
+        self.run_ticks(5)
+        kinds = [c[0] for c in self.win.calls]
+        self.assertEqual(["html"], kinds)
+        self.assertIn("Lost contact with the Pi, reconnecting", self.win.calls[0][1])
+        self.up[self.PI + "/state"] = VIDEO
+        self.run_ticks(2)
+        self.assertEqual(("url", self.PI + "/files#tab=2"), self.win.calls[-1])       # same page, same tab
+
+    def test_it_looks_on_every_address_it_knows_and_goes_where_the_pi_now_is(self):
+        import reconnect
+        reconnect.remember(self.d, "http://192.168.68.53")                              # its address on the other network
+        self.run_ticks(1)
+        self.up.clear(); self.up["http://192.168.68.53/state"] = VIDEO
+        self.run_ticks(6)
+        self.assertEqual(("url", "http://192.168.68.53/files#tab=2"), self.win.calls[-1])
+        import pi_or_mac
+        self.assertEqual("http://192.168.68.53", pi_or_mac.load_memory(self.d)["pi"])   # and the start page remembers it
+
+    def test_a_pi_answering_under_a_name_is_found_too(self):
+        import reconnect
+        reconnect.remember(self.d, "http://showpi.local")                              # a name it was once reached by
+        self.run_ticks(1)
+        self.up.clear(); self.up["http://showpi.local/state"] = VIDEO
+        self.run_ticks(6)
+        self.assertEqual("url", self.win.calls[-1][0]); self.assertTrue(self.win.calls[-1][1].startswith("http://showpi.local/"))
+
+    def test_this_macs_own_control_room_is_never_watched(self):
+        win = self.Win("http://127.0.0.1:9200/"); w = launcher.PiWatch(win, self.d, opener=lambda url, timeout=None: (_ for _ in ()).throw(OSError("no")))
+        for _ in range(8): w.tick()
+        self.assertEqual([], win.calls)
+
+    def test_the_app_bundle_ships_the_reconnect_module(self):
+        sh = open(os.path.join(os.path.dirname(os.path.abspath(launcher.__file__)), "..", "make_app.sh")).read()
+        self.assertIn('cp "$REPO/mac/reconnect.py" "$RES/reconnect.py"', sh)
+
+    def test_every_address_the_pi_answers_on_is_remembered(self):
+        import reconnect
+        self.run_ticks(1)
+        self.assertEqual([self.PI], reconnect.seen(self.d))
+
+
+if __name__ == "__main__":
+    unittest.main()

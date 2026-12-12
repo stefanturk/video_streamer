@@ -55,6 +55,7 @@ cp -R "$REPO/vsapp" "$REPO/vsswitch" "$RES/"
 rm -rf "$RES/vsapp/tests" "$RES/vsswitch/tests"
 cp "$REPO/mac/launcher.py" "$RES/launcher.py"
 cp "$REPO/mac/mac_camera.py" "$RES/mac_camera.py"
+cp "$REPO/mac/reconnect.py" "$RES/reconnect.py"        # finds the Pi again after the Mac loses its network (2026-12-12)
 cp "$REPO/tools/mac_helper.py" "$RES/mac_helper.py"        # receives the phones' files (no Pi needed)
 cp "$REPO/tools/mac_filer.py" "$RES/mac_filer.py"          # puts each checked file of a set at its final name (2026-11-25)
 cp "$STEEZY/pi_or_mac.py" "$RES/pi_or_mac.py"

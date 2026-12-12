@@ -554,6 +554,77 @@ def window_origin(win) -> str:
     return f"{u.scheme}://{u.netloc}" if u.scheme == "http" and u.netloc else ""
 
 
+class PiWatch:
+    """The window is showing a Pi (the Pi runs the program, this app only watches it). When the Mac loses its Wi-Fi, or changes network, or the Pi
+    restarts, the page would sit dead: this notices, says so ("Lost contact with the Pi, reconnecting…"), looks for the Pi on every address it
+    has been seen on (and the usual names, looked up afresh each time), and puts the window back on the same page the moment one answers.
+    The logic is in reconnect.py (shared with Stage Lighting); this is the glue to the window. Never watches this Mac's own control room."""
+    NAMES = ["raspberrypi.local"]
+
+    def __init__(self, win, data: str, P=None, opener=urllib.request.urlopen):
+        import reconnect
+        self.rc, self.win, self.data, self.P = reconnect, win, data, P or _shared()
+        self.opener, self.watch, self.before = opener, None, ""
+        self.lost = False
+
+    def _origin(self) -> str:
+        """The Pi the window is on right now ("" when it shows this Mac, the start page, or our lost page)."""
+        try:
+            u = urllib.parse.urlparse(self.win.get_current_url() or "")
+        except Exception:
+            return ""
+        if u.scheme not in ("http", "https") or not u.hostname or u.hostname in ("127.0.0.1", "localhost"):
+            return ""
+        return f"{u.scheme}://{u.netloc}"
+
+    def _probe(self, url: str) -> bool:
+        return self.P.looks_like(url, self.P.video_state, timeout=3.0, opener=self.opener)
+
+    def _candidates(self, origin: str):
+        saved = self.P.load_memory(self.data).get("pi", "")
+        return self.rc.candidates(origin, self.data, saved=saved, defaults=list(PI_ADDRESSES) + self.NAMES)
+
+    def _on_lost(self, origin: str):
+        self.lost = True
+        print("lost contact with the Pi at", origin, flush=True)
+        self.win.load_html(self.rc.lost_page(APP_NAME))
+
+    def _on_back(self, found: str):
+        self.lost = False
+        print("the Pi answers again at", found, flush=True)
+        self.rc.remember(self.data, found)
+        self.P.save_memory(self.data, pi=found, last="pi")
+        self.win.load_url(self.rc.same_view(self.before, found))
+
+    def tick(self) -> float:
+        """One look (the thread calls this forever). Returns how long to wait."""
+        if not self.lost:
+            origin = self._origin()
+            if not origin:
+                self.watch = None
+                return 2.0
+            if self.watch is None or self.watch.origin != origin:
+                self.watch = self.rc.Watch(origin, self._probe, self._candidates, self._on_lost, self._on_back,
+                                           find=lambda c, probe: self.P.find_pi(c, probe, deadline=4.0))
+            try:
+                self.before = self.win.get_current_url() or self.before
+            except Exception:
+                pass
+            if (self.rc.seen(self.data) or [""])[-1] != origin and self._probe(origin):
+                self.rc.remember(self.data, origin)             # one more address the Pi is known by (each network gives it another)
+        return self.watch.step() if self.watch is not None else 2.0
+
+    def run(self, stop: threading.Event) -> None:
+        while not stop.is_set():
+            try:
+                delay = self.tick()
+            except Exception as e:
+                print("pi watch error:", e, flush=True)
+                delay = 3.0
+            if stop.wait(delay):
+                return
+
+
 class CameraSwitch:
     """The Camera menu: this Mac's own camera as an angle (mac_camera.py), on or off, remembered between runs."""
     def __init__(self, win, data: str, make=None):
@@ -658,7 +729,13 @@ def main(argv: list) -> int:
             pass
         if hasattr(win, "expose"):
             win.expose(cam.page_function())            # the Settings window's "This Mac's camera" switch; no key or path goes through it
+        watch_stop = threading.Event()
+        try:
+            threading.Thread(target=PiWatch(win, data).run, args=(watch_stop,), daemon=True, name="pi-watch").start()
+        except Exception as e:                     # the window still works without it
+            print("pi watch unavailable:", e, flush=True)
         webview.start(menu=menu) if menu else webview.start()
+        watch_stop.set()
     finally:
         shutdown(local, cam)
     return 0

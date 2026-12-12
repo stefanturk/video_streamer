@@ -2103,6 +2103,12 @@ class App:
             moving = any(x["state"] == "copying" for x in ph) or bool(sd.get("running"))
             state = "copying" if moving else "waiting"
             line = f"Copying · {nf} · {amount} left · about {mins} min" if moving else f"Waiting to copy · {nf}, {amount}"
+            if not moving and ph:
+                held_on_air = sorted({x["source"] for x in ph if x["pid"] in {y["pid"] for y in ph} and self._on_air_held(x["pid"])})
+                if len(held_on_air) == len({x["pid"] for x in ph}):        # every phone with files waiting is held back by being on air
+                    line = f"Waiting for {', '.join(held_on_air)}: it is on air · put another camera or the Logo on air, then it copies"
+                    if len(held_on_air) > 1:
+                        line = f"Waiting for {', '.join(held_on_air)}: they are on air · put another camera or the Logo on air, then they copy"
         return {"state": state, "line": line, "files_left": n, "left_gb": gb, "eta_s": round(eta) if eta else 0,
                 "next": [{k: x[k] for k in ("from", "to", "source", "name") if k in x} | {"size_gb": round(x["size"] / 1e9, 2),
                           "note": "phone not connected" if x.get("away") else ""} for x in (ph + pi)[:10]],
@@ -2759,6 +2765,10 @@ class App:
         if ((self.registry.last_of(aid) or {}).get("thermal") or 0) >= 3:
             return True
         return bool((self.registry.last_of(aid) or {}).get("streaming")) and self._streaming()
+
+    def _on_air_held(self, aid: str) -> bool:
+        """The reason this phone's copy waits is that it is on air (not heat): the words the activity bar uses (2026-12-11)."""
+        return self._copy_busy(aid) and ((self.registry.last_of(aid) or {}).get("thermal") or 0) < 3
 
     CLEAR_RETRY_S = 120
 

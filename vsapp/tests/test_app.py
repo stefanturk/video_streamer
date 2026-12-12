@@ -1042,6 +1042,25 @@ class AppTests(unittest.TestCase):
         self.app.start_show()
         self.assertEqual("recording", self.app.state()["activity"]["state"])
 
+    def test_the_activity_bar_says_which_phone_is_held_back_because_it_is_on_air(self):
+        # 2026-12-11: the Pixel stayed on air (manual control, no show) and its files never moved; the bar only said "Copying"
+        self._auto_setup(archive=True)
+        self.app.targets["mac"].info = {"archive": True, "label": "2TB"}
+        self.app.mac = self._Mac()
+        self.app._copy_busy = lambda aid: aid == "a"                                # it is the camera on air
+        self.app.collector.busy = lambda pid: pid == "a"
+        self.app.report(rep("a", recording=False, files=[{"id": 9, "name": "VS_20261124_212151.mp4", "size": 30_000_000, "t": 1}]), "1.2.3.4")
+        self.app.auto_send_tick(); self._wait_send()                               # the Pi's own files can go; the phone's cannot
+        self.app.refresh_activity()
+        a = self.app.state()["activity"]
+        self.assertEqual("waiting", a["state"])
+        self.assertIn("Waiting for Pixel 8a: it is on air", a["line"])
+        self.assertIn("Logo", a["line"])
+        self.app._copy_busy = lambda aid: False
+        self.app.collector.busy = lambda pid: False
+        self.app.refresh_activity()
+        self.assertNotIn("on air", self.app.state()["activity"]["line"])
+
     def test_when_everything_is_on_the_2tb_the_bar_says_so(self):
         self._auto_setup(archive=True)
         self.app.auto_send_tick(); self._wait_send()

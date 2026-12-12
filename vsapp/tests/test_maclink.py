@@ -1,4 +1,5 @@
 import hashlib
+import ipaddress
 import os
 import sys
 import tempfile
@@ -9,6 +10,7 @@ sys.path.insert(0, os.path.join(os.path.dirname(__file__), "..", "..", "tools"))
 import mac_helper as mh
 
 from vsapp.collect import Collector
+from vsapp import maclink as ml
 from vsapp.maclink import MacLink
 from vsapp.registry import Registry
 import http.client
@@ -47,6 +49,50 @@ class MacLinkTests(unittest.TestCase):
         self.link.base = f"http://127.0.0.1:{self.port}"
         self.assertTrue(self.link.poll_once()); self.assertEqual(1, self.link.recovered)
         self.assertTrue(self.link.poll_once()); self.assertEqual(1, self.link.recovered)           # staying up is not another one
+
+    # --- 2026-12-12: the name pointed at the Mac's old address after it changed network; keep every address it has told us ---------------
+    NETS = [("wlan0", ipaddress.ip_interface("192.168.68.53/22")), ("eth0", ipaddress.ip_interface("192.168.8.161/24"))]
+
+    def test_the_addresses_are_tried_wired_first_then_the_rest_and_the_old_name_last(self):
+        order = ml.order_candidates(["192.168.68.51", "192.168.8.130", "10.0.0.9"], self.NETS, "showmac.local")
+        self.assertEqual(["192.168.8.130", "192.168.68.51", "10.0.0.9", "showmac.local"], order)
+        self.assertEqual(["192.168.68.51", "showmac.local"], ml.order_candidates(["192.168.68.51"], [], "showmac.local"))     # no idea of our own nets: as told
+        self.assertEqual(["192.168.8.130"], ml.order_candidates(["192.168.8.130"], self.NETS, "192.168.8.130"))             # never twice
+
+    def test_a_name_that_points_at_a_dead_address_falls_over_to_an_address_the_helper_gave_before(self):
+        self.link.poll_once(); self.link.ips = ["127.0.0.1"]                                      # told by the helper on an earlier answer
+        self.link.base = f"http://stale-name.invalid:{self.port}"; self.link.timeout = 1.0
+        self.assertFalse(self.link.poll_once())
+        self.assertTrue(self.link.failover(probe_timeout=1.0))
+        self.assertEqual(f"http://127.0.0.1:{self.port}", self.link.base)
+        self.assertTrue(self.link.poll_once())
+
+    def test_with_nothing_else_to_try_the_failover_says_no_and_changes_nothing(self):
+        lone = MacLink(f"http://stale-name.invalid:{self.port}", self.h.key, self.c, time.time, timeout=0.5)
+        self.assertFalse(lone.failover(probe_timeout=0.5)); self.assertEqual(f"http://stale-name.invalid:{self.port}", lone.base)
+
+    def test_the_addresses_the_helper_reports_are_kept_and_a_wired_one_is_preferred_even_when_the_wireless_one_still_answers(self):
+        self.link.nets = lambda: self.NETS
+        probed = []
+        self.link._probe = lambda base, timeout=2.5: probed.append(base) or {"ok": True}
+        self.link.base = f"http://192.168.68.51:{self.port}"
+        self.link.ips = ["192.168.68.51", "192.168.8.130"]
+        self.assertTrue(self.link.prefer_wired())
+        self.assertEqual(f"http://192.168.8.130:{self.port}", self.link.base)
+        self.assertFalse(self.link.prefer_wired())                                          # already on it: nothing to do
+        self.assertEqual([f"http://192.168.8.130:{self.port}"], probed)
+
+    def test_the_time_a_status_takes_is_kept_as_the_links_round_trip(self):
+        self.assertIsNone(self.link.rtt_s)
+        self.link.poll_once(); self.assertIsNotNone(self.link.rtt_s); self.assertLess(self.link.rtt_s, 2.0)
+        self.assertEqual(list(self.link.ips), self.h.status()["ips"])                          # and the list the helper gave
+
+    def test_the_polling_step_moves_to_another_address_on_the_second_miss_by_itself(self):
+        self.link.poll_once(); self.link.ips = ["127.0.0.1"]
+        self.link.base = f"http://stale-name.invalid:{self.port}"; self.link.timeout = 0.5
+        self.link.step(); self.assertEqual(1, self.link.fails)                              # one miss is only a miss
+        self.link.step()                                                                    # the second: look at every other address
+        self.assertEqual(f"http://127.0.0.1:{self.port}", self.link.base); self.assertEqual(0, self.link.fails)
 
     def test_a_wrong_key_or_dead_helper_is_just_not_ready(self):
         bad = MacLink(f"http://127.0.0.1:{self.port}", "wrong", self.c, time.time); self.assertFalse(bad.poll_once())
@@ -94,14 +140,14 @@ class MacLinkTests(unittest.TestCase):
 
 class PhoneAddressTests(unittest.TestCase):
     def test_a_mac_known_by_its_local_name_is_handed_to_phones_as_its_address(self):
-        """2026-11-24: the Pi knows the Mac as stefan.local (its address changes); Android phones may not resolve .local names."""
+        """2026-11-24: the Pi knows the Mac as showmac.local (its address changes); Android phones may not resolve .local names."""
         from unittest import mock
         from vsapp.maclink import MacLink
-        link = MacLink("http://stefan.local:9300", "k", None, lambda: 0.0)
+        link = MacLink("http://showmac.local:9300", "k", None, lambda: 0.0)
         with mock.patch("vsapp.maclink.socket.gethostbyname", return_value="192.168.68.70"):
             self.assertEqual("http://192.168.68.70:9300", link.url_for("192.168.68.53"))
         with mock.patch("vsapp.maclink.socket.gethostbyname", side_effect=OSError):
-            self.assertEqual("http://stefan.local:9300", link.url_for("192.168.68.53"))   # cannot resolve: the name as it is
+            self.assertEqual("http://showmac.local:9300", link.url_for("192.168.68.53"))   # cannot resolve: the name as it is
 
 
 if __name__ == "__main__":

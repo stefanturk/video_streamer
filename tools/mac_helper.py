@@ -113,6 +113,55 @@ def parse_wifi(text: str):
     return None
 
 
+def parse_ips(text: str) -> list:
+    """Every real IPv4 address of this computer from `ifconfig -a` (macOS) or `ip -4 -o addr` (Linux): not loopback, link-local or a tunnel's.
+    The Pi keeps this list: a name like showmac.local can point at an address from the network the Mac has just left (2026-12-12)."""
+    out, iface = [], ""
+    for ln in text.splitlines():
+        if ln and not ln[0].isspace() and ":" in ln.split()[0]:
+            iface = ln.split(":")[0].split()[0]                    # ifconfig: "en0: flags=..."
+        m = re.match(r"\s*\d+:\s+(\S+)\s+inet\s+(\d+\.\d+\.\d+\.\d+)", ln)     # ip: "2: eth0    inet 192.168.8.161/24 ..."
+        if m:
+            iface, ip = m.group(1), m.group(2)
+        else:
+            m = re.match(r"\s+inet\s+(\d+\.\d+\.\d+\.\d+)\s+(?:-->\s+\S+\s+)?netmask", ln)
+            ip = m.group(1) if m else ""
+            if m and "-->" in ln:
+                continue                                           # a point-to-point tunnel
+        if ip and not ip.startswith(("127.", "169.254.")) and not iface.startswith(("lo", "utun", "tun", "docker", "veth", "br-", "awdl", "llw")) and ip not in out:
+            out.append(ip)
+    return out
+
+
+class IpWatch:
+    """This computer's addresses, read at most every half minute (a failing read is just an empty list)."""
+    EVERY_S = 30.0
+
+    def __init__(self, read=None, now=time.time):
+        self._read, self._now, self._at, self._val = read or self._system, now, None, []
+
+    @staticmethod
+    def _system() -> str:
+        for cmd in (["ifconfig", "-a"], ["ip", "-4", "-o", "addr", "show"]):
+            try:
+                out = subprocess.run(cmd, capture_output=True, text=True, timeout=5).stdout
+                if out.strip():
+                    return out
+            except (OSError, subprocess.SubprocessError):
+                continue
+        return ""
+
+    def get(self) -> list:
+        t = self._now()
+        if self._at is None or t - self._at >= self.EVERY_S:
+            self._at = t
+            try:
+                self._val = parse_ips(self._read())
+            except (OSError, subprocess.SubprocessError, ValueError):
+                self._val = []
+        return list(self._val)
+
+
 class WifiWatch:
     """Reads the Mac's Wi-Fi at most once a minute. system_profiler takes seconds, so get() NEVER waits for it: it returns the last answer and,
     when that is a minute old, starts a read in the background (`background=False` reads in place, for tests). Any failure is just 'unknown'."""
@@ -171,6 +220,7 @@ class Helper:
         self.verified = self._load("verified.json")      # token -> {pid,id,name,size,sha,dest,probe,t}  (until the Pi acks it)
         self.done = self._load("done.json")              # token -> {size,sha,t}: kept after the ack so the phone can still hear "verified"
         self.busy_until = 0.0
+        self.ips = IpWatch()                   # every address of this computer, on each answer: the Pi tries them all (2026-12-12)
         self.wifi = None                       # a WifiWatch when run for real (main): this Mac's Wi-Fi network and band, for the Pi's slow-copy hint
         self.log_path = os.path.join(state_dir, "helper.log")
         self.filer = None                     # tools/mac_filer.Filer on the Mac (--file-into): each checked file goes to its final place
@@ -458,7 +508,7 @@ class Helper:
             ok = self.ready()
             return {"ok": True, "ready": ok, "mounted": ok, "label": self.label, "kind": self.kind, "archive": bool(self.archive),
                     "free_gb": round(self.free() / 1e9, 1) if ok else 0, "floor_gb": round(self.floor / 1e9, 1), "dest": self.dest,
-                    "busy": time.time() < self.busy_until, "wifi": self.wifi.get() if self.wifi is not None else None,
+                    "busy": time.time() < self.busy_until, "wifi": self.wifi.get() if self.wifi is not None else None, "ips": self.ips.get(),
                     "active": [{"pid": a["pid"], "name": a["name"], "got": self.part_size(t), "size": a["size"]} for t, a in self.announced.items()],
                     "verified": [dict(v, token=t) for t, v in self.verified.items()],
                     **({"filer": self.filer.status()} if self.filer is not None else {})}

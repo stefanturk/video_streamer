@@ -666,6 +666,48 @@ AIRPORT_5G = """Wi-Fi:
 AIRPORT_24 = AIRPORT_5G.replace("Venue Wifi", "Venue Old").replace("Channel: 44 (5GHz, 160MHz)", "Channel: 6 (2GHz, 20MHz)").replace("1297", "72")
 
 
+IFCONFIG = """lo0: flags=8049<UP,LOOPBACK,RUNNING,MULTICAST> mtu 16384
+\tinet 127.0.0.1 netmask 0xff000000
+en0: flags=8863<UP,BROADCAST,SMART,RUNNING,SIMPLEX,MULTICAST> mtu 1500
+\tether aa:bb:cc:dd:ee:ff
+\tinet 192.168.68.51 netmask 0xfffffc00 broadcast 192.168.71.255
+en5: flags=8863<UP,BROADCAST,SMART,RUNNING,SIMPLEX,MULTICAST> mtu 1500
+\tinet 192.168.8.130 netmask 0xffffff00 broadcast 192.168.8.255
+en6: flags=8863<UP> mtu 1500
+\tinet 169.254.7.7 netmask 0xffff0000 broadcast 169.254.255.255
+utun3: flags=8051<UP,POINTOPOINT> mtu 1380
+\tinet 100.64.0.2 --> 100.64.0.2 netmask 0xffffffff
+"""
+IP_ADDR = """1: lo    inet 127.0.0.1/8 scope host lo
+2: eth0    inet 192.168.8.161/24 brd 192.168.8.255 scope global eth0
+3: wlan0    inet 192.168.68.53/22 brd 192.168.71.255 scope global wlan0
+"""
+
+
+class AddressListTests(unittest.TestCase):
+    """2026-12-12: the Pi resolved "showmac.local" to the Mac's OLD Wi-Fi address after the Mac changed network and every send failed. The helper
+    now says every address it has on each answer, so the Pi can keep the list and try them all, the wired one first."""
+
+    def test_every_real_address_is_listed_not_loopback_link_local_or_tunnels(self):
+        self.assertEqual(["192.168.68.51", "192.168.8.130"], mh.parse_ips(IFCONFIG))
+        self.assertEqual(["192.168.8.161", "192.168.68.53"], mh.parse_ips(IP_ADDR))
+        self.assertEqual([], mh.parse_ips(""))
+
+    def test_the_status_carries_them_and_a_failing_read_is_just_none(self):
+        h = mh.Helper(tempfile.mkdtemp(), tempfile.mkdtemp(), floor_gb=0)
+        h.ips = mh.IpWatch(read=lambda: IFCONFIG, now=lambda: 0)
+        self.assertEqual(["192.168.68.51", "192.168.8.130"], h.status()["ips"])
+        def boom(): raise OSError("no ifconfig")
+        h.ips = mh.IpWatch(read=boom, now=lambda: 0)
+        self.assertEqual([], h.status()["ips"])
+
+    def test_it_is_read_at_most_every_half_minute(self):
+        calls = []; now = [100.0]
+        w = mh.IpWatch(read=lambda: calls.append(1) or IFCONFIG, now=lambda: now[0])
+        w.get(); w.get(); self.assertEqual(1, len(calls))
+        now[0] += 31; w.get(); self.assertEqual(2, len(calls))
+
+
 class WifiInfoTests(unittest.TestCase):
     """2026-12-11 (E2): the helper reports which Wi-Fi network and band this Mac is on, so the Pi can say when a slow copy is on 2.4 GHz."""
 

@@ -138,7 +138,7 @@ DEFAULTS = {"usb_known": {},   # every USB camera ever plugged in, by serial: {"
                                   "Tom F", "Vox F", "Vox L", "Vox R", "Vox B", "Kick", "Snare", "OH L", "OH R", "Tom L", "Tom R", "Ipod L", "Ipod R"])),
             "keep_recordings": True,    # kept for old settings files: Stop show never deletes anything any more
             "drives_approved": [], "drives_ignored": [],   # lent drives the owner said yes / no to, by UUID
-            "pin_hash": "", "pin_salt": "", "mac_url": "", "mac_key": "", "target": "",
+            "pin_hash": "", "pin_salt": "", "mac_url": "", "mac_key": "", "mac_ips": [], "target": "",
             "turn_month": "", "turn_gb": 0.0}   # the operator PIN (salted PBKDF2): deleting anything asks for it
 # The steezysound door's relay (Cloudflare TURN, free 1,000 GB a month): each internet guest costs about this much, and the door closes by
 # itself at the cap, well under what Cloudflare would charge for. Our own estimate: the owner's billing alert in Cloudflare is the real backstop.
@@ -282,7 +282,7 @@ class App:
         self._mount_tried: Dict[str, float] = {}
         self._drive_lock = threading.Lock()
         if self.s.get("mac_url"):
-            self.targets["mac"] = MacLink(self.s["mac_url"], self.s.get("mac_key", ""), self.collector, now, self.log)
+            self.targets["mac"] = MacLink(self.s["mac_url"], self.s.get("mac_key", ""), self.collector, now, self.log, ips=self.s.get("mac_ips"))
         self.pick_target()
         self._cut_at = None                       # (angle, when asked, already sending?) until its picture lands
         self._booted: Dict[str, str] = {}         # guests taken off the show (why), until they tap Start again
@@ -1596,9 +1596,10 @@ class App:
             old = self.targets.pop("mac", None)
             if old is not None:
                 old.stop()
+            old_url = self.s.get("mac_url") or ""
             self.s["mac_url"], self.s["mac_key"] = url, str(key or self.s.get("mac_key", ""))[:64] if url else ""
             if url:
-                link = MacLink(url, self.s["mac_key"], self.collector, self.now, self.log)
+                link = MacLink(url, self.s["mac_key"], self.collector, self.now, self.log, ips=self.s.get("mac_ips") if url == old_url else None)
                 self.targets["mac"] = link
                 if self._serving:
                     self._start_link_thread(link)
@@ -1659,6 +1660,8 @@ class App:
     def _start_link_thread(self, link):
         def wake():
             with self.lock:
+                if link is self.targets.get("mac") and list(getattr(link, "ips", []) or []) != list(self.s.get("mac_ips") or []):
+                    self.s["mac_ips"] = list(link.ips); self._save()      # 2026-12-12: kept, so a restart can still find the Mac when its name is stale
                 self.changed.notify_all()
         threading.Thread(target=link.run, args=(wake,), daemon=True, name="store-link").start()
 
@@ -2858,7 +2861,8 @@ class App:
             try:
                 r = sender_mod.send_show(folder, base, key, secret, delete_after=bool(delete_after), progress=progress, cancelled=stop_when,
                                          extras=extras, skip=skip, _before_piece=self._piece_sent,
-                                         between=(self._send_yield.is_set if auto else None))
+                                         between=(self._send_yield.is_set if auto else None),
+                                         base_fn=lambda: getattr(link, "base", base), on_fail=getattr(link, "failover", None))       # 2026-12-12: the Mac's address is asked for on every call
                 out = {"verified": r.verified, "failed": [list(f) for f in r.failed], "deleted": r.deleted, "cancelled": r.cancelled}
                 bo = getattr(self, "_send_backoff", {})
                 self._send_backoff = bo

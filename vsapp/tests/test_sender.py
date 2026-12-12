@@ -150,6 +150,33 @@ class SenderTests(unittest.TestCase):
         self.assertTrue(r.failed); self.assertEqual([], r.verified)
         self.assertTrue(os.path.exists(os.path.join(self.show, "show.json")))
 
+    # --- 2026-12-12: the name pointed at the Mac's old address; the copy must find the new one by itself --------------------------------
+    def test_a_send_whose_address_goes_stale_moves_to_the_next_address_and_finishes(self):
+        stale = "http://127.0.0.1:1"                                    # nothing listens: "connection refused" like a dead old address
+        now = {"base": stale}; moved = []
+        def on_fail():
+            moved.append(1); now["base"] = self.base                      # the app's failover found the Mac's other address
+        r = sender.send_show(self.show, stale, self.h.key, secret="s3cret", piece=512 * 1024, retries=3, wait=0.01,
+                             base_fn=lambda: now["base"], on_fail=on_fail)
+        self.assertEqual([], r.failed); self.assertEqual(4, len(r.verified)); self.assertTrue(moved)
+
+    def test_the_address_is_asked_for_again_on_every_call_so_a_switch_in_the_middle_is_followed(self):
+        seen = []
+        def base_fn():
+            seen.append(1); return self.base
+        sender.send_show(self.show, self.base, self.h.key, secret="s3cret", piece=512 * 1024, base_fn=base_fn)
+        self.assertGreater(len(seen), 8)
+
+    def test_a_socket_that_stops_moving_fails_in_seconds_not_after_the_systems_own_minutes(self):
+        import socket, threading, time as _t
+        srv = socket.socket(); srv.bind(("127.0.0.1", 0)); srv.listen(5); self.addCleanup(srv.close)    # accepts and then says nothing, ever
+        held = []; threading.Thread(target=lambda: [held.append(srv.accept()) for _ in range(4)], daemon=True).start()
+        t0 = _t.monotonic()
+        r = sender.send_show(self.show, "http://127.0.0.1:%d" % srv.getsockname()[1], "k", secret="s3cret", piece=1 << 20,
+                             retries=0, wait=0.01, stall_s=0.6)
+        self.assertTrue(r.failed); self.assertLess(_t.monotonic() - t0, 8.0)
+        self.assertTrue(any("not answering" in why or "stopped" in why for _, why in r.failed))
+
     def test_part_files_and_mac_junk_are_not_sent(self):
         self._put("The Band Video/Back.ts.part", b"half"); self._put(".DS_Store", b"x"); self._put("._Front.ts", b"x")
         r = self._send()

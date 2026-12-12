@@ -71,13 +71,22 @@ def files_of(show_dir: str) -> List[str]:
 
 
 class _Link:
-    def __init__(self, base: str, key: str, timeout: float = 30.0):
-        u = urllib.parse.urlparse(base)
-        self.host, self.port, self.key, self.timeout = u.hostname, u.port or 80, key, timeout
+    """One helper, asked by address on EVERY call: `base_fn` gives the address now, so a Mac that moved to another network (or whose name
+    points at the old one) is followed mid-send. `stall_s` is how long a socket may sit with nothing moving before the call fails (the
+    system's own wait is minutes); a connect gets at most CONNECT_S."""
+    CONNECT_S = 6.0
+
+    def __init__(self, base: str, key: str, timeout: float = 30.0, base_fn: Optional[Callable[[], str]] = None, stall_s: Optional[float] = None):
+        self.key, self.timeout, self.base_fn = key, (stall_s if stall_s else min(timeout, 20.0)), base_fn
+        self.stall_s = stall_s
+        self.base = base
 
     def call(self, method: str, path: str, body: Optional[bytes] = None, headers: Optional[dict] = None):
-        c = http.client.HTTPConnection(self.host, self.port, timeout=self.timeout)
+        u = urllib.parse.urlparse(self.base_fn() if self.base_fn else self.base)
+        c = http.client.HTTPConnection(u.hostname, u.port or 80, timeout=min(self.CONNECT_S, self.timeout))
         try:
+            c.connect()
+            c.sock.settimeout(self.timeout)                  # after the connect: a socket with nothing moving for this long fails
             h = {"X-Helper-Key": self.key}
             h.update(headers or {})
             c.request(method, path, body=body, headers=h)
@@ -88,23 +97,29 @@ class _Link:
             c.close()
 
 
-def _try(fn, retries: int, wait: float, what: str):
+def _try(fn, retries: int, wait: float, what: str, on_fail: Optional[Callable[[], None]] = None):
     for i in range(retries + 1):
         try:
             return fn()
         except (OSError, http.client.HTTPException) as e:
+            if on_fail is not None:
+                try:
+                    on_fail()                                  # look for the helper at another address before trying again
+                except Exception:
+                    pass
             if i >= retries:
                 raise SenderError(f"{what}: {e}")
             time.sleep(wait * (i + 1))
 
 
 def send_file(link: _Link, token: str, pid: str, fid: int, name: str, path: str, size: int, sha: str, piece: int = PIECE,
-              cancelled: Callable[[], bool] = lambda: False, before_piece: Optional[Callable] = None, retries: int = 5, wait: float = 2.0) -> str:
+              cancelled: Callable[[], bool] = lambda: False, before_piece: Optional[Callable] = None, retries: int = 5, wait: float = 2.0,
+              on_fail: Optional[Callable[[], None]] = None) -> str:
     """One file to the helper. Returns 'verified', or 'cancelled'. Raises SenderError with a plain reason."""
     def announce():
         body = json.dumps({"token": token, "pid": pid, "id": fid, "name": name, "size": size, "sha": sha}).encode()
         return link.call("POST", "/announce", body, {"Content-Type": "application/json"})[0]
-    code = _try(announce, retries, wait, "the helper is not answering")
+    code = _try(announce, retries, wait, "the helper is not answering", on_fail)
     if code == 503:
         raise SenderError("the helper's drive is not there: plug it in")
     if code == 507:
@@ -114,7 +129,7 @@ def send_file(link: _Link, token: str, pid: str, fid: int, name: str, path: str,
     restarted = False
     got = None
     while True:
-        st, hd, _ = _try(lambda: link.call("HEAD", "/put/" + token), retries, wait, "the helper is not answering")
+        st, hd, _ = _try(lambda: link.call("HEAD", "/put/" + token), retries, wait, "the helper is not answering", on_fail)
         if st == 503:
             time.sleep(min(wait, 1.0)); retries -= 1
             if retries < 0:
@@ -142,7 +157,7 @@ def send_file(link: _Link, token: str, pid: str, fid: int, name: str, path: str,
             hdrs = {"Content-Type": "application/octet-stream"}
             if last:
                 hdrs["X-Sha256"] = sha
-            st, hd, _ = _try(lambda: link.call("PUT", f"/put/{token}?offset={got}", data, hdrs), retries, wait, "the helper stopped answering")
+            st, hd, _ = _try(lambda: link.call("PUT", f"/put/{token}?offset={got}", data, hdrs), retries, wait, "the helper stopped answering", on_fail)
             if st == 200:
                 got = int(hd.get("x-received", got + len(data)) or got + len(data))
                 if last and got >= size:
@@ -159,7 +174,7 @@ def send_file(link: _Link, token: str, pid: str, fid: int, name: str, path: str,
                 time.sleep(min(wait, 1.0))
             else:
                 raise SenderError(f"the helper refused a piece ({st})")
-    st, hd, _ = _try(lambda: link.call("HEAD", "/put/" + token), retries, wait, "the helper is not answering")
+    st, hd, _ = _try(lambda: link.call("HEAD", "/put/" + token), retries, wait, "the helper is not answering", on_fail)
     if st == 200 and hd.get("x-state") == "verified":
         return "verified"
     raise SenderError("the helper did not confirm a verified copy")
@@ -169,13 +184,14 @@ def send_show(show_dir: str, base: str, key: str, secret: str, delete_after: boo
               progress: Optional[Callable[[str, int, int], None]] = None, cancelled: Callable[[], bool] = lambda: False,
               retries: int = 5, wait: float = 2.0, _before_piece: Optional[Callable] = None,
               extras: Optional[Dict[str, str]] = None, skip: Optional[Dict[str, list]] = None, filing_wait_s: float = FILING_WAIT_S,
-              between: Optional[Callable[[], bool]] = None) -> Result:
+              between: Optional[Callable[[], bool]] = None, base_fn: Optional[Callable[[], str]] = None,
+              on_fail: Optional[Callable[[], None]] = None, stall_s: Optional[float] = None) -> Result:
     """Send every finished file of a show folder, one file at a time. Files go to the helper under the show's folder name.
     `extras` {rel: path}: files that live elsewhere but belong to this show (its phones' 4K as "Phones/<phone>/<name>").
     `skip` {rel: [size, mtime]}: files already sent as they are now (a Result.sent from before) are not sent again."""
     res = Result()
     show = os.path.basename(os.path.normpath(show_dir))
-    link = _Link(base, key)
+    link = _Link(base, key, base_fn=base_fn, stall_s=stall_s)
     extras = dict(extras or {})
     rels = files_of(show_dir) + sorted(r for r in extras if r not in ("", MANIFEST))
     rels = sorted(rels, key=lambda r: r != SHOW_JSON)          # show.json first: the Mac files nothing of a set without it
@@ -209,7 +225,7 @@ def send_show(show_dir: str, base: str, key: str, secret: str, delete_after: boo
             if progress:
                 progress(name, idx, len(order))
             out = send_file(link, token, show, idx, name, path, size, sha, piece=piece, cancelled=cancelled, before_piece=_before_piece,
-                            retries=retries, wait=wait)
+                            retries=retries, wait=wait, on_fail=on_fail)
         except (SenderError, OSError) as e:
             res.failed.append((name, str(e))); res.failed_rels.append(rel)
             continue

@@ -6,6 +6,8 @@ import os
 import shutil
 import sys
 import tempfile
+import threading
+import time
 import unittest
 
 sys.path.insert(0, os.path.join(os.path.dirname(__file__), ".."))
@@ -677,14 +679,29 @@ class WifiInfoTests(unittest.TestCase):
 
     def test_it_is_read_at_most_once_a_minute_and_a_failing_read_is_not_an_error(self):
         calls = []; now = [1000.0]
-        w = mh.WifiWatch(read=lambda: calls.append(1) or AIRPORT_5G, now=lambda: now[0])
+        w = mh.WifiWatch(read=lambda: calls.append(1) or AIRPORT_5G, now=lambda: now[0], background=False)
         self.assertEqual("5 GHz", w.get()["band"]); self.assertEqual("5 GHz", w.get()["band"])
         self.assertEqual(1, len(calls))
         now[0] += 61; w.get(); self.assertEqual(2, len(calls))
         def boom(): raise OSError("no system_profiler")
-        self.assertIsNone(mh.WifiWatch(read=boom, now=lambda: 0).get())
+        self.assertIsNone(mh.WifiWatch(read=boom, now=lambda: 0, background=False).get())
+
+    def test_asking_never_waits_for_the_slow_read(self):
+        # system_profiler takes seconds: /status must not wait for it (it once made the Pi's status poll time out)
+        gate = threading.Event()
+        w = mh.WifiWatch(read=lambda: gate.wait(5) and AIRPORT_5G, now=lambda: 0)
+        t0 = time.time(); self.assertIsNone(w.get()); self.assertLess(time.time() - t0, 0.5)
+        gate.set()
+        for _ in range(50):
+            if w.get(): break
+            time.sleep(0.05)
+        self.assertEqual("5 GHz", w.get()["band"])
+
+    def test_a_helper_started_without_a_watch_reports_no_wifi_and_reads_nothing(self):
+        h = mh.Helper(os.path.join(tempfile.mkdtemp(), "dest"), os.path.join(tempfile.mkdtemp(), "state"))
+        self.assertIsNone(h.status()["wifi"])
 
     def test_status_carries_it(self):
         h = mh.Helper(os.path.join(tempfile.mkdtemp(), "dest"), os.path.join(tempfile.mkdtemp(), "state"))
-        h.wifi = mh.WifiWatch(read=lambda: AIRPORT_24, now=lambda: 0)
+        h.wifi = mh.WifiWatch(read=lambda: AIRPORT_24, now=lambda: 0, background=False)
         self.assertEqual("2.4 GHz", h.status()["wifi"]["band"])

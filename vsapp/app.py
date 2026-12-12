@@ -118,7 +118,7 @@ MISSED_SHOWS_FORGET = 3   # shows in a row without a phone, then it is forgotten
 DEFAULTS = {"usb_known": {},   # every USB camera ever plugged in, by serial: {"<serial>": {"id", "name", "order", "enabled", "device"}}; it comes back as the same angle
             "usb_controls": {"default": {"exposure_dynamic_framerate": 0}},   # a USB camera's own settings, put back each time it starts: {"default": {...}, "<part of its by-id name, e.g. its serial>": {"zoom_absolute": 25}}
             "show": False, "live": False, "record_only": False, "show_started": None, "output": "hdmi", "control": "auto", "band": None, "interval": 6.0, "silence_s": 4.0, "snapshot_every": 30,
-            "size": "1080p", "angles": {}, "backdrop_set": {}, "auto_backdrop": True, "logo_on": {}, "backdrop_seeded": {}, "greenscreen": {}, "greenscreen_set": {}, "filters": {}, "watch_access": "off", "view_access": "open", "view_code": "", "audio_delay_ms": 0, "hdmi_force": False, "hdmi_mode": "auto", "usb_cam_port": None, "quiet_mute": True, "film_code": "", "film_no_code": False, "guests_open": True, "public_open": False, "film_open": False,
+            "size": "1080p", "multitrack_source": "udp", "multitrack_device": "desk_shared", "angles": {}, "backdrop_set": {}, "auto_backdrop": True, "logo_on": {}, "backdrop_seeded": {}, "greenscreen": {}, "greenscreen_set": {}, "filters": {}, "watch_access": "off", "view_access": "open", "view_code": "", "audio_delay_ms": 0, "hdmi_force": False, "hdmi_mode": "auto", "usb_cam_port": None, "quiet_mute": True, "film_code": "", "film_no_code": False, "guests_open": True, "public_open": False, "film_open": False,
             "copy_paused": False,       # the Pause button for copying (2026-11-24)
             "sync_until": None,         # 2026-11-30: "Start syncing" was pressed at this time: sets that began before it may copy (None = nothing copies)
             "sync_sets": [],            # sets allowed one by one (Prioritize)
@@ -873,6 +873,11 @@ class App:
                 if before is not None and d.target in before.streaming and not (self.s["angles"].get(d.target) or {}).get("usb"):
                     self.registry.queue(d.target, {"cmd": "keyframe"})     # already sending: cut on a fresh IDR, not the next GOP
                     self.changed.notify_all()
+        cur = st.get("current") if hasattr(st, "get") else None
+        if getattr(self, "_logged_on_air", None) != cur:                  # 2026-12-12: what the engine really puts out, next to what the Director wanted
+            self._logged_on_air = cur
+            if cur is not None:
+                self.log("on_air", angle=cur, wanted=d.target)
         if self._cut_at and d.landed and d.target == self._cut_at[0]:
             aid, at, warm = self._cut_at; self._cut_at = None
             self.log("landed", angle=aid, s=round(self.now() - at, 2), warm=warm)   # how long the picture took to arrive

@@ -217,6 +217,15 @@ class ChosenRecorderTests(unittest.TestCase):
         self.assertEqual("", r2.start("/d/x"))                                    # udp is the recording of record; the ALSA one is a trial
         self.assertEqual("busy", r2.status()["alsa"].get("why", "busy") if isinstance(r2.status().get("alsa"), dict) else "busy")
 
+    def test_in_both_mode_the_alsa_trial_saying_why_it_did_not_start_is_logged_not_swallowed(self):
+        """2026-12-12: "both" returned only the UDP answer, so an ALSA recorder that refused (no drive, busy device) left no word anywhere."""
+        r = self.mk("both", alsa_why="busy"); said = []
+        self.alsa.log = lambda *a: said.append(" ".join(str(x) for x in a))
+        self.assertEqual("", r.start("/d/x"))
+        self.assertEqual(1, len(said)); self.assertIn("busy", said[0]); self.assertIn("/d/x ALSA", said[0])
+        said.clear(); r2 = self.mk("both"); self.alsa.log = lambda *a: said.append(a); r2.start("/d/x")
+        self.assertEqual([], said)                                                  # a start that worked says nothing extra
+
     def test_stop_stops_both(self):
         r = self.mk("both"); r.start("/d/x"); r.stop()
         self.assertEqual(("stop",), self.udp.calls[-1]); self.assertEqual(("stop",), self.alsa.calls[-1])

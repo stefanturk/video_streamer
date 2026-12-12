@@ -291,7 +291,11 @@ class ChosenRecorder:
             return self.alsa.start(folder)
         why = self.udp.start(folder)
         if self._src == "both":
-            self.alsa.start(folder + " ALSA")                        # a trial beside the recording of record: its trouble is in its own status
+            why_alsa = self.alsa.start(folder + " ALSA")             # a trial beside the recording of record: its trouble is in its own status
+            if why_alsa:
+                log = getattr(self.alsa, "log", None)
+                if log is not None:
+                    log("alsa audio: did not start (" + folder + " ALSA):", why_alsa)
         else:
             self.alsa.stop()
         return why

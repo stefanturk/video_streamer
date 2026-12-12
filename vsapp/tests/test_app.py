@@ -111,6 +111,17 @@ class AppTests(unittest.TestCase):
         used = set(re.findall(r'self\.s\["([a-z_0-9]+)"\]\s*=[^=]', src)) | set(re.findall(r'self\.s\.setdefault\("([a-z_0-9]+)"', src))
         self.assertEqual(sorted(used - set(DEFAULTS)), [])
 
+    def test_the_audio_recorder_choice_in_the_settings_file_is_kept(self):
+        """2026-12-12: "multitrack_source": "both" was written to settings.json for the ALSA comparison, but the loader kept only the keys it
+        knew, so the choice vanished and the ALSA recorder never ran in a show."""
+        with open(self.path, "w") as fh:
+            json.dump({"multitrack_source": "both", "multitrack_device": "desk_shared"}, fh)
+        app2 = App(self.path, FakeEngine(), Registry(), FakeAudio(), assets_dir=self.dir, now=lambda: 0)
+        self.assertEqual("both", app2.s["multitrack_source"])
+        app2._save()
+        self.assertEqual("both", json.load(open(self.path))["multitrack_source"])
+        self.assertEqual("udp", self.app.s["multitrack_source"])                       # nobody asked for it: the old behaviour
+
     def test_settings_persist_across_restart(self):
         self.app.report(rep("a"), "1.2.3.4"); self.app.set_angle("a", {"name": "Horns", "audio_channels": [2, 3]})
         self.app.set_output("hdmi")
@@ -2401,6 +2412,18 @@ class AppTests(unittest.TestCase):
         self.assertEqual(1, len(landed))
         self.assertAlmostEqual(2.5, landed[0]["s"], places=2)
         self.assertFalse(landed[0]["warm"])                                  # b was not already sending when asked
+
+    def test_show_log_says_what_is_really_on_air_when_it_changes_and_what_was_wanted(self):
+        """2026-12-12: the log said 8 cuts but the viewer sat on one camera; only 3 cuts "landed". Now the log also keeps what the engine
+        really put out, so a cut that never arrives shows up as a gap between wanted and on air."""
+        self.live("a", "b")
+        self.eng.pick = lambda n: self.eng.calls.append(("pick", n))       # the cut does not land by itself
+        self.eng.current = "a"
+        self.app.pick("b"); self.app.tick()
+        self.t[0] += 3; self.eng.current = "b"; self.app.tick(); self.app.tick()                 # no change: no second line
+        progs = [(x["angle"], x.get("wanted")) for x in (json.loads(l) for l in open(self.app.log_path)) if x["ev"] == "on_air"]
+        self.assertEqual(["a", "b"], [p[0] for p in progs])               # one line per change, never a repeat
+        self.assertEqual("b", progs[-1][1])                               # and what the Director wanted when it arrived
 
     def test_output_modes_are_validated(self):
         with self.assertRaises(ValueError):

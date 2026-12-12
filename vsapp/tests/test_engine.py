@@ -231,13 +231,15 @@ class UsbCameraSourceTests(unittest.TestCase):
         dev = "/dev/v4l/by-id/usb-X-video-index0"
         e.define("usb", "usb", path=dev, size=(3840, 2160))
         seen = {}
-        with mock.patch.object(eng, "webcam_reader", lambda *a: seen.update(args=a)):
+        e.usb_controls = {"default": {"zoom_absolute": 25}}
+        with mock.patch.object(eng, "webcam_reader", lambda *a, **kw: seen.update(args=a, kw=kw)):
             e._start_source("usb")
             wait_for(lambda: "args" in seen, 3)
         a = seen["args"]
         self.assertEqual(("usb", dev, (3840, 2160)), a[:3])
         self.assertEqual(spy.tap, a[7])
         self.assertEqual(spy.note_lost, a[8])                            # frames lost before the recorder get counted too
+        self.assertEqual({"default": {"zoom_absolute": 25}}, seen["kw"]["controls"]())     # the camera's saved settings, read fresh at each start
 
     def test_a_new_size_restarts_the_camera_so_the_picture_changes(self):
         e = Engine(hold=1.0)

@@ -433,6 +433,7 @@ class Engine:
         self.sim_files = sim_files or {}            # dev: a phone angle that replays a .ts file instead of listening on SRT
         self.sim_start_delay = sim_start_delay      # dev: how long a sim phone takes to start sending once told
         self.srt_latency_ms = srt_latency_ms
+        self.usb_controls = {}                      # {"default": {...}, "<camera serial>": {...}}: the app fills it from settings.json
         self.streaming: Set[str] = set()            # phones the Director wants sending (real phones are told via the uplink)
         self.sw = Switcher(hold=hold, dead_after=dead_after)
         self.sw.on_catchup = lambda lead: log(f"picture: {lead:.1f} s of it had piled up in front of the show sound; skipped ahead to the next keyframe to catch up")
@@ -857,6 +858,7 @@ class Engine:
     def _start_source(self, name: str):
         src = self.sources[name]
         ev = threading.Event(); self._stops[name] = ev
+        kwargs = {}
         if src["kind"] == "clip" or name in self.sim_files:
             target, args = file_reader, (name, src["path"] or self.sim_files[name], _Gated(self.q, ev), ev)
         elif src["kind"] == "guest":
@@ -867,9 +869,10 @@ class Engine:
             target, args = webcam_reader, (name, src["path"], src.get("size") or (1920, 1080), self.pull_ffmpeg, _Gated(self.q, ev), ev, 1.0,
                                            self.recorder.tap if self.recorder else None,
                                            getattr(self.recorder, "note_lost", None))     # the Pi has no copy of it anywhere else: it is recorded like a guest
+            kwargs = {"controls": lambda: self.usb_controls}     # zoom / fixed frame rate, put back each time the camera starts (settings.json usb_controls)
         else:
             target, args = srt_reader, (name, src["port"], self.ffmpeg_cmd, _Gated(self.q, ev), ev, self.srt_latency_ms, None)     # a phone's 4K on the phone is its copy: the Pi records guests only
-        threading.Thread(target=target, args=args, daemon=True).start()
+        threading.Thread(target=target, args=args, kwargs=kwargs, daemon=True).start()
 
     def _stop_source(self, name: str):
         ev = self._stops.pop(name, None)

@@ -153,7 +153,33 @@ def cam_nice_prefix(environ=None, which=shutil.which) -> list:
     return ["nice", "-n", v]
 
 
-def webcam_reader(name, device, size, ffmpeg_cmd, q, stop, retry_s=1.0, tap=None, lost=None, v4l2_cmd="v4l2-ctl", native=None):
+def camera_controls_for(table, device) -> list:
+    """The settings to put back on this camera: [(control, value)]. `table` is {"default": {...}, "<part of the by-id name, e.g. the serial>": {...}};
+    "default" applies to every camera first, then any entry whose key appears in `device`'s name (so a specific entry wins). Nonsense is skipped."""
+    if not isinstance(table, dict):
+        return []
+    merged = {}
+    for key in sorted((k for k in table if isinstance(k, str)), key=lambda k: k != "default"):      # default first, specific entries after
+        ctrls = table[key]
+        if not isinstance(ctrls, dict) or not (key == "default" or (key and key in str(device))):
+            continue
+        for name, val in ctrls.items():
+            if isinstance(name, str) and re.fullmatch(r"[a-z0-9_]+", name) and isinstance(val, int) and not isinstance(val, bool):
+                merged[name] = val
+    return list(merged.items())
+
+
+def apply_camera_controls(device, controls, v4l2_cmd="v4l2-ctl", run=None):
+    """Set each control with its own v4l2-ctl call (an unknown control on one camera must not stop the others). Best effort: never raises."""
+    run = run or (lambda argv, **kw: subprocess.run(argv, stdout=subprocess.DEVNULL, stderr=subprocess.DEVNULL, timeout=5).returncode)
+    for name, val in controls:
+        try:
+            run(shlex.split(v4l2_cmd) + ["-d", device, f"--set-ctrl={name}={int(val)}"])
+        except Exception:
+            pass
+
+
+def webcam_reader(name, device, size, ffmpeg_cmd, q, stop, retry_s=1.0, tap=None, lost=None, v4l2_cmd="v4l2-ctl", native=None, controls=None):
     """Like pull_reader, for a camera on a USB port: the pipeline exits while it is unplugged, so try again every retry_s.
     lost(name, n, gap_s) hears about frames that went missing before they reached the recorder (the camera's own buffer overflowed
     because the machine was too busy): the recorder's counters can't see those."""
@@ -168,6 +194,8 @@ def webcam_reader(name, device, size, ffmpeg_cmd, q, stop, retry_s=1.0, tap=None
             _kill_group(cur[0]) if group else cur[0].kill()
     threading.Thread(target=_stopper, daemon=True).start()
     while not stop.is_set():
+        if controls is not None:                   # zoom, fixed frame rate: the camera forgets them on every replug, so put them back each start
+            apply_camera_controls(device, camera_controls_for(controls() if callable(controls) else controls, device), v4l2_cmd)
         p = cur[0] = subprocess.Popen(argv, stdin=subprocess.DEVNULL, stdout=subprocess.PIPE, stderr=subprocess.DEVNULL,
                                       start_new_session=group)
         if stop.is_set():

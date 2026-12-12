@@ -1010,3 +1010,20 @@ class GuestNoTimeLimitTests(unittest.TestCase):
 
 if __name__ == "__main__":
     unittest.main()
+
+
+class ProgramViewHiddenTests(unittest.TestCase):
+    """2026-12-11: every open control-room page pulled the whole program (about 10 Mbit/s over WebRTC) for as long as it was open, even
+    behind another window or on a sleeping iPad, and the Pi's mediamtx spent about 60% of a core on two such pages with no show running."""
+
+    def setUp(self):
+        self.html = open(PAGE, encoding="utf-8").read()
+
+    def test_a_hidden_page_does_not_pull_the_program(self):
+        self.assertIn("document.hidden", self.html)
+        self.assertIn('addEventListener("visibilitychange"', self.html)
+        self.assertRegex(self.html, r"setProgram\(\s*!document\.hidden")
+
+    def test_the_program_comes_back_when_the_page_is_shown_again(self):
+        i = self.html.index('addEventListener("visibilitychange"')
+        self.assertIn("setProgram(", self.html[i:i + 400])

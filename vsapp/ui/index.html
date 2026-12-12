@@ -503,6 +503,7 @@ const pv = $("#pv"); let pvWanted = false;
 const program = ProgramPlayer(pv, {silent: true, webrtc: () => S && S.webrtc,
   status: t => { $("#pmsg").style.display = (t === null) ? "none" : "flex"; },
   readout: t => { const e = $("#prd"); if (e) e.textContent = t; }});
+document.addEventListener("visibilitychange", () => { setProgram(!document.hidden, document.hidden ? "paused while this page is hidden" : "connecting…"); });
 function setProgram(want, why){
   $("#pmsgsub").textContent = why;
   if (want !== pvWanted) { pvWanted = want; if (want) program.start(); else program.stop(); }
@@ -1305,7 +1306,7 @@ function render(){
     nt.innerHTML = `<span class="tag">next${nx ? ": " + esc(nx.name) : ""} in ${Math.ceil(d.next_cut_in)} s</span>`;
   } else if (S.control === "smart") nt.innerHTML = `<span class="tag">smart: following the music</span>`;
   else nt.innerHTML = "";
-  setProgram(true, "connecting…");           // the TVs are always on: the logo between shows, the cameras during one
+  setProgram(!document.hidden, document.hidden ? "paused while this page is hidden" : "connecting…");   // the TVs are always on; this preview is not pulled while nobody can see it (it costs the Pi about a core per viewer)
   // tiles
   const ids = new Set(S.angles.map(a => a.id));
   for (const id of Object.keys(tiles)) if (!ids.has(id)) { tiles[id].el.remove(); delete tiles[id]; }

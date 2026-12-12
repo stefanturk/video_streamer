@@ -142,6 +142,39 @@ class RecorderTests(unittest.TestCase):
         with wave.open(self.path("Ch12.wav")) as w:
             self.assertEqual(4 * FRAMES, w.getnframes())
 
+    def test_a_tap_that_sends_only_channels_11_to_32_is_filed_under_the_right_names(self):
+        """The lights may send just the inputs (header: first channel 11, 22 channels): channel 11 must be Ch11.wav, not Ch01.wav, and each
+        file must hold ITS channel's samples (channel c carries the constant c * 1000)."""
+        r = self.rec(first_channel=11)
+        self.assertEqual("", r.start(self.folder))
+        chans = [c * 1000 for c in range(11, 33)]
+        self.sock.feed(pkt(0, 11, chans), pkt(1, 11, chans), pkt(2, 11, chans))
+        self.assertTrue(self.sock.drained())
+        r.stop()
+        wavs = sorted(n for n in os.listdir(self.folder) if n.endswith(".wav"))
+        self.assertEqual([f"Ch{c:02d}.wav" for c in range(11, 33)], wavs)
+        for c in (11, 20, 32):
+            with wave.open(self.path(f"Ch{c:02d}.wav")) as w:
+                self.assertEqual(3 * FRAMES, w.getnframes())
+                self.assertEqual(c * 1000, decode_s24(w.readframes(1))[0])
+
+    def test_a_tap_of_channels_11_to_32_and_a_tap_of_all_32_give_the_same_files(self):
+        full = self.rec(first_channel=11)
+        self.assertEqual("", full.start(self.folder))
+        self.sock.feed(*[pkt(i, 1, [c * 1000 for c in range(1, 33)]) for i in range(3)])
+        self.assertTrue(self.sock.drained())
+        full.stop()
+        a = {n: open(self.path(n), "rb").read() for n in os.listdir(self.folder) if n.endswith(".wav")}
+        shutil.rmtree(self.folder)
+        small = self.rec(first_channel=11)
+        self.assertEqual("", small.start(self.folder))
+        self.sock.feed(*[pkt(i, 11, [c * 1000 for c in range(11, 33)]) for i in range(3)])
+        self.assertTrue(self.sock.drained())
+        small.stop()
+        b = {n: open(self.path(n), "rb").read() for n in os.listdir(self.folder) if n.endswith(".wav")}
+        self.assertEqual(sorted(a), sorted(b))
+        self.assertEqual(a, b)
+
     def test_by_default_every_channel_is_recorded(self):
         r = self.rec()
         self.assertEqual("", r.start(self.folder))

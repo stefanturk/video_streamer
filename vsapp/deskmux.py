@@ -182,6 +182,9 @@ def scan_ts(ts: str, ffprobe: str = "ffprobe", stop: Callable[[], bool] = lambda
     n, lead = [0], [None]
 
     def on_line(line: str):
+        line = line.strip().rstrip(",").strip()          # ffprobe 5.1 prints "K_," and then an EMPTY line per packet; 9.0 prints "K_": count each packet once
+        if not line:
+            return
         if lead[0] is None and "K" in line:
             lead[0] = n[0]
         n[0] += 1

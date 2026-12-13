@@ -296,6 +296,24 @@ class DeskMuxTests(unittest.TestCase):
         s = deskmux.scan_ts(self.ts)
         self.assertEqual({"audio": False, "packets": 3, "lead": 2}, s)
 
+    def test_the_picture_count_is_the_same_for_the_old_and_the_new_ffprobe_output_styles(self):
+        """2026-12-12: ffprobe 5.1 (the Pi) prints 'K_,' then an empty line per packet; 9.0 prints 'K_'. Both are the same pictures."""
+        real = deskmux._run_lines
+        self.addCleanup(setattr, deskmux, "_run_lines", real)
+        styles = {"9.0": ["__", "__", "K_", "__", "K_"],
+                  "5.1": ["__,", "", "__,", "", "K_,", "", "__,", "", "K_,", ""]}
+        for name, lines in styles.items():
+            def fake(args, stop, on_line, lines=lines):
+                for l in lines: on_line(l)
+                return True
+            deskmux._run_lines = fake
+            self.assertEqual({"audio": False, "packets": 3, "lead": 2}, deskmux.scan_ts(self.ts), name)
+        def blank(args, stop, on_line):
+            for l in ["", "", ""]: on_line(l)
+            return True
+        deskmux._run_lines = blank
+        self.assertIsNone(deskmux.scan_ts(self.ts))                                     # nothing counted is "cannot tell", never "fine"
+
 
 if __name__ == "__main__":
     unittest.main()

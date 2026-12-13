@@ -208,6 +208,16 @@ class DeskMuxTests(unittest.TestCase):
             if shutil.which("ionice"):
                 self.assertNotIn("-c3", low); self.assertEqual(["ionice", "-c2", "-n6"], low[3:6])
 
+    def test_the_done_line_says_where_the_seconds_went_phase_by_phase(self):
+        self.wavs(); self.manifest(0.0)
+        lines = []
+        self.assertEqual(1, deskmux.process(self.show, log=lambda ev, **kw: lines.append((ev, kw))))
+        ev, kw = lines[-1]
+        self.assertEqual("deskmux_done", ev)
+        for k in ("seconds", "size_mb", "probe_s", "ffmpeg_s", "count_ts_s", "count_mp4_s", "lead_s", "verify_s", "finish_s"):
+            self.assertIn(k, kw, k); self.assertGreaterEqual(kw[k], 0)
+        self.assertLessEqual(sum(kw[k] for k in ("probe_s", "ffmpeg_s", "count_ts_s", "count_mp4_s", "lead_s", "verify_s", "finish_s")), kw["seconds"] + 0.2)
+
 
 if __name__ == "__main__":
     unittest.main()

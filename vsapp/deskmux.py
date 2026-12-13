@@ -143,12 +143,19 @@ def pending(show_dir: str, sent: Optional[set] = None, ffprobe: str = "ffprobe",
 
 
 def mux(ts: str, mp4: str, wav7: str, wav8: str, offset: float = 0.0, ffmpeg: str = "ffmpeg", ffprobe: str = "ffprobe",
-        stop: Callable[[], bool] = lambda: False, nice: bool = True) -> str:
+        stop: Callable[[], bool] = lambda: False, nice: bool = True, timing: Optional[dict] = None) -> str:
     """One .ts + the two mix channels -> `mp4`, checked. '' when done (the .ts is removed), else why not (nothing was changed).
     `offset`: the camera's first picture is that many seconds after the desk's sound began; the sound is cut by it (or, if negative, delayed)."""
     part = mp4 + ".part"
+    tm = timing if timing is not None else {}
+    t_ = time.monotonic()
+
+    def lap(key: str) -> None:                               # 2026-12-12: where the seconds go, per phase (logged with deskmux_done)
+        nonlocal t_
+        now = time.monotonic(); tm[key] = round(tm.get(key, 0.0) + now - t_, 2); t_ = now
     if has_audio(ts, ffprobe):
         return "the .ts has sound of its own (or it could not be checked)"
+    lap("probe_s")
     cmd = (_low() if nice else []) + [ffmpeg, "-v", "error", "-y", "-fflags", "+genpts", "-i", ts]
     for w in (wav7, wav8):
         cmd += (["-ss", f"{offset:.3f}"] if offset > 0 else []) + ["-i", w]
@@ -174,20 +181,25 @@ def mux(ts: str, mp4: str, wav7: str, wav8: str, offset: float = 0.0, ffmpeg: st
             if stop():
                 p.kill(); p.communicate()
                 return drop("stopped: a show started")
+    lap("ffmpeg_s")
     if p.returncode != 0 or not os.path.isfile(part):
         return drop("ffmpeg refused: " + (err or b"").decode("utf-8", "replace").strip()[-200:])
     if stop():
         return drop("stopped: a show started")
     n0 = packets(ts, ffprobe)
+    lap("count_ts_s")
     if stop():
         return drop("stopped: a show started")
     n1 = packets(part, ffprobe)
+    lap("count_mp4_s")
     if n0:
         n0 -= leading_nonkey(ts, ffprobe)
+    lap("lead_s")
     if not n0 or not n1 or abs(n0 - n1) > FRAME_SLACK:
         return drop(f"the .mp4 does not match the .ts ({n0} vs {n1} pictures)")
     if not _probe([ffprobe, "-v", "error", "-select_streams", "a", "-show_entries", "stream=index", "-of", "csv=p=0", part], 120):
         return drop("the .mp4 has no sound")
+    lap("verify_s")
     if stop():
         return drop("stopped: a show started")
     try:
@@ -202,6 +214,7 @@ def mux(ts: str, mp4: str, wav7: str, wav8: str, offset: float = 0.0, ffmpeg: st
         os.remove(ts)                                      # only now: the checked .mp4 is in place and on the disk
     except OSError as e:
         return drop(f"could not finish: {e}")
+    lap("finish_s")
     return ""
 
 
@@ -225,7 +238,8 @@ def process(show_dir: str, sent: Optional[set] = None, ffmpeg: str = "ffmpeg", f
         if stop():
             return
         t0 = time.monotonic()
-        why = mux(ts, mp4, w7, w8, off, ffmpeg, ffprobe, stop)
+        timing: dict = {}
+        why = mux(ts, mp4, w7, w8, off, ffmpeg, ffprobe, stop, timing=timing)
         if why:
             if skip is not None and not why.startswith("stopped"):
                 with lock:
@@ -234,7 +248,7 @@ def process(show_dir: str, sent: Optional[set] = None, ffmpeg: str = "ffmpeg", f
         else:
             with lock:
                 done[0] += 1
-            log("deskmux_done", file=os.path.basename(mp4), seconds=round(time.monotonic() - t0, 1))
+            log("deskmux_done", file=os.path.basename(mp4), seconds=round(time.monotonic() - t0, 1), size_mb=round(os.path.getsize(mp4) / 1e6, 1), **timing)
     workers = max(1, min(WORKERS, len(jobs)))
     if workers == 1:
         for j in jobs:

@@ -159,11 +159,12 @@ class DeskMuxTests(unittest.TestCase):
 
     def test_a_failing_ffmpeg_leaves_the_ts_and_no_part_file_and_is_not_retried(self):
         self.wavs(); self.manifest(0.0); skip = set(); logs = []
-        n = deskmux.process(self.show, ffmpeg="/nonexistent/ffmpeg", skip=skip, log=lambda *a, **k: logs.append(k))
+        log = lambda ev, **k: logs.append(ev) if ev == "deskmux_failed" else None
+        n = deskmux.process(self.show, ffmpeg="/nonexistent/ffmpeg", skip=skip, log=log)
         self.assertEqual(0, n); self.assertTrue(os.path.exists(self.ts))
-        self.assertEqual([], [f for f in os.listdir(self.show) if f.endswith(".part")])
+        self.assertEqual([], [f for f in os.listdir(self.show) if f.endswith(".part") or f.startswith(".deskmux")])
         self.assertEqual(1, len(logs)); self.assertEqual(1, len(skip))
-        deskmux.process(self.show, ffmpeg="/nonexistent/ffmpeg", skip=skip, log=lambda *a, **k: logs.append(k))
+        deskmux.process(self.show, ffmpeg="/nonexistent/ffmpeg", skip=skip, log=log)
         self.assertEqual(1, len(logs))                                                  # the same bad file is not tried again
 
     def test_a_show_starting_stops_the_work_and_changes_nothing(self):
@@ -173,9 +174,9 @@ class DeskMuxTests(unittest.TestCase):
 
     def test_a_picture_count_mismatch_keeps_the_ts(self):
         self.wavs(); self.manifest(0.0)
-        real = deskmux.packets
-        deskmux.packets = lambda p, f="ffprobe": 120 if p.endswith(".ts") else 50
-        self.addCleanup(setattr, deskmux, "packets", real)
+        real = deskmux.check_mp4
+        deskmux.check_mp4 = lambda p, f="ffprobe": {"packets": 50, "audio": True}
+        self.addCleanup(setattr, deskmux, "check_mp4", real)
         deskmux.process(self.show)
         self.assertTrue(os.path.exists(self.ts)); self.assertFalse(os.path.exists(os.path.join(self.show, "usb.mp4")))
 
@@ -214,9 +215,45 @@ class DeskMuxTests(unittest.TestCase):
         self.assertEqual(1, deskmux.process(self.show, log=lambda ev, **kw: lines.append((ev, kw))))
         ev, kw = lines[-1]
         self.assertEqual("deskmux_done", ev)
-        for k in ("seconds", "size_mb", "probe_s", "ffmpeg_s", "count_ts_s", "count_mp4_s", "lead_s", "verify_s", "finish_s"):
+        for k in ("seconds", "size_mb", "mix_s", "ffmpeg_s", "count_ts_s", "count_mp4_s", "finish_s"):
             self.assertIn(k, kw, k); self.assertGreaterEqual(kw[k], 0)
-        self.assertLessEqual(sum(kw[k] for k in ("probe_s", "ffmpeg_s", "count_ts_s", "count_mp4_s", "lead_s", "verify_s", "finish_s")), kw["seconds"] + 0.2)
+        self.assertLessEqual(sum(kw[k] for k in ("mix_s", "ffmpeg_s", "count_ts_s", "count_mp4_s", "finish_s")), kw["seconds"] + 0.2)
+
+    def test_two_cameras_with_different_starts_share_one_encode_and_each_keeps_its_own_exact_sound_start(self):
+        """2026-12-12: the mix was encoded once per camera (18-23 s each on the Pi). Now once per show, then trimmed per camera with -ss."""
+        ts2 = os.path.join(self.show, "usb2.ts"); shutil.copy(self.ts, ts2)
+        write_wav(os.path.join(self.adir, "Ch07.wav"), 8, 3.0); write_wav(os.path.join(self.adir, "Ch08.wav"), 8, 3.0)
+        with open(os.path.join(self.show, "manifest.json"), "w") as fh:
+            json.dump({"sources": {"usb": {"file": "usb.ts", "pieces": ["usb.ts"], "first": self.t0 + 0.0},
+                                   "usb2": {"file": "usb2.ts", "pieces": ["usb2.ts"], "first": self.t0 + 1.3}}}, fh)
+        encodes = []
+        real = deskmux.encode_mix
+        def spy(*a, **k):
+            encodes.append(a[2]); return real(*a, **k)
+        deskmux.encode_mix = spy; self.addCleanup(setattr, deskmux, "encode_mix", real)
+        self.assertEqual(2, deskmux.process(self.show))
+        self.assertEqual(1, len(encodes))                                                # one encode for both
+        self.assertAlmostEqual(3.0, self.first_loud_s(os.path.join(self.show, "usb.mp4")), delta=0.05)
+        self.assertAlmostEqual(1.7, self.first_loud_s(os.path.join(self.show, "usb2.mp4")), delta=0.05)    # 3.0 - 1.3: cut by how late it started
+        self.assertEqual([], [f for f in os.listdir(self.show) if f.startswith(".deskmux") or f.endswith(".part")])   # the shared file is gone
+
+    def test_a_camera_that_began_before_the_show_still_gets_its_own_delayed_sound(self):
+        self.wavs(click7=1.0, click8=1.0); self.manifest(-0.8)
+        self.assertEqual(1, deskmux.process(self.show))
+        self.assertAlmostEqual(1.8, self.first_loud_s(os.path.join(self.show, "usb.mp4")), delta=0.05)
+
+    def test_a_shared_mix_that_fails_leaves_the_cameras_to_encode_their_own(self):
+        self.wavs(click7=1.0, click8=1.0); self.manifest(0.0)
+        real = deskmux.encode_mix
+        deskmux.encode_mix = lambda *a, **k: "ffmpeg refused the mix: test"; self.addCleanup(setattr, deskmux, "encode_mix", real)
+        self.assertEqual(1, deskmux.process(self.show))
+        self.assertAlmostEqual(1.0, self.first_loud_s(os.path.join(self.show, "usb.mp4")), delta=0.05)
+
+    def test_the_ts_is_read_once_for_its_checks_and_a_sound_track_or_unreadable_file_is_never_replaced(self):
+        s = deskmux.scan_ts(self.ts)
+        self.assertEqual({"audio": False, "packets": 120, "lead": 0}, s)
+        self.assertIsNone(deskmux.scan_ts(self.ts, ffprobe="/nonexistent/ffprobe"))
+        self.assertIsNone(deskmux.check_mp4(self.ts + ".missing"))
 
 
 if __name__ == "__main__":

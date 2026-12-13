@@ -142,8 +142,64 @@ def pending(show_dir: str, sent: Optional[set] = None, ffprobe: str = "ffprobe",
     return out
 
 
+def scan_ts(ts: str, ffprobe: str = "ffprobe") -> Optional[dict]:
+    """ONE read of the .ts (2026-12-12; it was three: sound probe, packet count, leading non-key count): {"audio": bool, "packets": pictures
+    the .mp4 will hold, "lead": pictures before the first keyframe}. None when ffprobe could not run: "cannot tell" is never "fine"."""
+    out = _probe([ffprobe, "-v", "error", "-show_entries", "stream=index,codec_type:packet=stream_index,flags", "-of", "json", ts], 900)
+    try:
+        d = json.loads(out or "")
+        streams = d.get("streams") or []
+        vid = next((s["index"] for s in streams if s.get("codec_type") == "video"), None)
+        if vid is None:
+            return None
+        flags = [str(p.get("flags", "")) for p in d.get("packets") or [] if p.get("stream_index") == vid]
+        lead = next((i for i, f in enumerate(flags) if "K" in f), 0)
+        return {"audio": any(s.get("codec_type") == "audio" for s in streams), "packets": len(flags) - lead, "lead": lead}
+    except (ValueError, KeyError, TypeError, AttributeError):
+        return None
+
+
+def check_mp4(path: str, ffprobe: str = "ffprobe") -> Optional[dict]:
+    """ONE look at the finished .mp4 (it was two): {"packets": its pictures, "audio": it has a sound track}. None when it could not be read."""
+    out = _probe([ffprobe, "-v", "error", "-count_packets", "-show_entries", "stream=codec_type,nb_read_packets", "-of", "json", path], 600)
+    try:
+        streams = json.loads(out or "").get("streams") or []
+        v = next((s for s in streams if s.get("codec_type") == "video"), None)
+        return {"packets": int(v["nb_read_packets"]), "audio": any(s.get("codec_type") == "audio" for s in streams)} if v else None
+    except (ValueError, KeyError, TypeError, AttributeError):
+        return None
+
+
+def encode_mix(wav7: str, wav8: str, dst: str, ffmpeg: str = "ffmpeg", stop: Callable[[], bool] = lambda: False, nice: bool = True) -> str:
+    """The show mix (two channels as stereo AAC) made ONCE for the whole show into `dst` (2026-12-12: each camera used to encode its own copy,
+    18-23 s each on the Pi, and the AAC encode is what that time was). Each camera then takes its part with `-ss`, no second encode. '' when
+    done, else why not (nothing is left behind)."""
+    cmd = (_low() if nice else []) + [ffmpeg, "-v", "error", "-y", "-i", wav7, "-i", wav8, "-filter_complex", "[0:a][1:a]amerge=inputs=2[a]",
+                                      "-map", "[a]", "-c:a", "aac", "-b:a", "192k", "-f", "mp4", dst]
+    try:
+        p = subprocess.Popen(cmd, stdout=subprocess.DEVNULL, stderr=subprocess.PIPE)
+    except OSError as e:
+        return f"ffmpeg did not run: {e}"
+    while True:
+        try:
+            _, err = p.communicate(timeout=0.5)
+            break
+        except subprocess.TimeoutExpired:
+            if stop():
+                p.kill(); p.communicate()
+                break
+    if stop() or p.returncode != 0 or not os.path.isfile(dst):
+        try:
+            os.remove(dst)
+        except OSError:
+            pass
+        return "stopped: a show started" if stop() else "ffmpeg refused the mix: " + (err or b"").decode("utf-8", "replace").strip()[-200:]
+    return ""
+
+
 def mux(ts: str, mp4: str, wav7: str, wav8: str, offset: float = 0.0, ffmpeg: str = "ffmpeg", ffprobe: str = "ffprobe",
-        stop: Callable[[], bool] = lambda: False, nice: bool = True, timing: Optional[dict] = None) -> str:
+        stop: Callable[[], bool] = lambda: False, nice: bool = True, timing: Optional[dict] = None, mix: str = "",
+        scan: Optional[Callable[[], Optional[dict]]] = None) -> str:
     """One .ts + the two mix channels -> `mp4`, checked. '' when done (the .ts is removed), else why not (nothing was changed).
     `offset`: the camera's first picture is that many seconds after the desk's sound began; the sound is cut by it (or, if negative, delayed)."""
     part = mp4 + ".part"
@@ -153,15 +209,20 @@ def mux(ts: str, mp4: str, wav7: str, wav8: str, offset: float = 0.0, ffmpeg: st
     def lap(key: str) -> None:                               # 2026-12-12: where the seconds go, per phase (logged with deskmux_done)
         nonlocal t_
         now = time.monotonic(); tm[key] = round(tm.get(key, 0.0) + now - t_, 2); t_ = now
-    if has_audio(ts, ffprobe):
-        return "the .ts has sound of its own (or it could not be checked)"
-    lap("probe_s")
-    cmd = (_low() if nice else []) + [ffmpeg, "-v", "error", "-y", "-fflags", "+genpts", "-i", ts]
-    for w in (wav7, wav8):
-        cmd += (["-ss", f"{offset:.3f}"] if offset > 0 else []) + ["-i", w]
-    late = f",adelay={int(round(-offset * 1000))}:all=1" if offset < 0 else ""        # a camera that began before the show: the sound starts later
-    cmd += ["-filter_complex", f"[1:a][2:a]amerge=inputs=2{late}[a]", "-map", "0:v", "-map", "[a]", "-c:v", "copy", "-c:a", "aac", "-b:a", "192k",
-            "-movflags", "+faststart", "-f", "mp4", part]
+    # the .ts is final: read it ONCE on another thread while ffmpeg builds the .mp4 (sound present? pictures, keyframes)
+    scanned: dict = {}
+    scanner = threading.Thread(target=lambda: scanned.update(r=(scan or (lambda: scan_ts(ts, ffprobe)))()), daemon=True, name="deskmux-scan")
+    scanner.start()
+    if mix and offset >= 0:                                  # the shared mix: copy it in, trimmed to this camera's start (exact to a millisecond)
+        cmd = (_low() if nice else []) + [ffmpeg, "-v", "error", "-y", "-fflags", "+genpts", "-i", ts] + (["-ss", f"{offset:.3f}"] if offset > 0 else []) + [
+               "-i", mix, "-map", "0:v", "-map", "1:a", "-c", "copy", "-movflags", "+faststart", "-f", "mp4", part]
+    else:                                                    # a camera that began before the show (sound delayed), or no shared mix: its own encode
+        cmd = (_low() if nice else []) + [ffmpeg, "-v", "error", "-y", "-fflags", "+genpts", "-i", ts]
+        for w in (wav7, wav8):
+            cmd += (["-ss", f"{offset:.3f}"] if offset > 0 else []) + ["-i", w]
+        late = f",adelay={int(round(-offset * 1000))}:all=1" if offset < 0 else ""        # a camera that began before the show: the sound starts later
+        cmd += ["-filter_complex", f"[1:a][2:a]amerge=inputs=2{late}[a]", "-map", "0:v", "-map", "[a]", "-c:v", "copy", "-c:a", "aac", "-b:a", "192k",
+                "-movflags", "+faststart", "-f", "mp4", part]
 
     def drop(why: str) -> str:
         try:
@@ -182,24 +243,24 @@ def mux(ts: str, mp4: str, wav7: str, wav8: str, offset: float = 0.0, ffmpeg: st
                 p.kill(); p.communicate()
                 return drop("stopped: a show started")
     lap("ffmpeg_s")
+    scanner.join()
+    lap("count_ts_s")                                        # what was left of the .ts read when ffmpeg was done
+    s0 = scanned.get("r")
+    if s0 is None:
+        return drop("the .ts has sound of its own (or it could not be checked)")
+    if s0["audio"]:
+        return drop("the .ts has sound of its own (or it could not be checked)")
     if p.returncode != 0 or not os.path.isfile(part):
         return drop("ffmpeg refused: " + (err or b"").decode("utf-8", "replace").strip()[-200:])
     if stop():
         return drop("stopped: a show started")
-    n0 = packets(ts, ffprobe)
-    lap("count_ts_s")
-    if stop():
-        return drop("stopped: a show started")
-    n1 = packets(part, ffprobe)
+    s1 = check_mp4(part, ffprobe)
     lap("count_mp4_s")
-    if n0:
-        n0 -= leading_nonkey(ts, ffprobe)
-    lap("lead_s")
+    n0, n1 = s0["packets"], (s1 or {}).get("packets")
     if not n0 or not n1 or abs(n0 - n1) > FRAME_SLACK:
         return drop(f"the .mp4 does not match the .ts ({n0} vs {n1} pictures)")
-    if not _probe([ffprobe, "-v", "error", "-select_streams", "a", "-show_entries", "stream=index", "-of", "csv=p=0", part], 120):
+    if not s1["audio"]:
         return drop("the .mp4 has no sound")
-    lap("verify_s")
     if stop():
         return drop("stopped: a show started")
     try:
@@ -232,14 +293,36 @@ def process(show_dir: str, sent: Optional[set] = None, ffmpeg: str = "ffmpeg", f
         jobs.append((ts, mp4, w7, w8, off, key))
     done = [0]
     lock = threading.Lock()
+    # 2026-12-12: the .ts of each camera is read for its checks while the shared mix is being encoded, and the mix is encoded ONCE
+    scans: dict = {}
+    for j in jobs:
+        box: dict = {}
+        th = threading.Thread(target=lambda b=box, f=j[0]: b.update(r=scan_ts(f, ffprobe)), daemon=True, name="deskmux-scan")
+        th.start(); scans[j[0]] = (th, box)
+    mixes: dict = {}                                       # (wav7, wav8) -> shared mix file ("" when there is none or it failed)
+    t_mix = time.monotonic()
+    for ts, mp4, w7, w8, off, key in jobs:
+        if off >= 0 and (w7, w8) not in mixes:
+            if stop():
+                break
+            dst = os.path.join(show_dir, ".deskmux-mix.part")
+            why = encode_mix(w7, w8, dst, ffmpeg, stop)
+            mixes[(w7, w8)] = "" if why else dst
+            if why:
+                log("deskmux_mix_failed", why=why)
+    mix_s = round(time.monotonic() - t_mix, 2)
+
+    def scan_of(f):
+        th, box = scans[f]
+        return lambda: (th.join(), box.get("r"))[1]
 
     def one(job):
         ts, mp4, w7, w8, off, key = job
         if stop():
             return
         t0 = time.monotonic()
-        timing: dict = {}
-        why = mux(ts, mp4, w7, w8, off, ffmpeg, ffprobe, stop, timing=timing)
+        timing: dict = {"mix_s": mix_s}
+        why = mux(ts, mp4, w7, w8, off, ffmpeg, ffprobe, stop, timing=timing, mix=mixes.get((w7, w8), "") if off >= 0 else "", scan=scan_of(ts))
         if why:
             if skip is not None and not why.startswith("stopped"):
                 with lock:
@@ -248,12 +331,19 @@ def process(show_dir: str, sent: Optional[set] = None, ffmpeg: str = "ffmpeg", f
         else:
             with lock:
                 done[0] += 1
-            log("deskmux_done", file=os.path.basename(mp4), seconds=round(time.monotonic() - t0, 1), size_mb=round(os.path.getsize(mp4) / 1e6, 1), **timing)
-    workers = max(1, min(WORKERS, len(jobs)))
-    if workers == 1:
-        for j in jobs:
-            one(j)
-    else:                                              # 2026-12-12: the cameras' files are independent: both at once
-        with ThreadPoolExecutor(max_workers=workers, thread_name_prefix="deskmux-job") as pool:
-            list(pool.map(one, jobs))
+            log("deskmux_done", file=os.path.basename(mp4), seconds=round(mix_s + time.monotonic() - t0, 1), size_mb=round(os.path.getsize(mp4) / 1e6, 1), **timing)
+    try:
+        workers = max(1, min(WORKERS, len(jobs)))
+        if workers == 1:
+            for j in jobs:
+                one(j)
+        else:                                              # 2026-12-12: the cameras' files are independent: both at once
+            with ThreadPoolExecutor(max_workers=workers, thread_name_prefix="deskmux-job") as pool:
+                list(pool.map(one, jobs))
+    finally:
+        for f in {m for m in mixes.values() if m}:
+            try:
+                os.remove(f)
+            except OSError:
+                pass
     return done[0]

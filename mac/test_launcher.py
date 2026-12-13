@@ -11,6 +11,18 @@ def opener_for(answers):
     return opener
 
 
+NAMES = {"raspberrypi.local": "192.168.68.53", "showpi.local": "192.168.68.99"}      # what the names would look up to (never the real network in tests)
+
+
+def _fake_resolve(host, port):
+    import time
+    time.sleep(_fake_resolve.delay)
+    return NAMES.get(host)
+_fake_resolve.delay = 0.0
+import reconnect as _rc
+_rc.resolve_name = _fake_resolve
+
+
 VIDEO = {"mode": "logo", "angles": [], "bands": ["The Band"], "show": False}
 LIGHTS = {"audio_kick_level_raw": 3, "scene": "x"}
 
@@ -316,9 +328,9 @@ class PiWatchTests(unittest.TestCase):
         import reconnect
         reconnect.remember(self.d, "http://showpi.local")                              # a name it was once reached by
         self.run_ticks(1)
-        self.up.clear(); self.up["http://showpi.local/state"] = VIDEO
+        self.up.clear(); self.up["http://192.168.68.99/state"] = VIDEO                  # the name looks up to this
         self.run_ticks(6)
-        self.assertEqual("url", self.win.calls[-1][0]); self.assertTrue(self.win.calls[-1][1].startswith("http://showpi.local/"))
+        self.assertEqual("url", self.win.calls[-1][0]); self.assertTrue(self.win.calls[-1][1].startswith("http://192.168.68.99/"))
 
     def test_this_macs_own_control_room_is_never_watched(self):
         win = self.Win("http://127.0.0.1:9200/"); w = launcher.PiWatch(win, self.d, opener=lambda url, timeout=None: (_ for _ in ()).throw(OSError("no")))
@@ -359,8 +371,32 @@ class LaunchOnAnotherNetworkTests(unittest.TestCase):
 
     def test_a_pi_answering_by_its_mdns_name_is_found_with_no_address_ever_saved(self):
         self.P.save_memory(self.d, last="pi")
-        what, where = launcher.choose_start(self.P, self.d, self.local, self.opener({"http://raspberrypi.local/state": VIDEO}))
+        what, where = launcher.choose_start(self.P, self.d, self.local, self.opener({"http://192.168.68.53/state": VIDEO}))
         self.assertEqual("pi", what); self.assertEqual([], self.started)
+
+    def test_a_name_that_takes_seconds_to_look_up_is_waited_for_and_the_address_it_gave_is_saved(self):
+        """2026-12-12: the Pi answered at its Wi-Fi address but raspberrypi.local took about 5 s to look up on the Mac: the app never found it."""
+        import reconnect
+        seen_deadlines = []
+        real_find = self.P.find_pi
+        self.P.find_pi = lambda c, probe, deadline=3.0: (seen_deadlines.append(deadline), real_find(c, probe, deadline=deadline))[1]
+        self.addCleanup(setattr, self.P, "find_pi", real_find)
+        self.assertGreaterEqual(reconnect.RESOLVE_S, 8.0); self.assertEqual(12.0, reconnect.DEADLINE_S)
+        _fake_resolve.delay = 0.6; self.addCleanup(setattr, _fake_resolve, "delay", 0.0)
+        self.P.save_memory(self.d, last="pi")
+        what, where = launcher.choose_start(self.P, self.d, self.local, self.opener({"http://192.168.68.53/state": VIDEO}))
+        self.assertEqual(("pi", "http://192.168.68.53/"), (what, where)); self.assertEqual([], self.started)
+        self.assertEqual([12.0], seen_deadlines)                                       # the search was given 12 s, not find_pi's 3
+        self.assertIn("http://192.168.68.53", reconnect.seen(self.d))                  # pi_seen.json now holds the address: the next start needs no lookup
+        _fake_resolve.delay = 5.0                                                      # next launch: the lookup would be slow again, but it is not needed
+        import time; t0 = time.time()
+        what, where = launcher.choose_start(self.P, self.d, self.local, self.opener({"http://192.168.68.53/state": VIDEO}))
+        self.assertEqual("pi", what); self.assertLess(time.time() - t0, 4.0)
+
+    def test_a_name_that_does_not_look_up_is_a_miss_not_a_crash(self):
+        import reconnect
+        p = reconnect.Prober(lambda u: True)
+        self.assertFalse(p("http://nowhere.local")); self.assertTrue(p("http://192.168.68.53:9200"))
 
     def test_a_pi_used_before_that_does_not_answer_never_starts_a_program_on_this_mac_by_itself(self):
         self.use_before()

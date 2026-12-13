@@ -13,8 +13,10 @@ the Pi, on_back(address) is called, and the back-off starts over. A change of ne
 """
 from __future__ import annotations
 
+import ipaddress
 import json
 import os
+import socket
 import threading
 import urllib.parse
 from typing import Callable, Iterable, List, Optional
@@ -124,6 +126,62 @@ def candidates(origin: str, data_dir: str, saved: str = "", defaults: Iterable[s
         if urllib.parse.urlsplit(base).port is None:
             add(base.rstrip("/") + ":9200")
     return out
+
+
+# --- looking a name up can take seconds -------------------------------------------------------------------------------
+
+RESOLVE_S = 8.0       # a .local name can take 5 s to look up on a Mac: that is slow, not a miss (2026-12-12)
+DEADLINE_S = 12.0     # the whole search: the lookup budget plus one probe
+
+
+def resolve_name(host: str, port: int):
+    """The IPv4 address of a name (None if it does not resolve). Can block for seconds: call it from a worker thread."""
+    try:
+        return socket.getaddrinfo(host, port, socket.AF_INET, socket.SOCK_STREAM)[0][4][0]
+    except OSError:
+        return None
+
+
+class Prober:
+    """A probe for find_pi that looks names up on their own long budget (the search runs every probe in its own thread, so a slow lookup
+    delays only that one), then asks the resulting address with the short probe timeout. Remembers which address a name turned out to be,
+    so the page can be opened (and saved) by address: the next start needs no lookup."""
+
+    def __init__(self, ask, resolve=None):
+        self.ask, self.resolve, self.ips = ask, resolve or resolve_name, {}
+
+    def __call__(self, url: str) -> bool:
+        u = urllib.parse.urlsplit(url)
+        host = u.hostname or ""
+        try:
+            ipaddress.ip_address(host)
+            literal = True
+        except ValueError:
+            literal = host == "localhost"
+        if literal:
+            return bool(self.ask(url))
+        ip = self.resolve(host, u.port or 80)
+        if not ip:
+            return False
+        target = "%s://%s%s" % (u.scheme, ip, ":%d" % u.port if u.port else "")
+        if not self.ask(target):
+            return False
+        self.ips[url] = target
+        return True
+
+
+def find(find_pi, cands, prober: Prober, data: str = ""):
+    """find_pi over every candidate at once with room for slow lookups. A Pi found by name comes back as its address page, and that
+    address:port is saved too, so the next start (or a network where lookups are slow) goes straight to it."""
+    found = find_pi(cands, prober, deadline=DEADLINE_S)
+    if not found:
+        return None
+    ip = prober.ips.get(found)
+    if ip:
+        if data:
+            remember(data, ip)
+        return ip
+    return found
 
 
 # --- what the window shows -------------------------------------------------------------------------------------------

@@ -492,8 +492,9 @@ def find_saved_pi(P, data: str, opener=urllib.request.urlopen, deadline: float =
     import reconnect
     if not pi_history(P, data):
         return ""
-    probe = lambda url: P.looks_like(url, P.video_state, opener=opener)
-    found = P.find_pi(pi_candidates(P, data), probe, deadline=deadline)
+    prober = reconnect.Prober(lambda url: P.looks_like(url, P.video_state, opener=opener))
+    found = reconnect.find(lambda c, probe, deadline=reconnect.DEADLINE_S: P.find_pi(c, probe, deadline=deadline),
+                           pi_candidates(P, data), prober, data)
     if not found:
         return ""
     reconnect.remember(data, found)
@@ -562,7 +563,9 @@ class Seeker:
         tries = [url]
         if P.port_of(url) is None:                       # no port typed: also the one the control room answers on besides 80
             tries.append("%s:%d" % (url, PORT))
-        found = P.find_pi(tries, lambda u: P.looks_like(u, P.video_state, opener=self.opener))
+        import reconnect
+        found = reconnect.find(lambda c, probe, deadline=reconnect.DEADLINE_S: P.find_pi(c, probe, deadline=deadline), tries,
+                               reconnect.Prober(lambda u: P.looks_like(u, P.video_state, opener=self.opener)), self.data)
         if not found:
             return {"ok": False, "message": "Nothing at %s is running %s. Check the address and that the Pi is on." % (url, APP_NAME)}
         import reconnect
@@ -709,6 +712,12 @@ class PiWatch:
     def _probe(self, url: str) -> bool:
         return self.P.looks_like(url, self.P.video_state, timeout=3.0, opener=self.opener)
 
+    def _find(self, cands, probe):
+        """The search while the Pi is lost: names get their own 8 s to look up (a .local name can take 5 s), the whole search 12 s, and an
+        address found by name is saved (2026-12-12)."""
+        rc = self.rc
+        return rc.find(lambda c, p, deadline=rc.DEADLINE_S: self.P.find_pi(c, p, deadline=deadline), cands, rc.Prober(probe), self.data)
+
     def _candidates(self, origin: str):
         saved = self.P.load_memory(self.data).get("pi", "")
         return self.rc.candidates(origin, self.data, saved=saved, defaults=list(PI_ADDRESSES) + self.NAMES)
@@ -733,7 +742,7 @@ class PiWatch:
                 return 2.0
             if self.watch is None or self.watch.origin != origin:
                 self.watch = self.rc.Watch(origin, self._probe, self._candidates, self._on_lost, self._on_back,
-                                           find=lambda c, probe: self.P.find_pi(c, probe, deadline=4.0))
+                                           find=self._find)
             try:
                 self.before = self.win.get_current_url() or self.before
             except Exception:

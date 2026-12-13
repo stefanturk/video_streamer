@@ -213,6 +213,7 @@ class App:
         self._mt_why = ""
         self._send: dict = {}                     # the show being sent to the Mac right now (or the last one's outcome)
         self._send_stop = threading.Event()
+        self._mux_wait_log: dict = {}
         self._deskmux_busy = ""                   # the show whose camera file is getting the desk's sound now (vsapp/deskmux.py)
         self._deskmux_skip: set = set()           # (path, size) of camera files that need nothing or failed: not probed again
         self._watchers: Dict[str, dict] = {}      # watch pages: id -> {name, remote, at}
@@ -2871,22 +2872,28 @@ class App:
 
     DESKMUX_EVERY_S = 15.0
 
+    HOLD_CAMERA_S = 1200.0       # a camera file waits at most this long (from when it was last written) for the show mix, however it ends up
+
     def _deskmux_held(self, show: str, root: str) -> set:
-        """2026-12-12: the camera files of this show that must NOT be sent as they are: each is about to get the show mix's sound, or is getting it now
-        (its .ts is replaced by the .mp4 only after the .mp4 is checked). Everything else in the show may go at once (the sound of the cameras
-        took 25-40 s, and the 28 small audio and note files waited for it). Relative names, as the sender knows them."""
+        """2026-12-12: the camera files of this show that must NOT be sent as they are: every USB camera's first clip, while the show has a show
+        mix to put into it (the sound step takes 25-40 s and the 28 small files used to wait for it). A file is let go when the sound step has
+        failed on it or found sound already in it (it is in _deskmux_skip), when its .mp4 and .ts are both gone or the show has no show-mix
+        files at all, or after HOLD_CAMERA_S. It does NOT depend on what pending() lists right now: that is empty while the audio files are
+        still being closed or a file cannot be read for a moment, and the cameras went out raw (2026-12-12 test show). Relative names."""
         folder = os.path.join(root, show)
         out = set()
         try:
-            for p in deskmux_mod.pending(folder, set(self._sent_record().get(show) or {}), "ffprobe", self._deskmux_skip,
-                                         tuple(self.set_audio(show)["stream"])):
-                out.add(os.path.relpath(os.path.join(folder, p[0]), folder).replace(os.sep, "/"))
-            if self._deskmux_busy == show:                           # a half-made .mp4.part hides its file from pending(): keep every camera file back
-                failed = {(os.path.basename(k[0]), k[1]) for k in self._deskmux_skip}          # ones that failed or have their own sound are sent as they are
-                for n in os.listdir(folder):
-                    if (n.lower().endswith(".ts") and not n.startswith(".") and (n, os.path.getsize(os.path.join(folder, n))) not in failed
-                            and deskmux_mod.camera_offset(folder, n) is not None):
-                        out.add(n)
+            mix = tuple(self.set_audio(show)["stream"])
+            if not deskmux_mod.mix_files_exist(folder, mix):
+                return out
+            sent = set(self._sent_record().get(show) or {})
+            failed = {(os.path.basename(k[0]), k[1]) for k in self._deskmux_skip}
+            now = time.time()
+            for n in deskmux_mod.camera_clips(folder):
+                st = os.stat(os.path.join(folder, n))
+                if n in sent or (n, st.st_size) in failed or now - st.st_mtime > self.HOLD_CAMERA_S:
+                    continue
+                out.add(n)
         except Exception:
             pass
         return out
@@ -2906,7 +2913,12 @@ class App:
             try:
                 deskmux_mod.clean_stale(os.path.join(root, show))       # a half-made .mp4 from a power cut (no run is going: _deskmux_busy is empty)
                 mix = tuple(self.set_audio(show)["stream"])            # 2026-12-02: the set's own show mix
-                if not deskmux_mod.pending(os.path.join(root, show), sent, "ffprobe", self._deskmux_skip, mix):
+                todo = deskmux_mod.pending(os.path.join(root, show), sent, "ffprobe", self._deskmux_skip, mix)
+                if not todo:
+                    held = self._deskmux_held(show, root)
+                    if held and time.monotonic() - self._mux_wait_log.get(show, -1e9) > 60.0:       # held but nothing to do yet: say why, once a minute
+                        self._mux_wait_log[show] = time.monotonic()
+                        self.log("deskmux_waiting", show=show, held=sorted(held))
                     continue
             except Exception as e:
                 self.log("deskmux_error", error=str(e)[:200]); return False
@@ -2914,6 +2926,7 @@ class App:
                 if self.s["show"] or self._deskmux_busy:
                     return False
                 self._deskmux_busy = show
+            self.log("deskmux_start", show=show, files=[os.path.basename(p[0]) for p in todo], held=sorted(self._deskmux_held(show, root)))
             def run(show=show, sent=sent, mix=mix):
                 try:
                     deskmux_mod.process(os.path.join(root, show), sent, "ffmpeg", "ffprobe", log=self.log, stop=lambda: bool(self.s["show"]),
@@ -3049,7 +3062,7 @@ class App:
                 self._send.update(out, running=False); self.changed.notify_all()
             self.log("send_done", show=show, ok=len(self._send.get("verified", [])), bad=len(self._send.get("failed", [])))
         threading.Thread(target=run, daemon=True, name="send-show").start()
-        self.log("send_start", show=show, delete=bool(delete_after))
+        self.log("send_start", show=show, delete=bool(delete_after), held=sorted(held))
         return {"show": show}
 
     def stop_send(self):

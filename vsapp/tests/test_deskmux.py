@@ -326,6 +326,17 @@ class DeskMuxTests(unittest.TestCase):
         self.assertTrue(enc); self.assertEqual("fast", enc[0][enc[0].index("-aac_coder") + 1]); self.assertEqual("192k", enc[0][enc[0].index("-b:a") + 1])
         self.assertAlmostEqual(1.5, self.first_loud_s(os.path.join(self.show, "usb.mp4")), delta=0.005)
 
+    def test_a_file_that_cannot_be_read_just_now_is_looked_at_again_not_marked_done(self):
+        """2026-12-12: pending() used to read "could not be checked" as "has sound" and remember the file as done, so a probe that failed once
+        (the recorder still closing the file) kept the sound step away from it for good."""
+        self.wavs(); self.manifest(0.0)
+        skip = set()
+        self.assertEqual([], deskmux.pending(self.show, None, ffprobe="/nonexistent/ffprobe", skip=skip))
+        self.assertEqual(set(), skip)                                                    # not remembered
+        self.assertEqual(1, len(deskmux.pending(self.show, None, skip=skip)))            # and found as soon as it can be read
+        self.assertIsNone(deskmux.audio_streams(self.ts, ffprobe="/nonexistent/ffprobe"))
+        self.assertFalse(deskmux.audio_streams(self.ts))
+
 
 if __name__ == "__main__":
     unittest.main()

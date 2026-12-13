@@ -49,10 +49,32 @@ def _probe(args: List[str], timeout: float = 600) -> Optional[str]:
     return (r.stdout or b"").decode("utf-8", "replace") if r.returncode == 0 else None
 
 
+def audio_streams(path: str, ffprobe: str = "ffprobe") -> Optional[bool]:
+    """True: it has a sound track. False: it has none. None: that could not be told (a file the recorder is still closing, a busy drive)."""
+    out = _probe([ffprobe, "-v", "error", "-select_streams", "a", "-show_entries", "stream=index", "-of", "csv=p=0", path], 120)
+    return None if out is None else bool(out.strip())
+
+
 def has_audio(path: str, ffprobe: str = "ffprobe") -> bool:
     """True when it has a sound track. True also when that cannot be told (the file is then left alone)."""
-    out = _probe([ffprobe, "-v", "error", "-select_streams", "a", "-show_entries", "stream=index", "-of", "csv=p=0", path], 120)
-    return out is None or bool(out.strip())
+    r = audio_streams(path, ffprobe)
+    return True if r is None else r
+
+
+def mix_files_exist(show_dir: str, mix: Tuple[int, ...] = MIX) -> bool:
+    """Is there any file of the show mix (finished or still being written)? With none, this step has nothing to add and the cameras need not wait."""
+    show = os.path.basename(os.path.normpath(show_dir))
+    adir = os.path.join(show_dir, f"{show} Audio")
+    return any(os.path.exists(os.path.join(adir, f"Ch{c:02d}.wav{s}")) for c in tuple(mix or MIX)[:2] for s in ("", ".part"))
+
+
+def camera_clips(show_dir: str) -> List[str]:
+    """The top-level .ts files of this show that are a USB camera's whole first clip (the ones that get the show mix), by name."""
+    try:
+        names = sorted(os.listdir(show_dir))
+    except OSError:
+        return []
+    return [n for n in names if n.lower().endswith(".ts") and not n.startswith(".") and camera_offset(show_dir, n) is not None]
 
 
 def packets(path: str, ffprobe: str = "ffprobe") -> Optional[int]:
@@ -140,7 +162,10 @@ def pending(show_dir: str, sent: Optional[set] = None, ffprobe: str = "ffprobe",
         off = camera_offset(show_dir, n)
         if off is None:
             continue                                       # not a USB camera's whole first clip: the Mac's way handles it
-        if has_audio(ts, ffprobe):
+        hs = audio_streams(ts, ffprobe)
+        if hs is None:
+            continue                                       # 2026-12-12: could not be read just now (still being closed, busy drive): look again next time, never "done"
+        if hs:
             if skip is not None:
                 skip.add(key)
             continue                                       # a guest's file has its own sound

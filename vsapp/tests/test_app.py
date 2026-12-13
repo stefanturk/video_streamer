@@ -1144,6 +1144,21 @@ class AppTests(unittest.TestCase):
         self.app.stop_show(); self.t[0] += 300; self.app.start_show()              # back to back (5 min): the same band, no nudge
         self.assertIsNone(self.app.state()["naming"].get("nudge"))
 
+    def test_stopping_a_show_and_finishing_a_camera_file_wake_the_after_show_jobs_at_once(self):
+        """2026-12-12: the copy began about 70 s after Stop: the sound for the camera file (up to a 15 s tick), then up to a 10 s tick for the send."""
+        show = self._auto_setup()
+        self.assertFalse(self.app.take_kick())
+        self.app.start_show(); self.assertFalse(self.app.take_kick())
+        self.app.stop_show()
+        self.assertTrue(self.app.take_kick()); self.assertFalse(self.app.take_kick())      # once
+        from unittest import mock
+        with mock.patch("vsapp.app.deskmux_mod.pending", return_value=[("usb.mp4", 1)]), mock.patch("vsapp.app.deskmux_mod.process", return_value=None):
+            self.assertTrue(self.app.deskmux_tick())                                        # the sound is added to the camera file...
+            for _ in range(100):
+                if not self.app._deskmux_busy: break
+                time.sleep(0.05)
+        self.assertTrue(self.app.take_kick())                                               # ...and the copy is told to look at once
+
     def test_the_newest_show_is_sent_first_not_after_every_old_show_has_been_looked_at(self):
         """2026-12-12: after a test show the Pi spent about 2 minutes on show.json and manifests of 18 shows from last month before it sent the show just recorded."""
         from unittest import mock

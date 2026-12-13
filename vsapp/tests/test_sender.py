@@ -217,6 +217,45 @@ class SenderTests(unittest.TestCase):
         r = sender.speed_test(lambda: "http://127.0.0.1:1", "k", mb=2, piece=1 << 20, pings=3, stall_s=1.0)
         self.assertFalse(r["ok"]); self.assertEqual(100, r["loss_pct"]); self.assertTrue(r["error"])
 
+    def test_a_file_the_mac_is_still_filing_is_polled_from_a_tenth_of_a_second_not_a_flat_second(self):
+        """2026-12-12: every file waited a flat 1 s for the Mac to put it at its final name: 29 files, about 30 s of a 76 s copy."""
+        class L:
+            def __init__(self): self.n = 0
+            def call(self, m, path, *a):
+                self.n += 1
+                return 200, ({"x-filing": "1"} if self.n <= 4 else {"x-state": "verified"}), b""
+        slept = []
+        st, hd = sender.wait_filed(L(), "tok", 300.0, lambda: False, sleep=slept.append)
+        self.assertEqual(200, st); self.assertNotIn("x-filing", hd)
+        self.assertEqual([0.1, 0.1, 0.2], slept[:3]); self.assertLess(sum(slept), 1.0)
+        slept.clear(); l = L(); l.n = -100                                            # filed never: the wait still ends at the limit
+        sender.wait_filed(l, "tok", 3.0, lambda: False, sleep=slept.append)
+        self.assertGreaterEqual(sum(slept), 3.0); self.assertLess(sum(slept), 4.5)
+
+    def test_each_files_stats_say_how_long_the_filing_wait_took(self):
+        got = []
+        self._send(on_file=got.append)
+        self.assertTrue(all("filed_s" in s for s in got))
+
+    def test_the_next_files_hash_is_made_while_the_current_one_is_sent_and_never_twice(self):
+        """2026-12-12: about 5 s of silence before each big file was the Pi reading it to hash it."""
+        import threading
+        calls = []; real = sender._sha
+        def spy(path):
+            calls.append((os.path.basename(path), threading.current_thread().name)); return real(path)
+        sender._sha = spy; self.addCleanup(setattr, sender, "_sha", real)
+        r = self._send()
+        self.assertEqual([], r.failed)
+        names = [c[0] for c in calls]
+        self.assertEqual(len(names), len(set(names)))                                 # every file hashed exactly once
+        self.assertIn("hash-ahead", {c[1] for c in calls})                            # and the later ones on the helper thread
+
+    def test_a_file_that_changed_after_its_hash_was_made_ahead_is_hashed_again(self):
+        p = os.path.join(self.dest, "x.bin"); open(p, "wb").write(b"a" * 1000)
+        a = sender.HashAhead(); a.start(p); a.jobs[p][0].join()
+        open(p, "wb").write(b"b" * 2000)
+        self.assertEqual(sender._sha(p), a.get(p))
+
     def test_the_mac_vanishing_between_pieces_and_coming_back_carries_on_and_the_file_arrives_whole(self):
         import threading, time as _t
         port = self.srv.server_address[1]; state = {"n": 0}

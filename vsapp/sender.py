@@ -13,6 +13,7 @@ import os
 import re
 import subprocess
 import sys
+import threading
 import time
 import urllib.parse
 from dataclasses import dataclass, field
@@ -36,6 +37,22 @@ def lower_priority() -> None:
         subprocess.run(["ionice", "-c2", "-n7", "-p", str(tid)], capture_output=True, timeout=5)
     except Exception:
         pass
+
+
+FILING_POLL_S = (0.1, 0.1, 0.2, 0.3, 0.5)      # then 1 s: a file is usually at its final name within a fraction of a second
+
+
+def wait_filed(link, token: str, filing_wait_s: float, cancelled: Callable[[], bool] = lambda: False, sleep: Callable[[float], None] = time.sleep):
+    """HEAD the file's receipt until the Mac has put it at its final name (a .ts to .mp4, 2026-11-25). Polled from 0.1 s (it was a flat 1 s
+    after EVERY file: with 29 files that was about 30 s of a 76 s copy, 2026-12-12). Returns the last (status, headers)."""
+    st, hd, _ = link.call("HEAD", "/put/" + token)
+    waited, i = 0.0, 0
+    while st == 200 and hd.get("x-filing") == "1" and waited < filing_wait_s and not cancelled():
+        step = FILING_POLL_S[i] if i < len(FILING_POLL_S) else 1.0
+        i += 1
+        sleep(step); waited += step
+        st, hd, _ = link.call("HEAD", "/put/" + token)
+    return st, hd
 
 
 def speed_test(base_fn: Callable[[], str], key: str, mb: int = 32, piece: int = 4 << 20, pings: int = 6, stall_s: float = 20.0) -> dict:
@@ -105,6 +122,43 @@ def _sha(path: str) -> str:
         for blk in iter(lambda: fh.read(1 << 20), b""):
             h.update(blk)
     return h.hexdigest()
+
+
+class HashAhead:
+    """The next file's SHA-256 is worked out on another thread while the current file is on the wire (2026-12-12: 5 s of silence before each
+    big file, which is the time the Pi spent reading it to hash it). An entry is used only if the file is unchanged when it is asked for."""
+
+    def __init__(self):
+        self.jobs: Dict[str, tuple] = {}
+
+    def start(self, path: str) -> None:
+        if path in self.jobs:
+            return
+        try:
+            st = os.stat(path)
+        except OSError:
+            return
+        box: dict = {}
+        def run():
+            try:
+                box["sha"] = _sha(path)
+            except OSError:
+                pass
+        th = threading.Thread(target=run, daemon=True, name="hash-ahead"); th.start()
+        self.jobs[path] = (th, box, (st.st_size, st.st_mtime))
+
+    def get(self, path: str) -> str:
+        job = self.jobs.pop(path, None)
+        if job is not None:
+            th, box, sig = job
+            th.join()
+            try:
+                st = os.stat(path)
+            except OSError:
+                raise
+            if box.get("sha") and sig == (st.st_size, st.st_mtime):
+                return box["sha"]
+        return _sha(path)
 
 
 def files_of(show_dir: str) -> List[str]:
@@ -271,6 +325,7 @@ def send_show(show_dir: str, base: str, key: str, secret: str, delete_after: boo
         json.dump({"show": show, "files": files}, fh, indent=1)
     os.replace(manifest + ".tmp", manifest)
     order = [(n, rel) for n, rel in files.items()] + [(MANIFEST, MANIFEST)]
+    ahead = HashAhead()
     for idx, (name, rel) in enumerate(order, 1):
         if cancelled() or (between is not None and between()):     # between files only: a file that has started is finished
             res.cancelled = True
@@ -284,8 +339,11 @@ def send_show(show_dir: str, base: str, key: str, secret: str, delete_after: boo
             if size <= 0:
                 res.failed.append((name, "empty file: nothing to send")); res.failed_rels.append(rel); continue
             t_all = time.monotonic()
-            sha = _sha(path)
+            sha = ahead.get(path)
             hash_s = time.monotonic() - t_all
+            if idx < len(order):                                       # the next file's hash is made while this one is sent
+                nrel = order[idx][1]
+                ahead.start(extras.get(nrel) or os.path.join(show_dir, nrel))
             token = token_for(secret, show, rel, size, sha)
             if progress:
                 progress(name, idx, len(order))
@@ -303,22 +361,16 @@ def send_show(show_dir: str, base: str, key: str, secret: str, delete_after: boo
         if fstats.get("pieces"):                                    # 2026-12-12: where the time went, so one cabled run says what the limit is
             st_ = {"file": name, "size": size, "pieces": fstats["pieces"], "hash_s": round(hash_s, 3), "read_s": round(fstats.get("read_s", 0.0), 3),
                    "send_s": round(fstats.get("send_s", 0.0), 3), "body_s": round(fstats.get("body_s", 0.0), 3),
-                   "verify_s": round(fstats.get("verify_s", 0.0), 3), "total_s": round(total_s, 3), "mbps": round(size / max(total_s, 1e-6) / 1e6, 2)}
+                   "verify_s": round(fstats.get("verify_s", 0.0), 3), "total_s": round(total_s, 3), "filed_s": 0.0, "mbps": round(size / max(total_s, 1e-6) / 1e6, 2)}
             res.stats[name] = st_
-            if on_file is not None:
-                try:
-                    on_file(st_)
-                except Exception:
-                    pass
         # Is THIS file on the archive (the 2TB) right now? Asked per file, after it is verified: the 2TB can be unplugged mid-send and the
         # Mac-disk helper take the same port within seconds (2026-11-24 review). A changed helper run (X-Boot) clears nothing more.
         on_archive, label = False, ""
         try:
-            st, hd, _ = link.call("HEAD", "/put/" + token)
-            waited = 0.0
-            while st == 200 and hd.get("x-filing") == "1" and waited < filing_wait_s and not cancelled():
-                time.sleep(1.0); waited += 1.0                     # 2026-11-25: the Mac is putting it at its final name (a .ts -> .mp4)
-                st, hd, _ = link.call("HEAD", "/put/" + token)
+            t_file = time.monotonic()
+            st, hd = wait_filed(link, token, filing_wait_s, cancelled)
+            if name in res.stats:
+                res.stats[name]["filed_s"] = round(time.monotonic() - t_file, 3)
             boot = hd.get("x-boot") or ""
             if boot0 is None:
                 boot0 = boot
@@ -330,6 +382,11 @@ def send_show(show_dir: str, base: str, key: str, secret: str, delete_after: boo
             res.sent[rel] = [size, os.stat(path).st_mtime, on_archive, label]     # label: the drive that holds it ("2TB", "Mac disk")
         except OSError:
             pass
+        if on_file is not None and name in res.stats:
+            try:
+                on_file(res.stats[name])                              # after the filing wait, so "filed_s" is in it
+            except Exception:
+                pass
         try:
             link.call("POST", "/ack", json.dumps({"tokens": [token]}).encode(), {"Content-Type": "application/json"})
         except (OSError, http.client.HTTPException):

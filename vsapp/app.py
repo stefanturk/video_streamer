@@ -1361,6 +1361,7 @@ class App:
             except Exception:
                 pass
             self.finish_recordings()              # slow, and a hung drive must not freeze every phone and the iPad: outside the lock
+        self._kick = True                         # 2026-12-12: the camera files get their sound and the copy starts now, not at the next 10-15 s tick
         if self.multitrack is not None:
             self._desk_names_soon()               # a channel renamed during the set counts
         for band in sorted(self._logo_waiting):   # text logos asked for during the set
@@ -2912,6 +2913,7 @@ class App:
                 finally:
                     with self.lock:
                         self._deskmux_busy = ""; self.changed.notify_all()
+                    self._kick = True             # its camera file is final now: send it at once
             threading.Thread(target=run, daemon=True, name="deskmux").start()
             return True
         return False
@@ -4658,6 +4660,13 @@ class App:
                 self._smart_pick = self.picker.update(levels, self.now())
             self._decide()
 
+    _kick = False
+
+    def take_kick(self) -> bool:
+        """True once after something made the Pi's after-show jobs (camera sound, copy) worth running now. Read and cleared by run_forever."""
+        k, self._kick = self._kick, False
+        return k
+
     def run_forever(self, stop: threading.Event):
         self._serving = True
         for link in list(self.targets.values()):
@@ -4669,6 +4678,8 @@ class App:
                 self.tick()
             except Exception as e:      # the brain must never take the server down
                 print("tick error:", e, flush=True)
+            if self.take_kick():                       # a show just stopped, or a file just got its sound: do not wait for the next tick
+                next_send = next_mux = 0.0
             if time.monotonic() >= next_send:          # the Pi sends to the Mac by itself (2026-11-24)
                 next_send = time.monotonic() + 10.0
                 try:

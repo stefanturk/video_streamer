@@ -314,6 +314,18 @@ class DeskMuxTests(unittest.TestCase):
         deskmux._run_lines = blank
         self.assertIsNone(deskmux.scan_ts(self.ts))                                     # nothing counted is "cannot tell", never "fine"
 
+    def test_the_mix_is_encoded_with_the_fast_aac_coder_at_the_same_bitrate_and_stays_in_sync(self):
+        seen = []
+        real = deskmux.subprocess.Popen
+        def spy(cmd, *a, **k):
+            seen.append(list(cmd)); return real(cmd, *a, **k)
+        deskmux.subprocess.Popen = spy; self.addCleanup(setattr, deskmux.subprocess, "Popen", real)
+        self.wavs(click7=2.0, click8=2.0); self.manifest(0.5)
+        self.assertEqual(1, deskmux.process(self.show))
+        enc = [c for c in seen if "amerge=inputs=2[a]" in " ".join(c) and "-aac_coder" in c]
+        self.assertTrue(enc); self.assertEqual("fast", enc[0][enc[0].index("-aac_coder") + 1]); self.assertEqual("192k", enc[0][enc[0].index("-b:a") + 1])
+        self.assertAlmostEqual(1.5, self.first_loud_s(os.path.join(self.show, "usb.mp4")), delta=0.005)
+
 
 if __name__ == "__main__":
     unittest.main()

@@ -27,6 +27,8 @@ FRAME_SLACK = 2                    # pictures that may differ between the .ts an
 
 NICE = 10                          # 2026-12-12: was 19 + idle disk class (-c3): the two camera files took 27 s and 17 s, one after the other, for what an idle
 IONICE = ("-c2", "-n6")            # computer does in under a second. The work only ever runs between shows and stops at once when one starts, so it may
+MIX_CODER = "fast"                 # 2026-12-12: AAC "fast" coder: about 45% less CPU than the default on a 3 min test (the Pi took 11.7 s for the 57 s mix), the
+MIX_BITRATE = "192k"               # same bitrate and size; it is the camera file's scratch sound, the real mix stays in the channel files
 WORKERS = 2                        # have a normal-ish share (the rig's own work is never lower than the lowest ordinary class), and the cameras go in parallel
 
 
@@ -211,7 +213,7 @@ def encode_mix(wav7: str, wav8: str, dst: str, ffmpeg: str = "ffmpeg", stop: Cal
     18-23 s each on the Pi, and the AAC encode is what that time was). Each camera then takes its part with `-ss`, no second encode. '' when
     done, else why not (nothing is left behind)."""
     cmd = (_low() if nice else []) + [ffmpeg, "-v", "error", "-y", "-i", wav7, "-i", wav8, "-filter_complex", "[0:a][1:a]amerge=inputs=2[a]",
-                                      "-map", "[a]", "-c:a", "aac", "-b:a", "192k", "-f", "mp4", dst]
+                                      "-map", "[a]", "-c:a", "aac", "-aac_coder", MIX_CODER, "-b:a", MIX_BITRATE, "-f", "mp4", dst]
     try:
         p = subprocess.Popen(cmd, stdout=subprocess.DEVNULL, stderr=subprocess.PIPE)
     except OSError as e:
@@ -257,7 +259,7 @@ def mux(ts: str, mp4: str, wav7: str, wav8: str, offset: float = 0.0, ffmpeg: st
         for w in (wav7, wav8):
             cmd += (["-ss", f"{offset:.3f}"] if offset > 0 else []) + ["-i", w]
         late = f",adelay={int(round(-offset * 1000))}:all=1" if offset < 0 else ""        # a camera that began before the show: the sound starts later
-        cmd += ["-filter_complex", f"[1:a][2:a]amerge=inputs=2{late}[a]", "-map", "0:v", "-map", "[a]", "-c:v", "copy", "-c:a", "aac", "-b:a", "192k",
+        cmd += ["-filter_complex", f"[1:a][2:a]amerge=inputs=2{late}[a]", "-map", "0:v", "-map", "[a]", "-c:v", "copy", "-c:a", "aac", "-aac_coder", MIX_CODER, "-b:a", MIX_BITRATE,
                 "-movflags", "+faststart", "-f", "mp4", part]
 
     def drop(why: str) -> str:

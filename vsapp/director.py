@@ -131,8 +131,11 @@ class Director:
         self._tap = angle
 
     def unpin_logo(self):
-        """Off Air is over: a backdrop tapped earlier no longer holds, so a camera comes up in every mode (manual included)."""
+        """Off Air is over: a backdrop tapped earlier no longer holds, so a camera comes up in every mode (manual included). And for one
+        interval the quiet may not bring the logo back (as after a tap on a camera): a test show in a silent room used to stay on the logo
+        with nothing to say why (2026-12-12). After that, silence shows the backdrop as ever."""
         self.logo_pinned = False
+        self.logo_off_until = self.now() + self.interval
 
     def hold(self, angle: str):
         self._holds.append(angle)

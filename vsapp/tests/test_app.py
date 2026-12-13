@@ -66,6 +66,51 @@ class AppTests(unittest.TestCase):
                        now=lambda: self.t[0], srt_base=9000)
         self.app.s["sync_until"] = 1e12                              # 2026-11-30: copying waits for "Start syncing"; these tests are about what happens after it
 
+    # --- 2026-12-12: going on air from Off Air must not leave the control room on the logo ---------------------------------------------------
+    def _on_air_setup(self, silent=True):
+        self.eng.live = ["logo", "a", "b"]
+        self.app.report(rep("a"), "1.2.3.4"); self.app.report(rep("b"), "1.2.3.4")
+        self.app._silent = silent                                                    # a test show with no music: the room is quiet
+
+    def _tick(self, n=1, step=1.0):
+        for _ in range(n):
+            self.t[0] += step; self.app.report(rep("a"), "1.2.3.4"); self.app.report(rep("b"), "1.2.3.4"); self.app._decide()
+
+    def test_going_on_air_in_a_quiet_room_puts_a_camera_up_instead_of_staying_on_the_logo(self):
+        """A test show: Off Air to Record and Stream, the program stayed on the logo because the room was quiet (Auto backdrop)."""
+        for mode in ("stream", "record"):
+            self.app.set_mode("logo"); self.eng.current = "logo"; self.app._decision = None
+            self._on_air_setup(True)
+            self.app.set_mode(mode); self._tick(3)
+            self.assertIn(self.eng.current, ("a", "b"), mode)                         # a camera came up
+            self.assertFalse(self.app.state()["director"]["logo"])
+
+    def test_after_the_grace_the_quiet_brings_the_logo_back_as_ever_and_the_window_says_when(self):
+        self._on_air_setup(True)
+        self.app.set_mode("stream"); self._tick(2)
+        self.assertIn(self.eng.current, ("a", "b"))
+        back = self.app.state()["director"]["logo_back_in"]
+        self.assertIsNotNone(back); self.assertGreater(back, 0)                       # "quiet: logo back in N s"
+        self._tick(int(self.app.s["interval"]) + 3)
+        self.assertTrue(self.app.state()["director"]["logo"])                          # the usual rule: silence shows the backdrop
+
+    def test_the_program_says_why_it_is_on_the_logo_while_live(self):
+        self._on_air_setup(True)
+        self.app.set_mode("stream"); self._tick(int(self.app.s["interval"]) + 4)      # the grace is over, the room is still quiet
+        self.assertTrue(self.app.state()["director"]["logo"]); self.eng.current = "logo"      # the fake engine does not apply overrides: the real one shows the logo now
+        n = self.app.state()["program_note"]
+        self.assertEqual("quiet", n["why"]); self.assertIn("quiet", n["text"])
+        # no camera at all that may be live: USB cameras that only record in 4K, phones not connected
+        app2 = self.app
+        for aid in list(app2.s["angles"]): app2.s["angles"][aid]["enabled"] = False   # kept out of the stream
+        self.app._silent = False; self._tick(3); self.eng.current = "logo"
+        n = self.app.state()["program_note"]
+        self.assertEqual("no_camera", n["why"]); self.assertIn("no camera", n["text"])
+
+    def test_off_air_has_no_program_note(self):
+        self._on_air_setup(True)
+        self.assertEqual("", self.app.state()["program_note"]["why"])
+
     def test_the_logo_log_says_why_it_came_on_and_left(self):
         a = self.app
         a._why_logo(True, 2.0, True, False)                         # quiet: the lights' clock ran out
@@ -1045,6 +1090,23 @@ class AppTests(unittest.TestCase):
         self.app.stop_show(); self.t[0] += 300; self.app.start_show()              # back to back (5 min): the same band, no nudge
         self.assertIsNone(self.app.state()["naming"].get("nudge"))
 
+    def test_the_newest_show_is_sent_first_not_after_every_old_show_has_been_looked_at(self):
+        """2026-12-12: after a test show the Pi spent about 2 minutes on show.json and manifests of 18 shows from last month before it sent the show just recorded."""
+        from unittest import mock
+        show = self._auto_setup()
+        for name in ("20261124-220315", "20261125-200000", "20261212-182135"):
+            os.makedirs(os.path.join(self.rec_root, name)); open(os.path.join(self.rec_root, name, "usb.ts"), "wb").write(b"u" * 1000)
+        order = []
+        real = __import__("vsapp.sender", fromlist=["send_show"]).send_show
+        def spy(folder, *a, **k):
+            order.append(os.path.basename(folder)); return real(folder, *a, **k)
+        with mock.patch("vsapp.app.sender_mod.send_show", side_effect=spy):
+            for _ in range(4):
+                if not self.app.auto_send_tick(): break
+                self._wait_send()
+        self.assertEqual("20261212-182135", order[0])                                 # the show just recorded goes first
+        self.assertEqual(sorted(order, reverse=True), order)                          # then newest to oldest
+
     def test_an_empty_file_or_one_that_keeps_failing_does_not_hold_up_newer_shows(self):
         from unittest import mock
         show = self._auto_setup()
@@ -1403,7 +1465,9 @@ class AppTests(unittest.TestCase):
         for i in range(10):
             d = os.path.join(self.rec_root, f"202612{i + 1:02d}-100000"); os.makedirs(d)
             open(os.path.join(d, "Front.ts"), "wb").write(b"x" * 1000)
-        self.app.auto_send_tick(); self._wait_send()
+        for _ in range(12):                                                         # newest first (2026-12-12): the old set is the last to go
+            if not self.app.auto_send_tick(): break
+            self._wait_send()
         fv = self.app.files_view(fresh=True)
         self.assertNotIn("20261124-212149", [c["id"] for c in fv["shows"]])
         self.assertIn("20261124-212149", [a["id"] for a in fv["archive"]])

@@ -2937,8 +2937,8 @@ class App:
                 self._send_backoff.clear(); self.log("send_backoff_cleared", why="the Mac is back")
 
     def auto_send_tick(self) -> bool:
-        """2026-11-24 (the owner): whenever nothing records, the Mac helper is ready and copying is not paused, send the oldest show with
-        anything not yet on the Mac (its folder plus its phones' 4K). The Pi's copy is cleared only when the helper is the archive (the 2TB).
+        """2026-11-24 (the owner): whenever nothing records, the Mac helper is ready and copying is not paused, send the NEWEST show with
+        anything not yet on the Mac (2026-12-12: a show just recorded was waiting behind 18 old ones) (its folder plus its phones' 4K). The Pi's copy is cleared only when the helper is the archive (the 2TB).
         True when a send started."""
         with self.lock:
             self._forget_send_backoff_on_recovery()
@@ -2962,7 +2962,7 @@ class App:
         now = time.monotonic()
         backoff = getattr(self, "_send_backoff", {})
         self._drive_shows = list(self._shows_on_drive())
-        for show in sorted(self._drive_shows, key=lambda n: (0 if self._show_level(n) == 2 else 1, autosend_mod.show_start(n) or 0, n)):
+        for show in sorted(self._drive_shows, key=lambda n: (0 if self._show_level(n) == 2 else 1, -(autosend_mod.show_start(n) or 0), n)):     # 2026-12-12: newest first
             if self._show_level(show) == 0:
                 continue                                  # not started by the owner (Start syncing / Prioritize)
             if show in (self.s.get("send_hold") or []):
@@ -4735,7 +4735,7 @@ class App:
                                "missing": bool(a.get("missing")), "missing_text": f"{a['name']}: not plugged in" if a.get("missing") else ""})
             levels, no_signal = self._last_audio
             q = self._quiet()
-            return {"show": self.s["show"], "live": self._streaming(), "record_only": bool(self.s.get("record_only")) and bool(self.s["show"]), "mode": self._mode(), "output": self.s["output"], "control": self.s["control"], "band": self.s["band"], "bands": sorted(self.assets), "naming": self._safe(self.naming_view) or {},
+            return {"program_note": self._program_note(st), "show": self.s["show"], "live": self._streaming(), "record_only": bool(self.s.get("record_only")) and bool(self.s["show"]), "mode": self._mode(), "output": self.s["output"], "control": self.s["control"], "band": self.s["band"], "bands": sorted(self.assets), "naming": self._safe(self.naming_view) or {},
                     "has_logo": self._quiet() is not None, "angles": angles,
                     "sources": [{"id": x["id"], "kind": x["kind"], "name": x["name"], "quiet": x["id"] == (q or {}).get("id"),
                                  "in_set": x["id"] in self._backdrop_set(), "shared": bool(x.get("shared")),
@@ -4755,6 +4755,21 @@ class App:
                     "alert_count": n_alerts, "server_time": self.now(), "interval": self.s["interval"], "size": self.s["size"], "auto_logo": self.director.auto_logo, "film_code": self.s.get("film_code") or "", "guests_open": bool(self.s.get("guests_open", True)), "film_no_code": bool(self.s.get("film_no_code")), "public_open": self.public_open(), "turn": self.turn_view(), "code_locked": self.code_locked(), "rig": self.rig_health(), "test_tvs": bool(self._test_until), "ready": self.readiness(), "report": self.show_report(),
                     "airtime": {k: round(v, 1) for k, v in self._airtime.items()}, "keep_recordings": self.s["keep_recordings"], "copy_paused": bool(self.s.get("copy_paused")), "auto_copy": bool(self.s.get("auto_copy")), "pin_set": self.pin_is_set(), "pi_record": self._pi_record_state(), "drives": self.drives_view(), "needs": self.needs_view(), "sending": self.send_view(), "storage": self._storage_badge(), "mac": (self.mac.public() if self.mac and hasattr(self.mac, "public") else None), "targets": self.targets_view(), "target": self.s.get("target") if self.s.get("target") in self.targets else next((k for k, v in self.targets.items() if v is self.mac), ""), "webrtc": "webrtc" in (getattr(self.engine, "sinks", None) or {}),
                     "director": self.director.status(), "why": list(getattr(self, "_why_recent", [])), "photo_every": self._photo_every({}), "smart_ok": self.picker is not None and bool(levels)}
+
+    def _program_note(self, st: dict) -> dict:
+        """Why the control room's program shows the logo while the show is on air (2026-12-12): "quiet" (Auto backdrop: the room is quiet),
+        "pinned" (the logo was tapped), "no_camera" (no camera may be live: kept out, only recording, or not connected), or "" (not on the
+        logo, or between shows). The window used to say only "logo"."""
+        if not self._streaming() or st.get("current") != LOGO:
+            return {"why": "", "text": ""}
+        d = self.director
+        if d.logo_pinned:
+            return {"why": "pinned", "text": "logo: tapped. Tap a camera to go back"}
+        if not self._available():
+            return {"why": "no_camera", "text": "logo: no camera is streaming (a camera that only records, or is not connected, cannot go on air)"}
+        if d.auto_logo and self._silent:
+            return {"why": "quiet", "text": "logo: the room is quiet (Auto backdrop). A camera comes back with the music"}
+        return {"why": "waiting", "text": "logo: waiting for the first camera picture"}
 
     def _tcp_probe_relay(self) -> bool:
         """Is MediaMTX (where guests publish) accepting connections?"""

@@ -1290,7 +1290,7 @@ function render(){
   const tag = $("#airtag");
   if (S.test_tvs) { tag.className = "tag logo"; tag.textContent = "test pattern on the TVs"; }
   else if (!S.live) { tag.className = "tag logo"; tag.textContent = "between shows"; }
-  else if (onLogo) { tag.className = "tag logo"; tag.textContent = "logo"; }
+  else if (onLogo) { tag.className = "tag logo"; tag.textContent = (S.program_note && S.program_note.text) || "logo"; }
   else if (d.held && (d.featured || []).includes(d.held)) { tag.className = "tag hold"; tag.textContent = "featured"; }
   else if (d.held) { tag.className = "tag hold"; tag.textContent = "hold"; }
   else { tag.className = "tag air"; tag.textContent = S.show ? "on air" : "on air · not recording"; }

@@ -301,16 +301,19 @@ def send_show(show_dir: str, base: str, key: str, secret: str, delete_after: boo
               extras: Optional[Dict[str, str]] = None, skip: Optional[Dict[str, list]] = None, filing_wait_s: float = FILING_WAIT_S,
               between: Optional[Callable[[], bool]] = None, base_fn: Optional[Callable[[], str]] = None,
               on_fail: Optional[Callable[[], None]] = None, stall_s: Optional[float] = None,
-              on_file: Optional[Callable[[dict], None]] = None) -> Result:
+              on_file: Optional[Callable[[dict], None]] = None, hold: Optional[set] = None) -> Result:
     """Send every finished file of a show folder, one file at a time. Files go to the helper under the show's folder name.
     `extras` {rel: path}: files that live elsewhere but belong to this show (its phones' 4K as "Phones/<phone>/<name>").
-    `skip` {rel: [size, mtime]}: files already sent as they are now (a Result.sent from before) are not sent again."""
+    `skip` {rel: [size, mtime]}: files already sent as they are now (a Result.sent from before) are not sent again.
+    `hold` {rel}: files left out of THIS send (still being finished); a later send takes them."""
     lower_priority()                                                            # the sending thread only: nothing else of the app is touched
     res = Result()
     show = os.path.basename(os.path.normpath(show_dir))
     link = _Link(base, key, base_fn=base_fn, stall_s=stall_s)
     extras = dict(extras or {})
     rels = files_of(show_dir) + sorted(r for r in extras if r not in ("", MANIFEST))
+    if hold:
+        rels = [r for r in rels if r not in hold]                              # 2026-12-12: files still being finished (a camera file getting its sound) wait for the next send
     rels = sorted(rels, key=lambda r: r != SHOW_JSON)          # show.json first: the Mac files nothing of a set without it
     boot0 = None                                                               # the helper run this send started with
     used, files = set(), {}

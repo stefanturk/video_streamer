@@ -2871,21 +2871,31 @@ class App:
 
     DESKMUX_EVERY_S = 15.0
 
-    def _deskmux_waits(self, show: str, root: str) -> bool:
-        """This show still has a camera file that is about to get the desk's sound (or is getting it now): it must not be sent as it is."""
-        if self._deskmux_busy == show:
-            return True
+    def _deskmux_held(self, show: str, root: str) -> set:
+        """2026-12-12: the camera files of this show that must NOT be sent as they are: each is about to get the show mix's sound, or is getting it now
+        (its .ts is replaced by the .mp4 only after the .mp4 is checked). Everything else in the show may go at once (the sound of the cameras
+        took 25-40 s, and the 28 small audio and note files waited for it). Relative names, as the sender knows them."""
+        folder = os.path.join(root, show)
+        out = set()
         try:
-            return bool(deskmux_mod.pending(os.path.join(root, show), set(self._sent_record().get(show) or {}), "ffprobe", self._deskmux_skip,
-                                            tuple(self.set_audio(show)["stream"])))
+            for p in deskmux_mod.pending(folder, set(self._sent_record().get(show) or {}), "ffprobe", self._deskmux_skip,
+                                         tuple(self.set_audio(show)["stream"])):
+                out.add(os.path.relpath(os.path.join(folder, p[0]), folder).replace(os.sep, "/"))
+            if self._deskmux_busy == show:                           # a half-made .mp4.part hides its file from pending(): keep every camera file back
+                failed = {(os.path.basename(k[0]), k[1]) for k in self._deskmux_skip}          # ones that failed or have their own sound are sent as they are
+                for n in os.listdir(folder):
+                    if (n.lower().endswith(".ts") and not n.startswith(".") and (n, os.path.getsize(os.path.join(folder, n))) not in failed
+                            and deskmux_mod.camera_offset(folder, n) is not None):
+                        out.add(n)
         except Exception:
-            return False
+            pass
+        return out
 
     def deskmux_tick(self) -> bool:
         """2026-11-30 (the owner): after Stop, the USB camera's file gets channels 7 and 8 (the show mix) on the Pi, one show at a time, niced, and it
         gives way the moment a show starts. True when a run started."""
         with self.lock:
-            if self.s["show"] or self._deskmux_busy or self._send.get("running"):
+            if self.s["show"] or self._deskmux_busy:                 # 2026-12-12: a send may run beside it (the camera files are held back from that send)
                 return False
             root = self._rec_root()
             if not root:
@@ -2901,8 +2911,8 @@ class App:
             except Exception as e:
                 self.log("deskmux_error", error=str(e)[:200]); return False
             with self.lock:
-                if self.s["show"] or self._deskmux_busy or self._send.get("running"):
-                    return False                                # a send may have started while the folder was being looked at
+                if self.s["show"] or self._deskmux_busy:
+                    return False
                 self._deskmux_busy = show
             def run(show=show, sent=sent, mix=mix):
                 try:
@@ -2972,11 +2982,10 @@ class App:
                 continue                                  # not started by the owner (Start syncing / Prioritize)
             if show in (self.s.get("send_hold") or []):
                 continue                                  # he stopped this send: only he starts it again
-            if self._deskmux_waits(show, root):
-                continue                                  # its camera file is about to get the desk's sound: send it after that
+            held = self._deskmux_held(show, root)            # 2026-12-12: only its camera files wait for the show mix; the rest goes at once
             extras = got.get(show, {})
             todo = [rel for rel, _ in autosend_mod.pending_files(os.path.join(root, show), extras, rec.get(show, {}), archive)
-                    if backoff.get((show, rel), (0, 0))[1] <= now]
+                    if rel not in held and backoff.get((show, rel), (0, 0))[1] <= now]
             if todo:
                 self.send_show(show, delete_after=archive, extras=extras, skip=autosend_mod.done_record(rec.get(show, {}), archive),
                                auto=True, archive=archive)
@@ -2998,8 +3007,6 @@ class App:
             show = show or (self._shows_on_drive() or [""])[0]
             if not show or show != os.path.basename(show) or show.startswith("."):
                 raise ValueError("pick one of the shows on the recording drive")
-            if self._deskmux_busy == show:
-                raise ValueError("this show's camera file is getting the show's sound: try again in a minute")
             folder = os.path.join(self._rec_root(), show)
             if not os.path.isdir(folder):
                 raise ValueError("that show is not on the recording drive")
@@ -3010,6 +3017,7 @@ class App:
             base, key = link.base, link.key
             # Clearing the Pi's copy needs a fresh token every time, so the helper must confirm the bytes now, not an old receipt.
             secret = hashlib.sha256(self.collector._secret + b"send" + (os.urandom(8) if delete_after else b"")).hexdigest()
+        held = self._deskmux_held(show, os.path.dirname(folder))     # the camera files that are still getting the show mix are left out of this send
         def progress(name, n, of):
             with self.lock:
                 self._send.update(file=name, n=n, of=of); self.changed.notify_all()
@@ -3017,7 +3025,7 @@ class App:
         def run():
             try:
                 r = sender_mod.send_show(folder, base, key, secret, delete_after=bool(delete_after), progress=progress, cancelled=stop_when,
-                                         extras=extras, skip=skip, _before_piece=self._piece_sent,
+                                         extras=extras, skip=skip, hold=held, _before_piece=self._piece_sent,
                                          between=(self._send_yield.is_set if auto else None),
                                          base_fn=lambda: getattr(link, "base", base), on_fail=getattr(link, "failover", None),
                                          on_file=lambda s: self.log("send_file", show=show, **s))      # 2026-12-12: MB/s and where the time went, per file       # 2026-12-12: the Mac's address is asked for on every call

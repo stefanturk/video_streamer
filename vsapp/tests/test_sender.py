@@ -180,6 +180,25 @@ class SenderTests(unittest.TestCase):
         self.assertGreater(front["body_s"], 0)                                                   # the helper said how long writing the pieces took
         self.assertEqual(sorted(by), sorted(r.stats))                                              # and the result keeps them too (by file)
 
+    def test_a_held_file_is_left_out_of_this_send_and_goes_in_the_next_with_the_manifest_naming_everything(self):
+        """2026-12-12: a camera file still getting its sound is held back; the audio and notes go at once, the camera file in a later send."""
+        r1 = self._send(hold={"The Band Video/Front.ts"})
+        self.assertEqual([], r1.failed)
+        folder = os.path.join(self.dest, "2026-11-21_The_Band")
+        self.assertEqual(set(), {n for n in os.listdir(folder) if n.endswith("Front.ts")})                 # not on the helper yet
+        self.assertEqual({"The Band Audio/Ch01.wav", "show.json"}, set(json.load(open(os.path.join(folder, "vs-manifest.json")))["files"].values()))
+        self.assertNotIn("The Band Video/Front.ts", r1.sent)
+        r2 = self._send(skip=r1.sent)
+        self.assertEqual([], r2.failed)
+        self.assertIn("The Band Video/Front.ts", r2.sent)
+        self.assertTrue(os.path.isfile(os.path.join(folder, "The_Band_Video__Front.ts")))                  # it arrived, filed by its own name
+        newest = json.load(open(os.path.join(folder, "vs-manifest_2.json")))                                 # the helper keeps the first note and files the new one beside it
+        self.assertEqual({"The Band Video/Front.ts", "The Band Audio/Ch01.wav", "show.json"}, set(newest["files"].values()))
+
+    def test_a_held_file_is_never_deleted_from_the_pi_by_a_send_that_did_not_send_it(self):
+        self._send(hold={"The Band Video/Front.ts"}, delete_after=True)
+        self.assertTrue(os.path.exists(os.path.join(self.show, "The Band Video", "Front.ts")))
+
     def test_a_file_that_is_skipped_has_no_speed_line(self):
         first = self._send()
         got = []

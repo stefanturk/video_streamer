@@ -10,6 +10,7 @@ import json
 import unittest
 
 from vsapp import autosend as autosend_mod
+from vsapp import sender as sender_mod
 from vsapp import setnames
 from vsapp.app import App, DEFAULTS
 from vsapp.registry import Registry
@@ -5254,11 +5255,14 @@ class DeskMuxWiringTests(unittest.TestCase):
         self.assertTrue(self.app.deskmux_tick()); self.wait()
         self.assertEqual([(9, 10)], self.mixes)
 
-    def test_nothing_is_processed_during_a_show_or_while_sending_or_with_no_drive(self):
+    def test_nothing_is_processed_during_a_show_or_with_no_drive_but_a_running_send_does_not_hold_it_up(self):
         self.app.s["show"] = True; self.assertFalse(self.app.deskmux_tick())
-        self.app.s["show"] = False; self.app._send["running"] = True; self.assertFalse(self.app.deskmux_tick())
-        self.app._send["running"] = False; self.app.engine.recorder = type("R", (), {"root": ""})(); self.assertFalse(self.app.deskmux_tick())
+        self.app.s["show"] = False; self.app.engine.recorder = type("R", (), {"root": ""})(); self.assertFalse(self.app.deskmux_tick())
         self.assertEqual([], self.ran)
+        self.app.engine.recorder = type("R", (), {"root": self.rec})()
+        self.app._send["running"] = True                                          # 2026-12-12: the audio files are going; the cameras' sound is made beside them
+        self.assertTrue(self.app.deskmux_tick()); self.wait()
+        self.assertEqual(1, len(self.ran))
 
     def test_a_show_with_nothing_pending_is_left_alone(self):
         self.pending = []
@@ -5269,20 +5273,65 @@ class DeskMuxWiringTests(unittest.TestCase):
         self.app.deskmux_tick(); self.wait()
         self.assertEqual({"usb.ts"}, self.ran[0][1])
 
-    def test_only_one_run_at_a_time_and_a_manual_send_of_that_show_waits(self):
+    def test_only_one_run_at_a_time(self):
         self.gate.clear()
         self.assertTrue(self.app.deskmux_tick())
         self.assertFalse(self.app.deskmux_tick())
-        self.app.targets["mac"] = type("L", (), {"base": "http://x", "key": "k", "ready": lambda s: True, "info": {}})()
-        with self.assertRaises(ValueError): self.app.send_show(self.SET)
         self.gate.set(); self.wait()
 
-    def test_auto_send_leaves_a_show_alone_while_its_camera_file_waits_for_sound(self):
+    def test_the_camera_file_is_held_back_from_a_send_while_it_gets_its_sound_and_the_rest_goes_at_once(self):
+        """2026-12-12: the sound of the cameras took 25-40 s and the 28 audio and note files waited for it. Only the camera file waits."""
+        self.app.targets["mac"] = type("L", (), {"base": "http://x", "key": "k", "ready": lambda s: True, "info": {}})()
+        folder = os.path.join(self.rec, self.SET)
+        for n in ("usb.ts", "notes.txt"):
+            with open(os.path.join(folder, n), "wb") as fh: fh.write(b"x" * 10)
+        self.pending = [(os.path.join(folder, "usb.ts"), "usb.mp4", "7", "8")]
+        got = {}
+        real = sender_mod.send_show
+        def fake(show_dir, base, key, secret, **kw):
+            got.update(kw); return sender_mod.Result()
+        sender_mod.send_show = fake; self.addCleanup(setattr, sender_mod, "send_show", real)
+        self.assertTrue(self.app.send_show(self.SET) is not None)
+        for _ in range(100):
+            if got: break
+            time.sleep(0.02)
+        self.assertEqual({"usb.ts"}, got["hold"])                                  # only the camera file is held; notes.txt is not
+
+    def test_auto_send_waits_when_only_the_camera_file_is_left_and_sends_it_once_the_sound_is_in(self):
         self.app.targets["mac"] = type("L", (), {"base": "http://x", "key": "k", "ready": lambda s: True, "info": {}})()
         self.app.s["auto_copy"] = True
-        with open(os.path.join(self.rec, self.SET, "usb.ts"), "wb") as fh: fh.write(b"x" * 10)
+        folder = os.path.join(self.rec, self.SET)
+        with open(os.path.join(folder, "usb.ts"), "wb") as fh: fh.write(b"x" * 10)
+        self.pending = [(os.path.join(folder, "usb.ts"), "usb.mp4", "7", "8")]
+        real = autosend_mod.pending_files
+        autosend_mod.pending_files = lambda *a, **k: [("usb.ts", 10)]            # the camera file is all that is left to send
+        self.addCleanup(setattr, autosend_mod, "pending_files", real)
         started = []
         self.app.send_show = lambda *a, **k: started.append(a) or {}
         self.assertFalse(self.app.auto_send_tick()); self.assertEqual([], started)
         self.pending = []                                                       # the sound is in: now it may go
+        self.assertTrue(self.app.auto_send_tick()); self.assertEqual(1, len(started))
+
+    def test_while_the_sound_is_being_made_the_half_done_camera_file_is_still_held_even_though_pending_no_longer_lists_it(self):
+        """pending() skips a file whose .mp4.part exists, so the run in progress must hold it: a camera file never goes out before its own check."""
+        folder = os.path.join(self.rec, self.SET)
+        with open(os.path.join(folder, "usb.ts"), "wb") as fh: fh.write(b"x" * 10)
+        with open(os.path.join(folder, "manifest.json"), "w") as fh:
+            json.dump({"sources": {"usb": {"file": "usb.ts", "pieces": ["usb.ts"], "first": (autosend_mod.show_start(self.SET) or 0) + 1.0}}}, fh)
+        self.pending = []                                                       # a half-made .mp4.part: pending() no longer lists it
+        self.assertEqual(set(), self.app._deskmux_held(self.SET, self.rec))
+        self.app._deskmux_busy = self.SET
+        self.assertEqual({"usb.ts"}, self.app._deskmux_held(self.SET, self.rec))
+        self.app._deskmux_skip.add((os.path.join(folder, "usb.ts"), 10))        # it failed: it is sent as it is
+        self.assertEqual(set(), self.app._deskmux_held(self.SET, self.rec))
+
+    def test_the_audio_and_notes_of_a_show_are_sent_at_once_while_its_camera_file_waits_for_sound(self):
+        self.app.targets["mac"] = type("L", (), {"base": "http://x", "key": "k", "ready": lambda s: True, "info": {}})()
+        self.app.s["auto_copy"] = True
+        folder = os.path.join(self.rec, self.SET)
+        for n in ("usb.ts", "Ch11.wav"):
+            with open(os.path.join(folder, n), "wb") as fh: fh.write(b"x" * 10)
+        self.pending = [(os.path.join(folder, "usb.ts"), "usb.mp4", "7", "8")]
+        started = []
+        self.app.send_show = lambda *a, **k: started.append(a) or {}
         self.assertTrue(self.app.auto_send_tick()); self.assertEqual(1, len(started))

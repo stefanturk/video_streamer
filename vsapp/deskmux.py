@@ -10,6 +10,7 @@ import json
 import os
 import re
 import shutil
+import signal
 import subprocess
 import threading
 import time
@@ -86,6 +87,9 @@ def camera_offset(show_dir: str, name: str) -> Optional[float]:
     return None
 
 
+MIX_PART = ".deskmux-mix.part"       # the shared mix while it is being made: never sent (a .part), removed at the end of a run and by clean_stale
+
+
 def clean_stale(show_dir: str) -> int:
     """A `<name>.mp4.part` left by a power cut or a restart in the middle of a run: removed (call only when no run is going). Returns how many."""
     n = 0
@@ -94,7 +98,7 @@ def clean_stale(show_dir: str) -> int:
     except OSError:
         return 0
     for f in names:
-        if f.endswith(".mp4.part") and not f.startswith("."):
+        if (f.endswith(".mp4.part") and not f.startswith(".")) or f == MIX_PART:       # (the shared mix of a run that a power cut stopped)
             try:
                 os.remove(os.path.join(show_dir, f)); n += 1
             except OSError:
@@ -142,21 +146,50 @@ def pending(show_dir: str, sent: Optional[set] = None, ffprobe: str = "ffprobe",
     return out
 
 
-def scan_ts(ts: str, ffprobe: str = "ffprobe") -> Optional[dict]:
-    """ONE read of the .ts (2026-12-12; it was three: sound probe, packet count, leading non-key count): {"audio": bool, "packets": pictures
-    the .mp4 will hold, "lead": pictures before the first keyframe}. None when ffprobe could not run: "cannot tell" is never "fine"."""
-    out = _probe([ffprobe, "-v", "error", "-show_entries", "stream=index,codec_type:packet=stream_index,flags", "-of", "json", ts], 900)
+def _run_lines(args: List[str], stop: Callable[[], bool], on_line: Callable[[str], None]) -> Optional[bool]:
+    """Run a tool (at the low priority) and hand each output line to `on_line` as it comes, so nothing is held in memory. Killed the moment
+    `stop()` is true. True when it ran to the end and succeeded, None when it was stopped, False when it failed."""
     try:
-        d = json.loads(out or "")
-        streams = d.get("streams") or []
-        vid = next((s["index"] for s in streams if s.get("codec_type") == "video"), None)
-        if vid is None:
-            return None
-        flags = [str(p.get("flags", "")) for p in d.get("packets") or [] if p.get("stream_index") == vid]
-        lead = next((i for i, f in enumerate(flags) if "K" in f), 0)
-        return {"audio": any(s.get("codec_type") == "audio" for s in streams), "packets": len(flags) - lead, "lead": lead}
-    except (ValueError, KeyError, TypeError, AttributeError):
+        p = subprocess.Popen(_low() + args, stdout=subprocess.PIPE, stderr=subprocess.DEVNULL, start_new_session=(os.name == "posix"))
+    except OSError:
+        return False
+    killed = threading.Event()
+
+    def watch():
+        while p.poll() is None:
+            if stop():
+                killed.set()
+                try:
+                    os.killpg(p.pid, signal.SIGKILL) if os.name == "posix" else p.kill()      # the tool and anything it started
+                except (OSError, ProcessLookupError):
+                    p.kill()
+                return
+            time.sleep(0.25)
+    threading.Thread(target=watch, daemon=True, name="deskmux-watch").start()
+    try:
+        for raw in p.stdout:
+            on_line(raw.decode("utf-8", "replace").strip())
+    finally:
+        p.stdout.close(); p.wait()
+    return None if killed.is_set() else p.returncode == 0
+
+
+def scan_ts(ts: str, ffprobe: str = "ffprobe", stop: Callable[[], bool] = lambda: False) -> Optional[dict]:
+    """One streamed read of the .ts (2026-12-12; it was three): {"audio": bool, "packets": pictures the .mp4 will hold, "lead": pictures before
+    the first keyframe}. The flags are read line by line (a 2 h 4K show is about 200,000 of them, never held in memory) and the tool is killed
+    the moment a show starts. None when it could not run or was stopped: "cannot tell" is never "fine"."""
+    audio = has_audio(ts, ffprobe)                           # one quick look at the streams (True also when that cannot be told)
+    n, lead = [0], [None]
+
+    def on_line(line: str):
+        if lead[0] is None and "K" in line:
+            lead[0] = n[0]
+        n[0] += 1
+    ok = _run_lines([ffprobe, "-v", "error", "-select_streams", "v:0", "-show_entries", "packet=flags", "-of", "csv=p=0", ts], stop, on_line)
+    if not ok or not n[0]:
         return None
+    lead_n = lead[0] or 0
+    return {"audio": audio, "packets": n[0] - lead_n, "lead": lead_n}
 
 
 def check_mp4(path: str, ffprobe: str = "ffprobe") -> Optional[dict]:
@@ -211,7 +244,7 @@ def mux(ts: str, mp4: str, wav7: str, wav8: str, offset: float = 0.0, ffmpeg: st
         now = time.monotonic(); tm[key] = round(tm.get(key, 0.0) + now - t_, 2); t_ = now
     # the .ts is final: read it ONCE on another thread while ffmpeg builds the .mp4 (sound present? pictures, keyframes)
     scanned: dict = {}
-    scanner = threading.Thread(target=lambda: scanned.update(r=(scan or (lambda: scan_ts(ts, ffprobe)))()), daemon=True, name="deskmux-scan")
+    scanner = threading.Thread(target=lambda: scanned.update(r=(scan or (lambda: scan_ts(ts, ffprobe, stop)))()), daemon=True, name="deskmux-scan")
     scanner.start()
     if mix and offset >= 0:                                  # the shared mix: copy it in, trimmed to this camera's start (exact to a millisecond)
         cmd = (_low() if nice else []) + [ffmpeg, "-v", "error", "-y", "-fflags", "+genpts", "-i", ts] + (["-ss", f"{offset:.3f}"] if offset > 0 else []) + [
@@ -243,7 +276,11 @@ def mux(ts: str, mp4: str, wav7: str, wav8: str, offset: float = 0.0, ffmpeg: st
                 p.kill(); p.communicate()
                 return drop("stopped: a show started")
     lap("ffmpeg_s")
-    scanner.join()
+    while scanner.is_alive():                                # the read of the .ts is killed by stop() itself; this only waits for it to end
+        scanner.join(0.5)
+        if stop():
+            scanner.join(5.0)
+            return drop("stopped: a show started")
     lap("count_ts_s")                                        # what was left of the .ts read when ffmpeg was done
     s0 = scanned.get("r")
     if s0 is None:
@@ -297,7 +334,7 @@ def process(show_dir: str, sent: Optional[set] = None, ffmpeg: str = "ffmpeg", f
     scans: dict = {}
     for j in jobs:
         box: dict = {}
-        th = threading.Thread(target=lambda b=box, f=j[0]: b.update(r=scan_ts(f, ffprobe)), daemon=True, name="deskmux-scan")
+        th = threading.Thread(target=lambda b=box, f=j[0]: b.update(r=scan_ts(f, ffprobe, stop)), daemon=True, name="deskmux-scan")
         th.start(); scans[j[0]] = (th, box)
     mixes: dict = {}                                       # (wav7, wav8) -> shared mix file ("" when there is none or it failed)
     t_mix = time.monotonic()
@@ -305,7 +342,7 @@ def process(show_dir: str, sent: Optional[set] = None, ffmpeg: str = "ffmpeg", f
         if off >= 0 and (w7, w8) not in mixes:
             if stop():
                 break
-            dst = os.path.join(show_dir, ".deskmux-mix.part")
+            dst = os.path.join(show_dir, MIX_PART)
             why = encode_mix(w7, w8, dst, ffmpeg, stop)
             mixes[(w7, w8)] = "" if why else dst
             if why:

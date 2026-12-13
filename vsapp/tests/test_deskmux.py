@@ -233,27 +233,68 @@ class DeskMuxTests(unittest.TestCase):
         deskmux.encode_mix = spy; self.addCleanup(setattr, deskmux, "encode_mix", real)
         self.assertEqual(2, deskmux.process(self.show))
         self.assertEqual(1, len(encodes))                                                # one encode for both
-        self.assertAlmostEqual(3.0, self.first_loud_s(os.path.join(self.show, "usb.mp4")), delta=0.05)
-        self.assertAlmostEqual(1.7, self.first_loud_s(os.path.join(self.show, "usb2.mp4")), delta=0.05)    # 3.0 - 1.3: cut by how late it started
+        self.assertAlmostEqual(3.0, self.first_loud_s(os.path.join(self.show, "usb.mp4")), delta=0.005)
+        self.assertAlmostEqual(1.7, self.first_loud_s(os.path.join(self.show, "usb2.mp4")), delta=0.005)    # 3.0 - 1.3: cut by how late it started
         self.assertEqual([], [f for f in os.listdir(self.show) if f.startswith(".deskmux") or f.endswith(".part")])   # the shared file is gone
 
     def test_a_camera_that_began_before_the_show_still_gets_its_own_delayed_sound(self):
         self.wavs(click7=1.0, click8=1.0); self.manifest(-0.8)
         self.assertEqual(1, deskmux.process(self.show))
-        self.assertAlmostEqual(1.8, self.first_loud_s(os.path.join(self.show, "usb.mp4")), delta=0.05)
+        self.assertAlmostEqual(1.8, self.first_loud_s(os.path.join(self.show, "usb.mp4")), delta=0.005)
 
     def test_a_shared_mix_that_fails_leaves_the_cameras_to_encode_their_own(self):
         self.wavs(click7=1.0, click8=1.0); self.manifest(0.0)
         real = deskmux.encode_mix
         deskmux.encode_mix = lambda *a, **k: "ffmpeg refused the mix: test"; self.addCleanup(setattr, deskmux, "encode_mix", real)
         self.assertEqual(1, deskmux.process(self.show))
-        self.assertAlmostEqual(1.0, self.first_loud_s(os.path.join(self.show, "usb.mp4")), delta=0.05)
+        self.assertAlmostEqual(1.0, self.first_loud_s(os.path.join(self.show, "usb.mp4")), delta=0.005)
 
     def test_the_ts_is_read_once_for_its_checks_and_a_sound_track_or_unreadable_file_is_never_replaced(self):
         s = deskmux.scan_ts(self.ts)
         self.assertEqual({"audio": False, "packets": 120, "lead": 0}, s)
         self.assertIsNone(deskmux.scan_ts(self.ts, ffprobe="/nonexistent/ffprobe"))
         self.assertIsNone(deskmux.check_mp4(self.ts + ".missing"))
+
+    def test_a_show_starting_kills_the_read_of_a_camera_file_at_once(self):
+        """2026-12-12 review: the read of a 4K .ts ran on to its end after a show started, at the disk's expense."""
+        import time, threading
+        fake = os.path.join(self.d, "slow_ffprobe")
+        with open(fake, "w") as fh:
+            fh.write('#!/bin/sh\ncase "$*" in *"select_streams a"*) exit 0;; esac\necho K_\nsleep 60\n')
+        os.chmod(fake, 0o755)
+        flag = threading.Event(); t0 = time.monotonic()
+        threading.Timer(0.6, flag.set).start()
+        r = deskmux.scan_ts(self.ts, ffprobe=fake, stop=flag.is_set)
+        self.assertIsNone(r); self.assertLess(time.monotonic() - t0, 5.0)
+        out = subprocess.run(["pgrep", "-f", fake], capture_output=True, text=True).stdout.strip()
+        self.assertEqual("", out)                                                       # no probe left running
+
+    def test_stopping_during_the_mux_leaves_the_ts_alone_and_returns_promptly(self):
+        import time, threading
+        self.wavs(); self.manifest(0.0)
+        flag = threading.Event(); flag.set()
+        t0 = time.monotonic()
+        self.assertEqual(0, deskmux.process(self.show, stop=flag.is_set))
+        self.assertLess(time.monotonic() - t0, 5.0); self.assertTrue(os.path.exists(self.ts))
+        self.assertEqual([], [f for f in os.listdir(self.show) if f.endswith(".part") or f.startswith(".deskmux")])
+
+    def test_a_shared_mix_left_by_a_power_cut_is_cleared_with_the_other_stale_files(self):
+        open(os.path.join(self.show, deskmux.MIX_PART), "wb").write(b"x" * 50)
+        open(os.path.join(self.show, "usb.mp4.part"), "wb").write(b"x" * 50)
+        self.assertEqual(2, deskmux.clean_stale(self.show))
+        self.assertEqual([], [f for f in os.listdir(self.show) if f.endswith(".part")])
+
+    def test_the_pictures_are_counted_line_by_line_and_a_leading_non_key_run_is_left_out(self):
+        s = deskmux.scan_ts(self.ts)                                                    # a normal clip starts on a keyframe
+        self.assertEqual(0, s["lead"])
+        lines = []
+        real = deskmux._run_lines
+        def fake(args, stop, on_line):
+            for l in ["__", "__", "K_", "__", "K_"]: on_line(l)                          # starts mid-group: 2 pictures before the first keyframe
+            return True
+        deskmux._run_lines = fake; self.addCleanup(setattr, deskmux, "_run_lines", real)
+        s = deskmux.scan_ts(self.ts)
+        self.assertEqual({"audio": False, "packets": 3, "lead": 2}, s)
 
 
 if __name__ == "__main__":

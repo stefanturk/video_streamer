@@ -85,6 +85,47 @@ class AppTests(unittest.TestCase):
             self.assertIn(self.eng.current, ("a", "b"), mode)                         # a camera came up
             self.assertFalse(self.app.state()["director"]["logo"])
 
+    def test_leaving_off_air_always_goes_to_the_first_camera_whatever_the_backdrop_setting_or_the_room(self):
+        """2026-12-12: the rule is unconditional, like Off Air always bringing the logo up. The default is the first camera in the iPad's tile order."""
+        self.eng.live = ["logo", "a", "b"]
+        self.app.report(rep("a"), "1.2.3.4"); self.app.report(rep("b"), "1.2.3.4")
+        self.app.s["angles"]["b"]["order"] = -1                                     # b is the first tile
+        for control in ("auto", "manual"):
+          self.app.set_control(control)
+          for auto in (True, False):
+            for silent in (True, False):
+                for mode in ("stream", "record", "recordonly"):
+                    for tapped in (False, True):
+                        with self.subTest(control=control, auto_backdrop=auto, quiet=silent, mode=mode, logo_tapped=tapped):
+                            self.app.set_mode("logo"); self.eng.current = "logo"; self.app._decision = None
+                            self.app.set_auto_backdrop(auto) if hasattr(self.app, "set_auto_backdrop") else self.app.director.set_auto_backdrop(auto)
+                            self.app._silent = silent
+                            if tapped:
+                                self.app.director.tap("logo"); self._tick(1)           # the logo was tapped while Off Air
+                            self.app.set_mode(mode)
+                            if mode == "recordonly":
+                                self._tick(3)                                           # nothing streams: only the rule about the logo is checked below
+                                continue
+                            self._tick(3)
+                            self.assertEqual("b", self.eng.current)
+                            self.assertFalse(self.app.state()["director"]["logo"])
+
+    def test_the_first_camera_is_not_streaming_yet_so_the_first_live_one_goes_up_and_the_program_says_so(self):
+        self.eng.live = ["logo", "a", "b"]
+        self.app.report(rep("a"), "1.2.3.4"); self.app.report(rep("b"), "1.2.3.4")
+        self.app.s["angles"]["a"]["order"] = -1; self.app.s["angles"]["a"]["name"] = "Front"; self.app.s["angles"]["b"]["name"] = "Side"
+        self.app._silent = False
+        self.t[0] += 600                                                             # a has not been heard from for a long time
+        self.app.set_mode("stream")
+        for _ in range(3):                                                           # only b is in contact
+            self.t[0] += 1; self.app.report(rep("b"), "1.2.3.4"); self.app._decide()
+        self.assertEqual("b", self.eng.current)
+        n = self.app.state()["program_note"]
+        self.assertEqual("default_down", n["why"]); self.assertIn("Front", n["text"]); self.assertIn("Side", n["text"])
+        for _ in range(3):                                                           # Front comes up: the note goes away
+            self.t[0] += 1; self.app.report(rep("a"), "1.2.3.4"); self.app.report(rep("b"), "1.2.3.4"); self.app._decide()
+        self.assertEqual("", self.app.state()["program_note"]["why"])
+
     def test_after_the_grace_the_quiet_brings_the_logo_back_as_ever_and_the_window_says_when(self):
         self._on_air_setup(True)
         self.app.set_mode("stream"); self._tick(2)
@@ -105,7 +146,20 @@ class AppTests(unittest.TestCase):
         for aid in list(app2.s["angles"]): app2.s["angles"][aid]["enabled"] = False   # kept out of the stream
         self.app._silent = False; self._tick(3); self.eng.current = "logo"
         n = self.app.state()["program_note"]
-        self.assertEqual("no_camera", n["why"]); self.assertIn("no camera", n["text"])
+        self.assertEqual("no_camera", n["why"]); self.assertIn("no camera has a picture", n["text"])
+
+    def test_a_phone_in_contact_that_sends_no_picture_is_named_not_a_vague_wait(self):
+        """2026-12-12: a phone that kept reporting but never streamed was asked for every 16 s while the logo held; the note said "waiting for the first picture"."""
+        self.eng.live = ["logo"]                                                        # nothing is arriving from it
+        self.app.report(rep("a", streaming=False, stream_ok=False), "1.2.3.4"); self.app.s["angles"]["a"]["name"] = "Pixel 7a"
+        self.app._silent = False
+        self.app.set_mode("stream"); self._tick(1)
+        for _ in range(8):
+            self.t[0] += 1; self.app.report(rep("a", streaming=False, stream_ok=False), "1.2.3.4"); self.app._decide()
+        self.eng.current = "logo"
+        n = self.app.state()["program_note"]
+        self.assertEqual("no_picture", n["why"]); self.assertIn("Pixel 7a", n["text"]); self.assertIn("no picture", n["text"])
+        self.eng.live = ["logo", "a"]; self.assertEqual("waiting", self.app.state()["program_note"]["why"])    # the picture is there: just the cut to come
 
     def test_off_air_has_no_program_note(self):
         self._on_air_setup(True)
@@ -1196,6 +1250,17 @@ class AppTests(unittest.TestCase):
         link.info["rx_idle_s"] = 47.0
         self._look(0, 1000); a = self._look(25, 1000)
         self.assertEqual("waiting_for_sender", a["why_code"]); self.assertIn("VS_1.mp4", a["why"]); self.assertIn("47 s", a["why"])
+
+    def test_a_file_announced_by_a_phone_that_left_long_ago_is_not_a_copy_in_progress_that_stalls(self):
+        """2026-12-12: a phone's file announced at the Mac (0 of 265 MB, nothing since the last show) kept the whole copy "trying" and "stalled" for hours."""
+        link = self._watch_setup()
+        link.info["rx_idle_s"] = 5000.0                                               # nothing has arrived for over an hour
+        self.app.registry.forget("a")                                                 # and the phone has left
+        self._look(0, 1000); a = self._look(60, 1000)
+        self.assertNotEqual("stalled", a["state"]); self.assertFalse(a["stalled"])
+        link.info["rx_idle_s"] = 30.0                                                 # the same file with bytes coming a moment ago: a copy under way
+        self._look(0, 1000); a = self._look(25, 1000)
+        self.assertTrue(a["stalled"])
 
     def test_a_file_waiting_out_its_retry_counts_down_and_retry_now_clears_it(self):
         self._watch_setup()

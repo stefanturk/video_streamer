@@ -1294,6 +1294,7 @@ class App:
             raise ValueError("bad mode")
         if mode != "logo" and self._mode() == "logo":
             self.director.unpin_logo()                # Off Air to Stream or Record: a camera comes up, in manual mode too
+            self._opened_at = self.now()              # 2026-12-12: for the program's note about the default camera
         if mode in ("record", "recordonly"):
             with self.lock:
                 # "recordonly" (2026-12-02): the whole show records, nothing is streamed. The mode string phones hear stays "record".
@@ -2213,7 +2214,9 @@ class App:
         # --- the copy watchdog (2026-12-12): what really lands, not what was hoped ---------------------------------------------
         info = (getattr(link, "info", None) or {}) if link is not None else {}
         retry_in = self._retry_in_s()
-        trying = bool(sd.get("running")) or bool(info.get("active")) or any(x["state"] == "copying" for x in ph)
+        idle_ok = info.get("rx_idle_s")                                  # a file announced at the Mac that has had no byte for 10 min is a phone that left, not a copy under way
+        announced = bool(info.get("active")) and (not isinstance(idle_ok, (int, float)) or idle_ok < self.ANNOUNCED_IDLE_S)
+        trying = bool(sd.get("running")) or announced or any(x["state"] == "copying" for x in ph)
         wanted = bool(n) and not self.collector.paused and not self.s["show"] and (trying or retry_in is not None)
         if wanted and not self._watch_wanted:
             self._meter.reset()                                  # a copy begins: the quiet time counts from now
@@ -4756,19 +4759,41 @@ class App:
                     "airtime": {k: round(v, 1) for k, v in self._airtime.items()}, "keep_recordings": self.s["keep_recordings"], "copy_paused": bool(self.s.get("copy_paused")), "auto_copy": bool(self.s.get("auto_copy")), "pin_set": self.pin_is_set(), "pi_record": self._pi_record_state(), "drives": self.drives_view(), "needs": self.needs_view(), "sending": self.send_view(), "storage": self._storage_badge(), "mac": (self.mac.public() if self.mac and hasattr(self.mac, "public") else None), "targets": self.targets_view(), "target": self.s.get("target") if self.s.get("target") in self.targets else next((k for k, v in self.targets.items() if v is self.mac), ""), "webrtc": "webrtc" in (getattr(self.engine, "sinks", None) or {}),
                     "director": self.director.status(), "why": list(getattr(self, "_why_recent", [])), "photo_every": self._photo_every({}), "smart_ok": self.picker is not None and bool(levels)}
 
+    OPENING_NOTE_S = 30.0
+    ANNOUNCED_IDLE_S = 600.0
+
+    def _default_angle(self) -> Optional[str]:
+        """The camera a show opens on after Off Air (2026-12-12): the first of our own cameras in the iPad's tile order (no setting: reorder
+        the tiles to choose). If it is not streaming yet, the director takes the first one that is, and the program says so."""
+        for aid, a in sorted(self.s["angles"].items(), key=lambda kv: kv[1].get("order", 0)):
+            if a.get("enabled", True) and not a.get("guest") and not a.get("screen"):
+                return aid
+        return None
+
     def _program_note(self, st: dict) -> dict:
         """Why the control room's program shows the logo while the show is on air (2026-12-12): "quiet" (Auto backdrop: the room is quiet),
         "pinned" (the logo was tapped), "no_camera" (no camera may be live: kept out, only recording, or not connected), or "" (not on the
         logo, or between shows). The window used to say only "logo"."""
+        if self._streaming() and st.get("current") not in (None, LOGO):
+            first = self._default_angle()
+            opened = getattr(self, "_opened_at", None)
+            if first and opened is not None and self.now() - opened < self.OPENING_NOTE_S and st.get("current") != first and first not in self._available():
+                return {"why": "default_down", "text": f"on air: {self._name_of(st['current'])} ({self._name_of(first)} is not streaming yet)"}
+            return {"why": "", "text": ""}
         if not self._streaming() or st.get("current") != LOGO:
             return {"why": "", "text": ""}
         d = self.director
         if d.logo_pinned:
             return {"why": "pinned", "text": "logo: tapped. Tap a camera to go back"}
-        if not self._available():
-            return {"why": "no_camera", "text": "logo: no camera is streaming (a camera that only records, or is not connected, cannot go on air)"}
+        avail = self._available()
+        if not avail:
+            return {"why": "no_camera", "text": "logo: no camera has a picture (none is connected and allowed on air; a camera that only records cannot go on air)"}
         if d.auto_logo and self._silent:
             return {"why": "quiet", "text": "logo: the room is quiet (Auto backdrop). A camera comes back with the music"}
+        live = set(st.get("live") or [])
+        if not any(aid in live for aid in avail):
+            names = ", ".join(self._name_of(a) or a for a in avail[:3])
+            return {"why": "no_picture", "text": f"logo: {names} {'is' if len(avail) == 1 else 'are'} connected but no picture is arriving"}
         return {"why": "waiting", "text": "logo: waiting for the first camera picture"}
 
     def _tcp_probe_relay(self) -> bool:

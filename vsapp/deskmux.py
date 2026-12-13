@@ -11,7 +11,9 @@ import os
 import re
 import shutil
 import subprocess
+import threading
 import time
+from concurrent.futures import ThreadPoolExecutor
 from typing import Callable, List, Optional, Tuple
 
 from .autosend import show_start
@@ -22,11 +24,17 @@ USB_SOURCE = re.compile(r"usb\d*")  # the recorder's source names of the USB cam
 FRAME_SLACK = 2                    # pictures that may differ between the .ts and the .mp4 (as tools/mac_filer.remux)
 
 
+NICE = 10                          # 2026-12-12: was 19 + idle disk class (-c3): the two camera files took 27 s and 17 s, one after the other, for what an idle
+IONICE = ("-c2", "-n6")            # computer does in under a second. The work only ever runs between shows and stops at once when one starts, so it may
+WORKERS = 2                        # have a normal-ish share (the rig's own work is never lower than the lowest ordinary class), and the cameras go in parallel
+
+
 def _low() -> List[str]:
-    """Run beneath the live rig: lowest CPU priority and idle disk priority (a stalled drive broke the sound on 2026-11-29)."""
+    """Run beneath the live rig, but not starved: a low CPU priority and the lowest ordinary disk class (a stalled drive broke the sound
+    on 2026-11-29, when the work still ran during a show; it no longer can, it stops the moment a show starts)."""
     if os.name != "posix":
         return []
-    return ["nice", "-n", "19"] + (["ionice", "-c3"] if shutil.which("ionice") else [])
+    return ["nice", "-n", str(NICE)] + (["ionice", *IONICE] if shutil.which("ionice") else [])
 
 
 def _probe(args: List[str], timeout: float = 600) -> Optional[str]:
@@ -201,20 +209,37 @@ def process(show_dir: str, sent: Optional[set] = None, ffmpeg: str = "ffmpeg", f
             stop: Callable[[], bool] = lambda: False, skip: Optional[set] = None, mix: Tuple[int, ...] = MIX) -> int:
     """Give every sound-less camera file of this show its mixer sound. Returns how many became .mp4. `skip` (a set of (path, size)) remembers
     files that already failed this run, so a bad one is not tried again every few seconds."""
-    done = 0
+    jobs = []
     for ts, mp4, w7, w8, off in pending(show_dir, sent, ffprobe, skip, mix):
         key = (ts, os.path.getsize(ts))
         if stop():
             break
         if skip is not None and key in skip:
             continue
+        jobs.append((ts, mp4, w7, w8, off, key))
+    done = [0]
+    lock = threading.Lock()
+
+    def one(job):
+        ts, mp4, w7, w8, off, key = job
+        if stop():
+            return
         t0 = time.monotonic()
         why = mux(ts, mp4, w7, w8, off, ffmpeg, ffprobe, stop)
         if why:
             if skip is not None and not why.startswith("stopped"):
-                skip.add(key)
+                with lock:
+                    skip.add(key)
             log("deskmux_failed", file=os.path.basename(ts), why=why)
         else:
-            done += 1
+            with lock:
+                done[0] += 1
             log("deskmux_done", file=os.path.basename(mp4), seconds=round(time.monotonic() - t0, 1))
-    return done
+    workers = max(1, min(WORKERS, len(jobs)))
+    if workers == 1:
+        for j in jobs:
+            one(j)
+    else:                                              # 2026-12-12: the cameras' files are independent: both at once
+        with ThreadPoolExecutor(max_workers=workers, thread_name_prefix="deskmux-job") as pool:
+            list(pool.map(one, jobs))
+    return done[0]

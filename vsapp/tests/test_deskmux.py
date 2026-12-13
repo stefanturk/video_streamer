@@ -179,6 +179,35 @@ class DeskMuxTests(unittest.TestCase):
         deskmux.process(self.show)
         self.assertTrue(os.path.exists(self.ts)); self.assertFalse(os.path.exists(os.path.join(self.show, "usb.mp4")))
 
+    def test_two_cameras_are_given_their_sound_at_the_same_time(self):
+        import threading
+        ts2 = os.path.join(self.show, "usb2.ts"); shutil.copy(self.ts, ts2)
+        self.wavs()
+        with open(os.path.join(self.show, "manifest.json"), "w") as fh:
+            json.dump({"sources": {"usb": {"file": "usb.ts", "pieces": ["usb.ts"], "first": self.t0}, "usb2": {"file": "usb2.ts", "pieces": ["usb2.ts"], "first": self.t0}}}, fh)
+        inflight, peak, lock = [0], [0], threading.Lock()
+        real = deskmux.mux
+        def watched(*a, **k):
+            with lock:
+                inflight[0] += 1; peak[0] = max(peak[0], inflight[0])
+            try:
+                import time; time.sleep(0.3)
+                return real(*a, **k)
+            finally:
+                with lock:
+                    inflight[0] -= 1
+        deskmux.mux = watched; self.addCleanup(setattr, deskmux, "mux", real)
+        self.assertEqual(2, deskmux.process(self.show))
+        self.assertEqual(2, peak[0])                                                   # both ran together
+        self.assertTrue(os.path.isfile(os.path.join(self.show, "usb.mp4"))); self.assertTrue(os.path.isfile(os.path.join(self.show, "usb2.mp4")))
+
+    def test_it_runs_at_a_normal_ish_priority_between_shows_not_the_idle_class(self):
+        low = deskmux._low()
+        if os.name == "posix":
+            self.assertEqual(["nice", "-n", "10"], low[:3])
+            if shutil.which("ionice"):
+                self.assertNotIn("-c3", low); self.assertEqual(["ionice", "-c2", "-n6"], low[3:6])
+
 
 if __name__ == "__main__":
     unittest.main()

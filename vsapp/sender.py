@@ -19,6 +19,8 @@ import urllib.parse
 from dataclasses import dataclass, field
 from typing import Callable, Dict, List, Optional, Tuple
 
+PARALLEL = 4                    # small files sent at the same time (2026-12-13); big files are always one at a time
+SMALL_BYTES = 64 << 20          # a file up to this size is "small": its time is round trips, not bytes
 PIECE = 8 << 20                 # bytes per PUT, like the phones (the helper takes at most 256 MB)
 MANIFEST = "vs-manifest.json"
 SKIP_NAMES = {".DS_Store", ".fseventsd", ".Spotlight-V100", ".Trashes", "Thumbs.db"}
@@ -301,8 +303,9 @@ def send_show(show_dir: str, base: str, key: str, secret: str, delete_after: boo
               extras: Optional[Dict[str, str]] = None, skip: Optional[Dict[str, list]] = None, filing_wait_s: float = FILING_WAIT_S,
               between: Optional[Callable[[], bool]] = None, base_fn: Optional[Callable[[], str]] = None,
               on_fail: Optional[Callable[[], None]] = None, stall_s: Optional[float] = None,
-              on_file: Optional[Callable[[dict], None]] = None, hold: Optional[set] = None) -> Result:
-    """Send every finished file of a show folder, one file at a time. Files go to the helper under the show's folder name.
+              on_file: Optional[Callable[[dict], None]] = None, hold: Optional[set] = None,
+              small_bytes: int = SMALL_BYTES, parallel: int = PARALLEL) -> Result:
+    """Send every finished file of a show folder: small files `parallel` at a time, big ones one at a time. Files go to the helper under the show's folder name.
     `extras` {rel: path}: files that live elsewhere but belong to this show (its phones' 4K as "Phones/<phone>/<name>").
     `skip` {rel: [size, mtime]}: files already sent as they are now (a Result.sent from before) are not sent again.
     `hold` {rel}: files left out of THIS send (still being finished); a later send takes them."""
@@ -329,22 +332,34 @@ def send_show(show_dir: str, base: str, key: str, secret: str, delete_after: boo
     os.replace(manifest + ".tmp", manifest)
     order = [(n, rel) for n, rel in files.items()] + [(MANIFEST, MANIFEST)]
     ahead = HashAhead()
-    for idx, (name, rel) in enumerate(order, 1):
-        if cancelled() or (between is not None and between()):     # between files only: a file that has started is finished
-            res.cancelled = True
-            break
+    mu = threading.Lock()                                                      # guards `res`, `boot0` and the stop flag when workers run together
+    state = {"boot0": None, "stop": False}
+    pos = {name: i for i, (name, _) in enumerate(order)}
+
+    def one(idx: int, name: str, rel: str, start_next_hash: bool) -> None:
+        """One file, start to finish: hash, send, wait for the Mac to file it, ack, clear the Pi's copy if asked. Safe to run on several
+        threads at once (each file has its own token and the helper keeps a lock per token)."""
+        if state["stop"] or cancelled() or (between is not None and between()):     # between files only: a file that has started is finished
+            state["stop"] = True
+            with mu:
+                res.cancelled = True
+            return
         path = extras.get(rel) or os.path.join(show_dir, rel)
         try:
             st0 = os.stat(path)
             if rel != MANIFEST and skip and (skip.get(rel) or [None])[0] == st0.st_size and abs(skip[rel][1] - st0.st_mtime) < 1e-3:
-                res.sent[rel] = list(skip[rel]); continue                       # sent before, unchanged
+                with mu:
+                    res.sent[rel] = list(skip[rel])                             # sent before, unchanged
+                return
             size = os.path.getsize(path)
             if size <= 0:
-                res.failed.append((name, "empty file: nothing to send")); res.failed_rels.append(rel); continue
+                with mu:
+                    res.failed.append((name, "empty file: nothing to send")); res.failed_rels.append(rel)
+                return
             t_all = time.monotonic()
             sha = ahead.get(path)
             hash_s = time.monotonic() - t_all
-            if idx < len(order):                                       # the next file's hash is made while this one is sent
+            if start_next_hash and idx < len(order):                   # the next big file is hashed while this one is on the wire
                 nrel = order[idx][1]
                 ahead.start(extras.get(nrel) or os.path.join(show_dir, nrel))
             token = token_for(secret, show, rel, size, sha)
@@ -354,40 +369,49 @@ def send_show(show_dir: str, base: str, key: str, secret: str, delete_after: boo
             out = send_file(link, token, show, idx, name, path, size, sha, piece=piece, cancelled=cancelled, before_piece=_before_piece,
                             retries=retries, wait=wait, on_fail=on_fail, stats=fstats)
         except (SenderError, OSError) as e:
-            res.failed.append((name, str(e))); res.failed_rels.append(rel)
-            continue
+            with mu:
+                res.failed.append((name, str(e))); res.failed_rels.append(rel)
+            return
         if out == "cancelled":
-            res.cancelled = True
-            break
-        res.verified.append(name)
+            state["stop"] = True
+            with mu:
+                res.cancelled = True
+            return
         total_s = time.monotonic() - t_all
+        entry = None
         if fstats.get("pieces"):                                    # 2026-12-12: where the time went, so one cabled run says what the limit is
-            st_ = {"file": name, "size": size, "pieces": fstats["pieces"], "hash_s": round(hash_s, 3), "read_s": round(fstats.get("read_s", 0.0), 3),
-                   "send_s": round(fstats.get("send_s", 0.0), 3), "body_s": round(fstats.get("body_s", 0.0), 3),
-                   "verify_s": round(fstats.get("verify_s", 0.0), 3), "total_s": round(total_s, 3), "filed_s": 0.0, "mbps": round(size / max(total_s, 1e-6) / 1e6, 2)}
-            res.stats[name] = st_
+            entry = {"file": name, "size": size, "pieces": fstats["pieces"], "hash_s": round(hash_s, 3), "read_s": round(fstats.get("read_s", 0.0), 3),
+                     "send_s": round(fstats.get("send_s", 0.0), 3), "body_s": round(fstats.get("body_s", 0.0), 3),
+                     "verify_s": round(fstats.get("verify_s", 0.0), 3), "total_s": round(total_s, 3), "filed_s": 0.0, "mbps": round(size / max(total_s, 1e-6) / 1e6, 2)}
+        with mu:
+            res.verified.append(name)
+            if entry:
+                res.stats[name] = entry
         # Is THIS file on the archive (the 2TB) right now? Asked per file, after it is verified: the 2TB can be unplugged mid-send and the
         # Mac-disk helper take the same port within seconds (2026-11-24 review). A changed helper run (X-Boot) clears nothing more.
         on_archive, label = False, ""
         try:
             t_file = time.monotonic()
             st, hd = wait_filed(link, token, filing_wait_s, cancelled)
-            if name in res.stats:
-                res.stats[name]["filed_s"] = round(time.monotonic() - t_file, 3)
+            if entry:
+                entry["filed_s"] = round(time.monotonic() - t_file, 3)
             boot = hd.get("x-boot") or ""
-            if boot0 is None:
-                boot0 = boot
+            with mu:
+                if state["boot0"] is None:
+                    state["boot0"] = boot
+                boot0 = state["boot0"]
             on_archive = st == 200 and hd.get("x-state") == "verified" and hd.get("x-archive") == "1" and boot == boot0 and bool(boot)
             label = (hd.get("x-label") or "")[:40]
         except (OSError, http.client.HTTPException):
             on_archive = False
         try:
-            res.sent[rel] = [size, os.stat(path).st_mtime, on_archive, label]     # label: the drive that holds it ("2TB", "Mac disk")
+            with mu:
+                res.sent[rel] = [size, os.stat(path).st_mtime, on_archive, label]     # label: the drive that holds it ("2TB", "Mac disk")
         except OSError:
             pass
-        if on_file is not None and name in res.stats:
+        if on_file is not None and entry:
             try:
-                on_file(res.stats[name])                              # after the filing wait, so "filed_s" is in it
+                on_file(entry)                                        # after the filing wait, so "filed_s" is in it
             except Exception:
                 pass
         try:
@@ -397,7 +421,58 @@ def send_show(show_dir: str, base: str, key: str, secret: str, delete_after: boo
         if delete_after and rel not in (MANIFEST, SHOW_JSON) and on_archive:
             try:
                 if os.path.getsize(path) == size and _sha(path) == sha:        # unchanged since the verified copy was made
-                    os.remove(path); res.deleted.append(name)
+                    os.remove(path)
+                    with mu:
+                        res.deleted.append(name)
             except OSError:
                 pass
+
+    def size_of(rel: str) -> int:
+        try:
+            return os.path.getsize(extras.get(rel) or os.path.join(show_dir, rel))
+        except OSError:
+            return 0                                                           # a missing file is "small": its worker says why it failed
+    # 2026-12-13: show.json first (the Mac files nothing of a set without it), then every small file `parallel` at a time (what costs there
+    # is the round trips, not the bytes), then the big files one at a time in big pieces, then the manifest.
+    numbered = [(i, n, r) for i, (n, r) in enumerate(order, 1)]
+    first = [x for x in numbered if x[2] == SHOW_JSON]
+    last = [x for x in numbered if x[2] == MANIFEST]
+    rest = [x for x in numbered if x[2] not in (SHOW_JSON, MANIFEST)]
+    smalls = [x for x in rest if size_of(x[2]) <= small_bytes]
+    bigs = [x for x in rest if size_of(x[2]) > small_bytes]
+    if bigs:
+        ahead.start(extras.get(bigs[0][2]) or os.path.join(show_dir, bigs[0][2]))     # the first big file is read for its check while the small ones go
+    failure: list = []
+    try:
+        for x in first:
+            one(*x, False)
+        if smalls and not state["stop"]:
+            if parallel > 1 and len(smalls) > 1:
+                from concurrent.futures import ThreadPoolExecutor
+                with ThreadPoolExecutor(max_workers=parallel, thread_name_prefix="send-small", initializer=lower_priority) as pool:
+                    futs = [pool.submit(one, i, n, r, False) for i, n, r in smalls]
+                    for f in futs:
+                        try:
+                            f.result()
+                        except BaseException as e:                              # a worker's surprise: stop the rest, then say it
+                            state["stop"] = True
+                            failure.append(e)
+            else:
+                for x in smalls:
+                    one(*x, False)
+        for k, x in enumerate(bigs):
+            if state["stop"] or failure:
+                break
+            one(x[0], x[1], x[2], k + 1 < len(bigs))
+        if not state["stop"] and not failure:
+            for x in last:
+                one(*x, False)
+    finally:
+        with mu:                                                               # the lists read in the order planned, not the order files finished
+            res.verified.sort(key=lambda n: pos.get(n, 0))
+            res.deleted.sort(key=lambda n: pos.get(n, 0))
+            pairs = sorted(zip(res.failed, res.failed_rels), key=lambda p: pos.get(p[0][0], 0))
+            res.failed, res.failed_rels = [p[0] for p in pairs], [p[1] for p in pairs]
+    if failure:
+        raise failure[0]
     return res

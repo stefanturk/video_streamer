@@ -3,6 +3,8 @@ import json
 import os
 import sys
 import tempfile
+import threading
+import time
 import unittest
 
 sys.path.insert(0, os.path.join(os.path.dirname(__file__), "..", "..", "tools"))
@@ -263,7 +265,7 @@ class SenderTests(unittest.TestCase):
         def spy(path):
             calls.append((os.path.basename(path), threading.current_thread().name)); return real(path)
         sender._sha = spy; self.addCleanup(setattr, sender, "_sha", real)
-        r = self._send()
+        r = self._send(small_bytes=1)                                                 # these test files count as big: big files go one at a time
         self.assertEqual([], r.failed)
         names = [c[0] for c in calls]
         self.assertEqual(len(names), len(set(names)))                                 # every file hashed exactly once
@@ -331,6 +333,140 @@ class SenderTests(unittest.TestCase):
         r = self._send(delete_after=True, cancelled=stop)
         self.assertTrue(r.cancelled)
         self.assertTrue(os.path.exists(os.path.join(self.show, "The Band Video", "Front.ts")))
+
+
+class ParallelSmallFilesTests(unittest.TestCase):
+    """2026-12-13: small files go four at a time (a round trip each is what costs), big files stay one at a time in big pieces."""
+
+    def setUp(self):
+        self.root = tempfile.mkdtemp()
+        self.h = mh.Helper(os.path.join(self.root, "dest"), os.path.join(self.root, "state"), floor_gb=0.0, archive=True)
+        self.srv = mh.serve(self.h, 0, "127.0.0.1")
+        self.addCleanup(self.srv.shutdown)
+        self.base = "http://127.0.0.1:%d" % self.srv.server_address[1]
+        self.show = os.path.join(self.root, "pirecord", "2026-12-13 The Band")
+        os.makedirs(os.path.join(self.show, "Audio"))
+        with open(os.path.join(self.show, "show.json"), "w") as fh:
+            fh.write('{"band": "The Band"}')
+        for i in range(12):
+            with open(os.path.join(self.show, "Audio", "Ch%02d.wav" % i), "wb") as fh:
+                fh.write(os.urandom(50_000 + i))
+        for n in ("A.ts", "B.ts"):
+            with open(os.path.join(self.show, n), "wb") as fh:
+                fh.write(os.urandom(300_000))
+
+    def _watch(self):
+        """A before-piece hook that records the most files being sent at the same moment, and which sizes were in flight together."""
+        lock = threading.Lock()
+        st = {"now": {}, "max": 0, "together": set()}
+        def hook(path, got):
+            with lock:
+                st["now"][path] = os.path.getsize(path)
+                st["max"] = max(st["max"], len(st["now"]))
+                if len(st["now"]) > 1:
+                    st["together"].update(st["now"].values())
+            time.sleep(0.02)                                      # long enough for the other workers to be in their files too
+            with lock:
+                st["now"].pop(path, None)
+        return hook, st
+
+    def _send(self, **kw):
+        kw.setdefault("piece", 64 * 1024)
+        kw.setdefault("small_bytes", 100_000)
+        return sender.send_show(self.show, self.base, self.h.key, secret="s", **kw)
+
+    def test_small_files_are_sent_up_to_four_at_a_time_and_every_file_arrives_verified(self):
+        hook, st = self._watch()
+        r = self._send(_before_piece=hook)
+        self.assertEqual([], r.failed)
+        self.assertEqual(16, len(r.verified))                                    # 12 wavs + show.json + two big + the manifest
+        self.assertGreater(st["max"], 1)                                          # really at the same time
+        self.assertLessEqual(st["max"], sender.PARALLEL)
+        self.assertEqual(4, sender.PARALLEL)
+        folder = os.path.join(self.root, "dest", "2026-12-13_The_Band")
+        for n in range(12):
+            self.assertTrue(os.path.isfile(os.path.join(folder, "Audio__Ch%02d.wav" % n)))
+
+    def test_files_landing_at_the_same_time_are_each_filed_once_from_their_own_record(self):
+        """2026-12-13: with four files arriving together the Mac's filer found a file that had just landed but had no record yet, took it as
+        a stranger and filed it, so its real record never got 'filed' and the Pi waited the whole filing time for it."""
+        import mac_filer
+        root = os.path.join(self.root, "2TB"); os.makedirs(root)
+        self.h.filer = mac_filer.Filer(root, os.path.join(self.root, "state"))
+        real_probe, real_file_all = self.h.probe, self.h.filer.file_all
+        self.h.probe = lambda path: (time.sleep(0.15), real_probe(path))[1]            # the check after a file lands takes a moment
+        self.h.filer.file_all = lambda recs: (time.sleep(0.05), real_file_all(recs))[1]   # the filer is mid-pass when files land
+        self.h.start_filer()
+        from vsapp import showfile
+        j = showfile.build("2026-12-13 The Band", self.show, "The Band", "The Club", "The Band Shows", "2026-12-13 The Club", {}, {}, None, None)
+        for rel in ("A.ts", "B.ts") + tuple("Audio/Ch%02d.wav" % i for i in range(12)):
+            j["files"][rel] = {"to": "More/" + os.path.basename(rel), "kind": "extra"}           # a plain move each (no ffmpeg needed here)
+        showfile.write(self.show, j)
+        t0 = time.monotonic()
+        r = self._send(delete_after=True, filing_wait_s=15.0, small_bytes=10 ** 9)
+        self.assertEqual([], r.failed)
+        self.assertLess(time.monotonic() - t0, 12.0)                                 # nobody waited out the filing time
+        self.assertEqual([], os.listdir(os.path.join(self.show, "Audio")))             # every file was cleared in this pass
+        for rec in self.h.done.values():
+            self.assertTrue(rec.get("filed"), rec)
+        self.assertEqual(14, len([n for n in r.deleted]))
+
+    def test_a_big_file_is_never_sent_beside_another_file(self):
+        hook, st = self._watch()
+        self._send(_before_piece=hook)
+        self.assertNotIn(300_000, st["together"])                                 # the two big files were each alone on the wire
+
+    def test_the_result_lists_files_in_the_order_they_were_planned_not_the_order_they_finished(self):
+        r = self._send()
+        names = [n for n in r.verified if n.startswith("Audio__")]
+        self.assertEqual(sorted(names), names)
+        self.assertEqual("show.json", r.verified[0])                                # the set's own note still goes first
+        self.assertEqual("vs-manifest.json", r.verified[-1])                        # and the manifest last, after everything else
+
+    def test_with_parallel_one_it_is_the_old_one_at_a_time(self):
+        hook, st = self._watch()
+        self._send(_before_piece=hook, parallel=1)
+        self.assertEqual(1, st["max"])
+
+    def test_delete_after_clears_only_verified_files_even_when_sent_in_parallel(self):
+        r = self._send(delete_after=True)
+        self.assertEqual([], r.failed)
+        left = [n for n in os.listdir(os.path.join(self.show, "Audio"))]
+        self.assertEqual([], left)
+        self.assertTrue(os.path.exists(os.path.join(self.show, "show.json")))      # never cleared
+
+    def test_a_cancel_in_the_middle_stops_every_worker_and_deletes_nothing_unverified(self):
+        calls = {"n": 0}
+        lock = threading.Lock()
+        def stop():
+            with lock:
+                calls["n"] += 1
+                return calls["n"] > 8
+        r = self._send(cancelled=stop, delete_after=True)
+        self.assertTrue(r.cancelled)
+        for rel in ("A.ts", "B.ts"):
+            self.assertTrue(os.path.exists(os.path.join(self.show, rel)))           # the big ones never started
+        gone = set(r.deleted)
+        for i in range(12):
+            if not os.path.exists(os.path.join(self.show, "Audio", "Ch%02d.wav" % i)):
+                self.assertIn("Audio__Ch%02d.wav" % i, gone)                        # a file is gone only if it was verified and said so
+
+    def test_one_file_failing_does_not_stop_the_others(self):
+        os.remove(os.path.join(self.show, "Audio", "Ch03.wav"))
+        open(os.path.join(self.show, "Audio", "Ch03.wav"), "wb").close()            # empty: refused
+        r = self._send()
+        self.assertEqual(["Audio__Ch03.wav"], [n for n, _ in r.failed])
+        self.assertEqual(["Audio/Ch03.wav"], r.failed_rels)
+        self.assertEqual(15, len(r.verified))
+
+    def test_progress_and_per_file_stats_still_report_every_file(self):
+        seen, stats = [], []
+        lock = threading.Lock()
+        r = self._send(progress=lambda n, i, of: (lock.acquire(), seen.append((n, i, of)), lock.release()), on_file=stats.append)
+        self.assertEqual(16, len(seen))
+        self.assertEqual({16}, {of for _, _, of in seen})
+        self.assertEqual(list(range(1, 17)), sorted(i for _, i, _ in seen))                # each file keeps its own place in the plan
+        self.assertEqual(sorted(r.stats), sorted(s["file"] for s in stats))
 
 
 if __name__ == "__main__":

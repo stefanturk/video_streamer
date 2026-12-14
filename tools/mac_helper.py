@@ -228,6 +228,7 @@ class Helper:
         self.log_path = os.path.join(state_dir, "helper.log")
         self.filer = None                     # tools/mac_filer.Filer on the Mac (--file-into): each checked file goes to its final place
         self._file_kick = threading.Event()
+        self.landing = set()                  # paths of files that have just been renamed into place and have no record yet (the filer leaves them)
 
     # --- the filer (2026-11-25): only on the Mac ------------------------------------------------------------------------
     def start_filer(self):
@@ -265,6 +266,9 @@ class Helper:
                 p = os.path.abspath(os.path.join(folder, name))
                 if name.startswith(".") or p in known or not os.path.isfile(p):
                     continue
+                with self.lock:                                    # a file that landed after the list was made is not a stranger
+                    if p in self.landing or any(os.path.abspath(r.get("dest") or "") == p for r in self.done.values()):
+                        continue
                 recs["file:" + p] = {"pid": pid, "name": name, "dest": p, "size": os.path.getsize(p), "t": os.path.getmtime(p)}
         n = self.filer.file_all(recs)
         if getattr(self.filer, "mac_camera_dir", ""):
@@ -608,28 +612,36 @@ class Helper:
             self.log("hash mismatch", a["pid"], a["name"])
             return 422, "sha mismatch"
         folder = os.path.join(self.dest, a["pid"]); os.makedirs(folder, exist_ok=True)
-        final, n = os.path.join(folder, a["name"]), 1
+        final, n, landed = os.path.join(folder, a["name"]), 1, ""
         stem, ext = os.path.splitext(a["name"])
         while os.path.exists(final):
             if os.path.getsize(final) == a["size"] and self._sha_of(final) == sha:      # already here, identical: no second copy
                 os.remove(part); break
             n += 1; final = os.path.join(folder, f"{stem}_{n}{ext}")
         else:
+            landed = os.path.abspath(final)
+            with self.lock:
+                self.landing.add(landed)                                    # 2026-12-13: not a stranger to the filer while its record is being made
             os.rename(part, final)
-        _fsync_dir(folder); _fsync_dir(os.path.dirname(part))               # the new name is on the disk before anyone hears "verified"
-        probe = self.probe(final)
-        with self.lock:
-            self.verified[token] = {"pid": a["pid"], "id": a["id"], "name": a["name"], "size": a["size"], "sha": sha, "dest": final, "probe": probe, "t": self.now()}
-            self.done[token] = {"size": a["size"], "sha": sha, "t": self.now(), "dest": final, "pid": a["pid"], "name": a["name"]}
-            for t2, a2 in list(self.announced.items()):   # the same file announced under another token (an older try): it is here now
-                if t2 != token and (a2.get("pid"), a2.get("name"), a2.get("size")) == (a["pid"], a["name"], a["size"]) \
-                        and not (t2 in self.locks and self.locks[t2].locked()):
-                    self.announced.pop(t2, None); self.hashers.pop(t2, None)
-                    try:
-                        os.remove(self.part_path(t2))
-                    except OSError:
-                        pass
-            self.announced.pop(token, None); self._save()
+        try:
+            _fsync_dir(folder); _fsync_dir(os.path.dirname(part))               # the new name is on the disk before anyone hears "verified"
+            probe = self.probe(final)
+            with self.lock:
+                self.verified[token] = {"pid": a["pid"], "id": a["id"], "name": a["name"], "size": a["size"], "sha": sha, "dest": final, "probe": probe, "t": self.now()}
+                self.done[token] = {"size": a["size"], "sha": sha, "t": self.now(), "dest": final, "pid": a["pid"], "name": a["name"]}
+                for t2, a2 in list(self.announced.items()):   # the same file announced under another token (an older try): it is here now
+                    if t2 != token and (a2.get("pid"), a2.get("name"), a2.get("size")) == (a["pid"], a["name"], a["size"]) \
+                            and not (t2 in self.locks and self.locks[t2].locked()):
+                        self.announced.pop(t2, None); self.hashers.pop(t2, None)
+                        try:
+                            os.remove(self.part_path(t2))
+                        except OSError:
+                            pass
+                self.announced.pop(token, None); self._save()
+        finally:
+            if landed:
+                with self.lock:
+                    self.landing.discard(landed)
         self.log("verified", a["pid"], a["name"], sha[:12], probe)
         self._file_kick.set()
         return 200, "verified"

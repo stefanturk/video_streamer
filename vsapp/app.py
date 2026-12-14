@@ -20,6 +20,7 @@ from typing import Callable, Dict, List, Optional
 
 from . import assets as assets_mod
 from . import net
+from . import namecheck
 from . import filters as filters_mod
 from . import greenscreen as gs_mod
 from . import autosend as autosend_mod
@@ -305,6 +306,8 @@ class App:
         self._show_t1: Optional[float] = None
         self._cuts = 0
         self.tls_port = None                      # set by __main__ when the https film link runs
+        self.name_check = namecheck.NameCheck()   # does the network's own DNS know the guest name (asked in the background, kept ~30 s)
+        self._nn, self._nn_at = [], 0.0
         self.tls_note = ""                        # set when the guest page had to use its fallback port (shown in the health line)
         self.real_cert = None                     # a realcert.RealCert when the owner has a real certificate for a name (settings tls_real_*), else None
         self.whip_base = "http://127.0.0.1:8889"
@@ -4921,6 +4924,18 @@ class App:
         rc = self.real_cert
         return rc.name if rc is not None and rc.usable() else ""
 
+    def name_networks(self) -> list:
+        """The networks this machine is on, asked at most every 30 s (the health line asks often)."""
+        now = time.time()
+        if now - self._nn_at > namecheck.TTL_S:
+            self._nn, self._nn_at = net.networks(), now
+        return self._nn
+
+    def guest_name_hint(self) -> str:
+        """"<name> is not set up on this network ..." when the real name is in use but no network's DNS gives it this machine's address."""
+        name = self.guest_name()
+        return self.name_check.hint(name, self.name_networks()) if name else ""
+
     def guest_cert_view(self) -> Optional[dict]:
         rc = self.real_cert
         return rc.view() if rc is not None else None
@@ -4957,6 +4972,9 @@ class App:
             warn.append("the show sound's feed is stalling")
         if self.tls_note:
             warn.append(self.tls_note)
+        nh = self.guest_name_hint()
+        if nh:
+            warn.append(nh)
         gc = self.guest_cert_view()
         if gc and gc["level"] != "ok":                       # amber from 20 days out, red when it ended or cannot be read
             warn.append(gc["text"].replace("Guest certificate: ", "the guest certificate for "))

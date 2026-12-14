@@ -11,6 +11,7 @@ import urllib.request
 
 from vsapp.app import App
 from vsapp.net import ensure_cert
+from vsapp.namecheck import NameCheck
 from vsapp.realcert import RealCert, WARN_DAYS
 from vsapp.registry import Registry
 from vsapp.server import serve, serve_tls
@@ -156,6 +157,7 @@ class AddressesAndHealthTests(unittest.TestCase):
         self.addCleanup(lambda: (setattr(net, "networks", old[0]), setattr(net, "local_ips", old[1])))
         self.cert, self.key = make_cert(self.dir, NAME, "real")
         self.clock = Clock(); self.end = self.clock.t + 60 * DAY
+        self.app.name_check = NameCheck(resolver=lambda name, ip, iface: [ip], sync=True)     # the network's DNS knows the name (test_namecheck covers the other cases)
 
     def real(self, name=NAME, cert=None):
         self.app.real_cert = RealCert(cert or self.cert, self.key, name, log=lambda m: None, clock=self.clock, end_date=lambda p: self.end)

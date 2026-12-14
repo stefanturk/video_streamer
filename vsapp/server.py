@@ -431,12 +431,17 @@ def make_handler(app):
                 nbase = (f"https://{gname}" + ("" if tls == 443 else f":{tls}")) if gname else ""
                 named = {"video": f"{nbase}/video{cq}{vq}", "film": f"{nbase}/film{cq}", "watch": f"{nbase}/watch{wq}", "join": f"{nbase}/join{cq}"} if gname else None
                 nets = []
-                for n in net.networks():                                        # one entry per network the Pi is on: the iPad shows a QR for each
+                nlist = net.networks()
+                nst = app.name_check.status(gname, nlist) if gname else {}      # asked of each network's own DNS in the background; "unknown" until answered
+                if gname and "ok" not in nst.values():                          # no network's DNS knows the name yet: phones could not open it, so the IP link goes first
+                    named = None
+                for n in nlist:                                                 # one entry per network the Pi is on: the iPad shows a QR for each
                     ip = n["ip"]
+                    nmd = named if nst.get(ip) == "ok" else None
                     base = f"http://{ip}" + ("" if web == 80 else f":{web}")             # always the real address of that network, never a name
                     nets.append({"name": n["name"], "ip": ip, "video": f"{base}/video{cq}{vq}", "watch": f"{base}/watch{wq}",
                                  "join": (f"https://{ip}" + ("" if tls == 443 else f":{tls}") + f"/film{cq}") if tls else "",
-                                 **({"named": named} if named else {})})        # the name is the same on every network: the IP link stays as the second line
+                                 **({"named": nmd} if nmd else {})})            # only on a network whose own DNS gives the name this machine's address: the IP link stays as the second line
                 return self._send(200, {"networks": nets, "watch": watch, "video": [u[:-6] + "/video" + (f"?code={code}" if code else "") for u in watch if u.endswith("/watch")],
                                         "join": ([named["film"]] if named else []) + [u + (f"?code={code}" if code else "") for u in joins],
                                         "guest_name": gname, "guest_cert": "" if self._tls() else app.guest_cert_text(), "named": named or {},

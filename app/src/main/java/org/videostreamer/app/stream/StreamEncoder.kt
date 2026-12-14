@@ -31,8 +31,14 @@ class StreamEncoder(private val onFrame: (EncodedFrame) -> Unit) {
     /** "low-latency" when the encoder took LowLatency's settings, "default" when it refused them, "none" before it starts. */
     @Volatile var encMode: String = "none"
 
+    @Volatile private var cropScale = 1f
+    @Volatile private var cropUntilMs = 0L
+    /** The stream is cropped (or easing back to wide) right now: positions found in it are not positions on the stage. */
+    fun cropActive(): Boolean = cropScale > 1.01f || System.currentTimeMillis() < cropUntilMs
+
     /** Hold-to-zoom from the iPad: ease the stream (only) to `scale`x around (cx, cy) over rampMs. */
     fun crop(cx: Float, cy: Float, scale: Float, rampMs: Long) {
+        cropScale = scale; cropUntilMs = System.currentTimeMillis() + rampMs + 500
         val r = renderer
         if (r == null) Log.w(TAG, "crop: no GL stage, stream stays wide") else r.crop(cx, cy, scale, rampMs)
     }

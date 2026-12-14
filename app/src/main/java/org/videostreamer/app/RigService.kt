@@ -30,6 +30,8 @@ import org.videostreamer.app.stream.EncodedFrameQueue
 import org.videostreamer.app.stream.SendState
 import org.videostreamer.app.stream.RealSrtTransport
 import org.videostreamer.app.stream.SnapshotMaker
+import org.videostreamer.app.tracker.TrackInit
+import org.videostreamer.app.tracker.TrackerRunner
 import org.videostreamer.app.stream.SrtSender
 import org.videostreamer.app.stream.StreamEncoder
 
@@ -57,6 +59,22 @@ class RigService : LifecycleService() {
     private val cameraRetry = CameraRetry(3)
     private val snapshots = SnapshotMaker({ sizePart(0) }, { sizePart(1) })
     private var uplink: Uplink? = null
+
+    // 0.32: the on-device tracker. It exists only while the control room asks for it (the Follow switch is on and someone is tagged) and the live
+    // encoder runs; with no list it is released, so a phone nobody asked costs and does exactly what it did before.
+    @Volatile private var tracker: TrackerRunner? = null
+    private fun setTracker(people: List<TrackInit>) {
+        val enc = encoder
+        if (people.isEmpty() || enc == null || boundRecOnly) {
+            tracker?.let { tracker = null; try { it.release() } catch (_: Exception) {} }
+            return
+        }
+        val t = tracker ?: try {
+            TrackerRunner(sizePart(0), sizePart(1), cropActive = { enc.cropActive() }, send = { fixes -> uplink?.offerTrack(fixes) })
+                .also { tracker = it; enc.requestKeyframe() }
+        } catch (e: Exception) { Log.w(TAG, "tracker could not start: ${e.message}"); return }
+        t.setPeople(people)
+    }
     private var finder: NsdFinder? = null
     private fun sizePart(i: Int) = encoder?.configuredSize?.substringBefore(' ')?.split('x')?.getOrNull(i)?.toIntOrNull() ?: if (i == 0) 1280 else 720
 
@@ -88,6 +106,7 @@ class RigService : LifecycleService() {
             override fun setZoom(z: Float) { main.post { applyZoom(z) } }
             override fun snapshot() = if (boundRecOnly) (if (stillsOk) stills.jpeg() else null) else snapshots.jpeg()
             override fun currentRecording(): String? = recorder?.currentName
+            override fun trackInit(people: List<TrackInit>) { main.post { setTracker(people) } }
             override fun purge() { Thread({ RecordingStore.purge(this@RigService, recorder?.currentName) }, "purge").start() }
         }
         Thread({ RecordingStore.finishOrphans(this@RigService, recorder?.currentName) }, "finish-orphans").also { it.isDaemon = true }.start()
@@ -128,7 +147,7 @@ class RigService : LifecycleService() {
         startForeground(1, n, ServiceInfo.FOREGROUND_SERVICE_TYPE_CAMERA or
             // Android 14 refuses the microphone type without the permission, so only name it when we hold it.
             (if (org.videostreamer.app.camera.Recorder4k.hasMic(this)) ServiceInfo.FOREGROUND_SERVICE_TYPE_MICROPHONE else 0))
-        val enc = StreamEncoder { f -> lastFrameMs = System.currentTimeMillis(); snapshots.offer(f); dump?.write(f.data); RigHub.monitor?.feed(f); streamQueue?.offer(f) }
+        val enc = StreamEncoder { f -> lastFrameMs = System.currentTimeMillis(); snapshots.offer(f); dump?.write(f.data); RigHub.monitor?.feed(f); tracker?.feed(f); streamQueue?.offer(f) }
         encoder = enc; RigHub.encoder = enc
         if (dumpStream) dump = FileOutputStream(java.io.File(getExternalFilesDir(null), "stream_debug.h264"))
         // stream size is chosen when the camera starts (changing it means a rebind, which would cut the 4K file)
@@ -315,6 +334,7 @@ class RigService : LifecycleService() {
 
     override fun onDestroy() {
         if (RigHub.service === this) RigHub.service = null
+        tracker?.let { tracker = null; try { it.release() } catch (_: Exception) {} }
         uplink?.stop(); uplink = null; RigHub.uplink = null
         finder?.stop(); finder = null
         releaseWake()

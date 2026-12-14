@@ -49,6 +49,8 @@ interface UplinkHost {
     fun purge()
     /** Name of the file being written now, or null. */
     fun currentRecording(): String?
+    /** 0.32+: whom the tracker should follow now; an empty list (or none) = stop tracking. Called with every reply, so it must change nothing when the list is the same. */
+    fun trackInit(people: List<org.videostreamer.app.tracker.TrackInit>) {}
 }
 
 /**
@@ -174,6 +176,7 @@ class Uplink(private val ctx: Context, private val host: UplinkHost, private val
         if (reply.live != RigHub.liveOn.value) RigHub.liveOn.value = reply.live
         reply.onAir?.let { if (it != RigHub.onAir.value) RigHub.onAir.value = it }
         snapEverySec = reply.snapshotEvery
+        host.trackInit(reply.trackInit ?: emptyList())
         reply.size?.let { host.wantSize(it) }
         reply.recordOnly?.let { host.wantRecordOnly(it) }
         val follows = reply.record != null          // a 0.17+ server says record as a state; its rec_* commands are only for old apps
@@ -260,6 +263,27 @@ class Uplink(private val ctx: Context, private val host: UplinkHost, private val
 
     @Volatile private var lastCode = 0
 
+    /** Photos and tracker positions are side traffic: their answers (a 404 from an older server, a failure) must never change how the status long-poll behaves. */
+    private fun quiet(path: String) = path.contains("snapshot") || path.contains("/track")
+
+    // 0.32: the tracker's positions, on their own thread so a slow network never holds the tracker; only the newest waits (older ones are stale).
+    private val trackWaiting = java.util.concurrent.atomic.AtomicReference<ByteArray?>(null)
+    @Volatile private var trackThread: Thread? = null
+
+    /** Send the tracker's latest positions to the control room (POST /api/phone/track). Never blocks; a position that has to wait is replaced by a newer one. */
+    fun offerTrack(fixes: List<org.videostreamer.app.tracker.TrackFix>) {
+        trackWaiting.set(trackBody(id, fixes))
+        synchronized(this) {
+            if (trackThread?.isAlive == true) return
+            trackThread = Thread({
+                while (running) {
+                    val body = trackWaiting.getAndSet(null)
+                    if (body == null) { try { Thread.sleep(40) } catch (e: InterruptedException) { break }; continue }
+                    try { post("/api/phone/track", body, "application/json", readTimeoutMs = 1500) } catch (e: Exception) { Log.d(TAG, "track: ${e.message}") }
+                }
+            }, "uplink-track").also { it.isDaemon = true; it.start() }
+        }
+    }
     /** Try the addresses in order (what worked last, what was typed, what the Pi taught us). Only a connection that fails moves on to the next one;
      *  once a server has answered, that is the answer. The first gets the usual 3 s to connect, the rest 1.5 s. */
     private fun post(path: String, body: ByteArray, type: String, readTimeoutMs: Int = 5000): ByteArray? {
@@ -268,7 +292,7 @@ class Uplink(private val ctx: Context, private val host: UplinkHost, private val
             val ms = if (first) 3000 else 1500; first = false
             postTo(base, path, body, type, readTimeoutMs, ms)
         }, { book.worked(it) })
-        if (r == null && !path.contains("snapshot")) lastCode = -1
+        if (r == null && !quiet(path)) lastCode = -1
         return r?.body
     }
 
@@ -283,14 +307,14 @@ class Uplink(private val ctx: Context, private val host: UplinkHost, private val
         return try {
             c.outputStream.use { it.write(body) }
             val code = c.responseCode
-            if (!path.contains("snapshot")) lastCode = code
+            if (!quiet(path)) lastCode = code
             PostResult(code, if (code in 200..299) c.inputStream.use { it.readBytes() } else null)
         } catch (e: Exception) {
-            Log.d(TAG, "post $base$path: ${e.message}"); if (!path.contains("snapshot")) lastCode = -1; PostResult(-1, null)
+            Log.d(TAG, "post $base$path: ${e.message}"); if (!quiet(path)) lastCode = -1; PostResult(-1, null)
         } finally { c.disconnect() }
     }
 
     companion object { const val TAG = "VSUplink" }
 }
 
-object BuildConfigVersion { const val NAME = "0.31" }      // keep in step with versionName in app/build.gradle.kts
+object BuildConfigVersion { const val NAME = "0.32" }      // keep in step with versionName in app/build.gradle.kts

@@ -366,4 +366,28 @@ class UplinkProtocolTest {
         assertEquals(false, parseReply("""{"stream":false,"snapshot_every":5,"commands":[],"record_only":false}""")!!.recordOnly)
         assertNull(parseReply("""{"stream":true,"snapshot_every":5,"commands":[]}""")!!.recordOnly)
     }
+
+    @Test fun trackInitIsReadFromTheReplyAndAbsentMeansNoTracker() {
+        val none = parseReply("""{"ok":true,"stream":false,"snapshot_every":60,"commands":[]}""")!!
+        assertNull(none.trackInit)                                                          // an older server, or the Follow switch is off
+        val r = parseReply("""{"ok":true,"stream":false,"snapshot_every":60,"commands":[],"track_init":[{"id":"p1","x":0.4,"y":0.6},{"id":"p2","x":0.7,"y":0.5}]}""")!!
+        assertEquals(listOf("p1" to 0.4f, "p2" to 0.7f), r.trackInit!!.map { it.id to it.x })
+    }
+
+    @Test fun badTrackInitEntriesAreSkippedNotTrusted() {
+        val r = parseReply("""{"ok":true,"commands":[],"track_init":[{"id":"","x":0.4,"y":0.6},{"id":"a","x":1.5,"y":0.6},{"id":"b","x":0.4},{"id":"c","x":0.2,"y":0.3},"x",null]}""")!!
+        assertEquals(listOf("c"), r.trackInit!!.map { it.id })
+    }
+
+    @Test fun trackPositionsGoOutAsTheBodyTheServerReads() {
+        val j = org.json.JSONObject(String(trackBody("pixel-1", listOf(org.videostreamer.app.tracker.TrackFix("p1", 0.41f, 0.9f)))))
+        assertEquals("pixel-1", j.getString("id"))
+        assertEquals("p1", j.getJSONArray("track").getJSONObject(0).getString("id"))
+        assertEquals(0.41, j.getJSONArray("track").getJSONObject(0).getDouble("x"), 0.001)
+        assertEquals(0.9, j.getJSONArray("track").getJSONObject(0).getDouble("conf"), 0.001)
+    }
+
+    @Test fun theStatusSaysThePhoneHasATracker() {
+        assertTrue(org.json.JSONObject(report().toJson()).getBoolean("tracker"))
+    }
 }

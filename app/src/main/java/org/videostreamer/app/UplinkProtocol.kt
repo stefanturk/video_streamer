@@ -39,7 +39,7 @@ data class StatusReport(
         put("zoom", zoom.toDouble()); put("tilt_deg", tiltDeg ?: JSONObject.NULL); put("orientation", orientation)
         put("error", error ?: JSONObject.NULL); put("stream_size", streamSize ?: JSONObject.NULL)
         put("zoom_min", zoomMin?.toDouble() ?: JSONObject.NULL); put("zoom_max", zoomMax?.toDouble() ?: JSONObject.NULL)
-        put("follows_record", true); put("feature", feature); put("charge_rate", chargeRate ?: JSONObject.NULL)
+        put("follows_record", true); put("tracker", true); put("feature", feature); put("charge_rate", chargeRate ?: JSONObject.NULL)
         put("enc_ms", encMs ?: JSONObject.NULL); put("send_ms", sendMs ?: JSONObject.NULL); put("enc_mode", encMode ?: JSONObject.NULL)
         put("files", JSONArray(files.map { f -> JSONObject().apply {
             put("id", f.id); put("name", f.name); put("size", f.size); put("t", f.t); if (f.sha != null) put("sha", f.sha); if (f.pending) put("pending", true) } }))
@@ -74,6 +74,8 @@ data class UplinkReply(
     val addresses: List<String>? = null,
     /** "Keep out of the Stream": record the 4K file only, leave the live 1080p path out of the camera (some phones drop 4K frames with both). null = old server. */
     val recordOnly: Boolean? = null,
+    /** 0.32+: whom the on-device tracker should follow (the control room's tags). null = none asked (an older server, or the Follow switch is off): no tracker runs. */
+    val trackInit: List<org.videostreamer.app.tracker.TrackInit>? = null,
 )
 
 const val FEATURE_GRACE_MS = 3_000L
@@ -90,6 +92,21 @@ fun featureAvailable(connected: Boolean, showOn: Boolean?, featured: Boolean, li
 
 const val DEFAULT_SRT_LATENCY_MS = 200
 const val POLL_WAIT_S = 4
+
+fun parseTrackInit(o: JSONObject?): org.videostreamer.app.tracker.TrackInit? {
+    if (o == null) return null
+    val id = o.optString("id").ifEmpty { return null }
+    if (!o.has("x") || !o.has("y")) return null
+    val x = o.optDouble("x", Double.NaN); val y = o.optDouble("y", Double.NaN)
+    if (x.isNaN() || y.isNaN() || x < 0.0 || x > 1.0 || y < 0.0 || y > 1.0) return null
+    return org.videostreamer.app.tracker.TrackInit(id, x.toFloat(), y.toFloat())
+}
+
+/** The tracker's positions as the body of POST /api/phone/track. */
+fun trackBody(id: String, fixes: List<org.videostreamer.app.tracker.TrackFix>): ByteArray = JSONObject().apply {
+    put("id", id)
+    put("track", JSONArray(fixes.map { f -> JSONObject().apply { put("id", f.id); put("x", f.x.toDouble()); put("conf", f.conf.toDouble()) } }))
+}.toString().toByteArray()
 
 fun parseReply(body: String): UplinkReply? = try {
     val j = JSONObject(body)
@@ -115,6 +132,7 @@ fun parseReply(body: String): UplinkReply? = try {
         collect = j.optJSONArray("collect")?.let { arr -> (0 until arr.length()).mapNotNull { parseCollectItem(arr.optJSONObject(it)) } },
         addresses = j.optJSONArray("addresses")?.let { arr -> (0 until arr.length()).map { arr.optString(it).trim() }.filter { it.isNotEmpty() } },
         recordOnly = if (j.has("record_only") && !j.isNull("record_only")) j.optBoolean("record_only") else null,
+        trackInit = j.optJSONArray("track_init")?.let { arr -> (0 until arr.length()).mapNotNull { parseTrackInit(arr.optJSONObject(it)) } },
     )
 } catch (e: Exception) { null }
 

@@ -155,7 +155,12 @@ function bootedNow() {
 }
 
 let want = false, seq = 0, last = null, ctl = null, snapTimer = null, lastSnapEvery = -1, wakeLock = null;
-const landscape = () => innerWidth > innerHeight;
+// canTurn:begin
+// Only a phone or tablet can be turned. A computer's browser window can be any shape (tall and narrow is normal): never "turn it sideways" there.
+// iPadOS reports a Mac, so touch decides, not the user agent. A square window (a split screen) counts as sideways, so the camera is not paused for a moment.
+const canTurn = !isDesktop && (() => { try { return matchMedia("(pointer: coarse)").matches || /Android|iPhone|iPad|iPod/i.test(navigator.userAgent); } catch (e) { return true; } })();
+const landscape = () => !canTurn || innerWidth >= innerHeight;
+// canTurn:end
 // What goes to the show (2026-11-22): nothing while the phone is upright (the show is wide; the page says turn it), else the camera, or
 // the crop while it is zoomed digitally. Every track swap goes through here, so a zoom or a lens change cannot switch an upright camera on.
 function outTrack(){
@@ -213,7 +218,7 @@ async function setLens(z) {
 
 // --- battery (Chromium) and tipped-over (any phone that gives motion), reported like the app does -------------------------
 let bat = null, grav = null, refGrav = null;
-function levelNow() { refGrav = landscape() && grav ? grav.slice() : null; }       // "this is level" (the show started): taken while sideways
+function levelNow() { refGrav = canTurn && landscape() && grav ? grav.slice() : null; }       // "this is level" (the show started): taken while sideways
 async function sensors(motionAsk) {
   try { bat = await navigator.getBattery(); bat.onlevelchange = bat.onchargingchange = () => kick(); } catch (e) {}    // Safari has no battery API
   try {
@@ -221,7 +226,7 @@ async function sensors(motionAsk) {
     addEventListener("devicemotion", e => {
       const g = e.accelerationIncludingGravity; if (!g || g.x == null) return;
       if (grav && Math.hypot(g.x - grav[0], g.y - grav[1], g.z - grav[2]) > 0.25) movedAt = performance.now();    // a hand always shakes a little
-      hasMotion = true; grav = [g.x, g.y, g.z]; if (!refGrav && landscape()) refGrav = grav.slice();
+      hasMotion = true; grav = [g.x, g.y, g.z]; if (!refGrav && canTurn && landscape()) refGrav = grav.slice();
     });
   } catch (e) {}
 }

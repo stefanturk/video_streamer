@@ -1987,7 +1987,7 @@ let pplPending = null, pplKey = "";
 function paintPeople(force){
   const box = $("#s_people"), a = box && S.angles.find(x => x.id === sheetId); if (!box || !a) return;
   const names = (_chNames && _chNames.names) || {}, tags = a.people || [], chans = a.audio_channels || [];
-  const key = JSON.stringify([tags, chans, pplPending, names]);
+  const key = JSON.stringify([tags, chans, pplPending, names, !!a.track]);
   if (!force && key === pplKey) return;
   pplKey = key;
   if (!chans.length) { box.innerHTML = `<label>People</label><div class="hint">Tie this angle to some mixer channels above, then you can tap the person who plays each one.</div>`; return; }
@@ -1996,7 +1996,9 @@ function paintPeople(force){
     <div class="pimg" id="s_pimg"><img src="/snapshot/${encodeURIComponent(a.id)}.jpg?t=${Math.floor(Date.now() / 5000)}" alt="" onerror="this.style.display='none'">
       ${tags.map(p => dot(p.x, p.y, p.instrument, "")).join("")}${pplPending ? dot(pplPending.x, pplPending.y, "?", "new") : ""}</div>
     ${pplPending ? `<div class="hint">What do they play?</div><div class="row" style="flex-wrap:wrap;gap:6px">${chans.map(c => `<button class="btn" data-pc="${c}">${esc(names[String(c + 1)] || "Ch " + (c + 1))}</button>`).join("")}<button class="btn" data-pcancel>Cancel</button></div>`
-      : tags.length ? `<div class="row" style="flex-wrap:wrap;gap:6px;margin-top:6px">${tags.map(p => `<button class="btn" data-prm="${esc(p.id)}">${esc(p.instrument)} ✕</button>`).join("")}</div>` : ""}`;
+      : tags.length ? `<div class="row" style="flex-wrap:wrap;gap:6px;margin-top:6px">${tags.map(p => `<button class="btn" data-prm="${esc(p.id)}">${esc(p.instrument)} ✕</button>`).join("")}</div>` : ""}
+    ${a.kind === "phone" && tags.length && !pplPending ? `<div class="row" style="margin-top:8px"><button class="btn${a.track ? " on" : ""}" data-ptrack>Follow these people with this phone: ${a.track ? "On" : "Off"}</button></div>
+      <div class="hint">For the lights' Follow. Needs the phone's tracker (app 0.22 or later); a phone without it just does nothing. Off by default: tracking uses battery and warms the phone.</div>` : ""}`;
   const img = $("#s_pimg", box);
   img.onclick = e => { if (e.target.closest("button")) return; const r = img.getBoundingClientRect(); if (!r.width) return;
     pplPending = {x: Math.min(1, Math.max(0, (e.clientX - r.left) / r.width)), y: Math.min(1, Math.max(0, (e.clientY - r.top) / r.height))}; paintPeople(true); };
@@ -2004,6 +2006,7 @@ function paintPeople(force){
     if (b.dataset.pcancel != null) { pplPending = null; paintPeople(true); }
     else if (b.dataset.pc != null && pplPending) { const at = pplPending; pplPending = null;
       try { await api("/api/people", {id: a.id, x: at.x, y: at.y, channel: +b.dataset.pc}); } catch (x) {} paintPeople(true); }
+    else if (b.dataset.ptrack != null) { try { await api("/api/angle", {id: a.id, track: !a.track}); } catch (x) {} paintPeople(true); }
     else if (b.dataset.prm != null) { try { await api("/api/people", {id: a.id, remove: b.dataset.prm}); } catch (x) {} paintPeople(true); } };
 }
 function updateSheetLive(force){

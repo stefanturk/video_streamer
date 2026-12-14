@@ -95,6 +95,8 @@ ZOOM_SCALE = 2.0       # tap on the program view: the stream zooms 2x on that sp
 ZOOM_RAMP_S = 1.2      # ... easing in over 1.2 s, and out over 1.5 s on the second tap
 ZOOM_OUT_RAMP_S = 1.5
 ZOOM_MOVE_RAMP_S = 0.5 # holding to pan: each step glides to the next
+FOLLOW_MIN_GAP_S = 0.08  # 2026-12-13: at most ~12 positions a second per instrument go on to the lights, whatever a phone sends
+FOLLOW_PATH = "/api/follow/position"
 FEED_GAP_HOLD_S = 8.0  # the lights' feed stops mid-quiet (it reads as unknown 3 s in): the quiet holds this long after the last reading
 ZOOM_IDLE_S = 45.0     # zoomed and untouched this long: it eases back out by itself (a forgotten zoom must not freeze the show)
 APP_VERSION = "0.21"   # the phone app this server ships (dist/videostreamer-debug.apk); older ones are named in the ready check
@@ -259,6 +261,11 @@ class App:
         self._last_audio = ([], None)
         self._last_start: Dict[str, float] = {}
         self._pin_bad, self._pin_locked_until = 0, 0.0
+        self._follow_at: Dict[str, float] = {}     # instrument -> when its last position went to the lights
+        self._follow_pending: Dict[str, dict] = {}
+        self._follow_cv = threading.Condition()
+        self._follow_thread: Optional[threading.Thread] = None
+        self.follow_post = self._post_follow       # tests replace this; it is how a position leaves for the lights
         self.mac = None                           # the ACTIVE storage helper's link (name kept from when it was only a Mac); None = nowhere to send
         self.targets: Dict[str, object] = {}      # id -> link, every helper we know: "pi" (the 2TB), "pi-sd", "mac"...
         self.collector = Collector(self.registry, now, self.log, lambda: self.mac,
@@ -512,6 +519,8 @@ class App:
                     and self.now() - self._last_start.get(aid, -1e9) >= 5:
                 self._last_start[aid] = self.now()          # show is on and this phone is not recording: start it (also late joiners)
                 cmds = cmds + [{"cmd": "rec_start"}]
+            if isinstance(r.get("track"), list):                  # 0.22+: where the tracker sees the tagged people (also batched with the status)
+                self._follow_items(aid, r["track"])
             self._decide()
             reply = self._reply(aid, server_ip, cmds)
             self._told[aid] = reply["stream"]
@@ -747,6 +756,64 @@ class App:
             self._save(); self.changed.notify_all()
             return {"ok": True, "people": self._people_of(a)}
 
+    # --- 2026-12-13: the follow chain (phone tracker -> here -> the lights' /api/follow/position) --------------------------------------------
+    def _track_init(self, a: dict) -> dict:
+        """The reply's "track_init": whom the phone's tracker should follow (the angle's tags). Only when this angle's Track switch is on, so a phone
+        (or a 0.21 app) that never asked gets exactly the reply it always got."""
+        if not a.get("track") or not a.get("people"):
+            return {}
+        return {"track_init": [{"id": p["id"], "x": p["x"], "y": p["y"]} for p in a["people"]]}
+
+    def _follow_items(self, aid: str, items) -> int:
+        """Positions from a phone: [{"id": "p1", "x": 0.41, "conf": 0.9}]. Each one for a tagged person becomes
+        {"instrument", "x", "conf", "t"} for the lights. Called with self.lock held (from report) or not (from track): only reads settings, then posts."""
+        a = self.s["angles"].get(aid)
+        if a is None or a.get("guest") or a.get("screen") or not a.get("people") or not isinstance(items, list):
+            return 0
+        names = {p["id"]: p["instrument"] for p in self._people_of(a)}
+        now, sent = self.wall(), 0
+        for it in items[:16]:
+            if not isinstance(it, dict) or it.get("id") not in names:
+                continue
+            try:
+                x, c = self._unit(it.get("x"), "x"), self._unit(it.get("conf", 1.0), "conf")
+            except ValueError:
+                continue
+            inst = names[it["id"]]
+            last = self._follow_at.get(inst)
+            if last is not None and 0 <= self.now() - last < FOLLOW_MIN_GAP_S:
+                continue
+            self._follow_at[inst] = self.now()
+            self.follow_post({"instrument": inst, "x": x, "conf": c, "t": round(now, 3)})
+            sent += 1
+        return sent
+
+    def track(self, aid: str, items) -> int:
+        """POST /api/phone/track: the tracker's fast lane (5-10 a second), so a position is not held up by the status long-poll. Returns how many were forwarded."""
+        with self.lock:
+            return self._follow_items(str(aid), items)
+
+    def _post_follow(self, payload: dict):
+        """Hand a position to the sender thread (latest one per instrument wins); never blocks the phone's request and never raises."""
+        with self._follow_cv:
+            self._follow_pending[payload["instrument"]] = payload
+            if self._follow_thread is None:
+                self._follow_thread = threading.Thread(target=self._follow_loop, daemon=True, name="follow-out")
+                self._follow_thread.start()
+            self._follow_cv.notify()
+
+    def _follow_loop(self):
+        said = 0.0
+        while True:
+            with self._follow_cv:
+                while not self._follow_pending:
+                    self._follow_cv.wait()
+                batch, self._follow_pending = list(self._follow_pending.values()), {}
+            for payload in batch:
+                got = self._lights_call(FOLLOW_PATH, payload, timeout=1.0)
+                if got is None and time.monotonic() - said > 30:
+                    said = time.monotonic(); self.log("follow_lights_unreachable")
+
     def forget_angle(self, aid: str) -> bool:
         """Take a phone that is gone for good off the list (a test phone, a lost one). Never one that is calling in, a guest or the USB camera."""
         with self.lock:
@@ -803,7 +870,8 @@ class App:
                 "srt_latency_ms": int(getattr(self.engine, "srt_latency_ms", 80)),
                 "snapshot_every": self._photo_every(a), "commands": cmds, "featured": self._featured(aid),
                 "on_air": self._streaming() and self._picked == aid, "mode": self._mode(), "addresses": self._addresses(),
-                "collect": self.collector.state_for(aid, bool(self.s["show"]), server_ip)}           # on the TVs now, whoever put it there: the phone shows FEATURED
+                "collect": self.collector.state_for(aid, bool(self.s["show"]), server_ip),           # on the TVs now, whoever put it there: the phone shows FEATURED
+                **self._track_init(a)}
 
     def _addresses(self) -> List[str]:
         """Every address this Pi answers on, as base URLs: one per network it is on now, then its names. The phones keep them and try each one
@@ -987,6 +1055,8 @@ class App:
                 a["audio_channels"] = sorted({int(c) for c in fields["audio_channels"]})
                 if a.get("people"):                                    # a tag whose instrument is no longer this angle's own goes
                     a["people"] = [p for p in a["people"] if p.get("channel") in a["audio_channels"]]
+            if "track" in fields and not a.get("guest") and not a.get("screen") and not a.get("usb"):
+                a["track"] = bool(fields["track"])                      # the phone's own tracker: off unless asked (it costs battery and heat)
             if "screen_role" in fields and a.get("screen"):
                 if fields["screen_role"] not in SCREEN_ROLES:
                     raise ValueError("screen_role must be backdrop or playing")
@@ -4970,7 +5040,7 @@ class App:
                                "in_rotation": self._in_rotation(a), "rotation_locked": bool(a.get("guest")) and bool(a.get("instruments")),
                                "screen": bool(a.get("screen")), "screen_role": a.get("screen_role") if a.get("screen") else None,
                                "rec_only": self._rec_only(a),
-                               "audio_channels": a["audio_channels"], "people": self._people_of(a), "enabled": a.get("enabled", True), "stream_mode": a.get("stream_mode") or ("both" if a.get("enabled", True) else "record_only"),
+                               "audio_channels": a["audio_channels"], "people": self._people_of(a), "track": bool(a.get("track")), "enabled": a.get("enabled", True), "stream_mode": a.get("stream_mode") or ("both" if a.get("enabled", True) else "record_only"),
                                "phone": v, "live": aid in live, "on_air": st.get("current") == aid,
                                "streaming": self._want_stream(aid), "gs_bg": aid == self._gs_bg_angle(), "failed": bool(self._decision and aid in self._decision.failed) and not dropped,
                                "reconnecting": dropped and self.now() - self._usb_up.get(aid, 0.0) > USB_RECONNECT_SHOW_S,

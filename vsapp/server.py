@@ -455,7 +455,7 @@ def make_handler(app):
                     return self._send(404, {"error": "no photo"})
                 with open(fp, "rb") as fh:
                     return self._send(200, fh.read(), "image/jpeg", {"Cache-Control": "max-age=300"})
-            m = re.fullmatch(r"/snapshot/([\w.\-]+)\.jpg", path)
+            m = re.fullmatch(r"/(?:snapshot|api/tile)/([\w.\-]+)\.jpg", path)       # /api/tile/<angle>.jpg is the lights' name for the same picture (calibration)
             if m:
                 data, t = app.registry.get_snapshot(m.group(1))
                 if data is None:
@@ -596,6 +596,11 @@ def make_handler(app):
                     except OSError:
                         return self._send(502, {"error": "camera relay (MediaMTX) is not running"})
                     return self._send(r.status, answer, r.getheader("Content-Type") or "application/sdp")
+                if path == "/api/phone/track":                    # 0.22+: the phone's tracker, 5-10 a second: {"id", "track": [{"id", "x", "conf"}]}
+                    r = self._json()
+                    if not r.get("id"):
+                        raise ValueError("id required")
+                    return self._send(200, {"ok": True, "n": app.track(str(r["id"]), r.get("track"))})
                 if path == "/api/phone/snapshot":
                     m = re.search(r"(?:^|&)id=([\w.\-]+)", query)
                     if not m:

@@ -2,6 +2,7 @@
 import json
 import os
 import tempfile
+import time
 import unittest
 
 from vsapp import showfile
@@ -106,6 +107,121 @@ class PeopleTests(unittest.TestCase):
         data = showfile.build("20261213-200000", d, "", "", "Shows", "s", {}, {}, 1.0, 2.0)
         self.assertNotIn("people", showfile.with_people(dict(data), None))
         self.assertNotIn("people", showfile.with_people(dict(data), {"a": []}))
+
+
+class FollowTests(unittest.TestCase):
+    def setUp(self):
+        self.dir = tempfile.mkdtemp()
+        self.t = [1000.0]
+        self.app = App(os.path.join(self.dir, "settings.json"), FakeEngine(), Registry(now=lambda: self.t[0]), FakeAudio(),
+                       assets_dir=os.path.join(self.dir, "assets"), now=lambda: self.t[0], srt_base=9000)
+        self.sent = []
+        self.app.follow_post = self.sent.append
+        self.app.wall = lambda: 5000.0 + self.t[0]
+        self.app.report(rep("a"), "1.2.3.4")
+        self.app.set_angle("a", {"audio_channels": [6, 7]})
+        self.app.tag_person("a", 0.4, 0.6, 6); self.app.tag_person("a", 0.7, 0.6, 7)
+        self.sax = self.app.state()["angles"][0]["people"][0]["instrument"]
+
+    def test_a_position_for_a_tagged_person_goes_to_the_lights_as_instrument_x_conf_and_time(self):
+        self.assertEqual(1, self.app.track("a", [{"id": "p1", "x": 0.41, "conf": 0.9}]))
+        self.assertEqual([{"instrument": self.sax, "x": 0.41, "conf": 0.9, "t": 6000.0}], self.sent)
+
+    def test_the_status_report_can_carry_the_positions_too(self):
+        self.app.report(dict(rep("a"), track=[{"id": "p2", "x": 0.2, "conf": 0.5}]), "1.2.3.4")
+        self.assertEqual([0.2], [p["x"] for p in self.sent])
+
+    def test_nothing_is_sent_for_untagged_people_bad_numbers_guests_or_unknown_cameras(self):
+        self.assertEqual(0, self.app.track("a", [{"id": "p9", "x": 0.4}, {"id": "p1", "x": 1.5}, {"id": "p1", "x": True}, {"id": "p1", "x": "0.4"},
+                                                  {"id": "p1", "x": 0.4, "conf": 7}, "p1", None, {"x": 0.4}]))
+        self.assertEqual(0, self.app.track("nobody", [{"id": "p1", "x": 0.4}]))
+        self.assertEqual(0, self.app.track("a", "p1"))
+        self.assertEqual([], self.sent)
+
+    def test_a_flood_is_thinned_to_about_twelve_a_second_per_instrument_and_each_instrument_has_its_own_clock(self):
+        for i in range(30):
+            self.t[0] += 0.01                                               # 100 a second from one phone
+            self.app.track("a", [{"id": "p1", "x": 0.4, "conf": 1}, {"id": "p2", "x": 0.6, "conf": 1}])
+        mine = [p for p in self.sent if p["instrument"] == self.sax]
+        self.assertTrue(3 <= len(mine) <= 5, len(mine))                    # 0.3 s of input at one per 0.08 s
+        self.assertTrue(len(self.sent) > len(mine))                        # the other instrument was not starved by it
+
+    def test_the_reply_names_whom_to_follow_only_when_the_angles_track_switch_is_on(self):
+        reply = self.app.report(rep("a"), "1.2.3.4")
+        self.assertNotIn("track_init", reply)                               # default OFF: the reply an older app always got
+        self.app.set_angle("a", {"track": True})
+        reply = self.app.report(rep("a"), "1.2.3.4")
+        self.assertEqual([("p1", 0.4, 0.6), ("p2", 0.7, 0.6)], [(p["id"], p["x"], p["y"]) for p in reply["track_init"]])
+        self.assertTrue(self.app.state()["angles"][0]["track"])
+        self.app.set_angle("a", {"track": False})
+        self.assertNotIn("track_init", self.app.report(rep("a"), "1.2.3.4"))
+
+    def test_the_track_switch_is_only_for_a_phone_not_a_guest_a_screen_or_a_usb_camera(self):
+        self.app.s["angles"]["a"]["usb"] = True
+        self.app.set_angle("a", {"track": True})
+        self.assertFalse(self.app.s["angles"]["a"].get("track"))
+
+    def test_the_sender_thread_hands_each_position_to_the_lights_api_and_never_raises_when_they_are_down(self):
+        got = []
+        app = self.app
+        app.follow_post = app._post_follow
+        app._lights_call = lambda path, body=None, timeout=4.0: got.append((path, body)) or (200, {})
+        app.track("a", [{"id": "p1", "x": 0.3, "conf": 0.8}])
+        for _ in range(100):
+            if got: break
+            time.sleep(0.02)
+        self.assertEqual(("/api/follow/position", {"instrument": self.sax, "x": 0.3, "conf": 0.8, "t": 6000.0}), got[0])
+        app._lights_call = lambda *a, **k: None                              # lights down: no exception, a log line at most
+        app.track("a", [{"id": "p1", "x": 0.5, "conf": 0.8}]); time.sleep(0.2)
+
+    def test_the_simulated_tracker_makes_the_same_positions_the_phone_would(self):
+        from vsapp import simtrack
+        sent = simtrack.run(lambda b: self.app.track(b["id"], b["track"]), "a", "p1", "sweep", seconds=2, fps=8, sleep=lambda s: self.t.__setitem__(0, self.t[0] + s))
+        self.assertEqual(16, len(sent))
+        self.assertTrue(all(0 <= p["x"] <= 1 for p in self.sent))
+        self.assertGreaterEqual(len(self.sent), 12)
+        lost = simtrack.run(lambda b: None, "a", "p1", "lost", seconds=24, fps=2, sleep=lambda s: None)
+        self.assertTrue(0 < len(lost) < 48)                                  # it goes quiet for stretches
+        jump = {round(x, 1) for _, x in simtrack.positions("jump", 6, 4)}
+        self.assertEqual({0.2, 0.8}, jump)
+
+
+class FollowServerTests(unittest.TestCase):
+    def setUp(self):
+        from vsapp.server import serve
+        self.dir = tempfile.mkdtemp()
+        self.app = App(os.path.join(self.dir, "s.json"), FakeEngine(), Registry(), FakeAudio(), assets_dir=self.dir)
+        self.app.report(rep("a"), "1.2.3.4"); self.app.set_angle("a", {"audio_channels": [6]}); self.app.tag_person("a", 0.4, 0.6, 6)
+        self.sent = []; self.app.follow_post = self.sent.append
+        self.srv = serve(self.app, port=0, host="127.0.0.1")
+        self.base = f"http://127.0.0.1:{self.srv.server_address[1]}"
+        self.addCleanup(self.srv.shutdown)
+
+    def post(self, path, body):
+        import urllib.request
+        req = urllib.request.Request(self.base + path, data=json.dumps(body).encode(), method="POST", headers={"Content-Type": "application/json"})
+        with urllib.request.urlopen(req, timeout=5) as r:
+            return r.status, json.loads(r.read())
+
+    def test_the_phones_fast_lane_forwards_positions_and_the_simulator_talks_to_it(self):
+        self.assertEqual((200, {"ok": True, "n": 1}), self.post("/api/phone/track", {"id": "a", "track": [{"id": "p1", "x": 0.5, "conf": 1}]}))
+        from vsapp import simtrack
+        time.sleep(0.12)                                                      # past the per-instrument thinning gap
+        simtrack.http_post(self.base)({"id": "a", "track": [{"id": "p1", "x": 0.6, "conf": 1}]})
+        time.sleep(0.1)
+        self.assertEqual([0.5, 0.6], [p["x"] for p in self.sent])
+
+    def test_people_can_be_tagged_over_http_and_the_tile_photo_has_the_lights_name_too(self):
+        import urllib.error, urllib.request
+        self.assertEqual(200, self.post("/api/people", {"id": "a", "x": 0.2, "y": 0.3, "channel": 6})[0])
+        self.assertEqual(200, self.post("/api/people", {"id": "a", "remove": "p1"})[0])
+        self.app.registry.set_snapshot("a", b"\xff\xd8jpeg")
+        for path in ("/snapshot/a.jpg", "/api/tile/a.jpg"):
+            with urllib.request.urlopen(self.base + path, timeout=5) as r:
+                self.assertEqual((200, b"\xff\xd8jpeg"), (r.status, r.read()), path)
+        with self.assertRaises(urllib.error.HTTPError) as cm:
+            urllib.request.urlopen(self.base + "/api/tile/nobody.jpg", timeout=5)
+        self.assertEqual(404, cm.exception.code)
 
 
 class PeoplePageTests(unittest.TestCase):

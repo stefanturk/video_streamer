@@ -485,6 +485,8 @@ class Engine:
         self._gs_armed = False                       # the stage has been built with the green screen: it stays for the run
         self.aux_name: Optional[str] = None          # the source whose frames are also copied to the stage's second input (the green screen's background)
         self._black = None
+        if recorder is not None:
+            recorder.is_usb = lambda n: (self.sources.get(n) or {}).get("kind") == "usb"     # a plugged-in USB camera is known by what it is, not by its name
         self.recorder = recorder                    # vsswitch.record.Recorder or None: the bytes of every GUEST stream are tapped to it (phones are not: their 4K stays on the phone)
 
     def set_logo(self, path: Optional[str], width: Optional[int] = None):

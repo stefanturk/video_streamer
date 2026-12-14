@@ -681,6 +681,8 @@ def make_handler(app):
                     return self._send(200, dict(app.delete_band(body.get("band")), state=app.state()))
                 elif path == "/api/auto_copy":                         # the Auto copy switch: on = sets copy by themselves
                     app.set_auto_copy(body.get("on"))
+                elif path == "/api/short_show":                        # how short is an accident (seconds, 0 = off): such a show is deleted after Stop
+                    app.set_short_show(body.get("seconds"))
                 elif path == "/api/mac":
                     app.set_mac(str(body.get("url", "")), str(body.get("key", "")))
                 elif path == "/api/target":
@@ -841,6 +843,11 @@ def make_handler(app):
                             raise ValueError("that phone is connected (or is a guest or the USB camera)")
                     else:
                         app.set_angle(str(body["id"]), {k: v for k, v in body.items() if k != "id"})
+                elif path == "/api/people":                           # tap a person on an angle's picture and say which of its instruments they play
+                    if body.get("remove"):
+                        return self._send(200, dict(app.untag_person(str(body["id"]), str(body["remove"])), state=app.state()))
+                    r = app.tag_person(str(body["id"]), body.get("x"), body.get("y"), body.get("channel"), body.get("person"))
+                    return self._send(200, dict(r, state=app.state()))
                 elif path == "/api/cmd":
                     app.command(str(body["id"]), {k: v for k, v in body.items() if k != "id"})
                 else:

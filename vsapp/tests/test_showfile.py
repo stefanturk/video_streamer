@@ -94,6 +94,19 @@ class BuildTests(unittest.TestCase):
             self.assertTrue(f[rel]["carried"])
         self.assertFalse([v for v in f.values() if v["to"] == "Full Show Audio Stream.wav"])
 
+    def test_a_plugged_in_camera_with_another_name_is_a_usb_camera_by_the_recorders_manifest(self):
+        """2026-12-13: known by being plugged in ("usb": true in manifest.json), not by a name like usb2."""
+        os.remove(os.path.join(self.show, "usb.ts")); os.remove(os.path.join(self.show, "usb-2.ts"))
+        put(self.show, "fisheye.mp4", mtime=100)
+        with open(os.path.join(self.show, "manifest.json"), "w") as fh:
+            json.dump({"sources": {"fisheye": {"file": "fisheye.ts", "usb": True}, "guest-ab12": {"file": "guest-ab12.ts", "usb": False}}}, fh)
+        f = self.build()["files"]
+        self.assertTrue(f["20261124-214024 Audio/Ch07.wav"].get("carried"))      # its .mp4 carries the stream
+        put(self.show, "fisheye2.ts", mtime=100)                               # a second plugged-in camera, still a .ts
+        with open(os.path.join(self.show, "manifest.json"), "w") as fh:
+            json.dump({"sources": {"fisheye": {"usb": True}, "fisheye2": {"usb": True}}}, fh)
+        self.assertEqual("mix", self.build()["files"]["20261124-214024 Audio/Ch07.wav"]["kind"])
+
     def test_one_usb_clip_still_without_its_sound_means_the_full_show_is_filed(self):
         os.remove(os.path.join(self.show, "usb.ts"))
         put(self.show, "usb.mp4", mtime=100)                              # usb-2.ts is still a .ts: deskmux has not (or could not) done it

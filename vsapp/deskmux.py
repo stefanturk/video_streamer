@@ -94,6 +94,14 @@ def leading_nonkey(path: str, ffprobe: str = "ffprobe", look: int = 900) -> int:
     return 0
 
 
+def is_usb_source(name: str, src: dict) -> bool:
+    """Is this manifest entry a USB camera? By what the recorder saw (2026-12-13, the owner: whatever is plugged in, whatever it is called):
+    the camera was a plugged-in USB camera when its clip began. Only a manifest from before that flag (no "usb" key) falls back to the
+    source name."""
+    flag = src.get("usb") if isinstance(src, dict) else None
+    return bool(flag) if isinstance(flag, bool) else bool(USB_SOURCE.fullmatch(name))
+
+
 def camera_offset(show_dir: str, name: str) -> Optional[float]:
     """Seconds the camera's first picture came after the show started (the desk's sound starts with the show), read from the recorder's own
     manifest.json for THIS file. None = do not touch the file: it is not the first and only piece of a USB camera's clip (a camera that came
@@ -103,7 +111,7 @@ def camera_offset(show_dir: str, name: str) -> Optional[float]:
             sources = json.load(fh)["sources"]
         start = show_start(os.path.basename(os.path.normpath(show_dir)))
         for n, src in sources.items():
-            if USB_SOURCE.fullmatch(n) and src.get("file") == name and list(src.get("pieces") or [name]) == [name]:
+            if is_usb_source(n, src) and src.get("file") == name and list(src.get("pieces") or [name]) == [name]:
                 off = float(src["first"]) - start
                 return off if off >= -MAX_EARLY_S else None
     except (OSError, ValueError, KeyError, TypeError, AttributeError):

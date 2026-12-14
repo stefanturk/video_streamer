@@ -39,6 +39,20 @@ class RecorderTests(unittest.TestCase):
         self.assertEqual((940, 940), (m["sources"]["horns"]["bytes"], m["sources"]["ana"]["bytes"]))
         self.assertEqual("horns.ts", m["sources"]["horns"]["file"]); self.assertIsNone(m.get("stopped"))
 
+    def test_the_manifest_says_which_sources_were_plugged_in_usb_cameras_whatever_they_are_called(self):
+        """2026-12-13: a USB camera is known by what it is (asked of the engine as its clip begins), not by its name."""
+        r = self.rec(); r.is_usb = lambda n: n in ("fisheye", "usb2")
+        self.assertEqual("", r.start("s1"))
+        for n in ("fisheye", "usb2", "usb9", "horns"):
+            r.tap(n, b"z" * 188)
+        r.stop()
+        src = self.manifest()["sources"]
+        self.assertEqual({"fisheye": True, "usb2": True, "usb9": False, "horns": False}, {n: src[n]["usb"] for n in src})
+
+    def test_without_an_engine_nothing_is_called_a_usb_camera(self):
+        r = self.rec(); self.assertEqual("", r.start("s1")); r.tap("usb", b"z" * 188); r.stop()
+        self.assertIs(False, self.manifest()["sources"]["usb"]["usb"])
+
     def test_frames_lost_before_the_recorder_are_counted_per_source_and_written_in_the_manifest(self):
         """2026-12-01: when the camera's own buffer overflows, nothing reaches tap() so gaps/drops stay 0; the reader reports it instead."""
         r = self.rec(); r.start("s1")

@@ -124,6 +124,7 @@ class _Src:
         self.worst_gap_s = 0.0               # frames that never reached tap() (camera buffer overflow) and the longest stretch
         self.first = self.last = None
         self.state = "ok"
+        self.usb = False                     # a USB camera that was plugged in when this clip began (asked of Recorder.is_usb): its file gets the show mix
         self.thread: Optional[threading.Thread] = None
 
 
@@ -135,6 +136,7 @@ class Recorder:
                  watch_s: float = CHECK_S):
         self.root, self.floor, self.now, self.free, self.max_chunks, self.log = root, floor_bytes, now, free, max_chunks, log
         self.allow_root = allow_root
+        self.is_usb: Callable[[str], bool] = lambda name: False     # set by the engine: is this source a USB camera that is plugged in? (2026-12-13: not by its name)
         self.mount_ok = mount_ok or (lambda p: globals()["mount_ok"](p, self.allow_root))
         self.opener = opener or (lambda p: open(p, "ab"))
         self.writable, self.fstype, self.split_bytes, self.watch_s = writable, fstype, split_bytes, watch_s
@@ -350,6 +352,10 @@ class Recorder:
                     n = self.clips[name] = self.clips.get(name, 0) + 1
                     key = name if n == 1 else f"{name}-{n}"
                     s = self.sources[key] = _Src(key, name, _plain(key) + ".ts", self.max_chunks, self.dir)
+                    try:
+                        s.usb = bool(self.is_usb(name))
+                    except Exception:
+                        s.usb = False
                     self.current[name] = key
                     s.thread = threading.Thread(target=self._writer, args=(s, self.split), daemon=True, name=f"rec-{name}")
                     s.thread.start()
@@ -454,7 +460,7 @@ class Recorder:
             self._last_manifest = self.now()
             m = {"show": os.path.basename(self.dir), "started": self.started, "stopped": self.stopped, "problem": self.problem,
                  "sources": {n: {"file": s.file, "pieces": list(s.pieces), "folder": s.dir, "bytes": s.bytes, "gaps": s.gaps, "drops": s.drops,
-                                 "lost": s.lost, "worst_gap_s": s.worst_gap_s, "first": s.first, "last": s.last, "state": s.state}
+                                 "lost": s.lost, "worst_gap_s": s.worst_gap_s, "first": s.first, "last": s.last, "state": s.state, "usb": s.usb}
                              for n, s in self.sources.items()}}
         try:
             tmp = os.path.join(self.dir, "manifest.json.tmp")

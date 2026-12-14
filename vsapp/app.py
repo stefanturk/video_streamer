@@ -5,6 +5,7 @@ import hmac
 import json
 import math
 import os
+import struct
 import random
 import re
 import secrets
@@ -132,6 +133,7 @@ DEFAULTS = {"usb_known": {},   # every USB camera ever plugged in, by serial: {"
             "sync_first": "",           # the prioritized set: it goes first
             "next_set": {"band": "", "where": ""},      # 2026-11-25: who plays the next set, and where (picked in Files)
             "sets": {},                 # set id -> {start, stop, band, where, cameras, mixer}: what show.json names each set
+            "short_show_s": 10,         # 2026-12-13: a show whose recording is shorter than this is an accident (like an undo): deleted for good right after Stop. 0 = off
             "send_hold": [],            # 2026-11-30: shows whose send you stopped: the automatic send leaves them until you start them again
             "alive_at": None,            # 2026-11-30: while a show is on, when the Pi was last seen working (a restart reads it)
             "ledger": {},               # 2026-11-30: phone id -> {files: {id: {name, size, t}}, seen}: files a phone still holds that are not On Computer (the registry is memory only)
@@ -682,6 +684,69 @@ class App:
             if (self.registry.age(aid) or 0.0) > GUEST_FORGET_S:
                 self._drop_guest(aid)
 
+    # --- 2026-12-13: tagged people (design: DESIGN_follow_spot.md) ----------------------------------------------------------------------
+    # A tap on an angle's picture says "this person plays <instrument>"; the instrument is one of THAT angle's own mixer channels (the same
+    # ones smart mode listens to). One tag per instrument per angle. Saved with the angle, copied into each set's show.json.
+    PEOPLE_MAX = 8
+
+    def _people_of(self, a: dict) -> List[dict]:
+        """The angle's tags with each instrument's CURRENT name (a channel renamed later renames its tag)."""
+        ppl = a.get("people") or []
+        if not ppl:
+            return []
+        m = self.audio_map()
+        return [{"id": p["id"], "instrument": audio_map_mod.name_of(m, int(p["channel"]) + 1), "channel": int(p["channel"]),
+                 "x": p["x"], "y": p["y"]} for p in ppl]
+
+    def _people_all(self) -> dict:
+        return {aid: ppl for aid, a in self.s["angles"].items() for ppl in [self._people_of(a)] if ppl}
+
+    @staticmethod
+    def _unit(v, what: str) -> float:
+        if isinstance(v, bool) or not isinstance(v, (int, float)) or not (0.0 <= float(v) <= 1.0) or v != v:
+            raise ValueError(f"{what} must be a number from 0 to 1")
+        return round(float(v), 4)
+
+    def tag_person(self, aid: str, x, y, channel, pid=None) -> dict:
+        """Tap (x, y) on angle `aid`'s picture (0..1 across and down) and say which of its instruments plays there. Tagging an instrument
+        that is already tagged on this angle moves that tag. `pid` moves/re-labels an existing tag instead of making a new one."""
+        x, y = self._unit(x, "x"), self._unit(y, "y")
+        if isinstance(channel, bool) or not isinstance(channel, int):
+            raise ValueError("channel must be one of this angle's own instruments")
+        with self.lock:
+            a = self.s["angles"].get(aid)
+            if a is None or a.get("screen"):
+                raise ValueError("no such camera")
+            if channel not in (a.get("audio_channels") or []):
+                raise ValueError("that instrument is not one of this camera's own: tie it to the camera first")
+            ppl = a.setdefault("people", [])
+            same = next((p for p in ppl if p.get("channel") == channel), None)
+            mine = next((p for p in ppl if p.get("id") == pid), None) if pid else None
+            if same is not None and mine is not None and same is not mine:
+                ppl.remove(mine)                                    # re-labelled onto an instrument already tagged here: that tag moves
+            tag = same if same is not None else mine
+            if tag is None:
+                if len(ppl) >= self.PEOPLE_MAX:
+                    raise ValueError("too many people tagged on this camera")
+                used = {p.get("id") for p in ppl}
+                n = 1
+                while f"p{n}" in used:
+                    n += 1
+                tag = {"id": f"p{n}"}
+                ppl.append(tag)
+            tag.update({"channel": channel, "x": x, "y": y})
+            self._save(); self.changed.notify_all()
+            return {"ok": True, "people": self._people_of(a)}
+
+    def untag_person(self, aid: str, pid: str) -> dict:
+        with self.lock:
+            a = self.s["angles"].get(aid)
+            if a is None:
+                raise ValueError("no such camera")
+            a["people"] = [p for p in (a.get("people") or []) if p.get("id") != pid]
+            self._save(); self.changed.notify_all()
+            return {"ok": True, "people": self._people_of(a)}
+
     def forget_angle(self, aid: str) -> bool:
         """Take a phone that is gone for good off the list (a test phone, a lost one). Never one that is calling in, a guest or the USB camera."""
         with self.lock:
@@ -920,6 +985,8 @@ class App:
                 a["tilt_zero"] = float(raw)
             if "audio_channels" in fields and not a.get("screen"):      # a screen share has no mics tied to it
                 a["audio_channels"] = sorted({int(c) for c in fields["audio_channels"]})
+                if a.get("people"):                                    # a tag whose instrument is no longer this angle's own goes
+                    a["people"] = [p for p in a["people"] if p.get("channel") in a["audio_channels"]]
             if "screen_role" in fields and a.get("screen"):
                 if fields["screen_role"] not in SCREEN_ROLES:
                     raise ValueError("screen_role must be backdrop or playing")
@@ -1213,7 +1280,8 @@ class App:
                 "cameras": {aid: a.get("name") or aid for aid, a in self.s["angles"].items()},
                 "expect": [a.get("name") or aid for aid, a in self.s["angles"].items()          # 2026-12-11: who should leave a video ("N angles missing")
                            if a.get("enabled", True) and not a.get("guest") and not a.get("screen")],
-                "audio": self._audio_of(self.audio_map())}           # 2026-12-02: the set keeps the channel list it was recorded with
+                "audio": self._audio_of(self.audio_map()),           # 2026-12-02: the set keeps the channel list it was recorded with
+                "people": self._people_all()}                        # 2026-12-13: who was tagged on which angle (Movie Maker, the lights' Follow)
             self._save()
             self._pi_rec_why = ""
             hold = getattr(self.engine, "hold_usb_taps", None)
@@ -1368,6 +1436,11 @@ class App:
             except Exception:
                 pass
             self.finish_recordings()              # slow, and a hung drive must not freeze every phone and the iPad: outside the lock
+        try:
+            if self._show_t0 is not None:
+                self._drop_short_show(setnames.stamp(self._show_t0))     # the recorders are closed: now the recording itself can be measured
+        except Exception as e:                    # never lets a check hurt the stop
+            self.log("short_show_check_failed", error=str(e)[:200])
         self._kick = True                         # 2026-12-12: the camera files get their sound and the copy starts now, not at the next 10-15 s tick
         if self.multitrack is not None:
             self._desk_names_soon()               # a channel renamed during the set counts
@@ -1386,6 +1459,7 @@ class App:
                 st = (self.s.get("sets") or {}).get(setnames.stamp(self._show_t0))
                 if st is not None:
                     st["stop"] = self._show_t1
+                    st["people"] = self._people_all()
                     # 2026-11-29: this was dict(old, **angles, **guests): a guest is in both, and Python raises "multiple values for keyword argument"
                     st["cameras"] = {**(st.get("cameras") or {}), **{aid: a.get("name") or aid for aid, a in self.s["angles"].items()},
                                      **(getattr(self, "_guest_names", None) or {})}
@@ -2806,6 +2880,7 @@ class App:
                                       start=st.get("start"), stop=st.get("stop"),
                                       extras=extras_by_show.get(show, {}), direct=direct.get(show, []), gone=list(sent.get(show, {})),
                                       mix=aud["stream"], inputs=aud["inputs"])
+            data = showfile_mod.with_people(data, st.get("people") or self._people_all())
             old = showfile_mod.read(folder)
             data = showfile_mod.keep_sent(old, data)
             if old != data:
@@ -2849,6 +2924,104 @@ class App:
         if self.s.get("auto_copy") or show in (self.s.get("sync_sets") or []) or (until is not None and (st is None or st <= until)):
             return 1
         return 0
+
+    # --- 2026-12-13: a show under 10 seconds is an accident (the owner: like an undo): deleted for good, right after Stop --------------------------
+    @staticmethod
+    def _wav_seconds(path: str) -> Optional[float]:
+        """Length of a .wav from its own header and its real size on the disk (a recorder that was cut short leaves the size field unset)."""
+        try:
+            with open(path, "rb") as fh:
+                head = fh.read(4096)
+                size = os.fstat(fh.fileno()).st_size
+        except OSError:
+            return None
+        if head[:4] != b"RIFF" or head[8:12] != b"WAVE":
+            return None
+        i, rate, frame, data_at = 12, 0, 0, None
+        while i + 8 <= len(head):
+            cid, n = head[i:i + 4], struct.unpack("<I", head[i + 4:i + 8])[0]
+            if cid == b"fmt " and i + 24 <= len(head):
+                _, ch, rate, _, _, bits = struct.unpack("<HHIIHH", head[i + 8:i + 24])
+                frame = ch * (bits // 8)
+            elif cid == b"data":
+                data_at = i + 8
+                break
+            i += 8 + n + (n & 1)
+        if not (rate and frame and data_at is not None):
+            return None
+        return max(0, size - data_at) / (rate * frame)
+
+    def _recorded_seconds(self, folder: str) -> Optional[float]:
+        """How long the show really recorded: the longest of its sound files and camera files, measured from the files themselves. None when
+        there is nothing to measure or any file cannot be read (then nothing is ever judged short)."""
+        best = None
+        for dp, _, names in os.walk(folder):
+            for n in names:
+                low = n.lower()
+                path = os.path.join(dp, n)
+                if low.endswith(".wav"):
+                    s = self._wav_seconds(path)
+                elif low.endswith((".ts", ".mp4", ".mov")):
+                    s = self.probe_len(path) if self.probe_len is not None else self._probe_ffprobe(path)
+                else:
+                    continue
+                if s is None:
+                    return None
+                best = s if best is None else max(best, s)
+        return best
+
+    def _drop_short_show(self, tag: str):
+        """Called once, for the show that has just stopped and whose recorders are closed: when its recording is shorter than the setting it is
+        deleted for good (no trash, no undo, no confirmation: the owner, 2026-12-13). Never a longer show, never one that is on again, being
+        sent, has an unfinished file, or has a file already sent to the Mac or the 2TB, and never one whose length cannot be measured. One line
+        in the show log either way. Only the show's own folder goes: a phone's files are not part of it."""
+        limit = self.s.get("short_show_s") or 0
+        root = self._rec_root()
+        if limit <= 0 or self.s["show"] or not tag or not root or "/" in tag or tag.startswith("."):
+            return
+        folder = os.path.join(root, tag)
+        if not os.path.isdir(folder):
+            return
+        secs = self._recorded_seconds(folder)
+        if secs is None:
+            self.log("short_show_kept", show=tag, why="its length could not be measured")
+            return
+        if secs >= limit:
+            return
+        unfinished = any(n.endswith(".part") for _, _, names in os.walk(folder) for n in names)
+        why = ("it is being sent" if self._send.get("running") and self._send.get("show") == tag else
+               "part of it is already sent" if self._sent_record().get(tag) else
+               "a file is not finished" if unfinished else "")
+        if why:
+            self.log("short_show_kept", show=tag, seconds=round(secs, 1), limit=limit, why=why)
+            return
+        n = 0
+        for dp, _, names in os.walk(folder, topdown=False):
+            for name in names:
+                try:
+                    os.remove(os.path.join(dp, name)); n += 1
+                except OSError:
+                    pass
+            try:
+                os.rmdir(dp)
+            except OSError:
+                pass
+        with self.lock:
+            (self.s.get("sets") or {}).pop(tag, None)
+            (self.s.get("archive") or {}).pop(tag, None)
+            self._save(); self.changed.notify_all()
+        self.log("short_show_deleted", show=tag, seconds=round(secs, 1), limit=limit, files=n,
+                 why=f"the recording was {round(secs, 1)} s, under the {limit} s setting")
+
+    def set_short_show(self, value) -> dict:
+        """How short is an accident (seconds; 0 = never delete a show for being short)."""
+        if isinstance(value, bool) or not isinstance(value, (int, float)) or not (0 <= value <= 300):
+            raise ValueError("seconds must be 0-300")
+        with self.lock:
+            self.s["short_show_s"] = int(value) if float(value).is_integer() else float(value)
+            self._save(); self.changed.notify_all()
+        self.log("short_show_setting", seconds=value)
+        return {"ok": True, "short_show_s": self.s["short_show_s"]}
 
     def sync(self, all: bool = False, first=None) -> dict:
         """Start syncing (`all`): every set that began before now may copy. Prioritize (`first` = a set id): just that set, before the rest.
@@ -3282,7 +3455,7 @@ class App:
                     "guest_videos": guest_videos, "sending": self.send_view(),
                     "drives": self.drives_view(),
                     "pi_record": self._pi_record_state(), "shows": [c for c in shows if not c.get("archive_only")], "archive": (self._archive_view(shows) if not fast else [dict(v) for k, v in sorted(self.s.get("archive", {}).items(), reverse=True)]), "deleted": self.deleted_view(),
-                    "activity": self.activity_view(), "auto_copy": bool(self.s.get("auto_copy")), "now": self._now_view(shows), "naming": self.naming_view(),
+                    "activity": self.activity_view(), "auto_copy": bool(self.s.get("auto_copy")), "short_show_s": self.s.get("short_show_s", 10), "now": self._now_view(shows), "naming": self.naming_view(),
                     "shows_pending": pending}
 
     ARCHIVE_KEEP = 300                               # shows the archive remembers (a line each: title, date, length, file names)
@@ -4797,7 +4970,7 @@ class App:
                                "in_rotation": self._in_rotation(a), "rotation_locked": bool(a.get("guest")) and bool(a.get("instruments")),
                                "screen": bool(a.get("screen")), "screen_role": a.get("screen_role") if a.get("screen") else None,
                                "rec_only": self._rec_only(a),
-                               "audio_channels": a["audio_channels"], "enabled": a.get("enabled", True), "stream_mode": a.get("stream_mode") or ("both" if a.get("enabled", True) else "record_only"),
+                               "audio_channels": a["audio_channels"], "people": self._people_of(a), "enabled": a.get("enabled", True), "stream_mode": a.get("stream_mode") or ("both" if a.get("enabled", True) else "record_only"),
                                "phone": v, "live": aid in live, "on_air": st.get("current") == aid,
                                "streaming": self._want_stream(aid), "gs_bg": aid == self._gs_bg_angle(), "failed": bool(self._decision and aid in self._decision.failed) and not dropped,
                                "reconnecting": dropped and self.now() - self._usb_up.get(aid, 0.0) > USB_RECONNECT_SHOW_S,

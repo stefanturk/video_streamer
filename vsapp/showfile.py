@@ -24,8 +24,16 @@ _CHANNEL = re.compile(r"^[^/]* Audio/Ch(\d{2})(?:-(\d+))?\.wav$")
 _AUDIO_NOTE = re.compile(r"^[^/]* Audio/(gaps\.log|audio-dropped\.json)$")
 _PHONE = re.compile(r"^Phones/([^/]+)/([^/]+)$")
 _USB_ANY = re.compile(r"^usb\d*(?:-\d+)?\.(?:ts|mp4|mov|m4v|mkv)$")
-_USB_MP4 = re.compile(r"^usb\d*(?:-\d+)?\.mp4$")             # a USB camera's file after the Pi's deskmux: the show mix is inside it
 _SUFFIX = re.compile(r"(?:-recovered(?:-\d+)?|-p\d+|-\d+)+$")
+
+
+def _usb_ids(show_dir: str) -> set:
+    """The recorder's clip keys that were plugged-in USB cameras (manifest.json "usb": true), so a camera is known by what it is, not its name."""
+    try:
+        with open(os.path.join(show_dir, "manifest.json")) as fh:
+            return {k for k, s in json.load(fh)["sources"].items() if isinstance(s, dict) and s.get("usb") is True}
+    except (OSError, ValueError, KeyError, TypeError, AttributeError):
+        return set()
 
 
 def _camera_of(stem: str, cameras: Dict[str, str]) -> str:
@@ -53,8 +61,12 @@ def build(show_id: str, show_dir: str, band: str, where: str, shows_folder: str,
     rels += [r for r in gone if not r.startswith("Phones/")]
     # 2026-12-03, one copy of the stream: every USB camera file of the set is an .mp4 (deskmux put the stream pair in it), sent
     # and cleared ones included: then there is no separate Full Show file. One clip still a .ts = the Full Show stays.
-    usb_video = [r for r in rels if _USB_ANY.match(r)]
-    carried = bool(usb_video) and all(_USB_MP4.match(r) for r in usb_video)
+    usb_ids = _usb_ids(show_dir)
+    def _is_usb_video(r):
+        stem, ext = os.path.splitext(r)
+        return bool(_USB_ANY.match(r)) or ("/" not in r and ext.lower() in VIDEO_EXT and _camera_of(stem, {i: i for i in usb_ids}) in usb_ids)
+    usb_video = [r for r in rels if _is_usb_video(r)]
+    carried = bool(usb_video) and all(os.path.splitext(r)[1].lower() == ".mp4" for r in usb_video)
     for rel in rels:
         m = _CHANNEL.match(rel)
         if m:
@@ -104,6 +116,14 @@ def build(show_id: str, show_dir: str, band: str, where: str, shows_folder: str,
     return {"v": VERSION, "id": show_id, "set": set_name, "band": band or "", "where": where or "", "shows_folder": shows_folder,
             "start": start, "stop": stop, "cameras": dict(cameras), "desk_names_missing": not desk,
             "files": dict(sorted(files.items())), "direct": dict(sorted(out_direct.items()))}
+
+
+def with_people(data: dict, people: Optional[Dict[str, list]]) -> dict:
+    """2026-12-13: who plays what, where, on which camera (key = camera id) goes into show.json; no "people" key when nobody is tagged."""
+    tags = {k: list(v) for k, v in (people or {}).items() if v}
+    if tags:
+        data["people"] = tags
+    return data
 
 
 def keep_sent(old: Optional[dict], new: dict) -> dict:

@@ -206,6 +206,13 @@ class RecordingClipTests(unittest.TestCase):
         e.undefine("guest-ab12"); e.undefine("pixel"); e.undefine("nobody")
         self.assertEqual(["guest-ab12"], spy.closed)
 
+    def test_the_recorder_is_told_which_sources_are_plugged_in_usb_cameras(self):
+        """2026-12-13: a USB camera is known by being one (its engine kind), whatever its angle is called."""
+        spy = _SpyRecorder(); e = Engine(hold=1.0, recorder=spy)
+        e.define("fisheye", "usb", path="/dev/video2"); e.define("pixel", "phone", port=9101); e.define("guest-ab12", "guest", path="rtsp://x/y")
+        self.assertTrue(spy.is_usb("fisheye"))
+        self.assertFalse(spy.is_usb("pixel")); self.assertFalse(spy.is_usb("guest-ab12")); self.assertFalse(spy.is_usb("nobody"))
+
     def test_only_a_guests_stream_is_tapped_for_recording_never_a_phones(self):
         """the owner: the 4K on the phone is the copy; the Pi records guests only."""
         from unittest import mock

@@ -916,6 +916,104 @@ class AppTests(unittest.TestCase):
         self.assertFalse(os.path.exists(os.path.join(newer, "Front.ts")))           # the prioritized one went
         self.assertFalse(self.app.auto_send_tick())
 
+    # --- 2026-12-13: a show under 10 seconds is an accident (like an undo): deleted for good right after Stop (the owner said yes to this) --------
+    SHORT_SET = "20261124-212149"
+
+    def _short_setup(self, seconds):
+        """The show folder of SHORT_SET holds a camera file and a mix channel that really are `seconds` long."""
+        import wave
+        show = self._auto_setup()
+        adir = os.path.join(show, self.SHORT_SET + " Audio"); os.makedirs(adir, exist_ok=True)
+        with wave.open(os.path.join(adir, "Ch07.wav"), "wb") as w:
+            w.setnchannels(1); w.setsampwidth(2); w.setframerate(8000); w.writeframes(b"\0\0" * int(8000 * seconds))
+        self.app.probe_len = lambda path: float(seconds)                              # the camera file is as long as the audio
+        return show
+
+    def _stop_and_look(self, show_dir=None):
+        """What stop_show does at the end, for the show filed as SHORT_SET (the recorders are closed by then)."""
+        self.app._show_t0 = autosend_start(self.SHORT_SET); self.app._show_t1 = self.app._show_t0 + 5
+        self.app._drop_short_show(self.SHORT_SET)
+
+    def _logged(self, ev):
+        out = []
+        try:
+            for line in open(self.app.log_path):
+                j = json.loads(line)
+                if j.get("ev") == ev:
+                    out.append(j)
+        except OSError:
+            pass
+        return out
+
+    def test_a_show_whose_recording_is_nine_seconds_is_deleted_for_good_and_the_log_says_why(self):
+        show = self._short_setup(9)
+        self._stop_and_look()
+        self.assertFalse(os.path.exists(show))                                           # the folder and everything in it
+        self.assertTrue(os.path.exists(self.vid))                                        # a phone's own file is not part of this
+        line = self._logged("short_show_deleted")
+        self.assertEqual(1, len(line))
+        self.assertEqual(self.SHORT_SET, line[0]["show"]); self.assertAlmostEqual(9.0, line[0]["seconds"], delta=0.1)
+        self.assertEqual(10, line[0]["limit"]); self.assertIn("files", line[0]); self.assertIn("why", line[0])
+        self.assertNotIn(self.SHORT_SET, (self.app.s.get("sets") or {}))
+
+    def test_ten_and_eleven_seconds_are_real_shows_and_are_never_touched(self):
+        for secs in (10, 11, 120):
+            show = self._short_setup(secs)
+            self._stop_and_look()
+            self.assertTrue(os.path.exists(os.path.join(show, "Front.ts")), secs)
+        self.assertEqual([], self._logged("short_show_deleted"))
+
+    def test_a_show_with_a_file_already_sent_to_the_mac_or_2tb_is_kept(self):
+        show = self._short_setup(4)
+        with open(self.app._sent_path(), "w") as fh:
+            json.dump({self.SHORT_SET: {"Front.ts": [5000, 1.0, True, "2TB"]}}, fh)
+        self._stop_and_look()
+        self.assertTrue(os.path.exists(os.path.join(show, "Front.ts")))
+        self.assertIn("already sent", self._logged("short_show_kept")[0]["why"])
+
+    def test_a_show_that_is_being_sent_or_has_an_unfinished_file_is_kept(self):
+        show = self._short_setup(4)
+        self.app._send = {"running": True, "show": self.SHORT_SET}
+        self._stop_and_look()
+        self.assertTrue(os.path.exists(os.path.join(show, "Front.ts")))
+        self.app._send = {"running": False, "show": ""}
+        open(os.path.join(show, "Ch01.wav.part"), "wb").write(b"x")
+        self._stop_and_look()
+        self.assertTrue(os.path.exists(os.path.join(show, "Front.ts")))
+
+    def test_a_length_that_cannot_be_measured_from_the_recording_keeps_the_show(self):
+        show = self._short_setup(4)
+        self.app.probe_len = lambda path: None                                           # a camera file that cannot be read
+        self._stop_and_look()
+        self.assertTrue(os.path.exists(os.path.join(show, "Front.ts")))
+        empty = os.path.join(self.rec_root, "20260101-000000"); os.makedirs(empty)       # nothing to measure at all
+        self.app._show_t0 = autosend_start("20260101-000000"); self.app._drop_short_show("20260101-000000")
+        self.assertTrue(os.path.isdir(empty))
+
+    def test_only_the_show_just_stopped_is_judged_and_the_wall_clock_is_not_used(self):
+        show = self._short_setup(4)
+        older = os.path.join(self.rec_root, "20260101-000000"); os.makedirs(older)
+        open(os.path.join(older, "Front.ts"), "wb").write(b"z" * 100)                    # also short, but not the one that just stopped
+        self.app._show_t0 = autosend_start(self.SHORT_SET); self.app._show_t1 = self.app._show_t0 + 3600     # the clock says an hour
+        self.app._drop_short_show(self.SHORT_SET)
+        self.assertFalse(os.path.exists(show))                                           # the recording was 4 s
+        self.assertTrue(os.path.exists(os.path.join(older, "Front.ts")))
+
+    def test_the_length_is_a_setting_zero_turns_it_off_and_a_running_show_is_never_judged(self):
+        self.assertEqual(10, self.app.s["short_show_s"])
+        self.app.set_short_show(30)
+        show = self._short_setup(20); self._stop_and_look()
+        self.assertFalse(os.path.exists(show))                                           # 20 s is short with a 30 s rule
+        self.app.set_short_show(0)
+        show = self._short_setup(1); self._stop_and_look()
+        self.assertTrue(os.path.exists(os.path.join(show, "Front.ts")))
+        self.app.set_short_show(10)
+        show = self._short_setup(1); self.app.s["show"] = True; self._stop_and_look()      # a show is on again: nothing is judged
+        self.assertTrue(os.path.exists(os.path.join(show, "Front.ts")))
+        for bad in (-1, 301, "x", True, None):
+            with self.assertRaises(ValueError):
+                self.app.set_short_show(bad)
+
     # --- 2026-11-25: show.json says what every file of a set is called on the 2TB -----------------------------------------
     def test_each_set_gets_a_show_json_that_goes_first_and_stays_on_the_pi(self):
         from vsapp import showfile

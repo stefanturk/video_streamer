@@ -202,6 +202,61 @@ class DeskMuxTests(unittest.TestCase):
         self.assertEqual(2, peak[0])                                                   # both ran together
         self.assertTrue(os.path.isfile(os.path.join(self.show, "usb.mp4"))); self.assertTrue(os.path.isfile(os.path.join(self.show, "usb2.mp4")))
 
+    def test_every_usb_camera_gets_the_same_mix_whatever_it_is_called_and_a_phone_is_left_alone(self):
+        """2026-12-13: the source names are the angle ids (usb, usb2, usb3), never the names on the panel, so a camera renamed "Fisheye" and a third
+        camera are not skipped; with the same start they get the very same sound start. A phone's own sound-less file is not touched."""
+        for n in ("usb2.ts", "usb3.ts", "a.ts"):
+            shutil.copy(self.ts, os.path.join(self.show, n))
+        write_wav(os.path.join(self.adir, "Ch07.wav"), 8, 3.0); write_wav(os.path.join(self.adir, "Ch08.wav"), 8, 3.0)
+        first = self.t0 + 0.5
+        with open(os.path.join(self.show, "manifest.json"), "w") as fh:
+            json.dump({"sources": {"usb": {"file": "usb.ts", "pieces": ["usb.ts"], "first": first, "name": "Front"},
+                                   "usb2": {"file": "usb2.ts", "pieces": ["usb2.ts"], "first": first, "name": "Fisheye"},
+                                   "usb3": {"file": "usb3.ts", "pieces": ["usb3.ts"], "first": first, "name": "Third"},
+                                   "a": {"file": "a.ts", "pieces": ["a.ts"], "first": first, "name": "Phone"}}}, fh)
+        self.assertEqual(3, deskmux.process(self.show))
+        starts = [self.first_loud_s(os.path.join(self.show, n + ".mp4")) for n in ("usb", "usb2", "usb3")]
+        for s in starts:
+            self.assertAlmostEqual(2.5, s, delta=0.005)                                       # 3.0 - 0.5, the same for all three
+        self.assertEqual(1, len(set(round(s, 3) for s in starts)))
+        self.assertTrue(os.path.isfile(os.path.join(self.show, "a.ts")))                       # a phone is never given the show mix
+        self.assertFalse(os.path.exists(os.path.join(self.show, "a.mp4")))
+
+    def test_a_plugged_in_usb_camera_gets_the_mix_whatever_its_source_is_called(self):
+        """2026-12-13 (the owner): a USB camera is known by being plugged in (the recorder writes "usb": true), not by a name like usb2."""
+        for n in ("fisheye.ts", "usb2.ts", "usb.ts"):
+            if n != "usb.ts":
+                shutil.copy(self.ts, os.path.join(self.show, n))
+        shutil.copy(self.ts, os.path.join(self.show, "phone.ts"))
+        write_wav(os.path.join(self.adir, "Ch07.wav"), 8, 3.0); write_wav(os.path.join(self.adir, "Ch08.wav"), 8, 3.0)
+        f = self.t0 + 0.5
+        with open(os.path.join(self.show, "manifest.json"), "w") as fh:
+            json.dump({"sources": {"usb": {"file": "usb.ts", "pieces": ["usb.ts"], "first": f, "usb": True},
+                                   "fisheye": {"file": "fisheye.ts", "pieces": ["fisheye.ts"], "first": f, "usb": True},       # not usb\d*
+                                   "usb2": {"file": "usb2.ts", "pieces": ["usb2.ts"], "first": f, "usb": True},
+                                   "phone": {"file": "phone.ts", "pieces": ["phone.ts"], "first": f, "usb": False}}}, fh)
+        self.assertEqual(3, deskmux.process(self.show))
+        starts = {n: self.first_loud_s(os.path.join(self.show, n + ".mp4")) for n in ("usb", "fisheye", "usb2")}
+        for s in starts.values():
+            self.assertAlmostEqual(2.5, s, delta=0.005)
+        self.assertFalse(os.path.exists(os.path.join(self.show, "phone.mp4")))
+
+    def test_a_source_the_recorder_did_not_see_plugged_in_is_not_a_usb_camera_even_if_named_usb(self):
+        self.assertFalse(deskmux.is_usb_source("usb", {"usb": False}))
+        self.assertTrue(deskmux.is_usb_source("fisheye", {"usb": True}))
+        self.assertTrue(deskmux.is_usb_source("usb3", {}))               # a manifest from before the flag: the name decides
+        self.assertFalse(deskmux.is_usb_source("fisheye", {}))
+
+    def test_a_usb_cameras_own_microphone_is_never_captured(self):
+        """The camera pipeline reads the video only (a dongle's H.264 over v4l2, or the Mac's built-in picture): there is no audio input at all,
+        so nothing of the camera's microphone is recorded, and the .ts really is sound-less until the show mix is added."""
+        from vsswitch.run import webcam_cmd
+        for dev, native in (("/dev/video2", True), ("/dev/video2", False), ("avfoundation:0", False)):
+            cmd = webcam_cmd(dev, (3840, 2160), native=native)
+            text = " ".join(cmd)
+            self.assertNotIn("-map 0:a", text); self.assertNotIn("alsa", text); self.assertNotIn("pulse", text)
+            self.assertIn("0:v:0", text)
+
     def test_it_runs_at_a_normal_ish_priority_between_shows_not_the_idle_class(self):
         low = deskmux._low()
         if os.name == "posix":

@@ -111,6 +111,16 @@ class FilesMenuTests(unittest.TestCase):
             must(files({mode: "logo"}, {mac: {ready: false}, targets: []}), "A destination needs attention");
         """)
 
+    def test_the_short_show_setting_is_a_number_of_seconds_and_says_that_such_a_show_is_deleted(self):
+        self.check(r"""
+            let h = settings({mode: "logo"}, {short_show_s: 10});
+            must(h, 'id="shortshow"'); must(h, 'value="10"'); must(h, "deleted for good"); must(h, "0 turns this off");
+            h = settings({mode: "logo"}, {short_show_s: 0});
+            must(h, 'value="0"');
+            h = settings({mode: "logo"}, {});
+            must(h, 'value="10"');                                            // not known yet: the default
+        """)
+
     def test_the_auto_copy_switch_says_what_it_does_above_its_buttons_and_shows_the_state(self):
         self.check(r"""
             let h = settings({mode: "logo"}, {auto_copy: false});

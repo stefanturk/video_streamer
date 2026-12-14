@@ -305,6 +305,7 @@ class App:
         self._show_t1: Optional[float] = None
         self._cuts = 0
         self.tls_port = None                      # set by __main__ when the https film link runs
+        self.tls_note = ""                        # set when the guest page had to use its fallback port (shown in the health line)
         self.real_cert = None                     # a realcert.RealCert when the owner has a real certificate for a name (settings tls_real_*), else None
         self.whip_base = "http://127.0.0.1:8889"
         self.turn = None                          # a vsapp.turn.TurnClient when the Pi has Cloudflare credentials: internet guests get relay credentials
@@ -4954,6 +4955,8 @@ class App:
             warn.append(f"the Pi's CPU is maxed ({cpu / (r.get('cpus') or 4):.0f}%" + (f", mostly {top[1]}" if top[0] > 0 else "") + ")")
         if self._sound_feed_stalling():
             warn.append("the show sound's feed is stalling")
+        if self.tls_note:
+            warn.append(self.tls_note)
         gc = self.guest_cert_view()
         if gc and gc["level"] != "ok":                       # amber from 20 days out, red when it ended or cannot be read
             warn.append(gc["text"].replace("Guest certificate: ", "the guest certificate for "))

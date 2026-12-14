@@ -41,7 +41,8 @@ ADVERTISE_NAME = "videostreamer-mac"      # the phone app only keeps names start
 HOST = "127.0.0.1"
 PORT = 9200                     # the Pi answers on 80 (and 9200): the Mac never pretends to be the Video Streamer server
 SRT_BASE = 9100                 # phones stream here, one UDP port per phone
-TLS_PORT = 9443                 # the guests' camera page (https; 443 on the Pi)
+TLS_PORT = 443                  # the guests' camera page (https; 443 on the Pi too, so the link has no port number)
+TLS_FALLBACK = 9443             # used instead if 443 is taken or refused (the health line says so)
 LIGHTS = "http://127.0.0.1:9100/state"      # Stage Lighting's Mac app, when it runs on this Mac too
 PI_ADDRESSES = []               # no built-in Pi name: the Pi is the address saved in pi.json (picked once on the start page)
 HERE = os.path.dirname(os.path.abspath(__file__))
@@ -72,7 +73,7 @@ def server_args(data: str, mediamtx: bool, store: str = "") -> list:
          "--assets", os.path.join(data, "assets"), "--hls-dir", os.path.join(data, "hls"), "--lights", LIGHTS,
          "--show-audio", "9410"]        # the lights app's sound tap (UDP 127.0.0.1:9410) is muxed into the program
     if mediamtx:                # MediaMTX relays the program (WebRTC preview) and the guests' cameras
-        a += ["--webrtc-srt", "udp://127.0.0.1:8891", "--tls-port", str(TLS_PORT)]
+        a += ["--webrtc-srt", "udp://127.0.0.1:8891", "--tls-port", str(TLS_PORT), "--tls-fallback", str(TLS_FALLBACK)]
     if store:                   # where the phones' files go: the helper below, with its key file (no Pi needed)
         a += ["--store", "mac=http://127.0.0.1:%d,%s" % (HELPER_PORT, store)]
     return a

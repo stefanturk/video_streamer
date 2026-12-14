@@ -45,13 +45,14 @@ class T(unittest.TestCase):
             self.assertEqual(val(k), os.path.join(self.d, f))
         self.assertEqual(val("--lights"), "http://127.0.0.1:9100/state")      # Stage Lighting's Mac app, if it runs here too
         self.assertNotIn("--docker", a)
-        self.assertNotIn("--tls-port", a)               # guests film through MediaMTX: no MediaMTX, no guest page
+        self.assertNotIn("--tls-port", a); self.assertNotIn("--tls-fallback", a)               # guests film through MediaMTX: no MediaMTX, no guest page
         self.assertNotIn("--webrtc-srt", a)
 
     def test_with_mediamtx_the_preview_and_guests_are_on(self):
         a = launcher.server_args(self.d, mediamtx=True)
         self.assertEqual(a[a.index("--webrtc-srt") + 1], "udp://127.0.0.1:8891")
-        self.assertEqual(a[a.index("--tls-port") + 1], "9443")
+        self.assertEqual(a[a.index("--tls-port") + 1], "443")                # no port in the guest link, same as the Pi
+        self.assertEqual(a[a.index("--tls-fallback") + 1], "9443")           # if 443 is taken
 
     def test_the_studio_engines_ffmpeg_comes_first(self):
         env = launcher.with_engine_path({"PATH": "/usr/bin"}, engine_bin="/E/bin")

@@ -16,7 +16,7 @@ from .audio import LightsAudio, SimAudio
 from .engine import Engine
 from .registry import Registry
 from . import net, realcert
-from .server import serve, serve_tls
+from .server import serve, serve_tls, serve_tls_fallback
 
 HERE = os.path.dirname(os.path.dirname(os.path.abspath(__file__)))
 
@@ -51,7 +51,8 @@ def main(argv=None):
     ap.add_argument("--also-port", type=int, action="append", default=[], help="listen here too (80 on the Pi, for a bare http://<address>)")
     ap.add_argument("--public-port", type=int, default=None, help="port people reach us on (80 behind nginx on the Pi)")
     ap.add_argument("--webrtc-srt", default=None, help="MediaMTX SRT address for the iPad's WebRTC preview, e.g. srt://127.0.0.1:8890")
-    ap.add_argument("--tls-port", type=int, default=0, help="https port for guests' /join page (443 on the Pi, 9443 on the Mac; 0 = off)")
+    ap.add_argument("--tls-port", type=int, default=0, help="https port for guests' /join page (443 on the Pi and the Mac; 0 = off)")
+    ap.add_argument("--tls-fallback", type=int, default=0, help="https port to use instead when --tls-port is taken or refused (the Mac uses 9443; 0 = no fallback)")
     ap.add_argument("--guest-read", default="rtsp://127.0.0.1:8554", help="where MediaMTX serves a guest's camera")
     ap.add_argument("--whip", default="http://127.0.0.1:8889", help="MediaMTX's WebRTC address (guests publish there)")
     ap.add_argument("--mtx-api", default="http://127.0.0.1:9997", help="MediaMTX's control API (a new film tab kicks the old one)")
@@ -186,8 +187,9 @@ def main(argv=None):
             cert, key = net.ensure_cert(os.path.dirname(os.path.abspath(settings)), ips, hostname=socket.gethostname().split('.')[0])
             app.real_cert = realcert.RealCert(app.s.get("tls_real_cert") or "", app.s.get("tls_real_key") or "", app.s.get("tls_real_name") or "",
                                               log=lambda m: print(m, flush=True))
-            extra.append(serve_tls(app, a.tls_port, cert, key, real=app.real_cert))
-            app.tls_port, app.join_urls = a.tls_port, net.join_urls(a.tls_port, ips)
+            tsrv, tport = serve_tls_fallback(app, a.tls_port, a.tls_fallback, cert, key, real=app.real_cert)
+            extra.append(tsrv)
+            app.tls_port, app.join_urls = tport, net.join_urls(tport, ips)
             print(f"guests join at {app.join_urls[0]}", flush=True)
         except (OSError, subprocess.CalledProcessError) as e:     # port taken, no openssl: the show runs, guests can't join
             print(f"no guest page (https port {a.tls_port}): {e}", flush=True)

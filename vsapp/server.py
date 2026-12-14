@@ -872,6 +872,20 @@ def serve_tls(app, port: int, certfile: str, keyfile: str, host: str = "0.0.0.0"
     return srv
 
 
+def serve_tls_fallback(app, port: int, fallback: int, certfile: str, keyfile: str, host: str = "0.0.0.0", real=None):
+    """serve_tls on `port`; when that port is taken or refused, on `fallback` instead (app.tls_note says so for the health line). Returns (server, port used)."""
+    try:
+        srv, used = serve_tls(app, port, certfile, keyfile, host=host, real=real), port
+        app.tls_note = ""
+    except OSError as e:
+        if not fallback or fallback == port:
+            raise
+        srv, used = serve_tls(app, fallback, certfile, keyfile, host=host, real=real), fallback
+        app.tls_note = f"the guest page is on port {fallback} because port {port} is not available ({e.strerror or e})"
+        print(app.tls_note, flush=True)
+    return srv, used
+
+
 class _QuietServer(ThreadingHTTPServer):
     """A phone walking off the Wi-Fi mid-request is normal life: no traceback for it."""
     daemon_threads = True

@@ -15,7 +15,7 @@ from .app import App
 from .audio import LightsAudio, SimAudio
 from .engine import Engine
 from .registry import Registry
-from . import net
+from . import net, realcert
 from .server import serve, serve_tls
 
 HERE = os.path.dirname(os.path.dirname(os.path.abspath(__file__)))
@@ -184,7 +184,9 @@ def main(argv=None):
         ips = [ip for ip in net.local_ips() if not ip.startswith("127.")]
         try:
             cert, key = net.ensure_cert(os.path.dirname(os.path.abspath(settings)), ips, hostname=socket.gethostname().split('.')[0])
-            extra.append(serve_tls(app, a.tls_port, cert, key))
+            app.real_cert = realcert.RealCert(app.s.get("tls_real_cert") or "", app.s.get("tls_real_key") or "", app.s.get("tls_real_name") or "",
+                                              log=lambda m: print(m, flush=True))
+            extra.append(serve_tls(app, a.tls_port, cert, key, real=app.real_cert))
             app.tls_port, app.join_urls = a.tls_port, net.join_urls(a.tls_port, ips)
             print(f"guests join at {app.join_urls[0]}", flush=True)
         except (OSError, subprocess.CalledProcessError) as e:     # port taken, no openssl: the show runs, guests can't join

@@ -54,7 +54,7 @@
 // On the show's own network (the Video Streamer server, an IP, localhost) there's no password. From anywhere else the friend types the show
 // password, which is the show code: it is carried on to /film, where the Pi checks it (the page alone can't keep anyone out).
 const $ = id => document.getElementById(id);
-const local = /^(localhost|[\w-]+\.lan|\d+\.\d+\.\d+\.\d+)$/i.test(location.hostname);
+let local = /^(localhost|[\w-]+\.lan|\d+\.\d+\.\d+\.\d+)$/i.test(location.hostname);
 function here(u, path, code) {                  // keep the address this page was opened on, so each device lands on a door it can reach
   const x = new URL(u);
   x.hostname = location.hostname;
@@ -124,6 +124,7 @@ $("qrclose").onclick = () => $("qrov").classList.remove("on");
 $("who").onsubmit = e => { e.preventDefault(); const n = $("nm").value.trim().slice(0, 40); if (!n) return; store("vs_guest_name", n); open_(lastCode); };
 fetch("/api/access").then(r => r.json()).then(a => { access = a; }).catch(() => {}).then(() => fetch("/api/addresses")).then(r => r.json()).then(r => {
   addr = r;
+  if (r.guest_name && location.hostname.toLowerCase() === r.guest_name) local = true;     // the show's own real name (not the internet): no password
   const fromQr = new URLSearchParams(location.search).get("code") || "";
   if (local || fromQr || (access && access.watch === "open")) { if (!local && !fromQr) $("gate").onsubmit = e => { e.preventDefault(); open_($("pw").value.trim()); }; return open_(fromQr); }
   $("gate").style.display = "block";

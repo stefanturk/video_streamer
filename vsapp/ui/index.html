@@ -1481,10 +1481,13 @@ async function openWatch(){
     let cur = Math.min(+(sessionStorage.getItem("vs_net") || 0), Math.max(0, nets.length - 1));
     const draw = () => {
       const n = nets[cur];
-      const go = n ? n.video : ((r.video || [])[0] || r.watch[0]);
+      const nm = n && n.named;                       // a real name with a real certificate: no warning page for guests
+      const go = nm ? nm.video : n ? n.video : ((r.video || [])[0] || r.watch[0]);
       const tabs = nets.length > 1 ? `<div class="seg" id="nettabs" style="display:flex;margin-bottom:8px">${nets.map((x, i) => `<button data-i="${i}" class="${i === cur ? "on" : ""}">${esc(x.name)}</button>`).join("")}</div>
         <div class="hint" style="margin-bottom:6px">The Pi is on ${nets.length} networks. Pick the one the phone is on.</div>` : "";
-      $("#qrs").innerHTML = tabs + qrCard(n && n.name && n.name !== "This network" ? `Scan to film or watch on ${n.name}` : "Scan to film or watch", hint, go);
+      const second = nm && n.video ? `<div class="hint" style="margin-top:6px;font-size:11px">If that doesn't open: <a href="${esc(n.video)}" target="_blank" rel="noopener">${esc(n.video.replace(/\?.*$/, ""))}</a></div>` : "";
+      const certLine = r.guest_cert ? `<div class="hint" style="margin-top:6px;font-size:11px">${esc(r.guest_cert)}</div>` : "";
+      $("#qrs").innerHTML = tabs + qrCard(n && n.name && n.name !== "This network" ? `Scan to film or watch on ${n.name}` : "Scan to film or watch", nm ? hint.replace("; tap through the certificate warning", "") : hint, go) + second + certLine;
       const t = $("#nettabs"); if (t) t.onclick = e => { const b = e.target.closest("button[data-i]"); if (!b) return; cur = +b.dataset.i; try { sessionStorage.setItem("vs_net", cur); } catch (x) {} draw(); };
     };
     draw();

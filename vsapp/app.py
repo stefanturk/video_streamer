@@ -121,7 +121,7 @@ MISSED_SHOWS_FORGET = 3   # shows in a row without a phone, then it is forgotten
 DEFAULTS = {"usb_known": {},   # every USB camera ever plugged in, by serial: {"<serial>": {"id", "name", "order", "enabled", "device"}}; it comes back as the same angle
             "usb_controls": {"default": {"exposure_dynamic_framerate": 0}},   # a USB camera's own settings, put back each time it starts: {"default": {...}, "<part of its by-id name, e.g. its serial>": {"zoom_absolute": 25}}
             "show": False, "live": False, "record_only": False, "show_started": None, "output": "hdmi", "control": "auto", "band": None, "interval": 6.0, "silence_s": 4.0, "snapshot_every": 30,
-            "size": "1080p", "multitrack_source": "udp", "multitrack_device": "desk_shared", "angles": {}, "backdrop_set": {}, "auto_backdrop": True, "logo_on": {}, "backdrop_seeded": {}, "greenscreen": {}, "greenscreen_set": {}, "filters": {}, "watch_access": "off", "view_access": "open", "view_code": "", "audio_delay_ms": 0, "hdmi_force": False, "hdmi_mode": "auto", "usb_cam_port": None, "quiet_mute": True, "film_code": "", "film_no_code": False, "guests_open": True, "public_open": False, "film_open": False,
+            "size": "1080p", "multitrack_source": "udp", "multitrack_device": "desk_shared", "angles": {}, "backdrop_set": {}, "auto_backdrop": True, "logo_on": {}, "backdrop_seeded": {}, "greenscreen": {}, "greenscreen_set": {}, "filters": {}, "watch_access": "off", "view_access": "open", "view_code": "", "audio_delay_ms": 0, "hdmi_force": False, "hdmi_mode": "auto", "usb_cam_port": None, "quiet_mute": True, "film_code": "", "film_no_code": False, "tls_real_cert": "", "tls_real_key": "", "tls_real_name": "", "guests_open": True, "public_open": False, "film_open": False,
             "copy_paused": False,       # the Pause button for copying (2026-11-24)
             "sync_until": None,         # 2026-11-30: "Start syncing" was pressed at this time: sets that began before it may copy (None = nothing copies)
             "sync_sets": [],            # sets allowed one by one (Prioritize)
@@ -305,6 +305,7 @@ class App:
         self._show_t1: Optional[float] = None
         self._cuts = 0
         self.tls_port = None                      # set by __main__ when the https film link runs
+        self.real_cert = None                     # a realcert.RealCert when the owner has a real certificate for a name (settings tls_real_*), else None
         self.whip_base = "http://127.0.0.1:8889"
         self.turn = None                          # a vsapp.turn.TurnClient when the Pi has Cloudflare credentials: internet guests get relay credentials
         self.turn_sync = False                    # tests: revoke in the caller instead of a thread
@@ -4914,6 +4915,19 @@ class App:
         t = since.setdefault(key, self.now())
         return self.now() - t >= seconds
 
+    def guest_name(self) -> str:
+        """The real name the guests' links and QR codes use, or "" (no real certificate set up, or it cannot be used right now)."""
+        rc = self.real_cert
+        return rc.name if rc is not None and rc.usable() else ""
+
+    def guest_cert_view(self) -> Optional[dict]:
+        rc = self.real_cert
+        return rc.view() if rc is not None else None
+
+    def guest_cert_text(self) -> str:
+        v = self.guest_cert_view()
+        return v["text"] if v else ""
+
     def rig_health(self) -> dict:
         """The machine itself (the Pi also runs the lights). 2026-11-30: chips name the EFFECT (picture late, CPU maxed, sound feed
         stalling, throttled, hot), not the load average, which counts USB waits and swung 4 to 9 while the glitches did not follow it."""
@@ -4940,6 +4954,9 @@ class App:
             warn.append(f"the Pi's CPU is maxed ({cpu / (r.get('cpus') or 4):.0f}%" + (f", mostly {top[1]}" if top[0] > 0 else "") + ")")
         if self._sound_feed_stalling():
             warn.append("the show sound's feed is stalling")
+        gc = self.guest_cert_view()
+        if gc and gc["level"] != "ok":                       # amber from 20 days out, red when it ended or cannot be read
+            warn.append(gc["text"].replace("Guest certificate: ", "the guest certificate for "))
         return {"load": None if load is None else round(load, 2), "temp_c": None if t is None else round(t, 1), "warn": warn}
 
     def _sound_feed_stalling(self) -> bool:

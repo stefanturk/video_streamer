@@ -427,14 +427,19 @@ def make_handler(app):
                 vcode = "" if self._tls() or not from_room or app.s.get("view_access") != "code" else (app.s.get("view_code") or "")   # Viewing "Open with a code": the QR carries it
                 vq = (("&" if cq else "?") + f"vcode={vcode}") if vcode else ""
                 wq = f"?code={vcode}" if vcode else ""
+                gname = app.guest_name() if tls else ""                         # the real name, only while its real certificate is really in use
+                nbase = (f"https://{gname}" + ("" if tls == 443 else f":{tls}")) if gname else ""
+                named = {"video": f"{nbase}/video{cq}{vq}", "film": f"{nbase}/film{cq}", "watch": f"{nbase}/watch{wq}", "join": f"{nbase}/join{cq}"} if gname else None
                 nets = []
                 for n in net.networks():                                        # one entry per network the Pi is on: the iPad shows a QR for each
                     ip = n["ip"]
                     base = f"http://{ip}" + ("" if web == 80 else f":{web}")             # always the real address of that network, never a name
                     nets.append({"name": n["name"], "ip": ip, "video": f"{base}/video{cq}{vq}", "watch": f"{base}/watch{wq}",
-                                 "join": (f"https://{ip}" + ("" if tls == 443 else f":{tls}") + f"/film{cq}") if tls else ""})
+                                 "join": (f"https://{ip}" + ("" if tls == 443 else f":{tls}") + f"/film{cq}") if tls else "",
+                                 **({"named": named} if named else {})})        # the name is the same on every network: the IP link stays as the second line
                 return self._send(200, {"networks": nets, "watch": watch, "video": [u[:-6] + "/video" + (f"?code={code}" if code else "") for u in watch if u.endswith("/watch")],
-                                        "join": [u + (f"?code={code}" if code else "") for u in joins],
+                                        "join": ([named["film"]] if named else []) + [u + (f"?code={code}" if code else "") for u in joins],
+                                        "guest_name": gname, "guest_cert": "" if self._tls() else app.guest_cert_text(), "named": named or {},
                                         "webrtc": "webrtc" in (getattr(app.engine, "sinks", None) or {}),
                                         "filming": app.filming_ip(self._ip())})   # this client is a phone in the show
             m = re.fullmatch(r"/source/(logos|loops|shared)/([\w \-][\w .\-]*)\.jpg", urllib.parse.unquote(path))
@@ -857,10 +862,12 @@ class _TLSServer(ThreadingHTTPServer):
         pass
 
 
-def serve_tls(app, port: int, certfile: str, keyfile: str, host: str = "0.0.0.0") -> ThreadingHTTPServer:
+def serve_tls(app, port: int, certfile: str, keyfile: str, host: str = "0.0.0.0", real=None) -> ThreadingHTTPServer:
     srv = _TLSServer((host, port), make_handler(app))
     srv.ctx = ssl.SSLContext(ssl.PROTOCOL_TLS_SERVER)
     srv.ctx.load_cert_chain(certfile, keyfile)
+    if real is not None and real.enabled:           # a browser asking for the real name gets the real certificate; everyone else the self-signed one
+        srv.ctx.sni_callback = real.sni_callback
     threading.Thread(target=srv.serve_forever, daemon=True).start()
     return srv
 

@@ -16,7 +16,7 @@
   html, body { margin: 0; height: 100%; background: var(--bg); color: var(--fg); font: 16px var(--font); }
   body { display: grid; grid-template-rows: auto 1fr; min-height: 100%; padding: env(safe-area-inset-top) env(safe-area-inset-right) env(safe-area-inset-bottom) env(safe-area-inset-left); }
   body.air::after { content: ""; position: fixed; inset: 0; border: 14px solid var(--air); pointer-events: none; z-index: 50; }   /* the tally, like the app */
-  #dimmer { position: fixed; inset: 0; background: rgba(0,0,0,.93); z-index: 40; display: none; }
+  #dimmer { position: fixed; inset: 0; background: #000; z-index: 40; display: none; }     /* solid black: an OLED screen lights nothing (2026-12-13) */
   .stage { position: relative; background: #0b0b0b; aspect-ratio: 16/9; width: 100%; max-height: 62vh; overflow: hidden; }
   video { position: absolute; inset: 0; width: 100%; height: 100%; object-fit: cover; transform-origin: 0 0; }
   .pill { position: absolute; left: 10px; top: 10px; padding: 5px 10px; border-radius: 999px; font: 700 13px var(--font); letter-spacing: .05em;
@@ -121,7 +121,7 @@ function say(t) { const m = {t, tab: tabId, at: Date.now()}; if (bc) bc.postMess
 function heard(m) { if (m && m.tab !== tabId && m.t === "hello" && stream) takenOver(); }
 if (bc) bc.onmessage = e => heard(e.data);
 addEventListener("storage", e => { if (e.key === "vs_film_msg" && e.newValue) { try { heard(JSON.parse(e.newValue)); } catch (_) {} } });
-let moved = false, looping = false, beat = null;
+let moved = false, looping = false, beat = null, dimmedNow = false;
 function release() {
   clearInterval(beat); stopCanvas();
   if (stream) stream.getTracks().forEach(t => t.stop());
@@ -225,7 +225,7 @@ async function sensors(motionAsk) {
     if (motionAsk && (await motionAsk) !== "granted") return;                                      // iPhone asks once; no is fine
     addEventListener("devicemotion", e => {
       const g = e.accelerationIncludingGravity; if (!g || g.x == null) return;
-      if (grav && Math.hypot(g.x - grav[0], g.y - grav[1], g.z - grav[2]) > 0.25) movedAt = performance.now();    // a hand always shakes a little
+      if (grav && Math.hypot(g.x - grav[0], g.y - grav[1], g.z - grav[2]) > 0.25) { movedAt = performance.now(); if (dimmedNow) paint(); }    // a hand always shakes a little; a dimmed screen lights at once
       hasMotion = true; grav = [g.x, g.y, g.z]; if (!refGrav && canTurn && landscape()) refGrav = grav.slice();
     });
   } catch (e) {}
@@ -483,7 +483,9 @@ function paint() {
   $("#turn").style.display = turn ? "flex" : "none";
   document.body.classList.toggle("air", onAir);
   $("#livebar").classList.toggle("on", !!stream && flowing());
-  $("#dimmer").style.display = stream && sendState === "on" && stillLong() ? "block" : "none";
+  dimmedNow = !!(stream && sendState === "on" && stillLong());
+  $("#dimmer").style.display = dimmedNow ? "block" : "none";
+  v.style.visibility = dimmedNow ? "hidden" : "";          // a hidden preview is not drawn; the camera still sends and the checks and photos still read it
   const ml = $("#modeline"), mode = contact ? (L.mode || (L.show ? "stream" : "logo")) : "";
   ml.textContent = L.record_only ? "● Recording only: nothing is streamed" : mode === "record" ? "● The show is on: streaming and recording" : mode === "stream" ? "● The show is streaming" : mode === "logo" ? "Off air: wait for the show to begin" : "";
   ml.className = "modeline " + mode;
@@ -523,7 +525,7 @@ function paint() {
   $("#featlabel").textContent = label; $("#featsub").textContent = sub;
   bar.style.width = L.featured && L.interval && !L.unlimited ? Math.round(100 * (1 - left / L.interval)) + "%" : "0";
 }
-setInterval(paint, 250);
+(function paintLoop() { paint(); setTimeout(paintLoop, dimmedNow ? 1000 : 250); })();       // once a second while the screen is dimmed
 addEventListener("resize", () => { paint(); kick(); });
 paint();
 </script>

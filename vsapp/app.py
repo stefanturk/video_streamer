@@ -352,6 +352,8 @@ class App:
         self._guest_wait: Dict[str, float] = {}   # guest -> when it may press Feature me again
         self.reload_assets()
         for aid, a in self.s["angles"].items():
+            if a.get("usb") or a.get("port") is None:             # a saved USB camera (not plugged in yet) is no phone listener: it is declared when found
+                continue
             self.engine.define(aid, "phone", port=a["port"])     # kept-out angles too: a tap can still show them
         self.director.set_kept_out(self._kept_out())
         self.engine.set_control("manual")              # the Director decides; the switcher only executes

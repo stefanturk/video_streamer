@@ -873,6 +873,8 @@ class Engine:
                                            self._usb_tap(ev),
                                            getattr(self.recorder, "note_lost", None))     # the Pi has no copy of it anywhere else: it is recorded like a guest
             kwargs = {"controls": lambda: self.usb_controls}     # zoom / fixed frame rate, put back each time the camera starts (settings.json usb_controls)
+        elif src["port"] is None:
+            return                                   # a phone with no port has nothing to listen on (it used to spin, leaking a pipe per pass)
         else:
             target, args = srt_reader, (name, src["port"], self.ffmpeg_cmd, _Gated(self.q, ev), ev, self.srt_latency_ms, None)     # a phone's 4K on the phone is its copy: the Pi records guests only
         threading.Thread(target=target, args=args, kwargs=kwargs, daemon=True).start()

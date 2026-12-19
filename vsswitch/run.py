@@ -49,23 +49,32 @@ def srt_reader(name, port, ffmpeg_cmd, q, stop, latency_ms=300, tap=None):
         log(f"[{name}] waiting for phone on port {port}")
         err = open(f"/tmp/vsswitch_{name}.log", "w") if os.environ.get("VS_DEBUG") else subprocess.DEVNULL
         p = subprocess.Popen(argv, stdin=subprocess.DEVNULL, stdout=subprocess.PIPE, stderr=err)
+        done = threading.Event()               # set when THIS pass is over, so its helper thread ends with it (one per pass used to pile up)
 
-        def _stopper(proc=p):              # a blocked read must not keep the listener (or its container) alive after stop
-            stop.wait()
-            proc.kill()
-            if cleanup:
-                subprocess.run(cleanup, stdout=subprocess.DEVNULL, stderr=subprocess.DEVNULL)
+        def _stopper(proc=p, done=done):       # a blocked read must not keep the listener (or its container) alive after stop
+            while not done.is_set():
+                if stop.wait(0.5):
+                    proc.kill()
+                    if cleanup:
+                        subprocess.run(cleanup, stdout=subprocess.DEVNULL, stderr=subprocess.DEVNULL)
+                    return
         threading.Thread(target=_stopper, daemon=True).start()
         sp = Splitter()
-        while not stop.is_set():
-            data = p.stdout.read1(188 * 64) if hasattr(p.stdout, "read1") else p.stdout.read(188 * 64)
-            if not data:
-                break
-            if tap is not None:
-                tap(name, data)                  # the recorder gets every byte we receive, picked or not (it never blocks)
-            for f in sp.feed(data):
-                q.put((name, f))
-        p.kill(); p.wait()
+        try:
+            while not stop.is_set():
+                data = p.stdout.read1(188 * 64) if hasattr(p.stdout, "read1") else p.stdout.read(188 * 64)
+                if not data:
+                    break
+                if tap is not None:
+                    tap(name, data)                  # the recorder gets every byte we receive, picked or not (it never blocks)
+                for f in sp.feed(data):
+                    q.put((name, f))
+        finally:
+            done.set()
+            p.kill(); p.wait()
+            p.stdout.close()                        # every pass leaked this pipe: after 1024 of them the Pi's app could not open a file (2026-12-19)
+            if err is not subprocess.DEVNULL:
+                err.close()
         if cleanup:
             subprocess.run(cleanup, stdout=subprocess.DEVNULL, stderr=subprocess.DEVNULL)
         if not stop.is_set():

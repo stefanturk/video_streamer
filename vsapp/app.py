@@ -1768,6 +1768,34 @@ class App:
             self._save()
             self.pick_target(); self.changed.notify_all()
 
+    def mac_hello(self, key: str, ips: list, port: int = 9300, peer: str = "") -> dict:
+        """The Mac app says where it is (2026-12-20: the Pi kept an old name and an old address and never found a Mac that was running, so
+        nothing copied and "Test copy speed" said no helper was ready). Its own addresses, and the one this request came from, go first in
+        the list the Pi tries. With no Mac set up yet the first call sets it up. A different key never replaces a Mac that still answers."""
+        key = str(key or "")[:64]
+        port = int(port) if isinstance(port, int) and 0 < port < 65536 else 9300
+        with self.lock:
+            link = self.targets.get("mac")
+            hint = list(ips or [])[:12] + ([peer] if peer else [])
+            if link is None or (link.key != key and not link.reachable()):
+                probe = MacLink("http://x", key, self.collector, self.now, self.log)
+                probe.add_hint(hint)
+                if not key or not probe.ips:
+                    raise ValueError("the Mac said no usable address")
+                first = maclink_mod.order_candidates(probe.ips, probe.nets(), "")[0]
+                self.set_mac(f"http://{first}:{port}", key)
+                link = self.targets.get("mac")
+                link.add_hint(hint)
+                return {"set": True, "url": link.base}
+            if link.key != key:
+                return {"set": False, "why": "another Mac is connected"}
+            changed = link.add_hint(hint)
+            if changed:
+                self.s["mac_ips"] = list(link.ips); self._save()
+            if not link.reachable():
+                threading.Thread(target=link.step, daemon=True, name="mac-hello").start()
+            return {"set": False, "url": link.base, "ready": link.ready()}
+
     def add_store(self, tid: str, url: str, key: str):
         """A helper that runs on this Pi (the 2TB drive, the SD card): configured at start-up, not saved to settings."""
         link = MacLink(url, key, self.collector, self.now, self.log)
@@ -1815,6 +1843,7 @@ class App:
                 name = drives_mod.name_of(guest)
             out.append({"id": tid, "name": name, "kind": kind,
                         "ready": bool(pub.get("ready")), "reachable": bool(pub.get("reachable", pub.get("ready"))), "free_gb": pub.get("free_gb"),
+                        "why": pub.get("why", ""), "wired": bool(pub.get("wired")),
                         "busy": bool(pub.get("busy")), "active": link is self.mac,
                         "warn": "SD card: short tests only" if kind == "pi-sd" else ""})
         return out
@@ -2421,6 +2450,12 @@ class App:
                           "note": "phone not connected" if x.get("away") else ""} for x in (ph + pi)[:10]],
                 "paused": bool(self.collector.paused)}
 
+    @staticmethod
+    def _why_no_mac(link) -> str:
+        if link is None:
+            return "No Mac is set up yet: open Video Streamer on the Mac while it is on this network."
+        return getattr(link, "why", lambda: "")() or "The Mac is not ready."
+
     def copy_speed_test(self, mb: int = 32) -> dict:
         """The "Test copy speed" button (2026-12-12): send a throwaway body to the Mac and measure Mbit/s, round trip and loss, and say whether the
         Pi reached it over a cable or Wi-Fi. Never during a show or a copy (it would only compete with them)."""
@@ -2431,7 +2466,7 @@ class App:
                 raise ValueError("a copy or a test is running: try again when it is done")
             link = self.targets.get("mac")
             if link is None or not link.ready():
-                raise ValueError("no Mac helper is ready: start it on the Mac first")
+                raise ValueError(self._why_no_mac(link))
             self._speedtest_running = True
             self.changed.notify_all()
         def run():
@@ -3267,7 +3302,7 @@ class App:
                 raise ValueError("already sending")
             link = self.targets.get("mac")             # only ever the Mac: the Pi's own helpers write to a drive in this Pi, which is no second copy
             if link is None or not link.ready():
-                raise ValueError("no Mac helper is ready: start it on the Mac (or plug in its drive)")
+                raise ValueError(self._why_no_mac(link))
             show = show or (self._shows_on_drive() or [""])[0]
             if not show or show != os.path.basename(show) or show.startswith("."):
                 raise ValueError("pick one of the shows on the recording drive")

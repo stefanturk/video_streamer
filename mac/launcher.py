@@ -23,6 +23,7 @@ Log: ~/Library/Logs/video_streamer.log.
 from __future__ import annotations
 
 import json
+from typing import Optional
 import os
 import secrets
 import shutil
@@ -763,6 +764,46 @@ class PiWatch:
                 return
 
 
+def hello_body(state: str = HELPER_STATE, opener=urllib.request.urlopen) -> Optional[dict]:
+    """What the Pi needs to find this Mac: the receiver's key, its port and every address this Mac has (2026-12-20: the Pi kept an old name
+    and address, never found the running receiver, and nothing copied). None while the receiver is not answering here."""
+    try:
+        key = open(os.path.join(state, "key")).read().strip()
+        req = urllib.request.Request("http://127.0.0.1:%d/status" % HELPER_PORT, headers={"X-Helper-Key": key})
+        st = json.load(opener(req, timeout=3))
+    except Exception:
+        return None
+    ips = [str(x) for x in (st.get("ips") or []) if isinstance(x, str)][:12]
+    return {"key": key, "port": HELPER_PORT, "ips": ips} if key and ips else None
+
+
+def say_hello(origin: str, state: str = HELPER_STATE, opener=urllib.request.urlopen) -> bool:
+    """Tell the Pi at `origin` where this Mac's receiver is. True when the Pi took it."""
+    body = hello_body(state, opener)
+    if not origin or body is None:
+        return False
+    try:
+        req = urllib.request.Request(origin.rstrip("/") + "/api/mac/hello", data=json.dumps(body).encode(), method="POST",
+                                     headers={"Content-Type": "application/json"})
+        with opener(req, timeout=5) as r:
+            return r.status == 200
+    except Exception:
+        return False
+
+
+def hello_loop(origin_of, stop: threading.Event, every: float = 20.0, say=say_hello) -> None:
+    """While the window shows a Pi, keep telling it where this Mac is (it can change at any moment: a cable, Wi-Fi, a lid)."""
+    while not stop.is_set():
+        try:
+            origin = origin_of()
+            if origin:
+                say(origin)
+        except Exception as e:
+            print("hello to the Pi:", e, flush=True)
+        if stop.wait(every):
+            return
+
+
 class CameraSwitch:
     """The Camera menu: this Mac's own camera as an angle (mac_camera.py), on or off, remembered between runs."""
     def __init__(self, win, data: str, make=None):
@@ -873,6 +914,10 @@ def main(argv: list) -> int:
             threading.Thread(target=PiWatch(win, data).run, args=(watch_stop,), daemon=True, name="pi-watch").start()
         except Exception as e:                     # the window still works without it
             print("pi watch unavailable:", e, flush=True)
+        try:
+            threading.Thread(target=hello_loop, args=(PiWatch(win, data)._origin, watch_stop), daemon=True, name="pi-hello").start()
+        except Exception as e:
+            print("hello to the Pi unavailable:", e, flush=True)
         webview.start(menu=menu) if menu else webview.start()
         watch_stop.set()
     finally:

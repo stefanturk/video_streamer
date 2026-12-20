@@ -475,3 +475,41 @@ class LaunchOnAnotherNetworkTests(unittest.TestCase):
 
 if __name__ == "__main__":
     unittest.main()
+
+
+class HelloToThePiTests(unittest.TestCase):
+    """2026-12-20: the Pi never found a running receiver; the Mac app now tells it where it is."""
+    class Resp:
+        def __init__(self, obj, status=200): self.obj, self.status = obj, status
+        def read(self): return json.dumps(self.obj).encode()
+        def __enter__(self): return self
+        def __exit__(self, *a): return False
+
+    def state(self, key="k1"):
+        d = tempfile.mkdtemp()
+        open(os.path.join(d, "key"), "w").write(key + "\n")
+        return d
+
+    def test_the_body_carries_the_key_the_port_and_every_address(self):
+        opener = lambda req, timeout=0: self.Resp({"ips": ["192.168.8.207", "192.168.68.51"]})
+        self.assertEqual({"key": "k1", "port": launcher.HELPER_PORT, "ips": ["192.168.8.207", "192.168.68.51"]},
+                         launcher.hello_body(self.state(), opener))
+
+    def test_no_body_while_the_receiver_is_silent(self):
+        def down(req, timeout=0): raise OSError("refused")
+        self.assertIsNone(launcher.hello_body(self.state(), down))
+        self.assertIsNone(launcher.hello_body(tempfile.mkdtemp(), down))
+
+    def test_hello_is_posted_to_the_pi_and_failure_is_quiet(self):
+        sent = []
+        def opener(req, timeout=0):
+            if req.get_method() == "POST":
+                sent.append((req.full_url, json.loads(req.data)))
+                return self.Resp({"set": False})
+            return self.Resp({"ips": ["192.168.8.207"]})
+        self.assertTrue(launcher.say_hello("http://192.168.8.161:9200/", self.state(), opener))
+        self.assertEqual("http://192.168.8.161:9200/api/mac/hello", sent[0][0])
+        self.assertEqual(["192.168.8.207"], sent[0][1]["ips"])
+        self.assertFalse(launcher.say_hello("", self.state(), opener))
+        def down(req, timeout=0): raise OSError("no")
+        self.assertFalse(launcher.say_hello("http://x:1", self.state(), down))

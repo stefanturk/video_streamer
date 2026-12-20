@@ -690,6 +690,14 @@ def make_handler(app):
                     app.set_short_show(body.get("seconds"))
                 elif path == "/api/mac":
                     app.set_mac(str(body.get("url", "")), str(body.get("key", "")))
+                elif path == "/api/mac/hello":                         # the Mac app says where it is, so the Pi can always find it
+                    try:
+                        port = int(body.get("port") or 9300)
+                    except (TypeError, ValueError):
+                        port = 9300
+                    ips = body.get("ips") if isinstance(body.get("ips"), list) else []
+                    peer = "" if self._via_tunnel() else self.client_address[0]
+                    return self._send(200, app.mac_hello(str(body.get("key", "")), ips, port, peer))
                 elif path == "/api/target":
                     app.use_target(str(body.get("id", "")))
                 elif path == "/api/drive/approve":                       # Use as is: a lent drive may be written

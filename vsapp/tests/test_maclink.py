@@ -152,3 +152,37 @@ class PhoneAddressTests(unittest.TestCase):
 
 if __name__ == "__main__":
     unittest.main()
+
+
+class MacHelloTests(unittest.TestCase):
+    """2026-12-20: the Pi kept a stale name and a stale address and never found a running Mac. The Mac app now says where it is."""
+    def test_hint_addresses_go_first_and_junk_is_ignored(self):
+        link = MacLink("http://showmac.local:9300", "k", None, time.time, ips=["192.168.68.54"])
+        self.assertTrue(link.add_hint(["192.168.8.207", "127.0.0.1", "169.254.1.2", "8.8.8.8", "nonsense", "192.168.68.51"]))
+        self.assertEqual(link.ips, ["192.168.8.207", "192.168.68.51", "192.168.68.54"])
+        self.assertFalse(link.add_hint(["192.168.8.207"]))
+        self.assertFalse(link.add_hint(["8.8.8.8"]))
+
+    def test_a_stale_name_and_address_still_find_the_mac_after_hello(self):
+        link = MacLink("http://showmac.local:9300", "k", None, time.time, ips=["192.168.68.54"])
+        link.nets = lambda: []
+        tried = []
+        def probe(base, timeout=2.5):
+            tried.append(base)
+            return {"ok": True} if base == "http://192.168.8.207:9300" else None
+        link._probe = probe
+        self.assertFalse(link.failover(0.1))                    # before hello: only the stale ones, nothing answers
+        link.add_hint(["192.168.8.207"])
+        self.assertTrue(link.failover(0.1))
+        self.assertEqual(link.base, "http://192.168.8.207:9300")
+
+    def test_the_reason_is_plain_and_names_where_it_looked(self):
+        link = MacLink("http://showmac.local:9300", "k", None, time.time, ips=["192.168.8.207"])
+        link.nets = lambda: []
+        self.assertIn("Looking for the Mac at showmac.local", link.why())
+        link.fails = 3
+        self.assertIn("does not answer at showmac.local", link.why()); self.assertIn("2 addresses", link.why())
+        link.info, link.ok_at = {"ready": False}, link.now()
+        self.assertIn("disk is not ready", link.why())
+        link.info = {"ready": True}
+        self.assertEqual("", link.why())

@@ -147,6 +147,32 @@ class MacLink:
                 pass                                      # noted already; the helper offers them again and that is harmless
         return True
 
+    def _on_wired(self) -> bool:
+        _, host, _ = self._host_port()
+        try:
+            a = ipaddress.ip_address(host)
+        except ValueError:
+            return False
+        return any(i.startswith(WIRED) and a in n.network for i, n in self.nets())
+
+    def add_hint(self, ips: list) -> bool:
+        """Addresses the Mac itself has just told us (or that its request came from) go first in the list the look-out tries, so a stale saved
+        name or address can no longer hide it. True when the list changed."""
+        new = []
+        for x in ips or []:
+            try:
+                a = ipaddress.ip_address(str(x))
+            except ValueError:
+                continue
+            if a.version == 4 and a.is_private and not a.is_loopback and not a.is_link_local and str(a) not in new:
+                new.append(str(a))
+        if not new:
+            return False
+        merged = (new + [x for x in self.ips if x not in new])[:12]
+        changed = merged != self.ips
+        self.ips = merged
+        return changed
+
     def _host_port(self):
         m = re.fullmatch(r"(https?://)([^/:]+)(?::(\d+))?", self.base)
         return (m.group(1), m.group(2), m.group(3) or "80") if m else ("http://", "", "80")
@@ -197,9 +223,22 @@ class MacLink:
         self.base = self._at(best[0])
         return True
 
+    def why(self) -> str:
+        """In plain words, why this helper cannot take files now ("" when it can). Never says "no helper" without saying where it looked."""
+        if self.ready():
+            return ""
+        _, host, _ = self._host_port()
+        if self.info is not None and self.reachable():
+            return "The Mac's receiver is there, but its disk is not ready."
+        if self.info is None and self.fails == 0:
+            return f"Looking for the Mac at {host}…"
+        n = len(order_candidates(self.ips, self.nets(), self.name or host))
+        return (f"The Mac does not answer at {host} (tried {n} address{'es' if n != 1 else ''}). "
+                "Open Video Streamer on the Mac and keep it on this network; the Pi finds it again by itself.")
+
     def public(self) -> dict:
         i = self.info or {}
-        return {"url": self.base, "ready": self.ready(), "reachable": self.reachable(), "free_gb": i.get("free_gb"), "busy": bool(i.get("busy")),
+        return {"why": self.why(), "at": self._host_port()[1], "wired": self._on_wired(), "url": self.base, "ready": self.ready(), "reachable": self.reachable(), "free_gb": i.get("free_gb"), "busy": bool(i.get("busy")),
                 "active": i.get("active", []), "dest": i.get("dest"), "label": self.label, "kind": self.kind}
 
     def step(self) -> bool:

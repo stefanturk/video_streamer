@@ -2048,6 +2048,19 @@ class AppTests(unittest.TestCase):
         self.app.set_mac("")                                                       # forget the Mac
         self.assertIsNone(self.app.state()["mac"])
 
+    def test_mac_hello_sets_up_a_mac_and_finds_it_again_after_its_address_changes(self):
+        with self.assertRaises(ValueError): self.app.mac_hello("k", ["8.8.8.8"], 9300)            # no usable address
+        with self.assertRaises(ValueError): self.app.mac_hello("", ["192.168.8.207"], 9300)       # no key
+        r = self.app.mac_hello("k1", ["192.168.68.51", "192.168.8.207"], 9300, "192.168.8.207")
+        self.assertTrue(r["set"]); self.assertIn("192.168.", self.app.state()["mac"]["url"])
+        link = self.app.targets["mac"]
+        self.app.mac_hello("k1", ["192.168.8.99"], 9300)                                          # the Mac's address changed
+        self.assertEqual("192.168.8.99", link.ips[0])
+        self.assertIn("192.168.8.99", self.app.s["mac_ips"])
+        link.info, link.ok_at = {"ready": True}, link.now()                                       # it answers now
+        r = self.app.mac_hello("other", ["192.168.8.5"], 9300)                                    # another key never replaces a Mac that answers
+        self.assertFalse(r["set"]); self.assertNotIn("192.168.8.5", link.ips)
+
     def test_pin_rules(self):
         self.assertFalse(self.app.state()["pin_set"])
         self.assertFalse(self.app.pin_ok("1234"))

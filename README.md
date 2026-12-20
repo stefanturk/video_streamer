@@ -51,3 +51,5 @@ Receives each phone's SRT stream with an `ffmpeg -c copy` listener (restarted wh
 cuts to another *live* angle every `--hold` seconds **only at a keyframe**, and rewrites timestamps so the output is one continuous MPEG-TS. No re-encoding.
 A source counts as live if it sent video in the last 2 s; a dead angle is never cut to, and if the current one dies the switcher moves on at the next keyframe.
 Python standard library only, so the same code runs on the Pi.
+
+Licensed under the MIT License (see `LICENSE`).

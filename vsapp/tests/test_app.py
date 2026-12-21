@@ -5532,3 +5532,32 @@ class DeskMuxWiringTests(unittest.TestCase):
         started = []
         self.app.send_show = lambda *a, **k: started.append(a) or {}
         self.assertTrue(self.app.auto_send_tick()); self.assertEqual(1, len(started))
+
+
+class UsbSlowLinkTests(unittest.TestCase):
+    """2026-12-20: a USB 2 dongle recorded 4K at 15 fps / 14 Mbit/s; its 1080p30 is the better picture."""
+    def test_a_camera_on_a_usb2_link_records_1080p_and_stays_on_air_while_a_usb3_one_records_4k(self):
+        from vsapp import webcam
+        d = tempfile.mkdtemp()
+        app = App(os.path.join(d, "s.json"), FakeEngine(), Registry(), FakeAudio(), assets_dir=d)
+        app._usb_size = lambda: webcam.UHD                                  # a show is recording
+        speeds = {"/dev/slow": 480, "/dev/fast": 5000}
+        orig = webcam.usb_speed_mbit
+        webcam.usb_speed_mbit = lambda dev, *a, **k: speeds.get(dev)
+        self.addCleanup(setattr, webcam, "usb_speed_mbit", orig)
+        self.assertEqual(webcam.HD, app._usb_size_for("/dev/slow"))
+        self.assertEqual(webcam.UHD, app._usb_size_for("/dev/fast"))
+        self.assertEqual(webcam.UHD, app._usb_size_for("/dev/unknown"))       # cannot tell: as before
+        self.assertFalse(app._rec_only({"usb": True, "device": "/dev/slow"}))
+        self.assertTrue(app._rec_only({"usb": True, "device": "/dev/fast"}))
+
+    def test_the_speed_comes_from_the_usb_devices_own_speed_file(self):
+        from vsapp import webcam
+        r = tempfile.mkdtemp()
+        usb = os.path.join(r, "devices", "1-1.2.2"); node = os.path.join(usb, "1-1.2.2:1.0", "video4linux", "video0")
+        os.makedirs(node); os.makedirs(os.path.join(r, "class"))
+        with open(os.path.join(usb, "speed"), "w") as fh: fh.write("480\n")
+        os.symlink(node, os.path.join(r, "class", "video0"))
+        byid = os.path.join(r, "by-id-cam"); os.symlink("/dev/video0", byid)      # like /dev/v4l/by-id/...: a link to the video0 node
+        self.assertEqual(480, webcam.usb_speed_mbit(byid, sys_root=os.path.join(r, "class")))
+        self.assertIsNone(webcam.usb_speed_mbit("/nonexistent/video9", sys_root=os.path.join(r, "class")))

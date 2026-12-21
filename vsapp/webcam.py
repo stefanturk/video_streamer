@@ -34,6 +34,22 @@ def port_of_device(dev: str):
     return usb_port_of(os.path.realpath(os.path.join("/sys/class/video4linux", node)))
 
 
+def usb_speed_mbit(dev: str, sys_root: str = "/sys/class/video4linux"):
+    """How fast the USB device behind a camera node runs, in Mbit/s (480 = USB 2, 5000 = USB 3), read from the speed file of the camera's own
+    USB device in sysfs; None when it cannot be read."""
+    try:
+        node = os.path.basename(os.path.realpath(dev))
+        d = os.path.realpath(os.path.join(sys_root, node))
+        while d and d != "/":
+            f = os.path.join(d, "speed")
+            if os.path.isfile(f):
+                return int(float(open(f).read().strip()))
+            d = os.path.dirname(d)
+    except (OSError, ValueError):
+        pass
+    return None
+
+
 def cycle_port(port, run=subprocess.run) -> bool:
     """Cut power to one hub port for 3 s and give it back (uhubctl). The dongle on the Pi's powered hub sometimes does not come up after
     a Pi reboot until this is done (measured 2026-11-29: port 'not attached' for hours, enumerated about 20 s after the cycle)."""

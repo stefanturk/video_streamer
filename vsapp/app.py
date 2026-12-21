@@ -43,6 +43,7 @@ from .brain import AutoDim, SilenceDetector, SmartPicker
 from .director import MODES as CONTROLS, Director
 from .engine import OUTPUTS
 from .registry import OFFLINE_S, Registry, needs_for
+from . import webcam as webcam_mod
 from .webcam import HD, UHD
 from . import drives as drives_mod
 
@@ -1161,6 +1162,17 @@ class App:
     def _usb_ids(self) -> List[str]:
         return [aid for aid, a in self.s["angles"].items() if a.get("usb") and not a.get("missing")]
 
+    SLOW_USB_MBIT = 1000        # a camera on a USB 2 link (480) cannot carry 4K properly: 14 Mbit/s at 15 fps on 2026-12-20
+
+    def _usb_size_for(self, device) -> tuple:
+        """The size for this camera now: 4K while the Pi records it, but only if it is on a fast (USB 3) link. A USB 2 dongle's 4K was 15 fps at
+        14 Mbit/s, much worse than its own 1080p at 30 fps (2026-12-20)."""
+        size = self._usb_size()
+        if size != UHD:
+            return size
+        speed = webcam_mod.usb_speed_mbit(str(device or "")) if device and not str(device).startswith("avfoundation:") else None
+        return HD if speed is not None and speed < self.SLOW_USB_MBIT else size
+
     def _usb_size(self) -> tuple:
         rs = getattr(self.engine, "record_status", None)
         recording = bool(rs().get("recording")) if rs else False
@@ -1179,12 +1191,12 @@ class App:
         Stream (a phone also leaves its live encode out, which the Moto cannot run beside 4K), or a USB camera while it records in 4K."""
         if self._kept_out_cam(a):
             return True
-        return bool(a.get("usb")) and self._usb_4k_able(a) and self._usb_size() == UHD
+        return bool(a.get("usb")) and self._usb_4k_able(a) and self._usb_size_for(a.get("device")) == UHD
 
     def _usb_resize(self):
         """Every camera at the size for now (the engine restarts only the ones whose size changes)."""
         for aid in self._usb_ids():
-            self.engine.define(aid, "usb", path=self.s["angles"][aid]["device"], size=self._usb_size())
+            self.engine.define(aid, "usb", path=self.s["angles"][aid]["device"], size=self._usb_size_for(self.s["angles"][aid]["device"]))
 
     @staticmethod
     def _run_v4l2(argv, **kw) -> str:
@@ -1241,7 +1253,7 @@ class App:
                     a.pop("missing", None); a["device"] = device
                     self.log("usb", on=True, device=device, angle=aid, back=True)
                     self._usb_ever.discard(aid); self._usb_up.pop(aid, None)
-                    self.engine.define(aid, "usb", path=device, size=self._usb_size())
+                    self.engine.define(aid, "usb", path=device, size=self._usb_size_for(device))
                     self.director.set_kept_out(self._kept_out())
                     self._rebuild_picker()
                     self._save()
@@ -1254,7 +1266,7 @@ class App:
             self.s["angles"][aid] = {"name": "USB camera" if n == 1 else f"USB camera {n}", "port": None, "audio_channels": [],
                                      "enabled": True, "order": -10 + n, "usb": True, "device": device}
             self.log("usb", on=True, device=device, angle=aid)
-            self.engine.define(aid, "usb", path=device, size=self._usb_size())
+            self.engine.define(aid, "usb", path=device, size=self._usb_size_for(device))
             self.director.set_kept_out(self._kept_out())
             self._rebuild_picker()
             self._save()

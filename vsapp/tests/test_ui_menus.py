@@ -836,6 +836,17 @@ class LayoutRuleTests(unittest.TestCase):
         self.assertIn(".seg.eq{display:grid;grid-template-columns:repeat(var(--n,3),minmax(0,1fr))", self.src)
 
 
+class PulseOnTheBeatPageTests(unittest.TestCase):
+    def test_pulsing_filters_offer_every_4_or_8_beats_say_when_the_beat_is_found_and_drop_the_pulse_length_slider(self):
+        with open(PAGE, encoding="utf-8") as f:
+            src = f.read()
+        self.assertIn('id="fevery"', src); self.assertIn('<option value="4">4 beats</option><option value="8">8 beats</option>', src)
+        self.assertIn('api("/api/filter/every"', src)
+        self.assertIn("waiting for the beat", src)                                    # no lock: nothing pulses, and it says why
+        self.assertIn('o.key === "seconds"', src)                                     # the beat sets the pulse length, not the slider
+        self.assertIn("x.kind === \"curve\" && L.beat", src)                           # only the pulsing filters, and only where the beat is available
+
+
 if __name__ == "__main__":
     unittest.main()
 

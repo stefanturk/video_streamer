@@ -475,6 +475,7 @@ class Engine:
         self._logo_want = (None, None)               # the corner logo asked for (path, width)
         self.filter_sig: tuple = ()                   # the armed filter's settings that are baked into its graph (a change builds a new stage)
         self.filter_armed: Optional[str] = None       # the filter whose branch is in the stage's graph (nothing is computed for the others); None: no filter in the stage
+        self.beat_filter: Optional[str] = None        # the pulsing filter waiting for the music's beat (chosen, but pulsing only when `pulse_filter` says); None: pulses are by tap
         self._f_on_id: Optional[str] = None           # the filter that is on now (a pulse that has run its course is no longer on)
         self.filter_want: tuple = (None, {})          # the latest filter asked for and its settings: a rebuilt stage starts with it
         self.gs_cfg: Optional[dict] = None           # green screen: {"on", "camera", "bg_source"|None, "bg_color", "key", "similarity", "blend"} (None: never used)
@@ -516,15 +517,27 @@ class Engine:
             self.fade_armed = bool(self.fade_on)
             self._sync_stage()
 
-    def set_filter(self, fid: Optional[str], p: Optional[dict] = None):
+    def pulse_filter(self, seconds: float):
+        """A beat of the music: the pulsing filter chosen "on the beat" pulses once, `seconds` long. Nothing else is touched."""
+        with self._stage_lock:
+            if self.beat_filter is None or self.beat_filter != self._f_on_id:
+                return
+            for st in self._stages():
+                if st.filters_size and getattr(st, "filter", None) == self.beat_filter:
+                    st.pulse(seconds)
+
+    def set_filter(self, fid: Optional[str], p: Optional[dict] = None, beat: bool = False):
         """A filter (vsapp/filters.py) on the program with its settings `p`, or None for none. Tapping the one that is on turns it off if it is steady or held ("Always on"); a pulse
-        tapped again begins again. A new filter is built into a new stage beside the running one (the picture never stops; it appears when that stage has picture). Never touches
+        tapped again begins again, unless it is `beat` (a pulsing filter that waits for the music: it is chosen without pulsing, `pulse_filter` begins each pulse, and a tap again
+        turns it off). A new filter is built into a new stage beside the running one (the picture never stops; it appears when that stage has picture). Never touches
         what is recorded."""
         from .filters import BY_ID, graph_sig
         p = p or {}
         with self._stage_lock:
-            if fid is not None and self._f_on_id == fid and (BY_ID[fid]["kind"] == "steady" or p.get("hold")):
+            beat = bool(beat) and fid is not None and BY_ID[fid]["kind"] == "curve" and not p.get("hold")
+            if fid is not None and self._f_on_id == fid and (BY_ID[fid]["kind"] == "steady" or p.get("hold") or (beat and self.beat_filter == fid)):
                 fid = None
+            self.beat_filter = fid if beat else None
             if fid is None:
                 self._f_on_id = None
                 for st in self._stages():
@@ -541,7 +554,7 @@ class Engine:
                     fresh = self._next if self._next is not before else None     # it was built with the filter already on
                 for st in self._stages():
                     if st.filters_size and st is not fresh:   # (the running stage may be one without the filter while the one with it is being built)
-                        st.set_filter(fid, p)
+                        st.set_filter(fid, p, idle=beat)
             self._schedule_disarm()
 
     def set_filter_params(self, fid: str, p: dict):
@@ -561,6 +574,8 @@ class Engine:
 
     def _filter_ended(self):
         """A pulse has run its course: the plain picture is back, and the filter leaves the stage after a while."""
+        if self.beat_filter is not None and self.beat_filter == self._f_on_id:
+            return                                       # waiting for the next beat: it stays chosen and in the stage
         self._f_on_id = None
         self._schedule_disarm()
 
@@ -676,7 +691,7 @@ class Engine:
         holder.append(st)
         st.on_filter_end = self._filter_ended
         if self.filter_armed and self._f_on_id == self.filter_armed:
-            st.set_filter(self._f_on_id, self.filter_want[1])      # the filter that is on carries over into a rebuilt stage
+            st.set_filter(self._f_on_id, self.filter_want[1], idle=self.beat_filter == self._f_on_id)      # the filter that is on carries over into a rebuilt stage
         self._next, self._next_key = st, key
         st.start()
         self._logo_follow()

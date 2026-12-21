@@ -160,6 +160,7 @@ def main(argv=None):
     from .textlogo import make as _make_text_logo
     app.corner_logo_ok = not sys.platform.startswith("linux")     # the Pi: the corner logo overlay lags the show (program ffmpeg at a full core); the Mac keeps it
     app.filters_ok = not sys.platform.startswith("linux")        # live picture effects: the Mac only (like the corner logo, they re-encode the program)
+    app.start_beat()                             # the pulsing filters follow the music's beat (needs the show sound; Mac only)
     app._sync_corner_logo()
     app.seed_default_backdrop()                  # a band with no loop video gets the generic moving backdrop (Mac only, once)                      # a saved 'on' from before does nothing on the Pi
     app.make_text_logo = _make_text_logo         # a typed band without a logo gets its name as one (needs ffmpeg with drawtext)

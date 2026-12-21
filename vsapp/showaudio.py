@@ -250,6 +250,7 @@ class Relay:
         self._over_since: Optional[float] = None
         self.events = collections.deque(maxlen=50)    # each pause over GAP_S: {t (wall), kind sender|listener, gap_ms}
         self.on_event: Optional[Callable[[dict], None]] = None   # the app logs each one with the Pi's state at that moment
+        self.beat_tap = None                          # a vsapp.beatpulse.BeatTap: a copy of the incoming sound goes to the beat detector (pulses on the music's beat; never waits)
         self.aux_tap: Optional["AuxTap"] = None                      # while a show records: a copy of the incoming sound goes to the show's folder
 
     def set_quiet(self, on: bool):
@@ -342,6 +343,9 @@ class Relay:
         tap = self.aux_tap
         if tap is not None:
             tap.write(pcm)                             # the unprocessed sound of the show, for the cameras that have none of their own
+        bt = self.beat_tap
+        if bt is not None:
+            bt.feed(pcm)
         pk = audioop.max(pcm, 2) if pcm else 0
         self.level_raw = pk
         self.level_peak.add(pk)

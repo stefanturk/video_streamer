@@ -81,7 +81,7 @@ class LensPageTests(unittest.TestCase):
         import os
         src = open(os.path.join(os.path.dirname(__file__), "..", "ui", "index.html")).read()
         self.assertIn('a.kind === "usb" ? [1, 1.3, 1.6, 2] : [0.5, 1, 2, 3]', src)
-        self.assertIn('a.kind === "usb" && (a.phone || {}).zoom_max == null ? ""', src)
+        self.assertIn('(a.kind === "usb" && (a.phone || {}).zoom_max == null) || String(a.id).startsWith("mac-") ? ""', src)
         self.assertIn('if ($("#s_lens")) $("#s_lens").onclick', src)
 
 

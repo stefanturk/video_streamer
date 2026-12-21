@@ -23,6 +23,7 @@ from . import assets as assets_mod
 from . import net
 from . import namecheck
 from . import filters as filters_mod
+from . import beatpulse as beatpulse_mod
 from . import greenscreen as gs_mod
 from . import autosend as autosend_mod
 from . import sender as sender_mod
@@ -128,7 +129,7 @@ MISSED_SHOWS_FORGET = 3   # shows in a row without a phone, then it is forgotten
 DEFAULTS = {"usb_known": {},   # every USB camera ever plugged in, by serial: {"<serial>": {"id", "name", "order", "enabled", "device"}}; it comes back as the same angle
             "usb_controls": {"default": {"exposure_dynamic_framerate": 0}},   # a USB camera's own settings, put back each time it starts: {"default": {...}, "<part of its by-id name, e.g. its serial>": {"zoom_absolute": 25}}
             "show": False, "live": False, "record_only": False, "show_started": None, "output": "hdmi", "control": "auto", "band": None, "interval": 6.0, "silence_s": 4.0, "snapshot_every": 30,
-            "size": "1080p", "multitrack_source": "udp", "multitrack_device": "desk_shared", "angles": {}, "backdrop_set": {}, "auto_backdrop": True, "logo_on": {}, "backdrop_seeded": {}, "greenscreen": {}, "greenscreen_set": {}, "filters": {}, "watch_access": "off", "view_access": "open", "view_code": "", "audio_delay_ms": 0, "hdmi_force": False, "hdmi_mode": "auto", "usb_cam_port": None, "quiet_mute": True, "film_code": "", "film_no_code": False, "tls_real_cert": "", "tls_real_key": "", "tls_real_name": "", "guests_open": True, "public_open": False, "film_open": False,
+            "size": "1080p", "multitrack_source": "udp", "multitrack_device": "desk_shared", "angles": {}, "backdrop_set": {}, "auto_backdrop": True, "logo_on": {}, "backdrop_seeded": {}, "greenscreen": {}, "pulse_every": 4, "greenscreen_set": {}, "filters": {}, "watch_access": "off", "view_access": "open", "view_code": "", "audio_delay_ms": 0, "hdmi_force": False, "hdmi_mode": "auto", "usb_cam_port": None, "quiet_mute": True, "film_code": "", "film_no_code": False, "tls_real_cert": "", "tls_real_key": "", "tls_real_name": "", "guests_open": True, "public_open": False, "film_open": False,
             "copy_paused": False,       # the Pause button for copying (2026-11-24)
             "sync_until": None,         # 2026-11-30: "Start syncing" was pressed at this time: sets that began before it may copy (None = nothing copies)
             "sync_sets": [],            # sets allowed one by one (Prioritize)
@@ -205,6 +206,7 @@ class App:
         self.shared_dir = os.path.join(os.path.dirname(os.path.abspath(settings_path)), "shared_backdrops")   # backdrops every band can show
         self.shared_files: List[str] = []
         self.trash_dir = os.path.expanduser("~/.Trash")
+        self.beat_listener = None                   # a vsapp.beatpulse.BeatTap while the pulsing filters follow the music's beat (start_beat)
         self.filters_ok = False                     # True on the Mac only (set in __main__): live picture effects need the stage's re-encode (vsapp/looks.py)
         self.corner_logo_ok = True                # False on the Pi (set in __main__): the overlay re-encodes the program, ~1 core, and lags the show
         self.make_text_logo = None                # (band, out_dir, size=) -> '' | why  (vsapp.textlogo.make on the Pi); None = no text logos
@@ -383,6 +385,7 @@ class App:
             s["watch_access"] = "code"
         # every filter's full settings (strength, Always on, colours, speeds, trail and pulse length...) are always in the file, so they can be read and edited there
         saved = s.get("filters") if isinstance(s.get("filters"), dict) else {}
+        s["pulse_every"] = beatpulse_mod.clean_every(s.get("pulse_every"))
         s["filters"] = {l["id"]: filters_mod.params(l["id"], saved.get(l["id"]) if isinstance(saved.get(l["id"]), dict) else None) for l in filters_mod.FILTERS}
         known = s.get("usb_known") if isinstance(s.get("usb_known"), dict) else {}
         s["usb_known"] = known
@@ -4979,8 +4982,45 @@ class App:
             self.log("filter", id=fid)
             fn = getattr(self.engine, "set_filter", None)
             if fn is not None:
-                fn(fid, self._filter_params(fid) if fid is not None else None)
+                if self.beat_listener is not None:
+                    fn(fid, self._filter_params(fid) if fid is not None else None, beat=True)      # the pulsing filters wait for the music's beat
+                else:
+                    fn(fid, self._filter_params(fid) if fid is not None else None)
             self.changed.notify_all()
+
+    def start_beat(self) -> bool:
+        """Pulses on the music's beat (vsapp/beatpulse.py): the beat detector listens to the show sound the relay receives. Mac only (with the filters); False when there is no
+        show sound relay or no numpy, and then the pulsing filters stay tap-to-pulse."""
+        relay = getattr(self.engine, "show_audio", None)
+        if not self.filters_ok or relay is None or self.beat_listener is not None:
+            return self.beat_listener is not None
+        tap = beatpulse_mod.BeatTap(self._beat_pulse, every=self.s.get("pulse_every"))
+        if not tap.start():
+            self.log("beat_off", why=tap.error)
+            return False
+        self.beat_listener = relay.beat_tap = tap
+        return True
+
+    def _beat_pulse(self, seconds: float):
+        fn = getattr(self.engine, "pulse_filter", None)
+        if fn is not None:
+            fn(seconds)
+
+    def set_pulse_every(self, n) -> int:
+        """Pulse every 4th or every 8th beat (anything else is 4). Saved."""
+        v = beatpulse_mod.clean_every(n)
+        with self.lock:
+            self.s["pulse_every"] = v
+            self._save()
+            if self.beat_listener is not None:
+                self.beat_listener.set_every(v)
+            self.changed.notify_all()
+        return v
+
+    def _beat_state(self) -> Optional[dict]:
+        """For the Filters row: None when pulses are by tap; else how often they pulse and whether the music's beat is found."""
+        b = self.beat_listener
+        return None if b is None else {"every": self.s.get("pulse_every", 4), "locked": bool(b.locked), "bpm": round(b.bpm, 1) if b.bpm else None}
 
     def set_filter_params(self, body: dict):
         """A filter's settings (the slider, Always on, Border's colour, and every tuning option: speeds, colours, trail length, pulse length...): saved in settings.json under "filters" and applied at once if it is the filter on."""
@@ -5187,7 +5227,7 @@ class App:
                     "corner_logo": {"available": self.corner_logo() is not None, "on": self.logo_on()},
                     "greenscreen": self.greenscreen_state(),
                     "fade": {"available": self.filters_ok, "on": bool(getattr(self, "_fade_on", False))},
-                    "filters": {"available": self.filters_ok, "items": filters_mod.public(self.s.get("filters")), "curve_s": filters_mod.CURVE_S,
+                    "filters": {"available": self.filters_ok, "items": filters_mod.public(self.s.get("filters")), "curve_s": filters_mod.CURVE_S, "beat": self._beat_state(),
                               "on": (getattr(self.engine, "filter_status", lambda: None)() if self.filters_ok else None)},
                     "view_access": self.s.get("view_access", "open"), "view_code": self.s.get("view_code") or "", "watch_access": self.s.get("watch_access", "off"), "internet": self.internet(), "watchers": self.watchers(), "sound": self._sound_state(), "audio_check": self._safe(self.audio_check), "activity": self._safe(self.activity_view),
                     "engine": st, "on_air": st.get("current"), "on_air_name": self._name_of(st.get("current")),

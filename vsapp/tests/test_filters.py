@@ -255,6 +255,26 @@ class EngineFiltersTests(unittest.TestCase):
         e.set_filter("rgb", {"strength": 1.0, "hold": True}); self._promote(e); e._disarm_timer.cancel()
         e._disarm(); self.assertEqual("rgb", e.filter_armed); self.assertIsNotNone(e.logo)
 
+    def test_on_the_beat_a_pulsing_filter_waits_pulses_when_told_stays_chosen_after_and_a_tap_turns_it_off(self):
+        e = self._engine()
+        p = {"strength": 1.0, "hold": False}
+        e.set_filter("rgb", p, beat=True); self._promote(e)
+        self.assertEqual("rgb", e.filter_status()); self.assertEqual("rgb", e.beat_filter)
+        self.assertEqual("rgb", e.logo.filter); self.assertFalse(e.logo.filter_on)                              # chosen, not pulsing
+        e.pulse_filter(1.0); self.assertTrue(e.logo.filter_on)
+        e._filter_ended(); self.assertEqual("rgb", e.filter_status())                                           # between pulses it stays chosen...
+        e._disarm_timer.cancel(); e._disarm(); self.assertEqual("rgb", e.filter_armed); self.assertIsNotNone(e.logo)   # ...and in the stage, after the wait too
+        e.set_filter("rgb", p, beat=True); self.assertIsNone(e.filter_status()); self.assertIsNone(e.beat_filter)   # tapped again: off
+
+    def test_beat_mode_does_not_touch_steady_or_held_filters_and_a_beat_with_nothing_chosen_does_nothing(self):
+        e = self._engine()
+        e.pulse_filter(1.0)                                                                                       # nothing chosen: nothing happens
+        e.set_filter("neon", {"strength": 0.8}, beat=True); self._promote(e)
+        self.assertIsNone(e.beat_filter); self.assertTrue(e.logo.filter_on)                                       # steady: on at once as ever
+        e.set_filter("echo", {"strength": 1.0, "hold": True}, beat=True); self._promote(e)
+        self.assertIsNone(e.beat_filter); self.assertTrue(e.logo.filter_on)                                       # "Always on": on at once
+        e.set_filter("rgb", {"strength": 1.0, "hold": False}); self.assertIsNone(e.beat_filter)                    # without `beat`: the old tap-to-pulse
+
     def test_nothing_in_the_stage_touches_the_recordings(self):
         import vsapp.overlay as ov, vsapp.filters as lk
         for mod in (ov, lk):
@@ -281,6 +301,45 @@ class AppFiltersTests(unittest.TestCase):
             app.set_filter("nope")
         with self.assertRaises(ValueError):
             app.set_filter_params({"id": "nope"})
+
+    def test_on_the_beat_needs_the_machine_the_show_sound_and_numpy_and_otherwise_pulses_stay_by_tap(self):
+        from vsapp.showaudio import Relay
+        app = self._app()
+        self.assertFalse(app.start_beat()); self.assertIsNone(app.beat_listener)                       # not the Mac (filters off here)
+        app.filters_ok = True
+        self.assertFalse(app.start_beat())                                                    # no show sound on this engine
+        self.assertIsNone(app.state()["filters"]["beat"])
+        told = []
+        app.engine.set_filter = lambda fid, p=None, **kw: told.append((fid, kw))
+        app.set_filter("rgb"); self.assertEqual([("rgb", {})], told)                          # by tap, as before
+        app.engine.show_audio = Relay()
+        self.assertTrue(app.start_beat()); self.addCleanup(app.beat_listener.stop)
+        self.assertIs(app.beat_listener, app.engine.show_audio.beat_tap)
+        self.assertTrue(app.start_beat())                                                     # again: the same one, not a second listener
+        st = app.state()["filters"]["beat"]
+        self.assertEqual({"every": 4, "locked": False, "bpm": None}, st)
+        app.set_filter("rgb"); self.assertEqual(("rgb", {"beat": True}), told[-1])             # now it waits for the beat
+        sent = []
+        app.engine.pulse_filter = sent.append
+        app.beat_listener.on_pulse(1.0); self.assertEqual([1.0], sent)                                  # a pulse from the detector reaches the engine
+
+    def test_pulse_every_is_four_or_eight_saved_and_given_to_the_listener(self):
+        from vsapp.showaudio import Relay
+        app = self._app(); app.filters_ok = True; app.engine.show_audio = Relay()
+        self.assertTrue(app.start_beat()); self.addCleanup(app.beat_listener.stop)
+        self.assertEqual(8, app.set_pulse_every(8)); self.assertEqual(8, app.s["pulse_every"]); self.assertEqual(8, app.beat_listener.gate.every)
+        self.assertEqual(8, app.state()["filters"]["beat"]["every"])
+        self.assertEqual(4, app.set_pulse_every(5)); self.assertEqual(4, app.beat_listener.gate.every)   # only 4 or 8
+        self.assertEqual(4, app.set_pulse_every("nonsense"))
+
+    def test_the_relay_gives_the_beat_detector_a_copy_of_the_sound_it_receives(self):
+        import struct
+        from vsapp.showaudio import Relay, HEADER
+        r = Relay(); got = []
+        r.beat_tap = type("T", (), {"feed": lambda self, b: got.append(len(b))})()
+        pcm = bytes(960 * 4)
+        r.feed(HEADER.pack(b"VST1", 1, 48000, 2, 1) + pcm)
+        self.assertEqual([len(pcm)], got)
 
     def test_a_filters_settings_are_saved_under_filters_in_the_settings_and_reach_the_engine(self):
         app = self._app(); app.filters_ok = True
@@ -358,6 +417,23 @@ class FilterOptionsTextTests(unittest.TestCase):
         self.assertEqual(20.0, filters.seconds("echo", p)); self.assertEqual(filters.CURVE_S, filters.seconds("neon", filters.params("neon")))
         mid = lambda s: filters.step_command("echo", s, p)
         self.assertEqual(mid(10.0), filters.step_command("echo", 4.5, filters.params("echo")))   # the middle of 20 s equals the middle of 9 s
+
+    def test_a_stage_can_choose_a_pulse_without_starting_it_and_a_beat_pulse_runs_for_the_length_it_is_given(self):
+        st = LogoStage("/no/such/ffmpeg", None, lambda b: None, filters_size=(640, 360))
+        sent = []; st.cmds.put = sent.append
+        st.set_filter("echo", filters.params("echo", {"hold": False}), idle=True)
+        self.assertEqual("echo", st.filter); self.assertFalse(st.filter_on); self.assertEqual([], sent)        # chosen, nothing shown, nothing typed
+        st.pulse(1.2)
+        self.assertTrue(st.filter_on); self.assertEqual(1.2, st._pulse_params()["seconds"]); self.assertIn(b"cblend@echo_x -1 enable 1\n", sent)
+        self.assertEqual(filters.CURVE_S, st.filter_params["seconds"])                                          # the saved setting is not changed
+        st.set_filter("echo", {"strength": 1.0, "hold": False}); self.assertIsNone(st._pulse_s)               # a tap pulses at the setting's own length again
+
+    def test_a_beat_pulse_is_refused_when_nothing_pulsing_is_chosen_or_it_is_always_on(self):
+        st = LogoStage("/no/such/ffmpeg", None, lambda b: None, filters_size=(640, 360))
+        sent = []; st.cmds.put = sent.append
+        st.pulse(1.0); self.assertEqual([], sent)                                                                # no filter
+        st.set_filter("neon", None, idle=True); st.pulse(1.0); self.assertFalse(st.filter_on)                    # a steady one does not pulse
+        st.set_filter("echo", {"strength": 1.0, "hold": True}); sent.clear(); st.pulse(1.0); self.assertEqual([], sent)   # held: "Always on"
 
 
 if __name__ == "__main__":

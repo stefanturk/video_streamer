@@ -141,6 +141,7 @@ class LogoStage:   # also the home of the filters (vsapp/filters.py): the stage'
         self.filter: Optional[str] = None                # the filter chosen (a finished pulse stays chosen, but is off)
         self.filter_params: dict = {}                  # its settings (filters.params)
         self.filter_on = False                           # its filters are switched on in ffmpeg
+        self._pulse_s: Optional[float] = None            # the length of the pulse now (a beat pulse is as long as the beat says; None: the filter's own setting)
         self._filter_t0 = 0.0                            # monotonic time its pulse began
         self._last_pts: Optional[int] = None
         self.window_s, self.min_in_bytes, self.log = window_s, min_in_bytes, log
@@ -482,10 +483,14 @@ class LogoStage:   # also the home of the filters (vsapp/filters.py): the stage'
         d = (self._last_pts - self._base) & MASK33
         return d / 90000.0 if d < (1 << 32) else 0.0
 
+    def _pulse_params(self) -> dict:
+        """The filter's settings with this pulse's own length, when a beat pulse set one."""
+        return {**self.filter_params, "seconds": self._pulse_s} if self._pulse_s else self.filter_params
+
     def _send_filter_on(self):
         from .filters import on_commands
         elapsed = time.monotonic() - self._filter_t0
-        for c in on_commands(self.filter, self.filter_params, self.pic_now() - elapsed):
+        for c in on_commands(self.filter, self._pulse_params(), self.pic_now() - elapsed):
             self.cmds.put(c)
 
     def _send_filter_off(self, fid: str):
@@ -493,9 +498,20 @@ class LogoStage:   # also the home of the filters (vsapp/filters.py): the stage'
         for c in off_commands(fid):
             self.cmds.put(c)
 
-    def set_filter(self, fid: Optional[str], p: Optional[dict] = None):
+    def pulse(self, seconds: float):
+        """Begin one pulse of the chosen filter now, `seconds` long (a pulse on the music's beat). Nothing happens when no pulsing filter is chosen or it is "Always on"."""
+        from .filters import BY_ID
+        with self._lock:
+            l = self.filter
+            if not l or BY_ID[l]["kind"] != "curve" or self.filter_params.get("hold"):
+                return
+            self._pulse_s, self._filter_t0, self.filter_on = float(seconds), time.monotonic(), True
+            self._send_filter_on()
+
+    def set_filter(self, fid: Optional[str], p: Optional[dict] = None, idle: bool = False):
         """Put filter `fid` on the picture with settings `p` (None = none). Another filter replaces the one on; the same one again begins its pulse again. (Turning a filter off
-        by tapping it is the engine's job.) A stage built for another filter leaves the choice alone: the engine is replacing it."""
+        by tapping it is the engine's job.) `idle`: choose it without pulsing (a beat pulse begins it later; see `pulse`). A stage built for another filter leaves the choice
+        alone: the engine is replacing it."""
         from .filters import BY_ID, params
         if fid is not None and (fid not in BY_ID or not self.filters_size):
             raise ValueError("no such filter")
@@ -505,9 +521,10 @@ class LogoStage:   # also the home of the filters (vsapp/filters.py): the stage'
             prev, was_on = self.filter, self.filter_on
             if prev is not None and was_on and prev != fid:
                 self._send_filter_off(prev)
-            self.filter, self._filter_t0, self.filter_on = fid, time.monotonic(), fid is not None
+            self.filter, self._filter_t0, self.filter_on = fid, time.monotonic(), fid is not None and not idle
+            self._pulse_s = None
             self.filter_params = (p or params(fid)) if fid is not None else {}
-            if fid is not None:
+            if fid is not None and not idle:
                 self._send_filter_on()
 
     def set_filter_params(self, fid: str, p: dict):
@@ -524,7 +541,7 @@ class LogoStage:   # also the home of the filters (vsapp/filters.py): the stage'
             if was_hold and not p.get("hold") and BY_ID[fid]["kind"] == "curve":
                 self._filter_t0 = time.monotonic()
             elapsed = time.monotonic() - self._filter_t0
-            for c in param_commands(fid, p, self.pic_now() - elapsed):
+            for c in param_commands(fid, self._pulse_params(), self.pic_now() - elapsed):
                 self.cmds.put(c)
 
     def _curve_loop(self):
@@ -545,13 +562,13 @@ class LogoStage:   # also the home of the filters (vsapp/filters.py): the stage'
                 if not l or not self.filter_on or BY_ID[l]["kind"] != "curve" or self.filter_params.get("hold"):
                     continue
                 x = time.monotonic() - self._filter_t0
-                if x >= seconds(l, self.filter_params):
+                if x >= seconds(l, self._pulse_params()):
                     self.filter_on = False                     # over: plain picture again (the filter stays chosen, idle)
                     self._send_filter_off(l)
                     if self.on_filter_end is not None:
                         threading.Thread(target=self.on_filter_end, daemon=True).start()
                     continue
-                c = step_command(l, x, self.filter_params)
+                c = step_command(l, x, self._pulse_params())
                 if c is not None and self.cmds.empty():
                     self.cmds.put(c)
 

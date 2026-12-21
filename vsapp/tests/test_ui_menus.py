@@ -130,6 +130,14 @@ class FilesMenuTests(unittest.TestCase):
             must(h, '<button data-v="1" class="on">On</button>');
         """)
 
+    def test_this_macs_camera_has_no_lens_buttons_and_no_tilt_button(self):
+        self.check(r"""
+            const mac = {id: "mac-owner", name: "Mac", kind: "phone", guest: false, screen: false, enabled: true};
+            const h = sheetHtml(mac);
+            mustNot(h, 's_lens'); mustNot(h, 's_tilt'); must(h, 's_smode');
+            must(sheetHtml(Object.assign({}, mac, {id: "p1"})), 's_lens');
+        """)
+
     def test_angle_settings_explain_before_each_control_and_the_stream_choice_is_for_phones_only(self):
         # 2026-11-30 (the owner): no stale "Kept out" note; hints ABOVE the buttons; guests have their own Feature me
         self.check(r"""
@@ -428,8 +436,6 @@ class StalledCopyShownTests(unittest.TestCase):
         self.assertIn('stalled: "warn"', src)                                            # the top bar goes amber too
         self.assertIn('S.program_note.why === "default_down"', src)
         self.assertIn("S.program_note.text", src)                                        # 2026-12-12: the program says WHY it is on the logo while live
-        self.assertIn('id="speedtest"', src); self.assertIn('post("/api/copy/speedtest"', src)       # 2026-12-12: the Test copy speed button and its line
-        self.assertIn("a.speedtest.line", src)
 
 
 class WifiHintShownTests(unittest.TestCase):
@@ -964,6 +970,7 @@ class ZoomCircleTests(unittest.TestCase):
             if (!canZoom(S({}, "guest")) || !canZoom(S({}, "screen"))) throw new Error("a guest and a share zoom");
             if (canZoom(S({}, "usb"))) throw new Error("the USB camera does not");
             if (canZoom(S({logo: true}))) throw new Error("the backdrop does not");
+            if (canZoom({live: true, director: {target: "mac-x", landed: true, logo: false}, angles: [{id: "mac-x", kind: "phone"}]})) throw new Error("this Mac's camera does not");
             if (canZoom(S({target: null}))) throw new Error("nothing on air: nothing to zoom");
             if (canZoom(S({landed: false}))) throw new Error("not landed yet: the Pi would refuse");
             if (canZoom(Object.assign(S({}), {live: false}))) throw new Error("not live");

@@ -1136,8 +1136,8 @@ class App:
         stays wide) and the scene freezes until the zoom-out is done."""
         with self.lock:
             on = self.director.target
-            if on is not None and (self.s["angles"].get(on) or {}).get("usb"):
-                raise ValueError("the USB camera can't zoom")        # its picture is copied through as is (2026-11-22: no re-encode)
+            if on is not None and ((self.s["angles"].get(on) or {}).get("usb") or str(on).startswith("mac-")):
+                raise ValueError("this camera can't zoom")        # its picture is copied through as is (2026-11-22: no re-encode)
             aid = self.director.zoom_on()
             if aid is None:
                 raise ValueError("no camera on air to zoom")

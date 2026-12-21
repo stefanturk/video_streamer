@@ -59,6 +59,8 @@ class CameraTests(unittest.TestCase):
         self.cam.tick(); self.assertEqual(1, len(self.procs))                      # already running: not started twice
         self.assertTrue(json.loads(self.posts[-1][1])["streaming"])
         self.reply.update(stream=False); self.cam.tick()
+        self.assertFalse(self.procs[0].ended)                                       # a short gap is ridden out (GraceTests)
+        self.t[0] += 4; self.cam.tick()
         self.assertTrue(self.procs[0].ended); self.assertFalse(self.cam.report()["streaming"])
 
     def test_a_new_port_restarts_the_stream_and_a_dead_ffmpeg_is_restarted(self):
@@ -133,6 +135,23 @@ class TargetTests(CameraTests):
         self.reply = {"ok": True, "stream": True, "record": False, "snapshot_every": 0, "stream_to": "127.0.0.1:9100"}
         self.cam.tick()
         self.assertIn("srt://192.168.8.161:9100", " ".join(self.procs[0].cmd))
+
+
+class GraceTests(CameraTests):
+    def test_a_short_gap_in_the_shows_stream_request_does_not_restart_the_camera(self):
+        self.reply = {"ok": True, "stream": True, "record": False, "snapshot_every": 0, "stream_to": "192.168.8.161:9100"}
+        self.cam.tick(); first = self.cam.stream_p
+        self.reply = dict(self.reply, stream=False); self.t[0] += 0.5; self.cam.tick()
+        self.assertIs(first, self.cam.stream_p)                                  # still running
+        self.reply = dict(self.reply, stream=True); self.t[0] += 0.5; self.cam.tick()
+        self.assertIs(first, self.cam.stream_p); self.assertEqual(1, len(self.procs))
+
+    def test_it_stops_once_the_request_has_stayed_off(self):
+        self.reply = {"ok": True, "stream": True, "record": False, "snapshot_every": 0, "stream_to": "192.168.8.161:9100"}
+        self.cam.tick()
+        self.reply = dict(self.reply, stream=False)
+        self.cam.tick(); self.t[0] += 4; self.cam.tick()
+        self.assertIsNone(self.cam.stream_p)
 
 
 class PollTests(CameraTests):

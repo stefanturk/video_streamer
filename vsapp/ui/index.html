@@ -523,7 +523,7 @@ function canZoom(S){
   const d = S && S.director;
   if (!S || !S.live || !d || !d.target || d.logo || !d.landed) return false;
   const a = (S.angles || []).find(x => x.id === d.target);
-  return !!a && a.kind !== "usb";
+  return !!a && a.kind !== "usb" && !String(a.id).startsWith("mac-");     // this Mac's camera is copied through as it is, like the USB camera (2026-12-20)
 }
 
 // ── zoom on the program view: tap = the on-air camera's stream zooms 2x on that spot, tap again = back out. While zoomed, press and
@@ -1945,11 +1945,11 @@ function sheetHtml(a){
     <div class="hint">Tap the channels of the people this phone films. Smart mode follows them, and the bars move with the live mixer (needs the mixer multitrack).</div>
     <div class="chs" id="s_chs"></div>`}
     ${a.screen || a.guest ? "" : `<div id="s_people"></div>`}
-    ${a.kind === "usb" && (a.phone || {}).zoom_max == null ? "" : `<label>Lens</label>
+    ${(a.kind === "usb" && (a.phone || {}).zoom_max == null) || String(a.id).startsWith("mac-") ? "" : `<label>Lens</label>
     <div class="hint">${a.kind === "usb" ? "This camera's own zoom: 1× is the widest. It is kept for this camera, even after it is unplugged." : "The phone's own lens buttons. The zoom applies to the 4K recording too. The phone sets its level by itself when the show starts."}</div>
     <div class="seg" id="s_lens" style="display:flex">
       ${(a.kind === "usb" ? [1, 1.3, 1.6, 2] : [0.5, 1, 2, 3]).map(z => `<button data-z="${z}">${z}×</button>`).join("")}</div>`}
-    ${a.kind === "phone" ? `<label>Angle</label>
+    ${a.kind === "phone" && !String(a.id).startsWith("mac-") ? `<label>Angle</label>
     <div class="hint">Set the phone up the way you want it, then tap the button. That tilt counts as right, and "tipped over" is judged from it.</div>
     <div class="row"><button class="btn" id="s_tilt">This phone is angled correctly</button></div>` : ""}
     <label>${a.guest || a.screen ? "Allowed on the Stream" : "Stream and record"}</label>

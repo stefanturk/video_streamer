@@ -171,6 +171,8 @@ class MacCamera:
 
     # --- what we are doing now -----------------------------------------------------------------------------------------------
     AUDIO_TRY_S = 8.0
+    STOP_GRACE_S = 3.0
+    _unwanted_at = 0.0
 
     @staticmethod
     def _alive(p) -> bool:
@@ -221,7 +223,14 @@ class MacCamera:
             self.stream_target = target
             self.stream_p = self._start(stream_cmd(self.ffmpeg, self.device, target, self.snap))
         elif not stream:
-            self._stop_stream()
+            # 2026-12-20: the show's "stream" can drop for half a second and come back (a hold being set or released); stopping the camera for
+            # that cost a restart (1-3 s with no picture). Stopped only after it has stayed unwanted for STOP_GRACE_S.
+            if self.stream_p is not None:
+                self._unwanted_at = self._unwanted_at or self.now()
+                if self.now() - self._unwanted_at >= self.STOP_GRACE_S:
+                    self._stop_stream()
+        if stream:
+            self._unwanted_at = 0.0
         if record and not self._alive(self.rec_p):
             if self.rec_p is not None and self.rec_audio and self.now() - self.rec_at < self.AUDIO_TRY_S:
                 self.audio_ok = False                  # it ended almost at once with sound: the microphone is refused, so the picture alone

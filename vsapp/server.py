@@ -824,7 +824,8 @@ def make_handler(app):
                 elif path == "/api/interval":
                     app.set_interval(float(body["seconds"]))
                 elif path == "/api/show":
-                    app.start_show() if body.get("on") else app.stop_show()
+                    ip = self._ip()
+                    app.start_show("the Pi itself" if ip in ("127.0.0.1", "::1") else ip) if body.get("on") else app.stop_show()
                 elif path == "/api/mode":
                     app.set_mode(str(body.get("mode", "")))
                 elif path == "/api/control":

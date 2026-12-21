@@ -132,6 +132,7 @@ DEFAULTS = {"usb_known": {},   # every USB camera ever plugged in, by serial: {"
             "sync_until": None,         # 2026-11-30: "Start syncing" was pressed at this time: sets that began before it may copy (None = nothing copies)
             "sync_sets": [],            # sets allowed one by one (Prioritize)
             "hidden_bands": [],         # 2026-11-30: bands taken off the Files pickers with Delete band (their past sets keep the name)
+            "show_by": "",              # 2026-12-20: the address of the computer that pressed Start show (shown while the show is on)
             "auto_copy": False,         # 2026-11-30: ON = every set may copy by itself (Start syncing for good); OFF = copying waits for a press
             "sync_first": "",           # the prioritized set: it goes first
             "next_set": {"band": "", "where": ""},      # 2026-11-25: who plays the next set, and where (picked in Files)
@@ -1328,12 +1329,12 @@ class App:
             return None
 
     # --- the show ---------------------------------------------------------------------------
-    def start_show(self):
+    def start_show(self, by: str = ""):
         if self.s["show"]:
             return                                    # already on: a second Record used to begin a second show and a second audio folder
         self.make_room()                              # a full drive: the trash goes first, before the recorders open (2026-11-30)
         with self.lock:
-            self.s["show"] = True; self._save()
+            self.s["show"] = True; self.s["show_by"] = str(by or "")[:64]; self._save()
             self._snoozed = set()                              # a new show brings every prompt back
             self._show_seen = {aid for aid in self.s["angles"] if (self.registry.age(aid) or 1e9) <= OFFLINE_S}
             self._airtime = {}; self._air_t = 0.0
@@ -5143,7 +5144,7 @@ class App:
                                "missing": bool(a.get("missing")), "missing_text": f"{a['name']}: not plugged in" if a.get("missing") else ""})
             levels, no_signal = self._last_audio
             q = self._quiet()
-            return {"program_note": self._program_note(st), "show": self.s["show"], "live": self._streaming(), "record_only": bool(self.s.get("record_only")) and bool(self.s["show"]), "mode": self._mode(), "output": self.s["output"], "control": self.s["control"], "band": self.s["band"], "bands": sorted(self.assets), "naming": self._safe(self.naming_view) or {},
+            return {"program_note": self._program_note(st), "show": self.s["show"], "show_by": str(self.s.get("show_by") or "") if self.s["show"] else "", "live": self._streaming(), "record_only": bool(self.s.get("record_only")) and bool(self.s["show"]), "mode": self._mode(), "output": self.s["output"], "control": self.s["control"], "band": self.s["band"], "bands": sorted(self.assets), "naming": self._safe(self.naming_view) or {},
                     "has_logo": self._quiet() is not None, "angles": angles,
                     "sources": [{"id": x["id"], "kind": x["kind"], "name": x["name"], "quiet": x["id"] == (q or {}).get("id"),
                                  "in_set": x["id"] in self._backdrop_set(), "shared": bool(x.get("shared")),

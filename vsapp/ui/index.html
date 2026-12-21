@@ -1298,7 +1298,7 @@ function render(){
   else if (d.held && (d.featured || []).includes(d.held)) { tag.className = "tag hold"; tag.textContent = "featured"; }
   else if (d.held) { tag.className = "tag hold"; tag.textContent = "hold"; }
   else if (S.program_note && S.program_note.why === "default_down") { tag.className = "tag air"; tag.textContent = S.program_note.text; }
-  else { tag.className = "tag air"; tag.textContent = S.show ? "on air" : "on air · not recording"; }
+  else { tag.className = "tag air"; tag.textContent = S.show ? "on air" + (S.show_by ? " · started from " + S.show_by : "") : "on air · not recording"; }
   $("#airname").textContent = live ? (S.on_air_name || "") : "";
   const nt = $("#nexttag");
   if (!live) nt.innerHTML = "";

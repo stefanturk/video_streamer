@@ -184,5 +184,7 @@ class MacHelloTests(unittest.TestCase):
         self.assertIn("does not answer at showmac.local", link.why()); self.assertIn("2 addresses", link.why())
         link.info, link.ok_at = {"ready": False}, link.now()
         self.assertIn("disk is not ready", link.why())
+        link.info = {"ready": False, "free_gb": 12.4, "floor_gb": 20.0}
+        self.assertIn("nearly full (12 GB free", link.why())
         link.info = {"ready": True}
         self.assertEqual("", link.why())

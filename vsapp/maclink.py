@@ -229,6 +229,9 @@ class MacLink:
             return ""
         _, host, _ = self._host_port()
         if self.info is not None and self.reachable():
+            free, floor = self.info.get("free_gb"), self.info.get("floor_gb")
+            if isinstance(free, (int, float)) and isinstance(floor, (int, float)) and free < floor:
+                return f"The Mac's disk is nearly full ({free:.0f} GB free, it keeps {floor:.0f} GB spare): free some space, copying waits."
             return "The Mac's receiver is there, but its disk is not ready."
         if self.info is None and self.fails == 0:
             return f"Looking for the Mac at {host}…"

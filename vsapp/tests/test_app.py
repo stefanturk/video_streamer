@@ -685,6 +685,15 @@ class AppTests(unittest.TestCase):
         self.assertEqual("", self.app._sound_warning(True))                       # the aux sound is arriving
         self.app.stop_show()
 
+    def test_the_show_says_which_computer_started_it_and_a_second_start_changes_nothing(self):
+        self.app.start_show("192.168.8.207")
+        self.assertEqual("192.168.8.207", self.app.state()["show_by"])
+        t0 = self.app._show_t0
+        self.app.start_show("192.168.8.50")                                       # a second controller pressing Start: refused, nothing changes
+        self.assertEqual("192.168.8.207", self.app.state()["show_by"]); self.assertEqual(t0, self.app._show_t0)
+        self.app.stop_show()
+        self.assertEqual("", self.app.state()["show_by"])
+
     def test_the_recorder_is_told_to_skip_the_mixers_own_mixes(self):
         # 2026-12-11 (the owner): channels 1-10 are mixes used in the programs, not recorded; 11 and up are the inputs
         root = tempfile.mkdtemp()

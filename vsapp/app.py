@@ -409,12 +409,28 @@ class App:
         except OSError:
             pass
 
+    SOUND_PAUSE_MIN_MS = 700    # the USB aux dongles deliver their sound in ~0.5 s lumps, so a gap up to ~0.5 s between packets is their normal rhythm
+    SOUND_PAUSE_EVERY_S = 5.0   # (2026-11-29: nothing is lost). Logging each one ran vcgencmd and dmesg ~4 times a second on a Pi that is short of CPU.
+
     def sound_pause(self, ev: dict):
         """A pause in the lights' sound feed (or our listener) over 200 ms (2026-11-29, the 2 s holes while jamming): one journal line and
         a health event, with what the Pi looked like that second, so a pause can be told apart: mixer/USB, power, Wi-Fi or load.
-        Called on the listener thread: the slow bits (vcgencmd, dmesg) run on their own thread."""
+        Called on the listener thread: the slow bits (vcgencmd, dmesg) run on their own thread. 2026-12-20: only a real pause (over
+        SOUND_PAUSE_MIN_MS) and at most one a few seconds: the aux dongle's 0.5 s lumps were logged ~4 times a second, each spawning two
+        commands; the relay still counts every gap in its own status."""
+        gap = ev.get("gap_ms")
+        if isinstance(gap, (int, float)) and gap < self.SOUND_PAUSE_MIN_MS:
+            return
+        mono = time.monotonic()
+        if mono - getattr(self, "_sound_pause_at", -1e9) < self.SOUND_PAUSE_EVERY_S:
+            self._sound_pause_skipped = getattr(self, "_sound_pause_skipped", 0) + 1
+            return
+        self._sound_pause_at = mono
         def work():
             ctx = {"kind": ev.get("kind"), "gap_ms": ev.get("gap_ms")}
+            skipped = getattr(self, "_sound_pause_skipped", 0)
+            if skipped:
+                ctx["more_pauses"] = skipped; self._sound_pause_skipped = 0
             try:
                 with open("/proc/loadavg") as fh:
                     ctx["load"] = fh.read().split()[0]

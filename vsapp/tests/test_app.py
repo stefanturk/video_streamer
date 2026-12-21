@@ -694,6 +694,26 @@ class AppTests(unittest.TestCase):
         self.app.stop_show()
         self.assertEqual("", self.app.state()["show_by"])
 
+    def test_the_aux_dongles_normal_lumps_are_not_logged_and_a_real_pause_is_logged_once_in_a_while(self):
+        """2026-12-20: ~4 'feed paused ~270 ms' lines a second, each starting vcgencmd and dmesg, on a Pi short of CPU."""
+        import threading
+        started = []
+        orig = threading.Thread
+        class T:
+            def __init__(self, target=None, **kw): self.t = target
+            def start(self): started.append(self.t)
+        threading.Thread = T
+        self.addCleanup(setattr, threading, "Thread", orig)
+        for _ in range(50):
+            self.app.sound_pause({"kind": "sender", "gap_ms": 280})                  # a lump: ignored
+        self.assertEqual([], started)
+        self.app.sound_pause({"kind": "sender", "gap_ms": 1500})                     # a real pause: logged
+        self.app.sound_pause({"kind": "sender", "gap_ms": 1600})                     # right after: counted, not logged
+        self.assertEqual(1, len(started)); self.assertEqual(1, self.app._sound_pause_skipped)
+        self.app._sound_pause_at -= 10
+        self.app.sound_pause({"kind": "listener", "gap_ms": 900})
+        self.assertEqual(2, len(started))
+
     def test_the_recorder_is_told_to_skip_the_mixers_own_mixes(self):
         # 2026-12-11 (the owner): channels 1-10 are mixes used in the programs, not recorded; 11 and up are the inputs
         root = tempfile.mkdtemp()

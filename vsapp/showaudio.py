@@ -5,6 +5,7 @@ so its peaks sit near full scale whatever level the mixer sends. Stdlib only: au
 import audioop
 import collections
 import math
+import os
 import socket
 import struct
 import threading
@@ -92,6 +93,101 @@ class Agc:
         return audioop.mul(pcm, 2, g)
 
 
+class AuxTap:
+    """The show sound the Pi itself heard (the USB aux input), kept as two mono 16-bit files `aux-L.wav` and `aux-R.wav` in the show's audio
+    folder (2026-12-20, the owner: a show with no mixer recording left both USB cameras silent, and the cameras always need sound to be lined
+    up later). Written as `.part` files that follow the clock (a gap in the arrivals becomes silence), so they start with the show like the
+    mixer's channels do. Only a stand-in: the app keeps them when no mixer channel was recorded and throws them away otherwise.
+    Cheap on purpose: no encoding, 192 KB/s written."""
+    NAMES = ("aux-L.wav", "aux-R.wav")
+    PAD_AFTER_S = 0.1           # a gap in the arrivals longer than this is filled with silence, so the file stays as long as the show
+
+    def __init__(self, folder: str, clock: Callable[[], float] = time.monotonic):
+        self.folder, self.clock = folder, clock
+        self.lock = threading.Lock()
+        self.fhs: list = []
+        self.frames = 0                      # per channel, as written (silence included)
+        self.heard = 0                       # per channel, real sound frames only
+        self.t0 = 0.0
+        self.error = ""
+
+    def start(self) -> str:
+        """'' when it runs, else why not."""
+        try:
+            os.makedirs(self.folder, exist_ok=True)
+            for n in self.NAMES:
+                fh = open(os.path.join(self.folder, n + ".part"), "wb")
+                fh.write(self._header(0))
+                self.fhs.append(fh)
+        except OSError as e:
+            self.error = f"no aux copy: {e}"
+            self._close()
+            return self.error
+        self.t0 = self.clock()
+        return ""
+
+    @staticmethod
+    def _header(data_bytes: int) -> bytes:
+        return (b"RIFF" + struct.pack("<I", 36 + data_bytes) + b"WAVEfmt " + struct.pack("<IHHIIHH", 16, 1, 1, RATE, RATE * 2, 2, 16)
+                + b"data" + struct.pack("<I", data_bytes))
+
+    def _pad_to(self, want: int):
+        gap = want - self.frames
+        while gap > 0:
+            n = min(gap, RATE)
+            for fh in self.fhs:
+                fh.write(bytes(2 * n))
+            self.frames += n; gap -= n
+
+    def write(self, pcm: bytes):
+        """Stereo 48 kHz int16 as the relay holds it."""
+        if not self.fhs or not pcm:
+            return
+        left, right = audioop.tomono(pcm, 2, 1, 0), audioop.tomono(pcm, 2, 0, 1)
+        with self.lock:
+            if not self.fhs:
+                return
+            try:
+                late = int((self.clock() - self.t0) * RATE) - self.frames - len(left) // 2
+                if late > self.PAD_AFTER_S * RATE:
+                    self._pad_to(self.frames + late)
+                self.fhs[0].write(left); self.fhs[1].write(right)
+                self.frames += len(left) // 2; self.heard += len(left) // 2
+            except OSError as e:
+                self.error = f"aux copy stopped: {e}"
+                self._close()
+
+    def _close(self):
+        for fh in self.fhs:
+            try:
+                fh.close()
+            except OSError:
+                pass
+        self.fhs = []
+
+    def finish(self, keep: bool) -> bool:
+        """Close. `keep`: the files get their final names (True when there was sound to keep); otherwise they are removed (they were a
+        stand-in). Returns whether the aux files exist afterwards."""
+        with self.lock:
+            if self.fhs and keep and self.heard >= RATE:
+                self._pad_to(int((self.clock() - self.t0) * RATE))
+                for fh in self.fhs:
+                    fh.flush(); end = fh.tell(); fh.seek(0); fh.write(self._header(end - 44)); fh.flush(); os.fsync(fh.fileno())
+            else:
+                keep = False
+            self._close()
+        for n in self.NAMES:
+            part = os.path.join(self.folder, n + ".part")
+            try:
+                if keep:
+                    os.replace(part, os.path.join(self.folder, n))
+                elif os.path.exists(part):
+                    os.remove(part)
+            except OSError:
+                pass
+        return keep
+
+
 class Relay:
     """Packets in (feed), steady 20 ms blocks out (next_block). Holds `delay_ms` of sound before playing, drops any backlog past
     delay + 250 ms (a hiccup must not leave the sound late for the rest of the night), and plays silence when it runs dry.
@@ -154,6 +250,7 @@ class Relay:
         self._over_since: Optional[float] = None
         self.events = collections.deque(maxlen=50)    # each pause over GAP_S: {t (wall), kind sender|listener, gap_ms}
         self.on_event: Optional[Callable[[dict], None]] = None   # the app logs each one with the Pi's state at that moment
+        self.aux_tap: Optional["AuxTap"] = None                      # while a show records: a copy of the incoming sound goes to the show's folder
 
     def set_quiet(self, on: bool):
         self.quiet = bool(on)
@@ -242,6 +339,9 @@ class Relay:
         if rate != RATE:
             pcm, self._ratecv[rate] = audioop.ratecv(pcm, 2, 2, rate, RATE, self._ratecv.get(rate))
         now = self.clock()
+        tap = self.aux_tap
+        if tap is not None:
+            tap.write(pcm)                             # the unprocessed sound of the show, for the cameras that have none of their own
         pk = audioop.max(pcm, 2) if pcm else 0
         self.level_raw = pk
         self.level_peak.add(pk)

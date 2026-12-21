@@ -28,6 +28,18 @@ def write_wav(path, seconds, click_at=None, rate=48000):
         w.setnchannels(1); w.setsampwidth(3); w.setframerate(rate); w.writeframes(bytes(frames))
 
 
+def write_wav16(path, seconds, click_at=None, rate=48000):
+    """16-bit mono, as the Pi's aux copy writes it."""
+    n = int(seconds * rate)
+    frames = bytearray(2 * n)
+    if click_at is not None:
+        i = int(click_at * rate)
+        for k in range(i, i + 480):
+            frames[2 * k:2 * k + 2] = struct.pack("<h", 20000 if (k // 24) % 2 else -20000)
+    with wave.open(path, "wb") as w:
+        w.setnchannels(1); w.setsampwidth(2); w.setframerate(rate); w.writeframes(bytes(frames))
+
+
 @unittest.skipUnless(FFMPEG, "ffmpeg is not installed")
 class DeskMuxTests(unittest.TestCase):
     def setUp(self):
@@ -46,6 +58,32 @@ class DeskMuxTests(unittest.TestCase):
         src.update(sources)
         with open(os.path.join(self.show, "manifest.json"), "w") as fh:
             json.dump({"sources": src}, fh)
+
+    def aux_wavs(self, seconds=6, click=None):
+        for n in deskmux.AUX_NAMES:
+            write_wav16(os.path.join(self.adir, n), seconds, click)
+
+    def test_a_show_with_no_mixer_channels_uses_the_aux_copy_for_the_cameras(self):
+        self.aux_wavs(click=1.0); self.manifest(0.0)
+        self.assertTrue(deskmux.mix_files_exist(self.show))
+        self.assertFalse(deskmux.mixer_mix_exists(self.show))
+        self.assertEqual(1, deskmux.process(self.show))
+        mp4 = os.path.join(self.show, "usb.mp4")
+        self.assertTrue(os.path.isfile(mp4))
+        info = subprocess.run(["ffprobe", "-v", "error", "-show_entries", "stream=codec_type,channels", "-of", "csv=p=0", mp4], capture_output=True, text=True).stdout
+        self.assertIn("audio,2", info)
+        self.assertAlmostEqual(1.0, self.first_loud_s(mp4), delta=0.15)
+
+    def test_the_mixer_channels_win_when_both_exist(self):
+        self.wavs(); self.aux_wavs()
+        self.assertEqual([os.path.join(self.adir, "Ch07.wav"), os.path.join(self.adir, "Ch08.wav")], deskmux.mix_wavs(self.show))
+        self.assertTrue(deskmux.mixer_mix_exists(self.show))
+
+    def test_an_aux_copy_still_being_written_holds_nothing_back_yet(self):
+        self.aux_wavs(); self.manifest(0.0)
+        for n in deskmux.AUX_NAMES:
+            open(os.path.join(self.adir, n + ".part"), "wb").close()
+        self.assertEqual([], deskmux.pending(self.show))
 
     def first_loud_s(self, mp4):
         raw = subprocess.run([FFMPEG, "-v", "error", "-i", mp4, "-map", "0:a", "-f", "s16le", "-ac", "2", "-ar", "48000", "-"], capture_output=True).stdout

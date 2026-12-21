@@ -645,6 +645,46 @@ class AppTests(unittest.TestCase):
         self.app.stop_show()
         self.assertEqual(("stop",), mt.calls[-1])
 
+    def _aux_show(self, mixer_files):
+        import array
+        from vsapp.showaudio import Relay, packet, RATE
+        root = tempfile.mkdtemp(); show = "20261121-200000"
+        self.app.engine.recorder = type("R", (), {"root": root, "dir": os.path.join(root, show), "show": show})()
+        self.app.engine.show_audio = Relay(agc=False)
+        mt = self._MT(); self.app.multitrack = mt
+        self.app.start_show()
+        adir = os.path.join(root, show, f"{show} Audio")
+        self.assertIsNotNone(self.app.engine.show_audio.aux_tap)
+        self.app.engine.show_audio.feed(packet(0, RATE, 2, 2, array.array("h", [900, -900] * (RATE * 2)).tobytes()))   # 2 s of sound arrives
+        for n in mixer_files:
+            open(os.path.join(adir, n), "wb").write(b"x" * 100)
+        self.app.stop_show()
+        return adir
+
+    def test_with_no_mixer_show_mix_the_pi_keeps_the_aux_sound_for_the_cameras(self):
+        adir = self._aux_show([])
+        self.assertEqual(["aux-L.wav", "aux-R.wav"], sorted(os.listdir(adir)))
+        self.assertIsNone(self.app.engine.show_audio.aux_tap)
+
+    def test_with_the_mixers_show_mix_recorded_the_aux_stand_in_is_thrown_away(self):
+        adir = self._aux_show(["Ch07.wav", "Ch08.wav"])
+        self.assertEqual(["Ch07.wav", "Ch08.wav"], sorted(os.listdir(adir)))
+
+    def test_a_warning_when_no_sound_reaches_the_pi_so_the_camera_files_would_be_silent(self):
+        from vsapp.showaudio import Relay
+        root = tempfile.mkdtemp(); show = "20261121-200000"
+        self.app.engine.recorder = type("R", (), {"root": root, "dir": os.path.join(root, show), "show": show})()
+        self.app.engine.show_audio = Relay(agc=False); self.app.multitrack = self._MT()
+        self.app.start_show()
+        self.assertEqual("", self.app._sound_warning(True))                       # just started: give it time
+        tap = self.app.engine.show_audio.aux_tap
+        tap.t0 -= 30
+        self.assertIn("No sound is reaching the Pi", self.app._sound_warning(True))
+        self.assertEqual("", self.app._sound_warning(False))
+        tap.heard = 48000
+        self.assertEqual("", self.app._sound_warning(True))                       # the aux sound is arriving
+        self.app.stop_show()
+
     def test_the_recorder_is_told_to_skip_the_mixers_own_mixes(self):
         # 2026-12-11 (the owner): channels 1-10 are mixes used in the programs, not recorded; 11 and up are the inputs
         root = tempfile.mkdtemp()

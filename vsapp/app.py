@@ -28,6 +28,7 @@ from . import autosend as autosend_mod
 from . import sender as sender_mod
 from . import copywatch as cw_mod
 from . import deskmux as deskmux_mod
+from . import showaudio as showaudio_mod
 from . import retention
 from . import setnames
 from . import showfile as showfile_mod
@@ -1393,7 +1394,43 @@ class App:
                 self._mt_why = "no recording drive: the the mixer's channels are not being recorded"
             if self._mt_why:
                 self.log("multitrack_off", why=self._mt_why)
+            self._start_aux_tap(base)
             self._desk_names_soon()
+
+    def _start_aux_tap(self, base):
+        """2026-12-20 (the owner): the USB cameras must always get sound, even when no mixer channel is recorded. The show sound the Pi hears
+        (the USB aux input) is copied beside the picture as two small files; finish_recordings keeps them only if the mixer left nothing."""
+        relay = getattr(self.engine, "show_audio", None)
+        if not isinstance(relay, showaudio_mod.Relay) or not base:
+            return
+        old = getattr(relay, "aux_tap", None)
+        if old is not None:
+            old.finish(False)
+        tap = showaudio_mod.AuxTap(os.path.join(base, f"{os.path.basename(base)} Audio"))
+        why = tap.start()
+        if why:
+            self.log("aux_copy_off", why=why)
+            relay.aux_tap = None
+        else:
+            relay.aux_tap = tap
+
+    def _finish_aux_tap(self):
+        relay = getattr(self.engine, "show_audio", None)
+        tap = getattr(relay, "aux_tap", None) if isinstance(relay, showaudio_mod.Relay) else None
+        if tap is None:
+            return
+        relay.aux_tap = None
+        try:
+            show_dir = os.path.dirname(tap.folder)
+            try:
+                mix = tuple(self.set_audio(os.path.basename(show_dir))["stream"])
+            except Exception:
+                mix = deskmux_mod.MIX
+            keep = not deskmux_mod.mixer_mix_exists(show_dir, mix)
+            kept = tap.finish(keep)
+            self.log("aux_copy", kept=kept, seconds=round(tap.heard / showaudio_mod.RATE, 1), mixer_recorded=not keep)
+        except Exception as e:
+            self.log("aux_copy_failed", error=str(e)[:200])
 
     # --- a restart in the middle of a show (2026-11-30, the owner: resume recording) ------------------------------------------------
     RESUME_WINDOW_S = 600.0                          # resume only if the Pi was seen working this recently; older = nobody is filming, end the show
@@ -1576,6 +1613,7 @@ class App:
                     stop()
                 except Exception as e:                    # a drive that went away: say so, carry on closing
                     self.log("finish_recordings_failed", error=str(e)[:200])
+        self._finish_aux_tap()
         release = getattr(self.engine, "release_usb_taps", None)
         if release is not None:
             release()                                 # (nothing records now; the next Start show holds them again before it starts)
@@ -3587,6 +3625,25 @@ class App:
                 self._save()
             return [dict(arch[k]) for k in sorted(arch, reverse=True)]
 
+    def _sound_warning(self, recording: bool) -> str:
+        """2026-12-20: while recording, say so when the cameras' files will have no sound: no show-mix channel from the mixer is being recorded
+        and the aux copy has heard nothing for 10 s. "" when all is well (or when nothing can be said)."""
+        if not recording or not self.s.get("show"):
+            return ""
+        try:
+            mix = set(self.set_audio(setnames.stamp(self._show_t0))["stream"]) if self._show_t0 is not None else set(deskmux_mod.MIX)
+        except Exception:
+            mix = set(deskmux_mod.MIX)
+        ms = self.multitrack.status() if self.multitrack is not None else {}
+        got = ms.get("channels")
+        if ms.get("running") and mix & set(got if isinstance(got, (list, tuple, set)) else []):
+            return ""
+        relay = getattr(self.engine, "show_audio", None)
+        tap = getattr(relay, "aux_tap", None) if isinstance(relay, showaudio_mod.Relay) else None
+        if tap is None or tap.heard > 0 or tap.clock() - tap.t0 < 10.0:
+            return ""
+        return "No sound is reaching the Pi: the USB camera files will have none. Check the aux input or the mixer."
+
     def _pi_record_state(self) -> dict:
         rs = getattr(self.engine, "record_status", None)
         st = rs() if rs else {"recording": False}
@@ -3597,7 +3654,7 @@ class App:
         elif not why and st.get("failed"):
             why = f"Not saving {', '.join(st['failed'][:4])}{' and more' if len(st['failed']) > 4 else ''}: it carries on when the drive is fine again."
         out = {"on": bool(st.get("recording")), "why": why, "sources": st.get("sources", {}), "failed": list(st.get("failed") or []),
-               "warn": self._lost_warning(st.get("sources") or {})}
+               "warn": " ".join(x for x in (self._lost_warning(st.get("sources") or {}), self._sound_warning(bool(st.get("recording")))) if x)}
         if self.multitrack is not None:
             ms = self.multitrack.status()
             out["multitrack"] = ms

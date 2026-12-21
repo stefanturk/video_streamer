@@ -3,7 +3,11 @@ import math
 import struct
 import unittest
 
-from vsapp.showaudio import Agc, Relay, packet, RATE, BLOCK
+import os
+import tempfile
+import wave
+
+from vsapp.showaudio import Agc, AuxTap, Relay, packet, RATE, BLOCK
 
 
 def tone(db, frames, f=440.0, rate=RATE, ch=2):
@@ -605,3 +609,51 @@ class QuietClockTests(unittest.TestCase):
         st = self.r.status()
         self.assertGreater(st["level_raw"], 10000)
         self.assertEqual(st["silent_for"], 0.0)
+
+
+class AuxTapTests(unittest.TestCase):
+    def setUp(self):
+        self.d = tempfile.mkdtemp()
+        self.t = [0.0]
+        self.tap = AuxTap(self.d, clock=lambda: self.t[0])
+
+    def stereo(self, seconds, left, right):
+        a = array.array("h")
+        for _ in range(int(seconds * RATE)):
+            a.extend([left, right])
+        return a.tobytes()
+
+    def test_two_mono_files_follow_the_clock_and_keep_their_sides(self):
+        self.assertEqual("", self.tap.start())
+        self.t[0] = 2.0; self.tap.write(self.stereo(1.0, 1000, -1000))        # a second of sound arrives at 2 s: it began at 1 s, after a silence
+        self.assertTrue(self.tap.finish(True))
+        for n, v in (("aux-L.wav", 1000), ("aux-R.wav", -1000)):
+            with wave.open(os.path.join(self.d, n)) as w:
+                self.assertEqual((1, 2, RATE), (w.getnchannels(), w.getsampwidth(), w.getframerate()))
+                self.assertAlmostEqual(2.0, w.getnframes() / RATE, delta=0.05)
+                pcm = array.array("h", w.readframes(w.getnframes()))
+                self.assertEqual(0, pcm[100]); self.assertEqual(v, pcm[int(1.5 * RATE)])
+        self.assertFalse(any(f.endswith(".part") for f in os.listdir(self.d)))
+
+    def test_a_gap_in_the_arrivals_becomes_silence_not_a_shorter_file(self):
+        self.tap.start()
+        self.t[0] = 1.0; self.tap.write(self.stereo(1.0, 500, 500))
+        self.t[0] = 5.0; self.tap.write(self.stereo(1.0, 500, 500))           # nothing from 1 s to 4 s
+        self.t[0] = 6.0
+        self.tap.finish(True)
+        with wave.open(os.path.join(self.d, "aux-L.wav")) as w:
+            self.assertAlmostEqual(6.0, w.getnframes() / RATE, delta=0.05)
+
+    def test_nothing_heard_or_not_wanted_leaves_no_files(self):
+        self.tap.start(); self.t[0] = 30.0
+        self.assertFalse(self.tap.finish(True))                               # a silent show: nothing to keep
+        self.assertEqual([], os.listdir(self.d))
+        tap = AuxTap(self.d, clock=lambda: self.t[0]); tap.start(); tap.write(self.stereo(2.0, 100, 100))
+        self.assertFalse(tap.finish(False))                                   # the mixer was recorded: the stand-in goes
+        self.assertEqual([], os.listdir(self.d))
+
+    def test_the_relay_hands_every_incoming_block_to_the_tap(self):
+        relay = Relay(agc=False); self.tap.start(); relay.aux_tap = self.tap
+        relay.feed(packet(0, RATE, 2, 2, self.stereo(0.5, 700, -700)))
+        self.assertGreaterEqual(self.tap.heard, int(0.5 * RATE))
+        self.tap.finish(False)

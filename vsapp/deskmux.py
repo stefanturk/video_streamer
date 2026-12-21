@@ -61,11 +61,39 @@ def has_audio(path: str, ffprobe: str = "ffprobe") -> bool:
     return True if r is None else r
 
 
-def mix_files_exist(show_dir: str, mix: Tuple[int, ...] = MIX) -> bool:
-    """Is there any file of the show mix (finished or still being written)? With none, this step has nothing to add and the cameras need not wait."""
+AUX_NAMES = ("aux-L.wav", "aux-R.wav")   # 2026-12-20: the show sound the Pi itself heard (the USB aux input), kept only when no mixer channel was recorded
+
+
+def _ch_files(show_dir: str, mix: Tuple[int, ...]) -> List[str]:
     show = os.path.basename(os.path.normpath(show_dir))
     adir = os.path.join(show_dir, f"{show} Audio")
-    return any(os.path.exists(os.path.join(adir, f"Ch{c:02d}.wav{s}")) for c in tuple(mix or MIX)[:2] for s in ("", ".part"))
+    return [os.path.join(adir, f"Ch{c:02d}.wav") for c in tuple(mix or MIX)[:2]]
+
+
+def aux_files(show_dir: str) -> List[str]:
+    show = os.path.basename(os.path.normpath(show_dir))
+    adir = os.path.join(show_dir, f"{show} Audio")
+    return [os.path.join(adir, n) for n in AUX_NAMES]
+
+
+def _any(paths: List[str]) -> bool:
+    return any(os.path.exists(p + s) for p in paths for s in ("", ".part"))
+
+
+def mixer_mix_exists(show_dir: str, mix: Tuple[int, ...] = MIX) -> bool:
+    """Were the mixer's own show-mix channels recorded for this show (finished or not)? Then the aux copy is not needed."""
+    return _any(_ch_files(show_dir, mix))
+
+
+def mix_wavs(show_dir: str, mix: Tuple[int, ...] = MIX) -> List[str]:
+    """The two files the show's sound comes from: the mixer's show-mix channels when any of them was recorded, else the aux pair the Pi kept."""
+    ch = _ch_files(show_dir, mix)
+    return ch if _any(ch) or not _any(aux_files(show_dir)) else aux_files(show_dir)
+
+
+def mix_files_exist(show_dir: str, mix: Tuple[int, ...] = MIX) -> bool:
+    """Is there any file of the show mix (finished or still being written)? With none, this step has nothing to add and the cameras need not wait."""
+    return _any(mix_wavs(show_dir, mix))
 
 
 def camera_clips(show_dir: str) -> List[str]:
@@ -148,10 +176,11 @@ def pending(show_dir: str, sent: Optional[set] = None, ffprobe: str = "ffprobe",
     show = os.path.basename(os.path.normpath(show_dir))
     adir = os.path.join(show_dir, f"{show} Audio")
     mix = tuple(mix or MIX)[:2]
-    wavs = [os.path.join(adir, f"Ch{c:02d}.wav") for c in mix]
+    wavs = mix_wavs(show_dir, mix)
     if not all(os.path.isfile(w) and os.path.getsize(w) > 44 for w in wavs):
         return []
-    if any(os.path.exists(w + ".part") or os.path.exists(os.path.join(adir, f"Ch{c:02d}-2.wav")) for w, c in zip(wavs, mix)):
+    if any(os.path.exists(w + ".part") for w in wavs) or (wavs == _ch_files(show_dir, mix) and any(
+            os.path.exists(os.path.join(adir, f"Ch{c:02d}-2.wav")) for c in mix)):
         return []                                          # still being written, or in pieces: the Mac's way handles it
     try:
         names = sorted(os.listdir(show_dir))

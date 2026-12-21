@@ -1498,6 +1498,16 @@ class AppTests(unittest.TestCase):
         self.assertEqual("", hint(1, 6_000_000))                                         # fast again: nothing, and the timer starts over
         self.assertEqual("", hint(40, 6_000_000))
 
+    def test_no_slow_wifi_warning_over_a_cable_or_when_nothing_is_moving(self):
+        """2026-12-20: with the Mac on Ethernet the page still said "slow on <Wi-Fi> (0.0 Mbit/s)" while a few tiny files went between big ones."""
+        link = self._watch_setup()
+        link.info["wifi"] = {"name": "Venue Wifi", "band": "5 GHz", "rate": 1441}; link.rtt_s = 0.05
+        self.app._wifi_hint(3, True, link, rate=300_000, trying=True); self.clock[0] += 60
+        self.assertIn("slow on Venue Wifi", self.app._wifi_hint(3, True, link, rate=300_000, trying=True))
+        self.assertEqual("", self.app._wifi_hint(3, True, link, rate=0.0, trying=True))                  # nothing is moving: not "slow"
+        link._on_wired = lambda: True
+        self.assertEqual("", self.app._wifi_hint(3, True, link, rate=300_000, trying=True))              # over the cable: not the Wi-Fi's fault
+
     def test_a_link_whose_answers_take_over_half_a_second_counts_as_slow_even_before_the_speed_is_known(self):
         link = self._watch_setup()
         link.info["wifi"] = {"name": "Venue Wifi", "band": "5 GHz", "rate": 300}

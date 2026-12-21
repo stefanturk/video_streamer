@@ -2601,6 +2601,7 @@ class App:
 
     CRAWL_BPS = 2.5e6           # 20 Mbit/s: below this, measured over the recent 30 s, a copy to the Mac is "slow" on any Wi-Fi (2026-12-12)
     CRAWL_FOR_S = 30.0
+    IDLE_BPS = 5e4              # below this nothing is really moving (a few tiny files between big ones): not "slow"
     CRAWL_RTT_S = 0.4           # a status answer that takes this long is a Wi-Fi in trouble, whatever the speed
     WIRED_BPS = 12e6            # what the wired path did (the Pi to the Mac over a cable): the "about N times faster" is measured against it
 
@@ -2620,6 +2621,9 @@ class App:
             return f"Copies to the Mac are slow: it is on {w.get('name') or 'a'} 2.4 GHz Wi-Fi. Switching it to a 5 GHz network is faster."
         rtt = getattr(link, "rtt_s", None)
         crawl = bool(n_left and ready and trying and ((rate is not None and rate < self.CRAWL_BPS) or (rtt is not None and rtt > self.CRAWL_RTT_S)))
+        on_cable = callable(getattr(link, "_on_wired", None)) and bool(link._on_wired())
+        if on_cable or (rate is not None and rate < self.IDLE_BPS and not (rtt is not None and rtt > self.CRAWL_RTT_S)):
+            crawl = False                       # 2026-12-20: over a cable it is not the Wi-Fi's fault, and a rate of ~0 is "nothing is moving", not "slow"
         if not crawl:
             self._crawl_since = None
             return ""

@@ -290,12 +290,14 @@ def background(poll_s: float = 5.0) -> None:
     os.environ.update(with_engine_path(os.environ))
     share_key()
     script = helper_script()
-    cur, proc, awake = None, None, None
+    cur, cur_args, proc, awake = None, None, None, None
     sys.path.insert(0, os.path.dirname(script))
     mover = None
     while True:
         want = os.path.isdir(ARCHIVE_VOL)
-        if want != cur or proc is None or proc.poll() is not None:
+        # 2026-12-20: also when the receiver's arguments changed (a rebuilt app adds one): the old receiver kept running without the Mac
+        # camera folder and never filed the Mac's own recording into its show
+        if want != cur or background_plan(want)[2] != cur_args or proc is None or proc.poll() is not None:
             if proc is not None and proc.poll() is None:
                 proc.terminate()
                 try:
@@ -303,6 +305,7 @@ def background(poll_s: float = 5.0) -> None:
                 except subprocess.TimeoutExpired:
                     proc.kill()
             dest, st, args = background_plan(want)
+            cur_args = args
             os.makedirs(dest, exist_ok=True)
             os.makedirs(st, exist_ok=True)
             proc = subprocess.Popen([sys.executable, "-u", script] + args, stdout=open(os.path.join(st, "helper.out"), "ab"),

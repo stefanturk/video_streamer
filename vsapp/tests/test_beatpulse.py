@@ -39,7 +39,8 @@ class GateTests(unittest.TestCase):
         self.assertEqual(len(fired), 3)
         self.assertEqual([f % 40 for f in fired], [0, 0, 0])      # each begins on a beat (position wraps to 0)
 
-    def test_eight_beats_is_half_as_often(self):
+    def test_it_is_every_fourth_beat_unless_told_otherwise(self):
+        self.assertEqual(4, bp.PulseGate().every); self.assertEqual(4, bp.EVERY)
         self.assertEqual(len(self.run_gate(bp.PulseGate(8), self.beats(17))), 2)
 
     def test_no_lock_means_no_pulse_and_starts_the_count_again(self):
@@ -54,9 +55,6 @@ class GateTests(unittest.TestCase):
         g = bp.PulseGate(4)
         self.assertEqual(self.run_gate(g, [0.5, 0.4, 0.6, 0.5, 0.45] * 20), [])
 
-    def test_choices(self):
-        self.assertEqual([bp.clean_every(v) for v in (4, 8, 5, "8", None, 0, 16)], [4, 8, 4, 8, 4, 4, 4])
-
     def test_pulse_is_about_a_beat_and_a_half_and_never_a_flicker_or_a_smear(self):
         self.assertAlmostEqual(bp.pulse_seconds(0.5), 0.8)       # 120 BPM: 1.5 beats is 0.75 s, held up to the floor
         self.assertAlmostEqual(bp.pulse_seconds(0.6), 0.9)
@@ -65,9 +63,9 @@ class GateTests(unittest.TestCase):
 
 
 class TapTests(unittest.TestCase):
-    def run_tap(self, bpm, seconds, every=4):
+    def run_tap(self, bpm, seconds):
         got = []
-        tap = bp.BeatTap(got.append, every=every)
+        tap = bp.BeatTap(got.append)
         self.assertTrue(tap.start())
         tap.stop()
         pcm = kick_track(bpm, seconds)
@@ -83,11 +81,6 @@ class TapTests(unittest.TestCase):
         self.assertGreaterEqual(len(got), 3)                       # 4 beats = 2 s: about one pulse every 2 s once locked
         self.assertLessEqual(len(got), 20)
         self.assertTrue(all(0.8 <= s <= 1.0 for s in got), got)
-
-    def test_every_eight_pulses_less_often(self):
-        _, four = self.run_tap(120, 40, 4)
-        _, eight = self.run_tap(120, 40, 8)
-        self.assertLess(len(eight), len(four))
 
     def test_silence_never_pulses(self):
         got = []

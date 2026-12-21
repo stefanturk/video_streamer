@@ -317,20 +317,63 @@ class AppFiltersTests(unittest.TestCase):
         self.assertIs(app.beat_listener, app.engine.show_audio.beat_tap)
         self.assertTrue(app.start_beat())                                                     # again: the same one, not a second listener
         st = app.state()["filters"]["beat"]
-        self.assertEqual({"every": 4, "locked": False, "bpm": None}, st)
+        self.assertEqual({"locked": False, "bpm": None, "source": None, "problem": None}, st)
         app.set_filter("rgb"); self.assertEqual(("rgb", {"beat": True}), told[-1])             # now it waits for the beat
         sent = []
         app.engine.pulse_filter = sent.append
         app.beat_listener.on_pulse(1.0); self.assertEqual([1.0], sent)                                  # a pulse from the detector reaches the engine
 
-    def test_pulse_every_is_four_or_eight_saved_and_given_to_the_listener(self):
+    def test_without_the_lights_sound_the_pulses_listen_to_the_macs_own_input_only_while_an_effect_waits_for_the_beat(self):
+        import time as _t
         from vsapp.showaudio import Relay
+        from vsapp import beatinput
+        opened = []
+        class FakeInput:
+            def __init__(self, on_block): self.on_block, self.name, self.error = on_block, "Fake mic", None
+            def start(self): opened.append(self); return True
+            def stop(self): opened.remove(self)
+        was = beatinput.MacInput; beatinput.MacInput = FakeInput; self.addCleanup(setattr, beatinput, "MacInput", was)
         app = self._app(); app.filters_ok = True; app.engine.show_audio = Relay()
+        app.engine.beat_filter = None
         self.assertTrue(app.start_beat()); self.addCleanup(app.beat_listener.stop)
-        self.assertEqual(8, app.set_pulse_every(8)); self.assertEqual(8, app.s["pulse_every"]); self.assertEqual(8, app.beat_listener.gate.every)
-        self.assertEqual(8, app.state()["filters"]["beat"]["every"])
-        self.assertEqual(4, app.set_pulse_every(5)); self.assertEqual(4, app.beat_listener.gate.every)   # only 4 or 8
-        self.assertEqual(4, app.set_pulse_every("nonsense"))
+        app._beat_input_sync(); _t.sleep(0.1); self.assertEqual([], opened)                  # nothing is waiting for a beat: nothing listens, no permission asked
+        app.engine.beat_filter = "warp"
+        app._beat_input_sync()
+        for _ in range(50):
+            if opened: break
+            _t.sleep(0.02)
+        self.assertEqual(1, len(opened)); self.assertIs(app.beat_input, opened[0])
+        self.assertEqual("Fake mic", app.state()["filters"]["beat"]["source"])
+        opened[0].on_block(bytes(3840)); self.assertEqual(1, app.beat_listener.q.qsize())    # its sound goes to the detector
+        r = app.engine.show_audio; r.packets, r.last_packet = 5, r.clock()                   # the lights' sound arrives: the Mac's input is let go
+        self.assertEqual("lights", app.state()["filters"]["beat"]["source"])
+        app._beat_input_sync(); self.assertEqual([], opened); self.assertIsNone(app.beat_input)
+
+    def test_a_mac_with_no_input_or_no_permission_says_so_on_the_row_and_nothing_breaks(self):
+        import time as _t
+        from vsapp.showaudio import Relay
+        from vsapp import beatinput
+        class Deaf:
+            def __init__(self, on_block): self.name, self.error = None, "permission denied"
+            def start(self): return False
+            def stop(self): pass
+        was = beatinput.MacInput; beatinput.MacInput = Deaf; self.addCleanup(setattr, beatinput, "MacInput", was)
+        app = self._app(); app.filters_ok = True; app.engine.show_audio = Relay(); app.engine.beat_filter = "echo"
+        self.assertTrue(app.start_beat()); self.addCleanup(app.beat_listener.stop)
+        app._beat_input_sync()
+        for _ in range(50):
+            if not app._mic_opening: break
+            _t.sleep(0.02)
+        self.assertIsNone(app.beat_input)
+        self.assertEqual("permission denied", app.state()["filters"]["beat"]["problem"])
+
+    def test_an_old_saved_always_on_does_not_leave_a_pulsing_effect_stuck_on_but_steady_ones_stay_held(self):
+        import json
+        app = self._app()
+        with open(app.path, "w") as fh:
+            json.dump({"filters": {"echo": {"hold": True}, "warp": {"hold": True}, "neon": {}}}, fh)
+        s = app._load()["filters"]
+        self.assertFalse(s["echo"]["hold"]); self.assertFalse(s["warp"]["hold"]); self.assertTrue(s["neon"]["hold"])
 
     def test_the_relay_gives_the_beat_detector_a_copy_of_the_sound_it_receives(self):
         import struct

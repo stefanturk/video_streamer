@@ -1,4 +1,4 @@
-"""Pulses on the music's beat (2026-12-21): the pulsing filters (Warp, Echo trails, RGB split, Melt) fire by themselves every 4th or 8th beat of the music, as a slow rise and fall
+"""Pulses on the music's beat (2026-12-21): the pulsing filters (Warp, Echo trails, RGB split, Melt) fire by themselves every 4th beat of the music, as a slow rise and fall
 over about 1.5 beats, instead of one pulse per tap.
 
 The beat comes from the detector copied from Stage Lighting (vsapp/beat: kick/snare onsets steer a phase lock and a tempo estimate). It is fed with the show sound the Relay
@@ -10,19 +10,9 @@ import threading
 import time
 from typing import Callable, Optional
 
-EVERY_CHOICES = (4, 8)
-EVERY_DEFAULT = 4
+EVERY = 4                     # one pulse every 4 beats (a setting of 4 or 8 was tried and dropped: fewer things to fiddle with)
 LENGTH_BEATS = 1.5            # a pulse rises and falls over this many beats
 LENGTH_MIN_S, LENGTH_MAX_S = 0.8, 4.0
-
-
-def clean_every(v) -> int:
-    """4 or 8 (the choices); anything else is the default."""
-    try:
-        v = int(v)
-    except (TypeError, ValueError):
-        return EVERY_DEFAULT
-    return v if v in EVERY_CHOICES else EVERY_DEFAULT
 
 
 def pulse_seconds(period: Optional[float]) -> float:
@@ -36,13 +26,10 @@ class PulseGate:
     """Counts beats from the detector's position in the beat (0..1, 0 = on the beat; None = no lock) and says when to pulse: every `every`th beat of an unbroken lock. Losing
     the lock starts the count again, so a pulse never fires from a guess."""
 
-    def __init__(self, every: int = EVERY_DEFAULT):
-        self.every = clean_every(every)
+    def __init__(self, every: int = EVERY):
+        self.every = every
         self.count = 0
         self._prev: Optional[float] = None
-
-    def set_every(self, every: int):
-        self.every = clean_every(every)
 
     def update(self, phase: Optional[float]) -> bool:
         """Call with each new beat position, in time order. True when a pulse should begin now."""
@@ -65,7 +52,7 @@ class BeatTap:
 
     MAX_QUEUE = 100                                      # blocks (about 2 s of 20 ms): more than that and the newest are dropped
 
-    def __init__(self, on_pulse: Callable[[float], None], every: int = EVERY_DEFAULT, rate: int = 48000, clock: Callable[[], float] = time.monotonic):
+    def __init__(self, on_pulse: Callable[[float], None], every: int = EVERY, rate: int = 48000, clock: Callable[[], float] = time.monotonic):
         self.on_pulse, self.rate, self.clock = on_pulse, rate, clock
         self.gate = PulseGate(every)
         self.q: "queue.Queue" = queue.Queue(self.MAX_QUEUE)
@@ -127,9 +114,6 @@ class BeatTap:
         if self.gate.update(ph):
             self.pulses += 1
             self.on_pulse(pulse_seconds(self.det.pll.period))
-
-    def set_every(self, every: int):
-        self.gate.set_every(every)
 
     def status(self) -> dict:
         return {"locked": self.locked, "bpm": round(self.bpm, 1) if self.bpm else None, "every": self.gate.every, "pulses": self.pulses, "dropped": self.dropped}

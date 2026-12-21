@@ -791,15 +791,13 @@ const eq = (a, b) => { if (a !== b) throw new Error(a + " != " + b); };
 S = {filters: {available: false}}; new Function("S", "$", "esc", "document", m[0] + "; renderFilters();")(S, $, esc, document); eq(row.hidden, true);   // not the Mac app
 row.dataset = {}; run(null, "neon");
 eq(row.hidden, false); eq(row.innerHTML.includes(">Neon edges<"), true); eq(row.innerHTML.includes(">Border<"), true); eq(row.innerHTML.includes("Artsy"), false); eq(row.innerHTML.includes(">Looks<"), false);
-eq(row.innerHTML.includes('id="fstr"'), true); eq(row.innerHTML.includes('id="fhold"'), false); eq(row.innerHTML.includes('id="fcol"'), false);   // steady: a slider only
-row.dataset = {}; run(null, "echo"); eq(row.innerHTML.includes('id="fhold"'), true); eq(row.innerHTML.includes('id="fcol"'), false);                  // a pulse can be Always on
-row.dataset = {}; run(null, "echo"); eq(row.innerHTML.includes('data-opt="decay"'), true); eq(row.innerHTML.includes('type="color" data-opt="c1"'), true); eq(row.innerHTML.includes("Trail length"), true);
-row.dataset = {}; run(null, "neon"); eq(row.innerHTML.includes("data-opt"), false);                                                                   // no options: none shown
-row.dataset = {}; run(null, "border"); eq(row.innerHTML.includes('id="fcol"'), true); eq(row.innerHTML.includes('id="fhold"'), false);              // Border has its colour
+eq(row.innerHTML.includes('id="fstr"'), false); eq(row.innerHTML.includes('id="fhold"'), false); eq(row.innerHTML.includes('id="fcol"'), false);   // no sliders, no Always on
+row.dataset = {}; run(null, "echo"); eq(row.innerHTML.includes('id="fhold"'), false); eq(row.innerHTML.includes('id="fcol"'), false); eq(row.innerHTML.includes("data-opt"), false); eq(row.innerHTML.includes("Trail length"), false);
+row.dataset = {}; run(null, "border"); eq(row.innerHTML.includes('id="fcol"'), true); eq(row.innerHTML.includes('id="fhold"'), false);              // Border keeps its colour
 // Green screen is one of the effects: a button in the row, its own settings (not the Strength slider) only while it is the selected one
 const withGs = (sel, on) => { S = {filters: {available: true, on: null, curve_s: 9, items}, greenscreen: {available: true, on}}; fsel = sel; row.dataset = {};
   new Function("S", "$", "esc", "document", m[0] + "; renderFilters(); return 0;")(S, $, esc, document); };
-withGs("neon", false); eq(row.innerHTML.includes('data-id="greenscreen"'), true); eq(row.innerHTML.includes('id="fstr"'), true); eq(row.innerHTML.includes("Green screen</button>"), true);
+withGs("neon", false); eq(row.innerHTML.includes('data-id="greenscreen"'), true); eq(row.innerHTML.includes("Green screen</button>"), true);
 withGs("greenscreen", true); eq(row.innerHTML.includes('data-id="greenscreen" class="on sel"'), true); eq(row.innerHTML.includes('id="fstr"'), false); eq(row.innerHTML.includes("data-opt"), false);
 S = {filters: {available: true, on: null, curve_s: 9, items}, greenscreen: {available: false}}; fsel = "greenscreen"; row.dataset = {};          // not offered: falls back to a real filter
 new Function("S", "$", "esc", "document", m[0] + "; renderFilters(); return 0;")(S, $, esc, document); eq(row.innerHTML.includes('data-id="greenscreen"'), false);
@@ -837,13 +835,14 @@ class LayoutRuleTests(unittest.TestCase):
 
 
 class PulseOnTheBeatPageTests(unittest.TestCase):
-    def test_pulsing_filters_offer_every_4_or_8_beats_say_when_the_beat_is_found_and_drop_the_pulse_length_slider(self):
+    def test_the_effects_row_has_no_strength_always_on_or_tuning_sliders_and_says_when_the_beat_is_found(self):
         with open(PAGE, encoding="utf-8") as f:
             src = f.read()
-        self.assertIn('id="fevery"', src); self.assertIn('<option value="4">4 beats</option><option value="8">8 beats</option>', src)
-        self.assertIn('api("/api/filter/every"', src)
+        for gone in ('id="fstr"', 'id="fhold"', 'id="fevery"', "data-opt", "/api/filter/every"):
+            self.assertNotIn(gone, src, gone)
+        self.assertIn('id="fcol"', src)                                               # Border's colour stays
         self.assertIn("waiting for the beat", src)                                    # no lock: nothing pulses, and it says why
-        self.assertIn('o.key === "seconds"', src)                                     # the beat sets the pulse length, not the slider
+        self.assertIn("no sound to follow: ", src)
         self.assertIn("x.kind === \"curve\" && L.beat", src)                           # only the pulsing filters, and only where the beat is available
 
 

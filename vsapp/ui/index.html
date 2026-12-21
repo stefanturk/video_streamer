@@ -1190,26 +1190,18 @@ function renderFilters(){
   const items = L.items || [];
   if (!fsel || (fsel !== "greenscreen" && !items.some(x => x.id === fsel)) || (fsel === "greenscreen" && !G.available)) fsel = L.on || (items[0] && items[0].id) || (G.available ? "greenscreen" : null);
   const isGs = fsel === "greenscreen", x = isGs ? {} : items.find(i => i.id === fsel) || {};      // Green screen is one of the effects: its own settings show only when it is the one selected
-  const key = (L.on || "") + "|" + fsel + "|" + items.length + "|" + (x.hold ? 1 : 0) + "|" + (L.beat ? "b" : "") + "|" + (G.available ? (G.on ? "g1" : "g0") : "");
+  const key = (L.on || "") + "|" + fsel + "|" + items.length + "|" + (L.beat ? "b" : "") + "|" + (G.available ? (G.on ? "g1" : "g0") : "");
   if (el.dataset.key !== key) {
     el.dataset.key = key;
-    const tip = f => f.kind === "steady" ? "tap to turn on, tap again to turn off" : (L.beat && !f.hold) ? "pulses by itself on the music's beat, slowly rising and falling: tap again to turn off" : f.hold ? "stays on at the chosen strength: tap again to turn off" : "builds for " + (f.seconds || L.curve_s) + " s, then back to normal: tap again to restart";
+    const tip = f => f.kind === "steady" ? "tap to turn on, tap again to turn off" : L.beat ? "pulses by itself on every 4th beat of the music, slowly rising and falling: tap again to turn off" : "builds for " + (f.seconds || L.curve_s) + " s, then back to normal: tap again to restart";
     el.innerHTML = items.map(f => `<button data-id="${esc(f.id)}" class="${L.on === f.id ? "on" : ""}${fsel === f.id ? " sel" : ""}" title="${esc(tip(f))}">${esc(f.name)}${L.on === f.id && f.kind === "curve" && !f.hold ? " ▸" : ""}</button>`).join("") +
       (G.available ? `<button data-id="greenscreen" class="${G.on ? "on" : ""}${isGs ? " sel" : ""}" title="tap to turn on, tap again to turn off: the colour you pick goes see-through">Green screen</button>` : "") +
-      `<div class="fopts">` + (isGs ? "" : `<span class="rng" title="how strong the effect is">Strength <input type="range" id="fstr" min="0" max="1" step="0.01"></span>`) +
-      (x.kind === "curve" ? `<label class="rng" title="keep the effect on at this strength instead of one pulse"><input type="checkbox" id="fhold"> Always on</label>` : "") +
-      (x.kind === "curve" && L.beat ? `<label class="rng" title="how often it pulses with the music: a slow rise and fall on every 4th or every 8th beat">Pulse every <select id="fevery"><option value="4">4 beats</option><option value="8">8 beats</option></select> <span id="fbeat" class="hint"></span></label>` : "") +
-      (x.color ? `<label class="rng">Colour <input type="color" id="fcol" title="Border colour"></label>` : "") + (x.options || []).filter(o => !(L.beat && o.key === "seconds")).map(o => o.kind === "color"
-        ? `<label class="rng">${esc(o.label)} <input type="color" data-opt="${esc(o.key)}"></label>`
-        : `<span class="rng">${esc(o.label)} <input type="range" data-opt="${esc(o.key)}" min="${o.min}" max="${o.max}" step="${o.step}"></span>`).join("") + `</div>`;
+      `<div class="fopts">` + (x.kind === "curve" && L.beat ? `<span class="rng hint" id="fbeat" title="the effect pulses by itself, slowly, on every 4th beat of the music"></span>` : "") +
+      (x.color ? `<label class="rng">Colour <input type="color" id="fcol" title="Border colour"></label>` : "") + `</div>`;
   }
-  const s = $("#fstr"), h = $("#fhold"), c = $("#fcol"), ev = $("#fevery"), bt = $("#fbeat");
-  if (ev && document.activeElement !== ev) ev.value = String((L.beat || {}).every || 4);
-  if (bt) bt.textContent = (L.beat || {}).locked ? "in time" + ((L.beat || {}).bpm ? " (" + Math.round(L.beat.bpm) + " BPM)" : "") : "waiting for the beat";
-  if (s && document.activeElement !== s) s.value = x.strength;
-  if (h) h.checked = !!x.hold;
+  const c = $("#fcol"), bt = $("#fbeat"), B = L.beat || {};
+  if (bt) bt.textContent = B.locked ? "pulsing on the beat" + (B.bpm ? " (" + Math.round(B.bpm) + " BPM)" : "") : B.problem ? "no sound to follow: " + B.problem : "waiting for the beat" + (B.source && B.source !== "lights" ? " (listening to " + B.source + ")" : "");
   if (c && document.activeElement !== c) c.value = x.color;
-  (x.options || []).forEach(o => { const e = el.querySelector && el.querySelector('[data-opt="' + o.key + '"]'); if (e && document.activeElement !== e) e.value = o.value; });
 }
 function filterSet(extra){
   clearTimeout(fTimer);
@@ -1224,15 +1216,7 @@ $("#looks").onclick = e => {
   else api("/api/filter", {id: fsel}).catch(() => toast("That filter is not available here"));
   renderFilters(); renderGreenscreen();
 };
-$("#looks").oninput = e => {
-  if (e.target.dataset && e.target.dataset.opt) filterSet({[e.target.dataset.opt]: e.target.type === "color" ? e.target.value : +e.target.value});
-  else if (e.target.id === "fstr") filterSet({strength: +e.target.value});
-  else if (e.target.id === "fcol") filterSet({color: e.target.value});
-};
-$("#looks").onchange = e => {
-  if (e.target.id === "fhold") filterSet({hold: e.target.checked});
-  else if (e.target.id === "fevery") api("/api/filter/every", {every: +e.target.value}).catch(() => toast("That is not available here"));
-};
+$("#looks").oninput = e => { if (e.target.id === "fcol") filterSet({color: e.target.value}); };
 let gsKey = "", gsTimer = null, gsSaid = "";
 // one knob: how much counts as backdrop. 0 = only the exact colour, 1 = a lot; the soft edge rides along (measured: a wide edge with a tight match makes dark parts of the subject see-through)
 const gsAmount = sim => Math.min(1, Math.max(0, (sim - 0.01) / 0.3)).toFixed(2);

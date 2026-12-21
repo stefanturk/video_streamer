@@ -822,8 +822,6 @@ def make_handler(app):
                     app.set_filter(body.get("id") or None)
                 elif path == "/api/filter/set":
                     app.set_filter_params(body)
-                elif path == "/api/filter/every":
-                    app.set_pulse_every(body.get("every"))
                 elif path == "/api/interval":
                     app.set_interval(float(body["seconds"]))
                 elif path == "/api/show":

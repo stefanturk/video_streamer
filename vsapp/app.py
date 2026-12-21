@@ -24,6 +24,7 @@ from . import net
 from . import namecheck
 from . import filters as filters_mod
 from . import beatpulse as beatpulse_mod
+from . import beatinput as beatinput_mod
 from . import greenscreen as gs_mod
 from . import autosend as autosend_mod
 from . import sender as sender_mod
@@ -129,7 +130,7 @@ MISSED_SHOWS_FORGET = 3   # shows in a row without a phone, then it is forgotten
 DEFAULTS = {"usb_known": {},   # every USB camera ever plugged in, by serial: {"<serial>": {"id", "name", "order", "enabled", "device"}}; it comes back as the same angle
             "usb_controls": {"default": {"exposure_dynamic_framerate": 0}},   # a USB camera's own settings, put back each time it starts: {"default": {...}, "<part of its by-id name, e.g. its serial>": {"zoom_absolute": 25}}
             "show": False, "live": False, "record_only": False, "show_started": None, "output": "hdmi", "control": "auto", "band": None, "interval": 6.0, "silence_s": 4.0, "snapshot_every": 30,
-            "size": "1080p", "multitrack_source": "udp", "multitrack_device": "desk_shared", "angles": {}, "backdrop_set": {}, "auto_backdrop": True, "logo_on": {}, "backdrop_seeded": {}, "greenscreen": {}, "pulse_every": 4, "greenscreen_set": {}, "filters": {}, "watch_access": "off", "view_access": "open", "view_code": "", "audio_delay_ms": 0, "hdmi_force": False, "hdmi_mode": "auto", "usb_cam_port": None, "quiet_mute": True, "film_code": "", "film_no_code": False, "tls_real_cert": "", "tls_real_key": "", "tls_real_name": "", "guests_open": True, "public_open": False, "film_open": False,
+            "size": "1080p", "multitrack_source": "udp", "multitrack_device": "desk_shared", "angles": {}, "backdrop_set": {}, "auto_backdrop": True, "logo_on": {}, "backdrop_seeded": {}, "greenscreen": {}, "greenscreen_set": {}, "filters": {}, "watch_access": "off", "view_access": "open", "view_code": "", "audio_delay_ms": 0, "hdmi_force": False, "hdmi_mode": "auto", "usb_cam_port": None, "quiet_mute": True, "film_code": "", "film_no_code": False, "tls_real_cert": "", "tls_real_key": "", "tls_real_name": "", "guests_open": True, "public_open": False, "film_open": False,
             "copy_paused": False,       # the Pause button for copying (2026-11-24)
             "sync_until": None,         # 2026-11-30: "Start syncing" was pressed at this time: sets that began before it may copy (None = nothing copies)
             "sync_sets": [],            # sets allowed one by one (Prioritize)
@@ -206,6 +207,8 @@ class App:
         self.shared_dir = os.path.join(os.path.dirname(os.path.abspath(settings_path)), "shared_backdrops")   # backdrops every band can show
         self.shared_files: List[str] = []
         self.trash_dir = os.path.expanduser("~/.Trash")
+        self.beat_input = None                      # a vsapp.beatinput.MacInput while the pulses listen to the Mac's own sound input (no lights sound coming)
+        self._mic_opening, self._mic_error = False, None
         self.beat_listener = None                   # a vsapp.beatpulse.BeatTap while the pulsing filters follow the music's beat (start_beat)
         self.filters_ok = False                     # True on the Mac only (set in __main__): live picture effects need the stage's re-encode (vsapp/looks.py)
         self.corner_logo_ok = True                # False on the Pi (set in __main__): the overlay re-encodes the program, ~1 core, and lags the show
@@ -385,8 +388,10 @@ class App:
             s["watch_access"] = "code"
         # every filter's full settings (strength, Always on, colours, speeds, trail and pulse length...) are always in the file, so they can be read and edited there
         saved = s.get("filters") if isinstance(s.get("filters"), dict) else {}
-        s["pulse_every"] = beatpulse_mod.clean_every(s.get("pulse_every"))
         s["filters"] = {l["id"]: filters_mod.params(l["id"], saved.get(l["id"]) if isinstance(saved.get(l["id"]), dict) else None) for l in filters_mod.FILTERS}
+        for l in filters_mod.FILTERS:
+            if l["kind"] == "curve":
+                s["filters"][l["id"]]["hold"] = False         # "Always on" is gone from the page: a pulsing effect pulses (an old saved "on" must not leave one stuck on)
         known = s.get("usb_known") if isinstance(s.get("usb_known"), dict) else {}
         s["usb_known"] = known
         for k in known.values():                          # a camera seen before is listed from the start, as "not plugged in", until it is found
@@ -4994,7 +4999,7 @@ class App:
         relay = getattr(self.engine, "show_audio", None)
         if not self.filters_ok or relay is None or self.beat_listener is not None:
             return self.beat_listener is not None
-        tap = beatpulse_mod.BeatTap(self._beat_pulse, every=self.s.get("pulse_every"))
+        tap = beatpulse_mod.BeatTap(self._beat_pulse)
         if not tap.start():
             self.log("beat_off", why=tap.error)
             return False
@@ -5006,21 +5011,50 @@ class App:
         if fn is not None:
             fn(seconds)
 
-    def set_pulse_every(self, n) -> int:
-        """Pulse every 4th or every 8th beat (anything else is 4). Saved."""
-        v = beatpulse_mod.clean_every(n)
-        with self.lock:
-            self.s["pulse_every"] = v
-            self._save()
-            if self.beat_listener is not None:
-                self.beat_listener.set_every(v)
-            self.changed.notify_all()
-        return v
-
     def _beat_state(self) -> Optional[dict]:
         """For the Filters row: None when pulses are by tap; else how often they pulse and whether the music's beat is found."""
         b = self.beat_listener
-        return None if b is None else {"every": self.s.get("pulse_every", 4), "locked": bool(b.locked), "bpm": round(b.bpm, 1) if b.bpm else None}
+        if b is None:
+            return None
+        mi = self.beat_input
+        return {"locked": bool(b.locked), "bpm": round(b.bpm, 1) if b.bpm else None, "source": "lights" if self._relay_sound() else (mi.name if mi else None),
+                "problem": None if (mi and mi.name) or self._relay_sound() or not self.beat_wanted() else (self._mic_error or "waiting for a sound input")}
+
+    def _relay_sound(self) -> bool:
+        """The show sound from the lights is arriving."""
+        r = getattr(self.engine, "show_audio", None)
+        return bool(r is not None and r.packets and r.clock() - r.last_packet < 3.0)
+
+    def beat_wanted(self) -> bool:
+        return getattr(self.engine, "beat_filter", None) is not None
+
+    def _beat_input_sync(self):
+        """Called every tick. While a pulsing effect waits for the beat and no lights sound is arriving, listen to the Mac's own best sound input (opened off this thread: macOS
+        may ask for permission); stop listening when it is not needed. Never opened at launch."""
+        if self.beat_listener is None:
+            return
+        need = self.beat_wanted() and not self._relay_sound()
+        mi = self.beat_input
+        if need and mi is None and not self._mic_opening:
+            self._mic_opening = True
+            threading.Thread(target=self._mic_open, daemon=True, name="beat-input").start()
+        elif not need and mi is not None:
+            self.beat_input = None
+            mi.stop()
+
+    def _mic_open(self):
+        try:
+            mi = beatinput_mod.MacInput(self.beat_listener.feed)
+            if mi.start():
+                if self.beat_wanted() and not self._relay_sound():
+                    self.beat_input, self._mic_error = mi, None
+                else:
+                    mi.stop()
+            else:
+                self._mic_error = mi.error
+                self.log("beat_input", error=mi.error)
+        finally:
+            self._mic_opening = False
 
     def set_filter_params(self, body: dict):
         """A filter's settings (the slider, Always on, Border's colour, and every tuning option: speeds, colours, trail length, pulse length...): saved in settings.json under "filters" and applied at once if it is the filter on."""
@@ -5117,6 +5151,7 @@ class App:
             self._turn_account()
             self._usb_tick()
             self._gs_check_bg()
+            self._beat_input_sync()
             self._screen_photos()
             t = self.now()
             dt = t - self._air_t if self._air_t else 0.0

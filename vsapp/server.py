@@ -544,7 +544,8 @@ def make_handler(app):
                         return self._send(403, {"error": "code"})
                     r.pop("code", None)
                     r["remote"] = self._via_tunnel()
-                    app.note_client(str(r["id"]), self._ip())
+                    if not str(r["id"]).startswith("mac-"):                    # a Mac's own camera (Mac app) is not "a phone that films"
+                        app.note_client(str(r["id"]), self._ip())
                     m = re.search(r"(?:^|&)wait=([\d.]+)", query)
                     return self._send(200, app.poll(r, self.connection.getsockname()[0], float(m.group(1)) if m else 4.0))
                 if path == "/api/viewer_stats":        # a program viewer's own numbers (program.js, every 5 s): Wi-Fi pages only

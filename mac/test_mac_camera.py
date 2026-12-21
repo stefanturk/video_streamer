@@ -25,7 +25,7 @@ class CameraTests(unittest.TestCase):
         self.origin = "http://pi"
         def post(url, body, ctype="application/json", timeout=5.0):
             self.posts.append((url, body, ctype))
-            if url.endswith("/api/phone/report"):
+            if url.endswith("/api/phone/report") or "/api/phone/poll" in url:
                 if isinstance(self.reply, Exception): raise self.reply
                 return dict(self.reply)
             return {"ok": True}
@@ -45,7 +45,7 @@ class CameraTests(unittest.TestCase):
         self.cam.tick()
         url, body, _ = self.posts[0]
         r = json.loads(body)
-        self.assertEqual("http://pi/api/phone/report", url)
+        self.assertEqual("http://pi/api/phone/poll?wait=2", url)           # a long-poll, like a phone: a cut reaches this Mac at once
         self.assertEqual((r["id"], r["battery_pct"], r["recording"], r["streaming"], r["follows_record"], r["files"]),
                          ("mac-stefans-macbook-pro", 77, False, False, True, []))
         self.assertEqual([], self.procs)
@@ -116,6 +116,30 @@ class CameraTests(unittest.TestCase):
     def test_the_commands_name_this_cameras_input_and_use_the_hardware_encoder(self):
         c = mc.stream_cmd("ffmpeg", "0", "h:1", "/tmp/s.jpg")
         self.assertEqual(c[c.index("-i") + 1], "0"); self.assertIn("1920x1080", c)
+
+
+class PollTests(CameraTests):
+    def test_an_older_show_without_the_long_poll_is_asked_the_plain_way(self):
+        import urllib.error
+        calls = []
+        def post(url, body, ctype="application/json", timeout=5.0):
+            calls.append(url)
+            if "/api/phone/poll" in url:
+                raise urllib.error.HTTPError(url, 404, "no", {}, None)
+            return {"ok": True, "stream": False, "record": False, "snapshot_every": 0, "stream_to": "x:1"}
+        self.cam.post = post
+        self.assertIsNone(self.cam.tick())                                          # the 404: no answer this round
+        self.assertFalse(self.cam.use_poll)
+        self.assertIsNotNone(self.cam.tick())
+        self.assertTrue(calls[-1].endswith("/api/phone/report"))
+
+    def test_the_wait_between_rounds_is_short_while_the_show_holds_the_poll(self):
+        import threading
+        waits = []
+        stop = threading.Event()
+        stop.wait = lambda t=None: (waits.append(t), stop.set())[0]
+        self.cam.run(stop)
+        self.assertEqual([0.2], waits)
 
 
 class CameraLogTests(CameraTests):

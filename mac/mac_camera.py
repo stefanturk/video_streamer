@@ -16,10 +16,12 @@ import subprocess
 import tempfile
 import threading
 import time
+import urllib.error
 import urllib.request
 from typing import Callable, List, Optional
 
 POLL_S = 2.0
+POLL_WAIT_S = 2           # how long the show may hold our poll when nothing changed (it answers at once on a change)
 SNAP_EVERY_S = 2
 SIZE, FPS = "1920x1080", 30            # a MacBook camera is 1080p: the best it offers
 
@@ -136,6 +138,7 @@ class MacCamera:
         self.snap = os.path.join(tempfile.gettempdir(), f"{self.id}.jpg")
         self.stream_p = None
         self.stream_target = ""
+        self.use_poll = True
         self.rec_p = None
         self.rec_path = ""
         self.watch_p = None
@@ -166,7 +169,17 @@ class MacCamera:
             self._stop_all()
             return None
         try:
-            reply = self.post(origin + "/api/phone/report", json.dumps(self.report()).encode())
+            if self.use_poll:
+                # 2026-12-20: asked like a phone does, by long-poll: the show's "stream now" reaches this Mac the moment it is decided, not at
+                # the next 2 s look (a cut to the Mac angle took 5+ s to land, and the director gave up on it before the picture came)
+                reply = self.post(origin + f"/api/phone/poll?wait={POLL_WAIT_S}", json.dumps(self.report()).encode(), timeout=POLL_WAIT_S + 6)
+            else:
+                reply = self.post(origin + "/api/phone/report", json.dumps(self.report()).encode())
+        except urllib.error.HTTPError as e:
+            if e.code == 404 and self.use_poll:
+                self.use_poll = False                  # an older show without the long-poll: the plain report, as before
+            self.error = ""
+            return None
         except Exception as e:
             self.error = ""
             if self.now() - self.last_ok > 20:         # the show has been out of reach a while: stop sending, keep recording
@@ -282,5 +295,5 @@ class MacCamera:
                 self.tick()
             except Exception as e:                     # never let the thread die: the camera is a bonus, the show goes on
                 print("mac camera:", e, flush=True)
-            stop.wait(POLL_S)
+            stop.wait(0.2 if self.use_poll else POLL_S)
         self.stop()

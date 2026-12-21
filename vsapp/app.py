@@ -5382,7 +5382,9 @@ class App:
         return {"load": None if load is None else round(load, 2), "temp_c": None if t is None else round(t, 1), "warn": warn}
 
     def _sound_feed_stalling(self) -> bool:
-        """New relay stalls (dry + gaps) while the lights' feed is on. A dead feed is audio_check's job, so no feed = no chip."""
+        """New relay dropouts (the buffer ran dry) while the lights' feed is on. A dead feed is audio_check's job, so no feed = no chip.
+        2026-12-20: gaps between packets are NOT counted: the aux dongles deliver in ~0.5 s lumps, so ~2 gaps a second is their normal rhythm
+        (nothing lost, nothing audible), and counting them made this chip show all the time, even with no sound playing."""
         relay = getattr(self.engine, "show_audio", None)
         if relay is None:
             return False
@@ -5390,7 +5392,7 @@ class App:
             rs = relay.status()
         except Exception:
             return False
-        now, n = self.now(), int(rs.get("dry") or 0) + int(rs.get("a_gaps") or 0)
+        now, n = self.now(), int(rs.get("dry") or 0)
         hist = [(t, c) for t, c in self._feed_hist if now - t <= self.RIG_FEED_WINDOW_S] + [(now, n)]
         self._feed_hist = hist
         return bool(rs.get("source")) and n - min(c for _, c in hist) >= self.RIG_FEED_RISE

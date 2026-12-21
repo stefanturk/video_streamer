@@ -2535,6 +2535,14 @@ class AppTests(unittest.TestCase):
         self.t[0] += 40.0                                                            # no new stalls for a while: it clears
         self.assertEqual([], self._warn())
 
+    def test_the_aux_dongles_normal_lumps_are_not_a_stalling_feed(self):
+        st = {"source": "aux", "dry": 144, "a_gaps": 700}
+        self.app.engine.show_audio = types.SimpleNamespace(status=lambda: dict(st))
+        self._health(); self._warn()
+        for _ in range(4):
+            self.t[0] += 10.0; st["a_gaps"] += 20                                    # two gaps a second, as the dongle does
+            self.assertEqual([], self._warn())
+
     def test_no_sound_feed_chip_when_there_is_no_feed(self):
         st = {"source": "", "dry": 0, "a_gaps": 0}
         self.app.engine.show_audio = types.SimpleNamespace(status=lambda: dict(st))

@@ -3,6 +3,8 @@ sys.path.insert(0, os.path.dirname(os.path.abspath(__file__)))
 import mac_camera as mc
 import launcher
 
+mc.MacCamera.LOG_PATH = os.path.join(tempfile.mkdtemp(), "camera.log")     # never the real log in ~/Library/Logs
+
 
 class FakeProc:
     n = 4000
@@ -114,6 +116,30 @@ class CameraTests(unittest.TestCase):
     def test_the_commands_name_this_cameras_input_and_use_the_hardware_encoder(self):
         c = mc.stream_cmd("ffmpeg", "0", "h:1", "/tmp/s.jpg")
         self.assertEqual(c[c.index("-i") + 1], "0"); self.assertIn("1920x1080", c)
+
+
+class CameraLogTests(CameraTests):
+    def test_each_process_start_is_written_to_the_camera_log_and_its_errors_go_there(self):
+        import subprocess
+        errs = []
+        orig = self.cam.spawn
+        def spawn(cmd, **kw):
+            errs.append(kw.get("stderr")); return orig(cmd, **kw)
+        self.cam.spawn = spawn
+        self.cam._start(["ffmpeg", "-i", "x", "srt://1.2.3.4:9100?mode=caller"])
+        self.assertIsNotNone(errs[0]); self.assertNotEqual(subprocess.DEVNULL, errs[0])
+        self.assertIn("stream starts", open(mc.MacCamera.LOG_PATH).read())
+
+    def test_an_unwritable_log_never_stops_the_camera(self):
+        import subprocess
+        old = mc.MacCamera.LOG_PATH
+        mc.MacCamera.LOG_PATH = "/nonexistent-root/x/camera.log"
+        self.addCleanup(setattr, mc.MacCamera, "LOG_PATH", old)
+        seen = []
+        orig = self.cam.spawn
+        self.cam.spawn = lambda cmd, **kw: (seen.append(kw["stderr"]), orig(cmd, **kw))[1]
+        self.assertIsNotNone(self.cam._start(["ffmpeg", "x.mov"]))
+        self.assertEqual(subprocess.DEVNULL, seen[0])
 
 
 class AudioTests(CameraTests):

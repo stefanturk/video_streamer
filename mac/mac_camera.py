@@ -199,16 +199,37 @@ class MacCamera:
         elif not record:
             self._stop_rec()
 
+    LOG_PATH = os.path.expanduser("~/Library/Logs/video_streamer_camera.log")
+    LOG_MAX = 1_000_000
+
+    def _log_file(self, cmd: List[str]):
+        """Where a camera process's own error output goes (2026-12-20: it was thrown away, so "didn't start" could not be explained). One
+        line says what started and when; the file is cut back when it gets large. None when it cannot be opened."""
+        try:
+            os.makedirs(os.path.dirname(self.LOG_PATH), exist_ok=True)
+            if os.path.exists(self.LOG_PATH) and os.path.getsize(self.LOG_PATH) > self.LOG_MAX:
+                os.replace(self.LOG_PATH, self.LOG_PATH + ".old")
+            fh = open(self.LOG_PATH, "ab")
+            what = "stream" if "srt" in " ".join(cmd) else "record" if cmd and str(cmd[-1]).endswith(".mov") else "snapshot"
+            fh.write(f"--- {time.strftime('%F %T', time.localtime(self.now()))} {what} starts\n".encode()); fh.flush()
+            return fh
+        except OSError:
+            return None
+
     def _start(self, cmd: List[str]):
+        log = self._log_file(cmd)
         try:
             self.error = ""
-            p = self.spawn(cmd, stdin=subprocess.DEVNULL, stdout=subprocess.DEVNULL, stderr=subprocess.DEVNULL)
+            p = self.spawn(cmd, stdin=subprocess.DEVNULL, stdout=subprocess.DEVNULL, stderr=log if log is not None else subprocess.DEVNULL)
             if getattr(p, "pid", None):
                 self.reaper(p.pid)                  # ends it even if this app is force-quit or crashes
             return p
         except OSError as e:
             self.error = "camera: " + str(e)[:60]
             return None
+        finally:
+            if log is not None:
+                log.close()                         # the child has its own copy of the file
 
     def _hold(self) -> None:
         if not self._alive(self.watch_p):

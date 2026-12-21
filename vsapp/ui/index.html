@@ -1612,14 +1612,13 @@ function autoCopyHtml(j){
 function nowHtml(j, syncBtn){
   const a = j.activity || {}, now = j.now || [];
   const pause = a.state === "copying" || a.state === "waiting" || a.state === "paused" || a.state === "stalled" ? `<button class="btn" id="copypause">${a.paused ? "Resume" : "Pause"}</button>` : "";
-  const stBtn = (a.state === "copying" || a.state === "recording") ? "" : `<button class="btn" id="speedtest"${a.testing ? " disabled" : ""}>${a.testing ? "Testing…" : "Test copy speed"}</button>`;     // 2026-12-12
   const stLine = a.speedtest ? `<div class="fsum">${esc(a.speedtest.line)}</div>` : "";
   const retry = a.can_retry ? `<button class="btn" id="copyretry">Retry now</button>` : "";     // 2026-12-12: a file waiting out its back-off, or a copy that stopped moving
   const bars = now.map(n => `<div class="nowrow"><b>${esc(n.set)} · ${esc(n.what)} → ${esc(n.to)}</b><div class="bar"><i style="width:${Math.max(2, n.pct || 0)}%"></i></div><div class="fsum">${n.pct || 0}%${n.bps ? " · " + mbps(n.bps) : ""}${n.eta_s ? " · " + dur(n.eta_s) + " left" : ""}${n.file ? " · " + esc(n.file) : ""}</div></div>`).join("");
   const cls = a.stalled ? "warn" : now.length ? "ok" : (a.state === "held" || a.state === "paused" ? "warn" : a.state === "done" ? "ok" : "");
   const line = ((now.length && !a.stalled) ? "" : `<b>${esc(a.line || "Nothing is copying")}</b>`) + (a.hint ? `<div class="fsum">${esc(a.hint)}</div>` : "");
   if (!bars && !a.line && !syncBtn) return "";
-  return `<div class="macbox act nowcard ${cls}"><span class="dot"></span><div style="flex:1;min-width:0">${bars}${line}${stLine}</div>${syncBtn}${retry}${stBtn}${pause}</div>`;
+  return `<div class="macbox act nowcard ${cls}"><span class="dot"></span><div style="flex:1;min-width:0">${bars}${line}${stLine}</div>${syncBtn}${retry}${pause}</div>`;
 }
 // One card per show: each camera's and phone's video and the mixer audio, and where each copy is now.
 // 2026-11-25 (the owner): who plays and where, picked in Files with the logo; changeable before, during and after a set.
@@ -1784,7 +1783,6 @@ function wireFiles(j, mode){
   const ma = $("#macadd"); if (ma) ma.onclick = () => { macFormOpen = !macFormOpen; const f = $("#macform"); if (f) f.style.display = macFormOpen ? "" : "none"; };
   const ca = $("#collectall"); if (ca) ca.onclick = async () => { for (const p of j.phones) if (p.files.some(f => f.state === "todo")) await post("/api/collect", {id: p.id}); toast("Collecting"); refreshFiles(true); };
   const sc = $("#stopcopy"); if (sc) sc.onclick = async () => { await post("/api/copy/pause", {on: true}); toast("Copying paused"); refreshFiles(true); };
-  const stb = $("#speedtest"); if (stb) stb.onclick = async () => { const r = await post("/api/copy/speedtest", {}); toast(r.ok ? "Testing the link to the Mac…" : (r.j.error || "could not test")); refreshFiles(true); };
   const cr = $("#copyretry"); if (cr) cr.onclick = async () => { const r = await post("/api/copy/retry", {}); toast(r.ok ? "Trying again now" : "Could not retry"); refreshFiles(true); };
   const cp = $("#copypause"); if (cp) cp.onclick = async () => { const on = !(j.activity && j.activity.paused); await post("/api/copy/pause", {on}); toast(on ? "Copying paused" : "Copying again"); refreshFiles(true); };
   const ss = $("#sendshow"); if (ss) ss.onclick = async () => { const r = await post("/api/send/start", {show: ss.dataset.show}); toast(r.ok ? "Sending" : (r.j.error || "could not start")); refreshFiles(true); };

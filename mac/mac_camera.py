@@ -26,6 +26,26 @@ SNAP_EVERY_S = 2
 SIZE, FPS = "1920x1080", 30            # a MacBook camera is 1080p: the best it offers
 
 
+LOOPBACK = ("127.0.0.1", "localhost", "::1", "0.0.0.0")
+
+
+def reachable_target(target: str, origin: str, resolve=socket.gethostbyname) -> str:
+    """The show says where to send ("ip:port") as it sees its own address. Asked through a name that a proxy on the Pi answers (pi.example),
+    that address is 127.0.0.1, which is this Mac, so the stream never connected and the angle "didn't start" (2026-12-20). A loopback
+    address is replaced by the address the Pi was reached on (resolved once, or the name itself when it cannot be)."""
+    host, sep, port = str(target or "").rpartition(":")
+    if not sep or host.strip("[]") not in LOOPBACK:
+        return target
+    name = re.sub(r"^https?://", "", str(origin or "")).split("/")[0].rsplit(":", 1)[0]
+    if not name or name in LOOPBACK:
+        return target
+    try:
+        name = resolve(name)
+    except OSError:
+        pass
+    return f"{name}:{port}"
+
+
 def camera_id(host: Optional[str] = None) -> str:
     """"mac-" + this computer's name: stable, and the show knows from the prefix that it is a Mac that also watches."""
     host = host if host is not None else socket.gethostname()
@@ -191,7 +211,7 @@ class MacCamera:
             return reply
         self.snap_every = int(reply.get("snapshot_every") or 0)
         want_stream = bool(reply.get("stream")) and bool(reply.get("stream_to"))
-        self._want(want_stream, str(reply.get("stream_to") or ""), bool(reply.get("record")))
+        self._want(want_stream, reachable_target(str(reply.get("stream_to") or ""), origin), bool(reply.get("record")))
         self._send_snapshot(origin)
         return reply
 

@@ -118,6 +118,23 @@ class CameraTests(unittest.TestCase):
         self.assertEqual(c[c.index("-i") + 1], "0"); self.assertIn("1920x1080", c)
 
 
+class TargetTests(CameraTests):
+    def test_a_loopback_target_from_a_proxied_show_becomes_the_address_the_pi_was_reached_on(self):
+        res = lambda n: {"pi.example": "192.168.8.161"}[n]
+        self.assertEqual("192.168.8.161:9100", mc.reachable_target("127.0.0.1:9100", "http://pi.example", res))
+        self.assertEqual("192.168.8.161:9100", mc.reachable_target("localhost:9100", "http://pi.example:80/x", res))
+        self.assertEqual("192.168.8.161:9100", mc.reachable_target("192.168.8.161:9100", "http://pi.example", res))      # already right
+        self.assertEqual("127.0.0.1:9100", mc.reachable_target("127.0.0.1:9100", "http://localhost:9200", res))         # the show is on this Mac
+        self.assertEqual("pi.example:9100", mc.reachable_target("127.0.0.1:9100", "http://pi.example", lambda n: (_ for _ in ()).throw(OSError())))
+        self.assertEqual("", mc.reachable_target("", "http://pi.example", res))
+
+    def test_the_stream_is_started_towards_the_fixed_address(self):
+        self.origin = "http://192.168.8.161"
+        self.reply = {"ok": True, "stream": True, "record": False, "snapshot_every": 0, "stream_to": "127.0.0.1:9100"}
+        self.cam.tick()
+        self.assertIn("srt://192.168.8.161:9100", " ".join(self.procs[0].cmd))
+
+
 class PollTests(CameraTests):
     def test_an_older_show_without_the_long_poll_is_asked_the_plain_way(self):
         import urllib.error

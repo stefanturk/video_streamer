@@ -63,6 +63,15 @@ body{display:grid;grid-template-columns:clamp(150px,15vw,210px) minmax(0,1fr) cl
 .looks select,.looks input[type=color]{min-height:34px;background:#161616;color:#ddd;border:1px solid #333;border-radius:7px;padding:0 6px}
 .looks input[type=color]{width:38px;padding:2px}
 .looks .fopts{display:flex;flex-wrap:wrap;gap:8px;width:100%}
+.fxlive{position:sticky;top:0;z-index:3;background:#000;border-radius:10px;overflow:hidden;aspect-ratio:16/9;max-height:38vh;margin:0 auto 10px}
+.fxlive video{width:100%;height:100%;object-fit:contain;display:block}
+.fxlive .msg{position:absolute;inset:0;display:flex;align-items:center;justify-content:center;color:#888;font-weight:800;letter-spacing:1px;text-transform:uppercase;font-size:12px}
+.looks .fstate{flex-basis:100%;display:flex;align-items:center;gap:10px;margin-top:8px;padding:8px 10px;border:1px solid #333;border-radius:9px;background:#141414}
+.looks .fstate b{font-size:14px;color:#ddd}
+.looks .fstate .fword{font-size:11px;font-weight:800;letter-spacing:1.5px;color:#888}
+.looks .fstate.on{border-color:var(--ok)}.looks .fstate.on .fword{color:var(--ok)}
+.looks .fstate button{margin-left:auto}
+.looks .fstate button.go{background:#2e1a3a;border-color:#6a3a8a;color:#dcbcff}
 .looks .rng{display:flex;align-items:center;gap:4px;font-size:11px;color:var(--dim)}
 .looks[hidden]{display:none}
 .looks .fopts{flex-basis:100%;display:grid;grid-template-columns:repeat(auto-fit,minmax(250px,1fr));gap:10px 18px}
@@ -279,7 +288,7 @@ body{display:grid;grid-template-columns:clamp(150px,15vw,210px) minmax(0,1fr) cl
   <div class="slabel">Cameras</div>
   <div class="seg vert" id="ctl"><button data-v="manual">Manual</button><button data-v="auto">Auto</button><button data-v="smart" id="smartbtn">Smart</button></div>
   <div class="every" id="every"><button data-d="-1" aria-label="faster">−</button><b id="everytxt">every 6 s</b><button data-d="1" aria-label="slower">+</button></div>
-  <button class="btn" id="fadebtn" hidden title="Cuts crossfade from the camera you leave over about a second (stream only)">Fade cuts</button>
+  <button class="btn" id="fxbtn" hidden title="Effects, green screen and fade cuts on the stream (never on recordings), with the live picture">Effects</button>
   <div class="slabel">Backdrop</div>
   <button class="btn" id="abbtn" title="Auto backdrop: the backdrop comes on by itself when the band goes quiet, like the lights' Auto Dim">Auto backdrop</button>
   <div class="slabel">Sound in</div>
@@ -1190,33 +1199,61 @@ function renderFilters(){
   const items = L.items || [];
   if (!fsel || (fsel !== "greenscreen" && !items.some(x => x.id === fsel)) || (fsel === "greenscreen" && !G.available)) fsel = L.on || (items[0] && items[0].id) || (G.available ? "greenscreen" : null);
   const isGs = fsel === "greenscreen", x = isGs ? {} : items.find(i => i.id === fsel) || {};      // Green screen is one of the effects: its own settings show only when it is the one selected
-  const key = (L.on || "") + "|" + fsel + "|" + items.length + "|" + (L.beat ? "b" : "") + "|" + (G.available ? (G.on ? "g1" : "g0") : "");
+  const isOn = isGs ? !!G.on : L.on === fsel;      // what the server says right now: the buttons, the On/Off label and the Turn on/off button all read this
+  // everything drawn from the server's state is in the key, so a change from anywhere (another screen, a pulse that ended by itself) redraws it
+  const key = (L.on || "") + "|" + fsel + "|" + items.length + "|" + (x.hold ? 1 : 0) + "|" + (L.beat ? "b" : "") + "|" + (G.available ? (G.on ? "g1" : "g0") : "");
   if (el.dataset.key !== key) {
     el.dataset.key = key;
-    const tip = f => f.kind === "steady" ? "tap to turn on, tap again to turn off" : L.beat ? "pulses by itself on every 4th beat of the music, slowly rising and falling: tap again to turn off" : "builds for " + (f.seconds || L.curve_s) + " s, then back to normal: tap again to restart";
-    el.innerHTML = items.map(f => `<button data-id="${esc(f.id)}" class="${L.on === f.id ? "on" : ""}${fsel === f.id ? " sel" : ""}" title="${esc(tip(f))}">${esc(f.name)}${L.on === f.id && f.kind === "curve" && !f.hold ? " ▸" : ""}</button>`).join("") +
-      (G.available ? `<button data-id="greenscreen" class="${G.on ? "on" : ""}${isGs ? " sel" : ""}" title="tap to turn on, tap again to turn off: the colour you pick goes see-through">Green screen</button>` : "") +
-      `<div class="fopts">` + (x.kind === "curve" && L.beat ? `<span class="rng hint" id="fbeat" title="the effect pulses by itself, slowly, on every 4th beat of the music"></span>` : "") +
-      (x.color ? `<label class="rng">Colour <input type="color" id="fcol" title="Border colour"></label>` : "") + `</div>`;
+    const tip = f => "tap to choose it and see its settings" + (f.kind === "steady" || f.hold ? "" : L.beat ? ": it pulses by itself on every 4th beat of the music" : ": it builds for " + (f.seconds || L.curve_s) + " s, then back to normal");
+    const name = isGs ? "Green screen" : (x.name || "");
+    el.innerHTML = items.map(f => `<button data-id="${esc(f.id)}" class="${L.on === f.id ? "on" : ""}${fsel === f.id ? " sel" : ""}" title="${esc(tip(f))}">${esc(f.name)}</button>`).join("") +
+      (G.available ? `<button data-id="greenscreen" class="${G.on ? "on" : ""}${isGs ? " sel" : ""}" title="tap to choose it and see its settings: the colour you pick goes see-through">Green screen</button>` : "") +
+      (fsel ? `<div class="fstate ${isOn ? "on" : "off"}"><b>${esc(name)}</b><span class="fword">${isOn ? "ON" : "OFF"}</span><button data-act="toggle" class="${isOn ? "" : "go"}">${isOn ? "Turn off" : "Turn on"}</button></div>` : "") +
+      `<div class="fopts">` + (isGs ? "" : `<span class="rng" title="how strong the effect is">Strength <input type="range" id="fstr" min="0" max="1" step="0.01"></span>`) +
+      (x.kind === "curve" ? `<label class="rng" title="keep the effect on at this strength instead of pulsing"><input type="checkbox" id="fhold"> Always on</label>` : "") +
+      (x.kind === "curve" && L.beat && !x.hold ? `<span class="rng hint" id="fbeat" title="the effect pulses by itself, slowly, on every 4th beat of the music"></span>` : "") +
+      (x.color ? `<label class="rng">Colour <input type="color" id="fcol" title="Border colour"></label>` : "") + (x.options || []).filter(o => !(L.beat && o.key === "seconds")).map(o => o.kind === "color"
+        ? `<label class="rng">${esc(o.label)} <input type="color" data-opt="${esc(o.key)}"></label>`
+        : `<span class="rng">${esc(o.label)} <input type="range" data-opt="${esc(o.key)}" min="${o.min}" max="${o.max}" step="${o.step}"></span>`).join("") + `</div>`;
   }
-  const c = $("#fcol"), bt = $("#fbeat"), B = L.beat || {};
+  const s = $("#fstr"), h = $("#fhold"), c = $("#fcol"), bt = $("#fbeat"), B = L.beat || {};
   if (bt) bt.textContent = B.locked ? "pulsing on the beat" + (B.bpm ? " (" + Math.round(B.bpm) + " BPM)" : "") : B.problem ? "no sound to follow: " + B.problem : "waiting for the beat" + (B.source && B.source !== "lights" ? " (listening to " + B.source + ")" : "");
+  if (s && document.activeElement !== s) s.value = x.strength;
+  if (h) h.checked = !!x.hold;
   if (c && document.activeElement !== c) c.value = x.color;
+  (x.options || []).forEach(o => { const e = el.querySelector && el.querySelector('[data-opt="' + o.key + '"]'); if (e && document.activeElement !== e) e.value = o.value; });
 }
 function filterSet(extra){
   clearTimeout(fTimer);
   fTimer = setTimeout(() => api("/api/filter/set", Object.assign({id: fsel}, extra)).catch(() => toast("That filter is not available here")), 120);
 }
-$("#looks").onclick = e => {
-  const b = e.target.closest("button[data-id]");
-  if (!b) return;
-  fsel = b.dataset.id;
+// One rule, always the same: tapping an effect CHOOSES it (its settings show, on or off). If it was off, choosing it also turns it on, so a first tap does what you expect;
+// if it is already on, the tap only shows its settings and never switches it off. "Turn off" / "Turn on" in the settings card is the only switch after that.
+const fxIsOn = id => id === "greenscreen" ? !!(S.greenscreen || {}).on : (S.filters || {}).on === id;
+function fxSwitch(){                                            // the settings card's own switch: Turn on / Turn off the effect being shown
+  if (fsel === "greenscreen") gsSend({on: !fxIsOn(fsel)});
+  else api("/api/filter", {id: fxIsOn(fsel) ? null : fsel}).catch(() => toast("That filter is not available here"));
+}
+function fxChoose(id){                                          // an effect's button: choose it; turn it on only if it was off
+  fsel = id;
   $("#looks").dataset.key = "";                    // show this filter's settings now
-  if (fsel === "greenscreen") gsSend({on: !(S.greenscreen || {}).on});
-  else api("/api/filter", {id: fsel}).catch(() => toast("That filter is not available here"));
+  if (!fxIsOn(id)) {
+    if (id === "greenscreen") gsSend({on: true});
+    else api("/api/filter", {id}).catch(() => toast("That filter is not available here"));
+  }
   renderFilters(); renderGreenscreen();
+}
+$("#looks").onclick = e => {
+  if (e.target.closest("button[data-act]")) return fxSwitch();
+  const b = e.target.closest("button[data-id]");
+  if (b) fxChoose(b.dataset.id);
 };
-$("#looks").oninput = e => { if (e.target.id === "fcol") filterSet({color: e.target.value}); };
+$("#looks").oninput = e => {
+  if (e.target.dataset && e.target.dataset.opt) filterSet({[e.target.dataset.opt]: e.target.type === "color" ? e.target.value : +e.target.value});
+  else if (e.target.id === "fstr") filterSet({strength: +e.target.value});
+  else if (e.target.id === "fcol") filterSet({color: e.target.value});
+};
+$("#looks").onchange = e => { if (e.target.id === "fhold") filterSet({hold: e.target.checked}); };
 let gsKey = "", gsTimer = null, gsSaid = "";
 // one knob: how much counts as backdrop. 0 = only the exact colour, 1 = a lot; the soft edge rides along (measured: a wide edge with a tight match makes dark parts of the subject see-through)
 const gsAmount = sim => Math.min(1, Math.max(0, (sim - 0.01) / 0.3)).toFixed(2);
@@ -1259,10 +1296,12 @@ function renderGreenscreen(){
   gsShowChoose();
 }
 function renderFade(){
-  const b = $("#fadebtn"), F = S.fade || {};
-  b.hidden = !F.available;                        // Mac only (the stage re-encodes the program)
-  b.classList.toggle("on", !!F.on);
-  if (!b.onclick) b.onclick = () => api("/api/fade", {on: !(S.fade || {}).on}).catch(() => toast("Fade is not available here"));
+  const F = S.fade || {}, L = S.filters || {}, G = S.greenscreen || {};
+  const fb = $("#fxbtn"), any = !!(F.available || L.available || G.available);
+  fb.hidden = !any;                               // Mac only (the stage re-encodes the program)
+  fb.classList.toggle("on", !!(F.on || L.on || G.on));
+  const b = $("#fadebtn");                        // inside the Effects window (only while it is open)
+  if (b) { b.hidden = !F.available; b.classList.toggle("on", !!F.on); b.textContent = F.on ? "Fade cuts: ON" : "Fade cuts: off"; }
 }
 function render(){
   if (!S) return;
@@ -1344,7 +1383,25 @@ function render(){
 // while parts that load afterwards (QR codes, lists) fill back in, so the panel does not jump to the top.
 // The Filters and Green screen rows are one set of elements that the page keeps updating: they sit parked (hidden) until the Settings window has a slot for them, and
 // go back to the park before any sheet is redrawn or closed (redrawing would otherwise throw them away).
-function parkFx(){ const p = $("#fxpark"); if (!p) return; for (const id of ["looks", "gsrow"]) { const e = $("#" + id); if (e && e.parentNode !== p) p.appendChild(e); } }
+function parkFx(){ stopFxLive(); const p = $("#fxpark"); if (!p) return; for (const id of ["looks", "gsrow"]) { const e = $("#" + id); if (e && e.parentNode !== p) p.appendChild(e); } }
+// The Effects window (2026-12-21): every effect setting in one place, with its own live picture of what is being streamed (a second player, started and stopped with the window)
+let fxPlayer = null;
+function stopFxLive(){ if (fxPlayer) { try { fxPlayer.stop(); } catch (e) {} fxPlayer = null; } }
+function openEffects(){
+  showSheet(`<h2>Effects</h2>
+    <div class="fxlive"><video id="pv2" autoplay playsinline muted></video><div class="msg" id="pmsg2">connecting…</div></div>
+    <div class="hint">On the stream only, never on recordings. Tap an effect to choose it and see its settings; use Turn on / Turn off in its card.</div>
+    <div class="row" style="margin-top:10px"><button class="btn" id="fadebtn" hidden title="Cuts crossfade from the camera you leave over about a second (stream only)">Fade cuts</button></div>
+    <div id="fxslot"></div>
+    <div class="row" style="margin-top:14px"><button class="btn" style="margin-left:auto" onclick="closeSheet()">Done</button></div>`);
+  mountFx();
+  $("#fadebtn").onclick = () => api("/api/fade", {on: !(S.fade || {}).on}).catch(() => toast("Fade is not available here"));
+  const v = $("#pv2");
+  fxPlayer = ProgramPlayer(v, {silent: true, webrtc: () => S && S.webrtc, status: t => { const m = $("#pmsg2"); if (m) { m.style.display = t === null ? "none" : "flex"; if (t !== null) m.textContent = t; } }});
+  fxPlayer.start();
+  renderFade(); renderFilters(); renderGreenscreen();
+}
+$("#fxbtn").onclick = openEffects;
 function mountFx(){ const slot = $("#fxslot"); if (slot) slot.append($("#looks"), $("#gsrow")); }
 function fillSheet(html){
   parkFx();
@@ -1426,7 +1483,6 @@ function streamHtml(){
       <div class="hint">Use this Mac's own camera as an angle: it streams and records with the show and appears as a tile, with no browser tab to keep open. It records its own file on this Mac.</div>
       <div class="row"><button class="btn" id="maccam_b"></button></div></div>
     <div class="folder" style="margin-top:14px">STREAM OUT</div><div id="sout"></div>
-    ${((S.filters || {}).available || (S.greenscreen || {}).available) ? `<div class="folder" style="margin-top:14px">EFFECTS</div><div id="fxslot"></div>` : ""}
     <div id="addrs"></div>
     <div id="roster"></div>
     <div class="row" style="margin-top:14px"><button class="btn" id="s_copy">Naming, copying and drives…</button><button class="btn" style="margin-left:auto" onclick="closeSheet()">Done</button></div>`;
@@ -1440,7 +1496,6 @@ async function wireMacCam(){
 }
 async function openWatch(){
   showSheet(streamHtml());
-  mountFx();
   paintStreamOut();
   wireMacCam();
   // who is filming from a link right now, with a Block button each (a blocked guest stays on screen but is never put on air)

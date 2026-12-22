@@ -367,13 +367,13 @@ class AppFiltersTests(unittest.TestCase):
         self.assertIsNone(app.beat_input)
         self.assertEqual("permission denied", app.state()["filters"]["beat"]["problem"])
 
-    def test_an_old_saved_always_on_does_not_leave_a_pulsing_effect_stuck_on_but_steady_ones_stay_held(self):
+    def test_a_saved_always_on_is_kept_because_the_box_is_back(self):
         import json
         app = self._app()
         with open(app.path, "w") as fh:
-            json.dump({"filters": {"echo": {"hold": True}, "warp": {"hold": True}, "neon": {}}}, fh)
+            json.dump({"filters": {"echo": {"hold": True}, "neon": {}}}, fh)
         s = app._load()["filters"]
-        self.assertFalse(s["echo"]["hold"]); self.assertFalse(s["warp"]["hold"]); self.assertTrue(s["neon"]["hold"])
+        self.assertTrue(s["echo"]["hold"]); self.assertTrue(s["neon"]["hold"]); self.assertFalse(s["warp"]["hold"])
 
     def test_the_relay_gives_the_beat_detector_a_copy_of_the_sound_it_receives(self):
         import struct

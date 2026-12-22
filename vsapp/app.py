@@ -389,9 +389,6 @@ class App:
         # every filter's full settings (strength, Always on, colours, speeds, trail and pulse length...) are always in the file, so they can be read and edited there
         saved = s.get("filters") if isinstance(s.get("filters"), dict) else {}
         s["filters"] = {l["id"]: filters_mod.params(l["id"], saved.get(l["id"]) if isinstance(saved.get(l["id"]), dict) else None) for l in filters_mod.FILTERS}
-        for l in filters_mod.FILTERS:
-            if l["kind"] == "curve":
-                s["filters"][l["id"]]["hold"] = False         # "Always on" is gone from the page: a pulsing effect pulses (an old saved "on" must not leave one stuck on)
         known = s.get("usb_known") if isinstance(s.get("usb_known"), dict) else {}
         s["usb_known"] = known
         for k in known.values():                          # a camera seen before is listed from the start, as "not plugged in", until it is found

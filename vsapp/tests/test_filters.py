@@ -332,6 +332,24 @@ class EngineFiltersTests(unittest.TestCase):
         if e._next is not None:
             e._stage_out(e._next, b"")
 
+    def test_the_engine_passes_a_beat_to_a_swelling_effect_and_not_when_bounce_is_off(self):
+        e = self._engine()
+        e.set_filter("neon", filters.params("neon"), beat=True); self._promote(e)
+        self.assertTrue(e.swell_on()); self.assertFalse(e.look_on()); self.assertIsNone(e.beat_filter)
+        e.pulse_filter(1.0); self.assertIsNotNone(e.logo._swell_t0)                                 # the beat reaches the stage that carries it
+        e.set_filter_params("neon", filters.params("neon", {"bounce": False})); self.assertFalse(e.swell_on())
+        e.logo._swell_t0 = None; e.pulse_filter(1.0); self.assertIsNone(e.logo._swell_t0)           # bounce off: just on, no swell
+        e.set_filter("softglow", filters.params("softglow", {"bounce": False})); self.assertFalse(e.look_on())     # a look without bounce does not ask for the beat
+        e.set_filter_params("softglow", filters.params("softglow")); self.assertTrue(e.look_on())                    # ticked again
+
+    def test_beat_bounce_turned_on_and_off_on_a_pulsing_effect_waits_for_the_beat_or_just_stays_on(self):
+        e = self._engine()
+        e.set_filter("rgb", filters.params("rgb"), beat=True); self._promote(e)
+        self.assertEqual("rgb", e.beat_filter); self.assertFalse(e.logo.filter_on)                  # waiting for a beat
+        e.set_filter_params("rgb", filters.params("rgb", {"bounce": False}))
+        self.assertIsNone(e.beat_filter); self.assertTrue(e.logo.filter_on)                         # Beat Bounce off: just on, now
+        e.set_filter_params("rgb", filters.params("rgb", {"bounce": True})); self.assertEqual("rgb", e.beat_filter)
+
     def test_the_first_filter_puts_the_stage_in_the_path_and_it_stays_when_the_logo_goes(self):
         e = self._engine()
         self.assertIsNone(e.logo)
@@ -636,6 +654,37 @@ class FilterOptionsTextTests(unittest.TestCase):
         st.pulse(1.0); self.assertEqual([], sent)                                                                # no filter
         st.set_filter("neon", None, idle=True); st.pulse(1.0); self.assertFalse(st.filter_on)                    # a steady one does not pulse
         st.set_filter("melt", {"strength": 1.0, "hold": True}); sent.clear(); st.pulse(1.0); self.assertEqual([], sent)   # held: "Always on"
+
+
+class BeatBounceTests(unittest.TestCase):
+    """2026-12-21: "Always on" became Beat Bounce (on by default, for every effect): on = the effect follows the music's beat, off = just on at its strength."""
+    def test_every_effect_bounces_by_default_and_the_old_always_on_is_its_opposite(self):
+        for l in filters.FILTERS:
+            self.assertTrue(filters.params(l["id"])["bounce"], l["id"])
+        self.assertFalse(filters.params("melt")["hold"]); self.assertTrue(filters.params("melt", {"bounce": False})["hold"])
+        self.assertFalse(filters.params("melt", {"hold": True})["bounce"]); self.assertTrue(filters.params("melt", {"hold": False})["bounce"])      # settings saved before the rename
+        self.assertTrue(filters.params("neon", {"bounce": False})["hold"]); self.assertFalse(filters.params("neon", {"bounce": False})["bounce"])  # steady: always held, bounce is its own choice
+        self.assertIn("bounce", filters.option_keys("neon")); self.assertEqual(["Cartoon", "Wash"], [filters.BY_ID[i]["name"] for i in ("neon", "cycle")])
+        self.assertTrue(all(len(l["name"]) <= 7 for l in filters.FILTERS))                        # short names, so all twelve buttons fit on one line
+
+    def test_a_swell_runs_from_the_floor_up_to_full_and_back(self):
+        self.assertAlmostEqual(filters.SWELL_FLOOR, filters.swell(0.0, 2.0)); self.assertAlmostEqual(1.0, filters.swell(1.0, 2.0)); self.assertAlmostEqual(filters.SWELL_FLOOR, filters.swell(5.0, 2.0))
+        lo, hi = b"".join(filters.swell_commands("cycle", {"strength": 0.8}, filters.SWELL_FLOOR)), b"".join(filters.swell_commands("cycle", {"strength": 0.8}, 1.0))
+        self.assertNotEqual(lo, hi); self.assertIn(b"cblend@wash -1 all_opacity 0.800\n", hi); self.assertIn(b"cblend@wash -1 all_opacity 0.280\n", lo)
+
+    def test_a_stage_swells_a_steady_effect_on_each_beat_pulse_and_only_with_beat_bounce(self):
+        st = LogoStage("/no/such/ffmpeg", None, lambda b: None, filters_size=(640, 360))
+        sent = []; st.cmds.put = sent.append
+        st.set_filter("cycle", filters.params("cycle", {"strength": 0.8}))
+        sent.clear(); st._swell_step(); self.assertEqual([], sent)                                 # no beat yet: it just stays at its strength
+        st.pulse(1.0); self.assertIsNotNone(st._swell_t0); self.assertEqual([], sent)               # the pulse only starts the swell; the step types it
+        st._swell_t0 = time.monotonic() - 0.5; st._swell_step()
+        self.assertIn(b"cblend@wash -1 all_opacity 0.800\n", sent)                                 # the middle of a 1 s pulse: full strength
+        sent.clear(); st._swell_step(); self.assertEqual([], sent)                                  # nothing moved: nothing typed again
+        st._swell_t0 = time.monotonic() - 3.0; st._swell_step(); self.assertIn(b"cblend@wash -1 all_opacity 0.280\n", sent)   # between beats: the floor
+        st._swell_t0 = time.monotonic() - 30.0; sent.clear(); st._swell_step(); self.assertIn(b"cblend@wash -1 all_opacity 0.800\n", sent)   # beat lost: full again
+        st.set_filter_params("cycle", filters.params("cycle", {"strength": 0.8, "bounce": False}))
+        self.assertIsNone(st._swell_t0); sent.clear(); st.pulse(1.0); st._swell_step(); self.assertEqual([], [c for c in sent if b"all_opacity" in c and b"0.280" in c])
 
 
 if __name__ == "__main__":

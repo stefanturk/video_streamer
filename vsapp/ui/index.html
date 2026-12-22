@@ -71,6 +71,12 @@ body{display:grid;grid-template-columns:clamp(150px,15vw,210px) minmax(0,1fr) cl
 .looks .fstate .fword{font-size:11px;font-weight:800;letter-spacing:1.5px;color:#888}
 .looks .fstate.on{border-color:var(--ok)}.looks .fstate.on .fword{color:var(--ok)}
 .looks .fstate button{margin-left:auto}
+.looks .fbtns{flex-basis:100%;display:flex;gap:3px;flex-wrap:nowrap}
+.looks .fbtns button{flex:1 1 0;min-width:0;padding:0 2px;font-size:clamp(9px,1.5vw,12px);white-space:nowrap;overflow:hidden;text-overflow:ellipsis}
+.looks .fstate .gsnote{font-size:11px;color:#777}
+.looks .gsbody{flex-basis:100%}
+.looks .fopts .rng.bnc{display:flex;align-items:center;gap:12px;text-transform:none;letter-spacing:0}
+.looks .fopts .rng.bnc label{margin:0;font-size:11px;letter-spacing:1px;text-transform:uppercase;color:var(--dim)}
 .looks .fstate button.go{background:#2e1a3a;border-color:#6a3a8a;color:#dcbcff}
 .looks .rng{display:flex;align-items:center;gap:4px;font-size:11px;color:var(--dim)}
 .looks[hidden]{display:none}
@@ -1194,32 +1200,36 @@ let fsel = null, fTimer = null;      // the filter whose settings are showing (t
 // one slider on a row of its own: its name, the word at its left end, the slider, the word at its right end
 const sld = (label, attrs, lo, hi, tip) => `<span class="rng"${tip ? ` title="${esc(tip)}"` : ""}>${esc(label)}<small>${esc(lo || "")}</small><input type="range" ${attrs}><small>${esc(hi || "")}</small></span>`;
 function renderFilters(){
-  const el = $("#looks"), L = S.filters || {}, G = S.greenscreen || {};
-  el.hidden = !L.available && !G.available;       // Mac only: the effects re-encode the program
+  const FX_LONG = {neon: "Cartoon (Neon edges)", cycle: "Wash (Colour wash)", rgb: "RGB (RGB split)", classic: "Glow (Classic glow)", softglow: "Soft (Soft glow)", ring: "Ring (Neon ring)", aura: "Aura (Aura trails)", bloom: "Bloom (Bloom flash)"};
+  const el = $("#looks"), L = S.filters || {};
+  el.hidden = !L.available;       // Mac only: the effects re-encode the program
   if (el.hidden) return;
   const items = L.items || [];
-  if (!fsel || (fsel !== "greenscreen" && !items.some(x => x.id === fsel)) || (fsel === "greenscreen" && !G.available)) fsel = L.on || (items[0] && items[0].id) || (G.available ? "greenscreen" : null);
-  const isGs = fsel === "greenscreen", x = isGs ? {} : items.find(i => i.id === fsel) || {};      // Green screen is one of the effects: its own settings show only when it is the one selected
-  const isOn = isGs ? !!G.on : L.on === fsel;      // what the server says right now: the buttons, the On/Off label and the Turn on/off button all read this
+  if (!fsel || !items.some(x => x.id === fsel)) fsel = L.on || (items[0] && items[0].id) || null;
+  const x = items.find(i => i.id === fsel) || {};      // one effect's settings show at a time (the one chosen); Green screen has its own section below
+  const isOn = L.on === fsel;      // what the server says right now: the buttons, the On/Off label and the Turn on/off button all read this
   // everything drawn from the server's state is in the key, so a change from anywhere (another screen, a pulse that ended by itself) redraws it
-  const key = (L.on || "") + "|" + fsel + "|" + items.length + "|" + (x.hold ? 1 : 0) + "|" + (L.beat ? "b" : "") + "|" + (G.available ? (G.on ? "g1" : "g0") : "");
+  const key = (L.on || "") + "|" + fsel + "|" + items.length + "|" + (x.bounce ? 1 : 0) + "|" + (L.beat ? "b" : "");
   if (el.dataset.key !== key) {
     el.dataset.key = key;
-    const tip = f => "tap to choose it and see its settings" + (f.kind === "steady" || f.hold ? "" : L.beat ? ": it pulses by itself on every 4th beat of the music" : ": it builds for " + (f.seconds || L.curve_s) + " s, then back to normal");
-    const name = isGs ? "Green screen" : (x.name || ""), cols = (x.options || []).filter(o => o.kind === "color");      // the colours share one line, after the sliders
-    el.innerHTML = items.map(f => `<button data-id="${esc(f.id)}" class="${L.on === f.id ? "on" : ""}${fsel === f.id ? " sel" : ""}" title="${esc(tip(f))}">${esc(f.name)}</button>`).join("") +
-      (G.available ? `<button data-id="greenscreen" class="${G.on ? "on" : ""}${isGs ? " sel" : ""}" title="tap to choose it and see its settings: the colour you pick goes see-through">Green screen</button>` : "") +
-      (fsel ? `<div class="fstate ${isOn ? "on" : "off"}"><b>${esc(name)}</b><span class="fword">${isOn ? "ON" : "OFF"}</span><button data-act="toggle" class="${isOn ? "" : "go"}">${isOn ? "Turn off" : "Turn on"}</button></div>` : "") +
-      `<div class="fopts">` + (x.kind === "curve" ? `<label class="rng" title="keep the effect on at this strength instead of pulsing"><input type="checkbox" id="fhold"> Always on</label>` : "") +
-      (isGs ? "" : sld("Strength", 'id="fstr" min="0" max="1" step="0.01"', x.strength_lo || "Less", x.strength_hi || "More", "how strong the effect is")) +
-      ((x.kind === "curve" && !x.hold || x.look) && L.beat ? `<span class="rng hint" id="fbeat" title="${x.look ? "the light follows the music's beat" : "the effect pulses by itself, slowly, on every 4th beat of the music"}"></span>` : "") +
-      (x.options || []).filter(o => o.kind !== "color" && !(L.beat && o.key === "seconds")).map(o => sld(o.label, `data-opt="${esc(o.key)}" min="${o.min}" max="${o.max}" step="${o.step}"`, o.lo, o.hi)).join("") +
+    const tip = f => (FX_LONG[f.id] || f.name) + ": tap to choose it and see its settings";
+    const cols = (x.options || []).filter(o => o.kind === "color");      // the colours share one line, after the sliders
+    el.innerHTML = `<div class="fbtns">` + items.map(f => `<button data-id="${esc(f.id)}" class="${L.on === f.id ? "on" : ""}${fsel === f.id ? " sel" : ""}" title="${esc(tip(f))}">${esc(f.name)}</button>`).join("") + `</div>` +
+      (fsel ? `<div class="fstate ${isOn ? "on" : "off"}"><b>${esc(FX_LONG[x.id] || x.name || "")}</b><span class="fword">${isOn ? "ON" : "OFF"}</span><button data-act="toggle" class="${isOn ? "" : "go"}">${isOn ? "Turn off" : "Turn on"}</button></div>` : "") +
+      `<div class="fopts"><div class="rng bnc"><label title="on: the effect follows the music's beat (it swells on every 4th beat). off: it is just on, at the strength below"><input type="checkbox" id="fbounce"> Beat Bounce</label><small id="fbeat"></small></div>` +
+      sld("Strength", 'id="fstr" min="0" max="1" step="0.01"', x.strength_lo || "Less", x.strength_hi || "More", "how strong the effect is" + (x.bounce ? " at its peak" : "")) +
+      (x.options || []).filter(o => o.kind !== "color" && !(o.key === "seconds" && (L.beat || !x.bounce))).map(o => sld(o.label, `data-opt="${esc(o.key)}" min="${o.min}" max="${o.max}" step="${o.step}"`, o.lo, o.hi)).join("") +
       (cols.length ? `<div class="rng crow"><span>${cols.length > 1 ? "Colours" : esc(cols[0].label)}</span>` + cols.map(o => `<input type="color" data-opt="${esc(o.key)}" title="${esc(o.label)}">`).join("") + `</div>` : "") + `</div>`;
   }
-  const s = $("#fstr"), h = $("#fhold"), bt = $("#fbeat"), B = L.beat || {};
-  if (bt) bt.textContent = B.locked ? (x.look ? "glowing on the beat" : "pulsing on the beat") + (B.bpm ? " (" + Math.round(B.bpm) + " BPM)" : "") : B.problem ? "no sound to follow: " + B.problem : (x.look ? "no beat found yet: glowing gently" : "waiting for the beat") + (B.source && B.source !== "lights" ? " (listening to " + B.source + ")" : "");
+  const s = $("#fstr"), h = $("#fbounce"), bt = $("#fbeat"), B = L.beat || {};
+  if (bt) {
+    const src = B.source && B.source !== "lights" ? " (listening to " + B.source + ")" : "";
+    bt.textContent = !x.bounce ? "just on" : !L.beat ? (x.kind === "curve" ? "tap the effect to pulse it" : "") :
+      B.locked ? "bouncing on the beat" + (B.bpm ? " (" + Math.round(B.bpm) + " BPM)" : "") : B.problem ? "no sound to follow: " + B.problem :
+      (x.look ? "no beat found yet: glowing gently" : x.kind === "curve" ? "waiting for the beat" : "no beat found yet: holding steady") + src;
+  }
   if (s && document.activeElement !== s) s.value = x.strength;
-  if (h) h.checked = !!x.hold;
+  if (h) h.checked = !!x.bounce;
   (x.options || []).forEach(o => { const e = el.querySelector && el.querySelector('[data-opt="' + o.key + '"]'); if (e && document.activeElement !== e) e.value = o.value; });
 }
 function filterSet(extra){
@@ -1228,19 +1238,15 @@ function filterSet(extra){
 }
 // One rule, always the same: tapping an effect CHOOSES it (its settings show, on or off). If it was off, choosing it also turns it on, so a first tap does what you expect;
 // if it is already on, the tap only shows its settings and never switches it off. "Turn off" / "Turn on" in the settings card is the only switch after that.
-const fxIsOn = id => id === "greenscreen" ? !!(S.greenscreen || {}).on : (S.filters || {}).on === id;
+const fxIsOn = id => (S.filters || {}).on === id;
 function fxSwitch(){                                            // the settings card's own switch: Turn on / Turn off the effect being shown
-  if (fsel === "greenscreen") gsSend({on: !fxIsOn(fsel)});
-  else api("/api/filter", {id: fxIsOn(fsel) ? null : fsel}).catch(() => toast("That filter is not available here"));
+  api("/api/filter", {id: fxIsOn(fsel) ? null : fsel}).catch(() => toast("That filter is not available here"));
 }
 function fxChoose(id){                                          // an effect's button: choose it; turn it on only if it was off
   fsel = id;
   $("#looks").dataset.key = "";                    // show this filter's settings now
-  if (!fxIsOn(id)) {
-    if (id === "greenscreen") gsSend({on: true});
-    else api("/api/filter", {id}).catch(() => toast("That filter is not available here"));
-  }
-  renderFilters(); renderGreenscreen();
+  if (!fxIsOn(id)) api("/api/filter", {id}).catch(() => toast("That filter is not available here"));
+  renderFilters();
 }
 $("#looks").onclick = e => {
   if (e.target.closest("button[data-act]")) return fxSwitch();
@@ -1251,7 +1257,7 @@ $("#looks").oninput = e => {
   if (e.target.dataset && e.target.dataset.opt) filterSet({[e.target.dataset.opt]: e.target.type === "color" ? e.target.value : +e.target.value});
   else if (e.target.id === "fstr") filterSet({strength: +e.target.value});
 };
-$("#looks").onchange = e => { if (e.target.id === "fhold") filterSet({hold: e.target.checked}); };
+$("#looks").onchange = e => { if (e.target.id === "fbounce") filterSet({bounce: e.target.checked}); };
 let gsKey = "", gsTimer = null, gsSaid = "";
 // one knob: how much counts as backdrop. 0 = only the exact colour, 1 = a lot; the soft edge rides along (measured: a wide edge with a tight match makes dark parts of the subject see-through)
 const gsAmount = sim => Math.min(1, Math.max(0, (sim - 0.01) / 0.3)).toFixed(2);
@@ -1272,7 +1278,7 @@ function gsAngleList(angles, pick){
 }
 function renderGreenscreen(){
   const el = $("#gsrow"), G = S.greenscreen || {};
-  el.hidden = !G.available || fsel !== "greenscreen";      // Mac only (it re-encodes the program); shown only while Green screen is the selected effect
+  el.hidden = !G.available;      // Mac only (it re-encodes the program). Its own section under the effects: an On/Off switch, its settings show while it is on (it works together with any one effect above)
   if (!G.available) return;
   if (G.notice && G.notice !== gsSaid) toast(G.notice);
   gsSaid = G.notice || "";
@@ -1281,15 +1287,21 @@ function renderGreenscreen(){
   if (gsKey !== key) {
     gsKey = key;
     const opt = (list, sel) => list.map(([v, n]) => `<option value="${esc(v)}" ${v === sel ? "selected" : ""}>${esc(n)}</option>`).join("");
-    el.innerHTML = `<label class="gslab" for="gsbg" style="flex:1 1 100%;margin:6px 0 0">Green screen background</label>
+    el.innerHTML = `<div class="fstate" id="gshead"><b>Green screen</b><span class="fword"></span><span class="gsnote">works together with the effect above</span><button id="gsswitch"></button></div><div id="gsbody" class="gsbody" hidden>
+      <label class="gslab" for="gsbg" style="flex:1 1 100%;margin:6px 0 0">Green screen background</label>
       <select id="gsbg" title="what shows behind the people in front of the green screen (every camera is keyed)">${opt([["color", "Flat colour"], ["clip", "Picture or video"]].concat(bgAngles), G.bg)}</select>
       <input type="color" id="gsbgc" value="${esc(G.bg_color)}" title="flat background colour"><button id="gschoose" title="which pictures and videos may show behind the person">Choose…</button>
       <div class="fopts"><label class="rng" title="the colour to remove">Key colour <input type="color" id="gskey" value="${esc(G.key)}"></label>
-      ${sld("Remove", `id="gssim" min="0" max="1" step="0.01" value="${gsAmount(G.similarity)}"`, "Exact", "More", "left: only colours very close to the chosen one go; right: more of the picture counts as backdrop (the edge softness follows)")}</div>`;
+      ${sld("Remove", `id="gssim" min="0" max="1" step="0.01" value="${gsAmount(G.similarity)}"`, "Exact", "More", "left: only colours very close to the chosen one go; right: more of the picture counts as backdrop (the edge softness follows)")}</div></div>`;
+    $("#gsswitch").onclick = () => gsSend({on: !(S.greenscreen || {}).on});
     $("#gschoose").onclick = () => openBackdrops(true);
     $("#gsbg").onchange = () => { gsSend(); gsShowChoose(); };
     for (const id of ["#gsbgc", "#gskey", "#gssim"]) $(id).oninput = () => gsSend();
   }
+  $("#gshead").className = "fstate " + (G.on ? "on" : "off");
+  $("#gshead .fword").textContent = G.on ? "ON" : "OFF";
+  const sw = $("#gsswitch"); sw.textContent = G.on ? "Turn off" : "Turn on"; sw.className = G.on ? "" : "go";
+  $("#gsbody").hidden = !G.on;
   $("#gsbgc").hidden = $("#gsbg").value !== "color";
   gsShowChoose();
 }
@@ -1390,7 +1402,7 @@ function stopFxLive(){ if (fxPlayer) { try { fxPlayer.stop(); } catch (e) {} fxP
 function openEffects(){
   showSheet(`<h2>Effects</h2>
     <div class="fxlive"><video id="pv2" autoplay playsinline muted></video><div class="msg" id="pmsg2">connecting…</div></div>
-    <div class="hint">On the stream only, never on recordings. Tap an effect to choose it and see its settings; use Turn on / Turn off in its card.</div>
+    <div class="hint">On the stream only, never on recordings. Tap an effect to choose it and see its settings; use Turn on / Turn off in its card. Green screen is separate, below: it works together with one effect.</div>
     <div class="row" style="margin-top:10px"><button class="btn" id="fadebtn" hidden title="Cuts crossfade from the camera you leave over about a second (stream only)">Fade cuts</button>
       <button class="btn" id="logobtn" hidden title="This band's logo (or its name) in the bottom-left corner, over live cameras only. Never over the backdrop, the green screen or a screen share.">Logo and band name</button></div>
     <div id="fxslot"></div>

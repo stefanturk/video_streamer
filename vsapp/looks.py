@@ -314,7 +314,7 @@ class LookFeed:
                         m = self.mask_fn(pic)
                         if m is None:
                             self.no_people += 1
-                        phase, level = self.beat()
+                        phase, level = self.beat() if p.get("bounce", True) else (0.18, 0.6)      # Beat Bounce off: a calm steady glow, no beat to follow
                         now = time.monotonic()
                         layer = self.look.render(m, phase, level, float(p.get("strength", 0.7)), now - last, float(p.get("amount", 0.5)), pic).tobytes()
                         last = now

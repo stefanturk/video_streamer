@@ -476,6 +476,7 @@ class Engine:
         self.filter_sig: tuple = ()                   # the armed filter's settings that are baked into its graph (a change builds a new stage)
         self.filter_armed: Optional[str] = None       # the filter whose branch is in the stage's graph (nothing is computed for the others); None: no filter in the stage
         self.look_beat = lambda: (None, 0.0)           # () -> (the music's beat position 0..1 or None, how loud 0..1): the app sets it once the beat detector runs (the looks glow on the beat)
+        self._beat_mode = False                       # the last choice was made while the app listens for the beat
         self.beat_filter: Optional[str] = None        # the pulsing filter waiting for the music's beat (chosen, but pulsing only when `pulse_filter` says); None: pulses are by tap
         self._f_on_id: Optional[str] = None           # the filter that is on now (a pulse that has run its course is no longer on)
         self.filter_want: tuple = (None, {})          # the latest filter asked for and its settings: a rebuilt stage starts with it
@@ -521,10 +522,11 @@ class Engine:
     def pulse_filter(self, seconds: float):
         """A beat of the music: the pulsing filter chosen "on the beat" pulses once, `seconds` long. Nothing else is touched."""
         with self._stage_lock:
-            if self.beat_filter is None or self.beat_filter != self._f_on_id:
+            fid = self._f_on_id
+            if fid is None or not (self.beat_filter == fid or self.swell_on()):
                 return
             for st in self._stages():
-                if st.filters_size and getattr(st, "filter", None) == self.beat_filter:
+                if st.filters_size and getattr(st, "filter", None) == fid:
                     st.pulse(seconds)
 
     def set_filter(self, fid: Optional[str], p: Optional[dict] = None, beat: bool = False):
@@ -535,6 +537,7 @@ class Engine:
         from .filters import BY_ID, graph_sig
         p = p or {}
         with self._stage_lock:
+            self._beat_mode = bool(beat)
             beat = bool(beat) and fid is not None and BY_ID[fid]["kind"] == "curve" and not p.get("hold")
             if fid is not None and self._f_on_id == fid and (BY_ID[fid]["kind"] == "steady" or p.get("hold") or (beat and self.beat_filter == fid)):
                 fid = None
@@ -565,6 +568,9 @@ class Engine:
         with self._stage_lock:
             if self._f_on_id == fid:
                 self.filter_want = (fid, p)
+                from .filters import BY_ID
+                if self._beat_mode and BY_ID[fid]["kind"] == "curve":
+                    self.beat_filter = None if p.get("hold") else fid      # Beat Bounce turned off / on while it is on
                 sig = graph_sig(fid, p)
                 if self.filter_armed == fid and self.filter_sig != sig:
                     self.filter_sig = sig
@@ -584,9 +590,14 @@ class Engine:
         return self._f_on_id
 
     def look_on(self) -> bool:
-        """A look (Soft glow, Sparks) is the effect that is on: it wants the music's beat, as a pulsing effect does."""
+        """A look (Soft, Sparks...) is the effect that is on with Beat Bounce: it wants the music's beat, as a pulsing effect does."""
         from .filters import LOOK_IDS
-        return self._f_on_id in LOOK_IDS
+        return self._f_on_id in LOOK_IDS and bool((self.filter_want[1] or {}).get("bounce", True))
+
+    def swell_on(self) -> bool:
+        """Cartoon or Wash is on with Beat Bounce: it swells on the beat."""
+        from .filters import SWELL_IDS
+        return self._f_on_id in SWELL_IDS and bool((self.filter_want[1] or {}).get("bounce", True))
 
     def _gs_build(self) -> Optional[dict]:
         """What the stage's graph needs of the green screen (its background kind is built in: changing it restarts the stage), or None before it has been used."""

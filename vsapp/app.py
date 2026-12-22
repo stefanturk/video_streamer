@@ -5034,7 +5034,8 @@ class App:
 
     def beat_wanted(self) -> bool:
         """An effect that follows the music is on: a pulsing one waiting for its beat, or a look (Soft glow, Sparks)."""
-        return getattr(self.engine, "beat_filter", None) is not None or bool(getattr(self.engine, "look_on", lambda: False)())
+        return (getattr(self.engine, "beat_filter", None) is not None or bool(getattr(self.engine, "look_on", lambda: False)())
+                or bool(getattr(self.engine, "swell_on", lambda: False)()))
 
     def _beat_input_sync(self):
         """Called every tick. While an effect that follows the music is on and no lights sound is arriving, listen to what this Mac plays (the app's Computer output helper), and
@@ -5086,6 +5087,8 @@ class App:
         with self.lock:
             cur = self._filter_params(fid)
             new = {k: body[k] for k in filters_mod.option_keys(fid) if k in body}
+            if "hold" in new and "bounce" not in new and filters_mod.BY_ID[fid]["kind"] == "curve":
+                new["bounce"] = not new["hold"]               # the old "Always on" is Beat Bounce turned round
             p = filters_mod.params(fid, {**cur, **new})
             saved = dict(self.s.get("filters") or {})
             saved[fid] = p

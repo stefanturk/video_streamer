@@ -784,37 +784,37 @@ const row = {dataset: {}, hidden: false, innerHTML: ""};
 const $ = sel => sel === "#looks" ? row : (row.innerHTML.includes('id="' + sel.slice(1) + '"') ? {value: "", checked: false} : null);
 const esc = s => String(s), document = {activeElement: null};
 let S = {}, fsel = null;
-const items = [{id: "neon", name: "Neon edges", kind: "steady", strength: 0.8, hold: true, strength_lo: "Faint", strength_hi: "Vivid"},
-               {id: "melt", name: "Melt", kind: "curve", strength: 1, hold: false, seconds: 9, strength_lo: "Subtle", strength_hi: "Full",
+const items = [{id: "neon", name: "Neon edges", kind: "steady", strength: 0.8, hold: true, bounce: true, strength_lo: "Faint", strength_hi: "Vivid"},
+               {id: "melt", name: "Melt", kind: "curve", strength: 1, hold: false, bounce: true, seconds: 9, strength_lo: "Subtle", strength_hi: "Full",
                 options: [{key: "drip", label: "Drip speed", kind: "num", min: 0.001, max: 0.012, step: 0.001, value: 0.004, lo: "Slow", hi: "Fast"}, {key: "c1", label: "Colour 1", kind: "color", value: "#FF0000"}]},
-               {id: "wash", name: "Colour wash", kind: "steady", strength: 0.5, hold: true}];
+               {id: "wash", name: "Colour wash", kind: "steady", strength: 0.5, hold: true, bounce: true}];
 const run = (on, sel) => { S = {filters: {available: true, on, curve_s: 9, items}}; fsel = sel; new Function("S", "$", "esc", "document", m[0] + "; renderFilters(); return 0;")(S, $, esc, document); };
 const eq = (a, b) => { if (a !== b) throw new Error(a + " != " + b); };
 S = {filters: {available: false}}; new Function("S", "$", "esc", "document", m[0] + "; renderFilters();")(S, $, esc, document); eq(row.hidden, true);   // not the Mac app
 row.dataset = {}; run(null, "neon");
 eq(row.hidden, false); eq(row.innerHTML.includes(">Neon edges<"), true); eq(row.innerHTML.includes(">Colour wash<"), true); eq(row.innerHTML.includes("Artsy"), false); eq(row.innerHTML.includes(">Looks<"), false);
-eq(row.innerHTML.includes('id="fstr"'), true); eq(row.innerHTML.includes('id="fhold"'), false); eq(row.innerHTML.includes('id="fcol"'), false);   // steady: a slider only
+eq(row.innerHTML.includes('id="fstr"'), true); eq(row.innerHTML.includes('id="fbounce"'), true); eq(row.innerHTML.includes('id="fcol"'), false);   // every effect has Beat Bounce, the steady ones too
 eq(row.innerHTML.includes("<small>Faint</small>"), true); eq(row.innerHTML.includes("<small>Vivid</small>"), true);                           // the words at the two ends of the Strength slider
-row.dataset = {}; run(null, "melt"); eq(row.innerHTML.includes('id="fhold"'), true); eq(row.innerHTML.includes('id="fcol"'), false);                  // a pulse can be Always on
+row.dataset = {}; run(null, "melt"); eq(row.innerHTML.includes('id="fbounce"'), true); eq(row.innerHTML.includes('id="fcol"'), false);
 row.dataset = {}; run(null, "melt"); eq(row.innerHTML.includes('data-opt="drip"'), true); eq(row.innerHTML.includes('type="color" data-opt="c1"'), true); eq(row.innerHTML.includes("Drip speed"), true);
 eq(row.innerHTML.includes("<small>Slow</small>"), true); eq(row.innerHTML.includes("<small>Fast</small>"), true);                              // ... and of each tuning slider
 eq((row.innerHTML.match(/<input type="range"/g) || []).length, 2);                                                                              // Strength and Drip speed: each one a row of its own
 eq((row.innerHTML.match(/class="rng"[^>]*>[^<]*<small>[^<]*<\/small><input type="range"[^>]*><small>[^<]*<\/small><\/span>/g) || []).length, 2);
-// "Always on" is at the top, above every slider (2026-12-21: it sat between Strength and the tuning sliders); the colours share ONE line, after the sliders
-row.dataset = {}; run(null, "melt"); eq(row.innerHTML.indexOf('id="fhold"') < row.innerHTML.indexOf('id="fstr"'), true); eq(row.innerHTML.indexOf('id="fhold"') < row.innerHTML.indexOf('data-opt="drip"'), true);
+// Beat Bounce (2026-12-21, was "Always on") is at the top, above every slider, with the note about the beat on the same row; the colours share ONE line, after the sliders
+row.dataset = {}; run(null, "melt"); eq(row.innerHTML.indexOf('id="fbounce"') < row.innerHTML.indexOf('id="fstr"'), true); eq(row.innerHTML.indexOf('id="fbounce"') < row.innerHTML.indexOf('data-opt="drip"'), true);
+eq(row.innerHTML.indexOf('id="fbounce"') < row.innerHTML.indexOf('id="fbeat"'), true); eq(row.innerHTML.indexOf('id="fbeat"') < row.innerHTML.indexOf('id="fstr"'), true);   // the note sits right of the checkbox, above the sliders
+eq((row.innerHTML.match(/<div class="fbtns">[\s\S]*?<\/div>/) || [""])[0].split("<button").length - 1, 3, "the effect buttons share one line");
 items.push({id: "four", name: "Four colours", kind: "steady", strength: 0.5, options: [{key: "speed", label: "Speed", kind: "num", min: 0, max: 1, step: 0.1, value: 0.5, lo: "Slow", hi: "Fast"}].concat([1, 2, 3, 4].map(n => ({key: "c" + n, label: "Colour " + n, kind: "color", value: "#FF0000"})))});
 row.dataset = {}; run(null, "four");
 eq((row.innerHTML.match(/class="rng crow"/g) || []).length, 1); eq((row.innerHTML.match(/type="color" data-opt="c\d"/g) || []).length, 4); eq(row.innerHTML.includes(">Colours<"), true);
 eq(row.innerHTML.indexOf('data-opt="speed"') < row.innerHTML.indexOf('class="rng crow"'), true); eq(row.innerHTML.includes("Colour 1 <input"), false);
 items.pop();
 row.dataset = {}; run(null, "neon"); eq(row.innerHTML.includes("data-opt"), false);                                                                   // no options: none shown
-// Green screen is one of the effects: a button in the row, its own settings (not the Strength slider) only while it is the selected one
+// Green screen is NOT in the row any more: it has its own section below, with its own switch
 const withGs = (sel, on) => { S = {filters: {available: true, on: null, curve_s: 9, items}, greenscreen: {available: true, on}}; fsel = sel; row.dataset = {};
   new Function("S", "$", "esc", "document", m[0] + "; renderFilters(); return 0;")(S, $, esc, document); };
-withGs("neon", false); eq(row.innerHTML.includes('data-id="greenscreen"'), true); eq(row.innerHTML.includes('id="fstr"'), true); eq(row.innerHTML.includes("Green screen</button>"), true);
-withGs("greenscreen", true); eq(row.innerHTML.includes('data-id="greenscreen" class="on sel"'), true); eq(row.innerHTML.includes('id="fstr"'), false); eq(row.innerHTML.includes("data-opt"), false);
-S = {filters: {available: true, on: null, curve_s: 9, items}, greenscreen: {available: false}}; fsel = "greenscreen"; row.dataset = {};          // not offered: falls back to a real filter
-new Function("S", "$", "esc", "document", m[0] + "; renderFilters(); return 0;")(S, $, esc, document); eq(row.innerHTML.includes('data-id="greenscreen"'), false);
+withGs("neon", false); eq(row.innerHTML.includes('data-id="greenscreen"'), false); eq(row.innerHTML.includes('id="fstr"'), true); eq(row.innerHTML.includes("Green screen"), false);
+withGs("neon", true); eq(row.innerHTML.includes('id="fstr"'), true, "the effect keeps its settings while green screen is on");
 """
         r = subprocess.run(["node", "-e", js, PAGE], capture_output=True, text=True, timeout=30)
         self.assertEqual(0, r.returncode, r.stderr)
@@ -852,15 +852,15 @@ class PulseOnTheBeatPageTests(unittest.TestCase):
     def test_the_effects_row_has_its_sliders_back_and_says_when_the_beat_is_found(self):
         with open(PAGE, encoding="utf-8") as f:
             src = f.read()
-        for back in ('id="fstr"', 'id="fhold"', "data-opt"):
-            self.assertIn(back, src, back)                                             # 2026-12-21: Strength, Always on and the tuning sliders are back
+        for back in ('id="fstr"', 'id="fbounce"', "data-opt"):
+            self.assertIn(back, src, back)                                             # 2026-12-21: Strength, Beat Bounce and the tuning sliders
         for gone in ('id="fevery"', "/api/filter/every"):
             self.assertNotIn(gone, src, gone)                                          # one pulse length: every 4th beat
         self.assertNotIn('id="fcol"', src)                                             # Border's colour went with Border
         self.assertIn("waiting for the beat", src)                                    # no lock: nothing pulses, and it says why
         self.assertIn("no sound to follow: ", src)
-        self.assertIn("(x.kind === \"curve\" && !x.hold || x.look) && L.beat", src)     # only the pulsing filters and the looks, and only where the beat is available
-        self.assertIn("glowing on the beat", src); self.assertIn("no beat found yet: glowing gently", src)       # the looks do not wait for a beat: they glow gently without one
+        for say in ("bouncing on the beat", "just on", "no beat found yet: glowing gently", "no beat found yet: holding steady"):
+            self.assertIn(say, src, say)                                               # the looks and Cartoon / Wash do not wait for a beat: they glow gently / hold steady without one
 
 
 class EffectsClickingMakesSenseTests(unittest.TestCase):
@@ -868,12 +868,12 @@ class EffectsClickingMakesSenseTests(unittest.TestCase):
     JS = r"""
 const src = require("fs").readFileSync(process.argv[1], "utf8");
 const pick = n => { const m = src.match(new RegExp("(?:async )?function " + n + "\\([\\s\\S]*?\n\\}\n")); if (!m) throw new Error(n + " not found"); return m[0]; };
-const code = (src.match(/const sld = [^\n]*\n/)[0]) + ["renderFilters", "fxSwitch", "fxChoose"].map(pick).join("\n") + "\nconst fxIsOn = id => id === 'greenscreen' ? !!(S.greenscreen || {}).on : (S.filters || {}).on === id;";
-const items = [{id: "neon", name: "Neon edges", kind: "steady", strength: 0.8, hold: true},
-  {id: "warp", name: "Warp", kind: "curve", strength: 1, hold: false, seconds: 9, options: [{key: "size", label: "Size", kind: "num", min: 0, max: 1, step: 0.01, value: 0.5}]},
-  {id: "cycle", name: "Colour wash", kind: "steady", strength: 0.5, hold: true},
-  {id: "softglow", name: "Soft glow", kind: "steady", look: true, strength: 0.7, hold: true},
-  {id: "sparks", name: "Sparks", kind: "steady", look: true, strength: 0.7, hold: true, options: [{key: "amount", label: "How many sparks", kind: "num", min: 0, max: 1, step: 0.05, value: 0.5, lo: "Few", hi: "Lots"}]}];
+const code = (src.match(/const sld = [^\n]*\n/)[0]) + ["renderFilters", "fxSwitch", "fxChoose"].map(pick).join("\n") + "\nconst fxIsOn = id => (S.filters || {}).on === id;";
+const items = [{id: "neon", name: "Neon edges", kind: "steady", strength: 0.8, hold: true, bounce: true},
+  {id: "warp", name: "Warp", kind: "curve", strength: 1, hold: false, bounce: true, seconds: 9, options: [{key: "size", label: "Size", kind: "num", min: 0, max: 1, step: 0.01, value: 0.5}]},
+  {id: "cycle", name: "Colour wash", kind: "steady", strength: 0.5, hold: true, bounce: true},
+  {id: "softglow", name: "Soft glow", kind: "steady", look: true, strength: 0.7, hold: true, bounce: true},
+  {id: "sparks", name: "Sparks", kind: "steady", look: true, strength: 0.7, hold: true, bounce: true, options: [{key: "amount", label: "How many sparks", kind: "num", min: 0, max: 1, step: 0.05, value: 0.5, lo: "Few", hi: "Lots"}]}];
 const row = {dataset: {}, hidden: false, innerHTML: "", querySelector: () => null};
 const calls = [];
 // a stand-in server: the same on/off rules as the app (tap an effect that is on = off; id null = all off)
@@ -895,12 +895,12 @@ const word = () => (row.innerHTML.match(/class="fword">(ON|OFF)</) || [])[1];
 const sw = () => (row.innerHTML.match(/data-act="toggle"[^>]*>([^<]*)</) || [])[1];
 const hasSliders = () => row.innerHTML.includes('id="fstr"');
 const check = (id, label) => {            // the screen must match the server, whatever was clicked
-  const on = id === "greenscreen" ? world.S.greenscreen.on : world.S.filters.on === id;
+  const on = world.S.filters.on === id;
   eq(word(), on ? "ON" : "OFF", label + " word");
   eq(sw(), on ? "Turn off" : "Turn on", label + " switch");
   eq(onBtn(id), on, label + " button lit");
-  if (id !== "greenscreen") eq(hasSliders(), true, label + " sliders always shown");
-  eq(row.innerHTML.includes('id="fstr"'), id !== "greenscreen", label + " strength only for filters");
+  eq(hasSliders(), true, label + " sliders always shown");
+  eq(row.innerHTML.includes('id="fbounce"'), true, label + " has Beat Bounce");
 };
 const click = async (id) => { row.dataset = {}; scope.fxChoose(id); await Promise.resolve(); show(); };
 const flip = async () => { scope.fxSwitch(); await Promise.resolve(); row.dataset = {}; show(); };
@@ -918,22 +918,19 @@ const flip = async () => { scope.fxSwitch(); await Promise.resolve(); row.datase
   await click("cycle"); await flip(); check("cycle", "wash off");           // off, then go elsewhere and come back
   await click("warp"); await click("cycle"); check("cycle", "back to Colour wash (off)");
   eq(world.S.filters.on, "cycle", "choosing an off effect turns it on");
-  await click("greenscreen"); check("greenscreen", "green screen on");
-  await click("greenscreen"); check("greenscreen", "tap green screen again keeps it on");
-  await flip(); check("greenscreen", "green screen off");
-  await click("warp"); await click("greenscreen"); await click("warp");   // coming back to an effect that is on shows it ON
+  await click("warp"); await click("neon"); await click("warp");   // coming back to an effect that is on shows it ON
   check("warp", "Warp after the round trip");
   world.S.filters.on = null; show(); check("warp", "the server turned it off by itself (a pulse ended)");
-  world.S.filters.items.find(i => i.id === "warp").hold = true; show(); eq(row.innerHTML.includes('id="fbeat"'), false, "no beat line when held");
+  world.S.filters.items.find(i => i.id === "warp").bounce = false; row.dataset = {}; show(); eq(row.innerHTML.includes('id="fbounce"'), true, "Beat Bounce stays, unticked, when the effect is just on");
   // the looks (Soft glow, Sparks) behave like every other effect, and follow the beat where there is one
   await click("softglow"); check("softglow", "first tap on Soft glow");
-  eq(row.innerHTML.includes('id="fbeat"'), false, "no beat line where the beat is not available");
+  eq(row.innerHTML.includes('id="fbeat"'), true, "the note is always on the Beat Bounce row");
   world.S.filters.beat = {locked: true, bpm: 120}; row.dataset = {}; show();
   eq(row.innerHTML.includes('id="fbeat"'), true, "a look says whether it has the beat");
   await click("sparks"); check("sparks", "tap Sparks"); eq(onBtn("softglow"), false, "Soft glow no longer lit");
   eq(row.innerHTML.includes('data-opt="amount"'), true, "Sparks has its own slider");
-  eq(row.innerHTML.includes('id="fhold"'), false, "a look has no Always on (it is always on)");
-  await click("neon"); eq(row.innerHTML.includes('id="fbeat"'), false, "a steady effect that is not a look has no beat line");
+  eq(row.innerHTML.includes('id="fhold"'), false, "Always on is gone: it is Beat Bounce now");
+  await click("neon"); eq(row.innerHTML.includes('id="fbounce"'), true, "Cartoon has Beat Bounce too");
   await flip(); check("neon", "Turn off"); await click("sparks"); await flip(); check("sparks", "Sparks off");
   world.S.filters.beat = null;
 })().catch(e => { console.error(e.message); process.exit(1); });
@@ -1216,13 +1213,15 @@ class EffectsLiveInSettingsTests(unittest.TestCase):
         self.assertIn("function closeSheet(){ parkFx();", self.src)
 
 
-class GreenScreenIsAnEffectTests(unittest.TestCase):
-    def test_its_settings_row_shows_only_while_it_is_the_selected_effect_and_has_no_own_on_button(self):
+class GreenScreenIsItsOwnSectionTests(unittest.TestCase):
+    def test_it_has_its_own_switch_below_the_effects_and_its_settings_show_while_it_is_on(self):
         src = open(os.path.join(os.path.dirname(__file__), "..", "ui", "index.html")).read()
         gs = src.split("function renderGreenscreen")[1].split("function renderFade")[0]
-        self.assertIn('el.hidden = !G.available || fsel !== "greenscreen"', gs)
-        self.assertNotIn("gson", src)
-        self.assertIn('if (fsel === "greenscreen") gsSend({on: !fxIsOn(fsel)});', src)
+        self.assertIn("el.hidden = !G.available;", gs)                               # a section of its own, not a button in the effects row
+        self.assertIn('id="gsswitch"', gs); self.assertIn('$("#gsbody").hidden = !G.on;', gs)
+        self.assertIn("works together with the effect above", gs)
+        self.assertNotIn('data-id="greenscreen"', src)
+        self.assertNotIn('fsel === "greenscreen"', src)
 
 class GuestNoTimeLimitTests(unittest.TestCase):
     """2026-12-08: the no-time-limit switch is also in the guest's own settings sheet, in plain words."""

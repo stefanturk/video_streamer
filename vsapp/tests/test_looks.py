@@ -166,6 +166,17 @@ class FeedTests(unittest.TestCase):
         os.close(tap_w)                                                                # ffmpeg ended: so does the feed
         feed.thread.join(3); self.assertFalse(feed.thread.is_alive())
 
+    def test_with_beat_bounce_off_the_look_never_asks_the_beat_and_glows_steadily(self):
+        tap_r, tap_w, lay_r, lay_w = self._pipes()
+        asked = []
+        feed = LookFeed("softglow", tap_r, lay_w, lambda: asked.append(1) or (0.0, 1.0), lambda: {"strength": 0.7, "bounce": False}, mask_fn=lambda f: blob(), stall_s=30).start()
+        for _ in range(looks.LOOK_PRIME):
+            self._read_layer(lay_r)
+        for _ in range(3):
+            os.write(tap_w, bytes(looks.TAP_BYTES)); self._read_layer(lay_r)
+        self.assertEqual([], asked)                                                    # Beat Bounce off: the beat is not looked at, the glow stays calm
+        os.close(tap_w); feed.thread.join(3)
+
     def test_while_the_look_is_off_it_sends_blank_layers_and_spends_nothing_on_finding_people(self):
         tap_r, tap_w, lay_r, lay_w = self._pipes()
         called = []

@@ -4,8 +4,8 @@ A filter is a branch of the same ffmpeg that carries the corner logo (overlay.Lo
 stage beside the running one when the choice changes, so the picture never stops), with its filters switched off (timeline `enable=0`) until told: switching on and off,
 and every slider, are typed commands, so nothing restarts for them. One filter is on at a time. Green screen is a filter of another kind and has its own row.
 
-Every filter has the same settings (all saved in settings.json under "filters", one entry per filter): `strength` (the slider, 0..1: how much of the effect shows), `hold` ("Always on":
-stays at that strength until turned off; only the pulsing filters can be pulses) and its tuning options (TUNING: pulse length, speeds, colours...). Every slider has a left and a right
+Every filter has the same settings (all saved in settings.json under "filters", one entry per filter): `strength` (the slider, 0..1: how much of the effect shows), `bounce` ("Beat Bounce",
+on unless turned off: the effect follows the music's beat; off: it is just on at its strength) and `hold` (derived: the pulsing filters hold when bounce is off, the steady ones always) and its tuning options (TUNING: pulse length, speeds, colours...). Every slider has a left and a right
 word (`strength_lo`/`strength_hi`, and `lo`/`hi` on each option) and sits on a row of its own on the page; an effect has at most three.
 An option is either live (a typed command, nothing restarts) or baked into the graph (`graph=True`: changing it builds a new stage beside the running one).
 2026-12-21: Border and Echo trails were removed; Neon, Warp, RGB split and Melt were remade (see each graph below).
@@ -30,6 +30,9 @@ from typing import Dict, List, Optional, Tuple
 
 CURVE_S = 9.0                      # a curve filter builds and settles back over this many seconds
 STEP_S = 0.1                       # how often a crossfade's opacity is stepped
+SWELL_IDS = ("neon", "cycle")      # the steady effects that swell on the beat with Beat Bounce (the looks follow the beat by themselves; the curve ones pulse)
+SWELL_FLOOR = 0.35                 # between beats they settle to this share of their strength
+SWELL_IDLE_S = 6.0                 # no beat for this long and they sit at their full strength again
 MAX_OPACITY = 0.999                # ffmpeg ignores an all_opacity of exactly 1 once it has been lower
 SIZES = {"1080p": (1920, 1080), "720p": (1280, 720)}
 
@@ -43,18 +46,18 @@ def bump(x: float, d: float = CURVE_S) -> float:
 
 # id, name, kind, the filter instances switched on with it (in order), the blend that shows it (None: the gates alone), its starting strength, and the words at the ends of its Strength slider
 FILTERS = [
-    {"id": "neon", "name": "Neon edges", "kind": "steady", "gates": ["eq@neon_d", "edgedetect@neon", "colorchannelmixer@neon_g"], "show": "blend@neon", "strength": 0.9, "lo": "Faint", "hi": "Vivid"},
-    {"id": "cycle", "name": "Colour wash", "kind": "steady", "gates": [], "show": "blend@wash", "strength": 0.6, "lo": "Subtle", "hi": "Strong"},
+    {"id": "neon", "name": "Cartoon", "kind": "steady", "gates": ["eq@neon_d", "edgedetect@neon", "colorchannelmixer@neon_g"], "show": "blend@neon", "strength": 0.9, "lo": "Faint", "hi": "Vivid"},
+    {"id": "cycle", "name": "Wash", "kind": "steady", "gates": [], "show": "blend@wash", "strength": 0.6, "lo": "Subtle", "hi": "Strong"},
     {"id": "warp", "name": "Warp", "kind": "curve", "gates": ["lenscorrection@warp"], "show": None, "strength": 0.7, "lo": "Small", "hi": "Huge"},
-    {"id": "rgb", "name": "RGB split", "kind": "curve", "gates": ["overlay@rgb_r", "overlay@rgb_b"], "show": "blend@rgb_x", "strength": 1.0, "lo": "Subtle", "hi": "Strong"},
+    {"id": "rgb", "name": "RGB", "kind": "curve", "gates": ["overlay@rgb_r", "overlay@rgb_b"], "show": "blend@rgb_x", "strength": 1.0, "lo": "Subtle", "hi": "Strong"},
     {"id": "melt", "name": "Melt", "kind": "curve", "gates": [], "show": "blend@melt_x", "strength": 0.85, "lo": "Subtle", "hi": "Full"},
     # the looks that glow around the people (2026-12-21; vsapp/looks.py): steady while selected, their light comes from a second input the stage's feeder thread fills
-    {"id": "classic", "name": "Classic glow", "kind": "steady", "look": True, "gates": ["blend@lk_add"], "show": None, "strength": 0.7, "lo": "Faint", "hi": "Bright"},
-    {"id": "softglow", "name": "Soft glow", "kind": "steady", "look": True, "gates": ["blend@lk_add"], "show": None, "strength": 0.7, "lo": "Faint", "hi": "Bright"},
+    {"id": "classic", "name": "Glow", "kind": "steady", "look": True, "gates": ["blend@lk_add"], "show": None, "strength": 0.7, "lo": "Faint", "hi": "Bright"},
+    {"id": "softglow", "name": "Soft", "kind": "steady", "look": True, "gates": ["blend@lk_add"], "show": None, "strength": 0.7, "lo": "Faint", "hi": "Bright"},
     {"id": "ripple", "name": "Ripple", "kind": "steady", "look": True, "gates": ["blend@lk_add"], "show": None, "strength": 0.7, "lo": "Faint", "hi": "Bright"},
-    {"id": "ring", "name": "Neon ring", "kind": "steady", "look": True, "gates": ["blend@lk_add"], "show": None, "strength": 0.7, "lo": "Faint", "hi": "Bright"},
-    {"id": "aura", "name": "Aura trails", "kind": "steady", "look": True, "gates": ["blend@lk_add"], "show": None, "strength": 0.7, "lo": "Faint", "hi": "Bright"},
-    {"id": "bloom", "name": "Bloom flash", "kind": "steady", "look": True, "gates": ["blend@lk_add"], "show": None, "strength": 0.7, "lo": "Faint", "hi": "Bright"},
+    {"id": "ring", "name": "Ring", "kind": "steady", "look": True, "gates": ["blend@lk_add"], "show": None, "strength": 0.7, "lo": "Faint", "hi": "Bright"},
+    {"id": "aura", "name": "Aura", "kind": "steady", "look": True, "gates": ["blend@lk_add"], "show": None, "strength": 0.7, "lo": "Faint", "hi": "Bright"},
+    {"id": "bloom", "name": "Bloom", "kind": "steady", "look": True, "gates": ["blend@lk_add"], "show": None, "strength": 0.7, "lo": "Faint", "hi": "Bright"},
     {"id": "sparks", "name": "Sparks", "kind": "steady", "look": True, "gates": ["blend@lk_add"], "show": None, "strength": 0.7, "lo": "Faint", "hi": "Bright"},
 ]
 LOOK_IDS = tuple(l["id"] for l in FILTERS if l.get("look"))
@@ -89,6 +92,11 @@ for _f in FILTERS:                 # every pulse can be made longer or shorter
         TUNING[_f["id"]].append(_o("seconds", "Pulse length (s)", CURVE_S, 3.0, 30.0, 0.5, lo_word="Short", hi_word="Long"))
 
 
+def swell(x: float, d: float) -> float:
+    """The level (SWELL_FLOOR..1) of a swelling steady effect `x` seconds after a beat pulse that lasts `d` seconds."""
+    return SWELL_FLOOR + (1.0 - SWELL_FLOOR) * bump(x, d)
+
+
 def clean_color(v, default: str = "#FF2D95") -> str:
     m = HEX.match(str(v or "").strip())
     return "#" + m.group(1).upper() if m else default
@@ -115,7 +123,14 @@ def params(fid: str, saved: Optional[dict] = None) -> dict:
         st = float(s.get("strength", l["strength"]))
     except (TypeError, ValueError):
         st = l["strength"]
-    out = {"strength": round(min(1.0, max(0.0, st)), 3), "hold": True if l["kind"] == "steady" else bool(s.get("hold", False))}
+    # Beat Bounce (2026-12-21): on = the effect follows the beat, off = it is just on at its strength. A curve effect used to have "Always on" (hold): bounce is its opposite.
+    if "bounce" in s:
+        bounce = bool(s["bounce"])
+    elif l["kind"] == "curve" and "hold" in s:
+        bounce = not bool(s["hold"])
+    else:
+        bounce = True
+    out = {"strength": round(min(1.0, max(0.0, st)), 3), "bounce": bounce, "hold": True if l["kind"] == "steady" else not bounce}
     for o in TUNING.get(fid, []):
         v = s.get(o["key"], o["default"])
         if fid == "neon" and o["key"] == "dim":
@@ -129,7 +144,7 @@ def params(fid: str, saved: Optional[dict] = None) -> dict:
 
 def option_keys(fid: str) -> List[str]:
     """Every settings key a filter accepts."""
-    return ["strength", "hold"] + [o["key"] for o in TUNING.get(fid, [])]
+    return ["strength", "bounce", "hold"] + [o["key"] for o in TUNING.get(fid, [])]
 
 
 def graph_sig(fid: Optional[str], p: Optional[dict] = None) -> tuple:
@@ -319,6 +334,12 @@ def param_commands(fid: str, p: dict, pic_t0: float = 0.0) -> List[bytes]:
     if l["show"] and p["hold"]:
         return [_line(l["show"], "all_opacity", _opacity(p["strength"], 1.0))]
     return []
+
+
+def swell_commands(fid: str, p: dict, level: float) -> List[bytes]:
+    """A swelling steady effect (Cartoon, Wash) at `level` (SWELL_FLOOR..1) of its strength: its settings again with the strength scaled."""
+    p = params(fid, p)
+    return param_commands(fid, {**p, "strength": p["strength"] * level})
 
 
 def on_commands(fid: str, p: Optional[dict] = None, pic_t0: float = 0.0) -> List[bytes]:

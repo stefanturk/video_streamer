@@ -153,6 +153,8 @@ class LogoStage:   # also the home of the filters (vsapp/filters.py): the stage'
         self.filter: Optional[str] = None                # the filter chosen (a finished pulse stays chosen, but is off)
         self.filter_params: dict = {}                  # its settings (filters.params)
         self.filter_on = False                           # its filters are switched on in ffmpeg
+        self._swell_t0: Optional[float] = None           # when the last beat pulse reached a swelling steady effect (Cartoon, Wash with Beat Bounce); None: none yet
+        self._swell_sent: Optional[float] = None         # the level last typed in for it
         self._pulse_s: Optional[float] = None            # the length of the pulse now (a beat pulse is as long as the beat says; None: the filter's own setting)
         self._filter_t0 = 0.0                            # monotonic time its pulse began
         self._last_pts: Optional[int] = None
@@ -529,9 +531,12 @@ class LogoStage:   # also the home of the filters (vsapp/filters.py): the stage'
 
     def pulse(self, seconds: float):
         """Begin one pulse of the chosen filter now, `seconds` long (a pulse on the music's beat). Nothing happens when no pulsing filter is chosen or it is "Always on"."""
-        from .filters import BY_ID
+        from .filters import BY_ID, SWELL_IDS
         with self._lock:
             l = self.filter
+            if l in SWELL_IDS and self.filter_on and self.filter_params.get("bounce", True):
+                self._pulse_s, self._swell_t0 = float(seconds), time.monotonic()      # a steady effect with Beat Bounce swells on the beat (see _curve_loop)
+                return
             if not l or BY_ID[l]["kind"] != "curve" or self.filter_params.get("hold"):
                 return
             self._pulse_s, self._filter_t0, self.filter_on = float(seconds), time.monotonic(), True
@@ -551,7 +556,7 @@ class LogoStage:   # also the home of the filters (vsapp/filters.py): the stage'
             if prev is not None and was_on and prev != fid:
                 self._send_filter_off(prev)
             self.filter, self._filter_t0, self.filter_on = fid, time.monotonic(), fid is not None and not idle
-            self._pulse_s = None
+            self._pulse_s, self._swell_t0, self._swell_sent = None, None, None
             self.filter_params = (p or params(fid)) if fid is not None else {}
             if fid is not None and not idle:
                 self._send_filter_on()
@@ -565,12 +570,32 @@ class LogoStage:   # also the home of the filters (vsapp/filters.py): the stage'
                 return
             was_hold = bool(self.filter_params.get("hold"))
             self.filter_params = p
+            self._swell_sent = None
+            if not p.get("bounce", True):
+                self._swell_t0 = None
             if not self.filter_on:
+                if p.get("hold") and BY_ID[fid]["kind"] == "curve":      # Beat Bounce turned off while it waited for a beat: it is just on now
+                    self.filter_on, self._filter_t0 = True, time.monotonic()
+                    self._send_filter_on()
                 return
             if was_hold and not p.get("hold") and BY_ID[fid]["kind"] == "curve":
                 self._filter_t0 = time.monotonic()
             elapsed = time.monotonic() - self._filter_t0
             for c in param_commands(fid, self._pulse_params(), self.pic_now() - elapsed):
+                self.cmds.put(c)
+
+    def _swell_step(self):
+        """Beat Bounce on a steady effect (Cartoon, Wash): its strength swells on each beat pulse and sits at full when the beat is lost. Called with the lock held, ten times a second;
+        types the new level in only when it has moved (and only when no other command is waiting)."""
+        from .filters import SWELL_IDLE_S, SWELL_IDS, swell, swell_commands
+        l = self.filter
+        if l not in SWELL_IDS or not self.filter_on or not self.filter_params.get("bounce", True) or self._swell_t0 is None or not self.cmds.empty():
+            return
+        x = time.monotonic() - self._swell_t0
+        lvl = swell(x, self._pulse_s or 1.0) if x <= SWELL_IDLE_S else 1.0
+        if self._swell_sent is None or abs(lvl - self._swell_sent) >= 0.02:
+            self._swell_sent = lvl
+            for c in swell_commands(l, self.filter_params, lvl):
                 self.cmds.put(c)
 
     def _curve_loop(self):
@@ -588,6 +613,7 @@ class LogoStage:   # also the home of the filters (vsapp/filters.py): the stage'
                     self.cmds.put(("cblend@fade -1 all_opacity %.3f\n" % min(0.999, max(0.0, x / self._fade_secs))).encode())
             with self._lock:
                 l = self.filter
+                self._swell_step()
                 if not l or not self.filter_on or BY_ID[l]["kind"] != "curve":
                     continue
                 hold = bool(self.filter_params.get("hold"))

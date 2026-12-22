@@ -45,15 +45,17 @@ def encoder_args(encoder: str, rate: str = "8M") -> List[str]:
 
 def logo_cmd(ffmpeg: str, video_fd: int, logo: Optional[str], width: int = LOGO_WIDTH["1080p"], encoder: Optional[str] = None,
              rate: str = "8M", filters_size: Optional[tuple] = None, gs: Optional[dict] = None, aux_fd: Optional[int] = None,
-             fade: bool = False, filter_only: Optional[str] = None, filter_saved: Optional[dict] = None) -> List[str]:
+             fade: bool = False, filter_only: Optional[str] = None, filter_saved: Optional[dict] = None, look_fds: Optional[tuple] = None) -> List[str]:
     """ffmpeg argv: the program TS from fd `video_fd`, then (in this order) green screen (`gs`: {"bg": "aux"|"0xRRGGBB", "key", "similarity", "blend"}; "aux" is a second
     TS on fd `aux_fd`), the filter (if `filters_size` is given: only `filter_only`'s branch, off until told) and the logo (if there is one: disabled until told), the TS back out on stdout.
     No `-fflags nobuffer`: with it the overlay stopped after the first second of picture (checked with ffmpeg 8 on the Mac).
     The logo is scaled and converted once, then repeated, so each frame costs only the blend (measured on the Pi 4: 34 fps with it
     against 39 without; looping the decoded PNG as it came cost 7 fps).
     With a filter or green screen, ffmpeg is told to look for typed commands every 0.02 s (`-stats_period`, default 0.5 s: four commands then took two seconds).
-    With a second picture input the inputs get the same time base (`-copyts`: the stage re-stamps the second to the program's, see feed_aux)."""
-    from .filters import filters_graph
+    With a second picture input the inputs get the same time base (`-copyts`: the stage re-stamps the second to the program's, see feed_aux).
+    A look (Soft glow, Sparks: `filter_only` is one and `look_fds` = (fd ffmpeg writes its small picture to, fd it reads the layer from)) adds a raw RGBA input (480x270, 15 a second:
+    the layer vsapp/looks.py's feeder makes from each small picture) and a second output, that small picture (raw RGB, one for each layer that comes back)."""
+    from .filters import LOOK_FPS, LOOK_H, LOOK_IDS, LOOK_TAP, LOOK_W, filters_graph
     from . import greenscreen as gsm
     parts, last = [], "0:v"
     inputs = ["-f", "mpegts", "-i", f"/dev/fd/{video_fd}"]
@@ -65,6 +67,11 @@ def logo_cmd(ffmpeg: str, video_fd: int, logo: Optional[str], width: int = LOGO_
         inputs += probe + ["-f", "mpegts", "-i", f"/dev/fd/{aux_fd}"]; n_in = 2
         if gs_aux and fade:
             parts.append("[1:v]split[ax_g][ax_f]")               # both want the second picture: the background and the outgoing camera
+    look_idx = None
+    if look_fds and filters_size and filter_only in LOOK_IDS:
+        look_idx = n_in
+        inputs += ["-f", "rawvideo", "-pix_fmt", "rgba", "-s", f"{LOOK_W}x{LOOK_H}", "-framerate", str(LOOK_FPS), "-i", f"/dev/fd/{look_fds[1]}"]
+        n_in += 1
     gl, fl = ("ax_g", "ax_f") if (gs_aux and fade) else ("1:v", "1:v")
     if gs:
         parts.append(gsm.gs_graph(last, "gs", gs.get("bg", "0x203040"), gs.get("key", "0x00FF00"), gs.get("similarity", 0.2), gs.get("blend", 0.1), aux_label=gl)); last = "gs"
@@ -72,7 +79,7 @@ def logo_cmd(ffmpeg: str, video_fd: int, logo: Optional[str], width: int = LOGO_
         # the new picture (first input; blend's all_opacity is ITS weight) against the outgoing camera (second input): the stage steps it from 0 (all outgoing) to 1 over ~1 s after a cut; off, the picture passes untouched
         parts.append(f"[{fl}][{last}]scale2ref=flags=bilinear[fd_x][fd_p];[fd_p][fd_x]blend@fade=all_mode=normal:all_opacity=0:enable=0[fd]"); last = "fd"
     if filters_size:
-        parts.append(filters_graph(last, "lk", filters_size, only=filter_only, saved=filter_saved)); last = "lk"
+        parts.append(filters_graph(last, "lk", filters_size, only=filter_only, saved=filter_saved, look_in=None if look_idx is None else f"{look_idx}:v")); last = "lk"
     if logo:
         m = round(width * 0.06)                       # 2026-11-25 (the owner): fully in the bottom-left corner (was 30%: 99 px in)
         parts.append(f"[{n_in}:v]scale={width}:-1:flags=lanczos,format=yuva420p,loop=loop=-1:size=1:start=0[lg];"
@@ -87,7 +94,8 @@ def logo_cmd(ffmpeg: str, video_fd: int, logo: Optional[str], width: int = LOGO_
             ["-filter_complex", graph, "-map", "[o]"] + encoder_args(encoder or default_encoder(), rate) +
             # the rate is said, not guessed: from a 32 KB probe ffmpeg often can't tell it, and the Pi's encoder then refuses to start
             # ("Failed enabling i/p port, ret -3", 2026-11-24). Not passthrough: with it the Mac's ffmpeg 8 gave out no picture.
-            ["-r", "30", "-pix_fmt", "yuv420p", "-an", "-muxdelay", "0", "-muxpreload", "0", "-flush_packets", "1", "-f", "mpegts", "pipe:1"])
+            ["-r", "30", "-pix_fmt", "yuv420p", "-an", "-muxdelay", "0", "-muxpreload", "0", "-flush_packets", "1", "-f", "mpegts", "pipe:1"] +
+            ([] if look_idx is None else ["-map", f"[{LOOK_TAP}]", "-an", "-f", "rawvideo", "-pix_fmt", "rgb24", "-fps_mode", "passthrough", "-flush_packets", "1", f"pipe:{look_fds[0]}"]))
 
 
 def enable_command(visible: bool, at: Optional[float] = None) -> bytes:
@@ -113,8 +121,12 @@ class LogoStage:   # also the home of the filters (vsapp/filters.py): the stage'
     def __init__(self, ffmpeg: str, logo: str, out: Callable[[bytes], None], width: int = LOGO_WIDTH["1080p"], encoder: Optional[str] = None,
                  window_s: float = 6.0, min_in_bytes: int = 300_000, log: Callable = lambda *a: None,
                  filters_size: Optional[tuple] = None, gs: Optional[dict] = None, black_key: Optional[Callable] = None, fade: bool = False,
-                 filter_only: Optional[str] = None, filter_saved: Optional[dict] = None):
+                 filter_only: Optional[str] = None, filter_saved: Optional[dict] = None, look_beat: Optional[Callable] = None):
         self.ffmpeg, self.logo, self.out, self.width, self.encoder = ffmpeg, logo, out, width, encoder
+        from .filters import LOOK_IDS
+        self.look_fid = filter_only if (filters_size and filter_only in LOOK_IDS) else None     # Soft glow / Sparks: the stage has a feeder thread for its light (vsapp/looks.py)
+        self.look_beat = look_beat or (lambda: (None, 0.0))   # () -> (the beat's position 0..1 or None, how loud 0..1)
+        self.look_feed = None                          # the running feeder
         self.filters_size = filters_size                   # (w, h) when a filter is in the graph (Mac), else None
         self.filter_saved = filter_saved               # that filter's settings (the ones baked into its graph)
         self.filter_only = filter_only                 # the one filter whose branch is in the graph (nothing is computed for the others)
@@ -197,8 +209,8 @@ class LogoStage:   # also the home of the filters (vsapp/filters.py): the stage'
                 return
             self.visible = on
         at = None
-        if at_pts is not None and self.aux:
-            at = (at_pts & MASK33) / 90000.0                    # -copyts: ffmpeg's time is the program's own PTS
+        if at_pts is not None and self.aux and not self.look_fid:
+            at = (at_pts & MASK33) / 90000.0                    # -copyts: ffmpeg's time is the program's own PTS (a look re-times the picture to start at 0: it uses the base like the stage without a second input)
         elif at_pts is not None and self._base is not None:
             d = (at_pts - self._base) & MASK33
             at = d / 90000.0 if d < (1 << 32) else None        # a PTS before its time 0 means "already"
@@ -282,6 +294,10 @@ class LogoStage:   # also the home of the filters (vsapp/filters.py): the stage'
         while not self.stop.is_set():
             r, w = os.pipe()
             ar = aw = None
+            tap_r = tap_w = lay_r = lay_w = None
+            if self.look_fid:
+                tap_r, tap_w = os.pipe()                # ffmpeg writes its small picture to tap_w; the feeder reads tap_r
+                lay_r, lay_w = os.pipe()                # the feeder writes the layer to lay_w; ffmpeg reads lay_r
             if self.aux:
                 ar, aw = os.pipe()
                 self._a_need, self._a_last_out, self._a_prev, self._a_cc = True, None, None, {}
@@ -298,18 +314,24 @@ class LogoStage:   # also the home of the filters (vsapp/filters.py): the stage'
                         qq.get_nowait()
                     except queue.Empty:
                         break
+            fds = (r,) + (() if ar is None else (ar,)) + (() if tap_w is None else (tap_w, lay_r))
             try:
                 self.proc = subprocess.Popen(logo_cmd(self.ffmpeg, r, self.logo, self.width, self.encoder, filters_size=self.filters_size,
-                                                       gs=self.gs, aux_fd=ar, fade=self.fade, filter_only=self.filter_only, filter_saved=self.filter_saved), stdin=subprocess.PIPE,
-                                             stdout=subprocess.PIPE, stderr=subprocess.PIPE, pass_fds=(r,) if ar is None else (r, ar))
+                                                       gs=self.gs, aux_fd=ar, fade=self.fade, filter_only=self.filter_only, filter_saved=self.filter_saved,
+                                                       look_fds=None if tap_w is None else (tap_w, lay_r)), stdin=subprocess.PIPE,
+                                             stdout=subprocess.PIPE, stderr=subprocess.PIPE, pass_fds=fds)
             except OSError:
-                for fd in (r, w, ar, aw):
+                for fd in (r, w, ar, aw, tap_r, tap_w, lay_r, lay_w):
                     if fd is not None:
                         os.close(fd)
                 time.sleep(1.0); continue
             os.close(r)
             if ar is not None:
                 os.close(ar)
+            if tap_w is not None:
+                os.close(tap_w); os.close(lay_r)             # ffmpeg has its ends; ours go to the feeder
+                from .looks import LookFeed
+                self.look_feed = LookFeed(self.look_fid, tap_r, lay_w, self.look_beat, self._look_params, log=self.log).start()
             self._base_in, self._base_out = self.frames_in.frames, self.frames_out.frames
             done = threading.Event()
             threading.Thread(target=self._errors, args=(self.proc,), daemon=True).start()
@@ -335,6 +357,8 @@ class LogoStage:   # also the home of the filters (vsapp/filters.py): the stage'
                 self.proc.wait(timeout=2)
             except subprocess.TimeoutExpired:
                 pass
+            if self.look_feed is not None:
+                self.look_feed.close()                       # (it also ends when ffmpeg's end of the pipe closes)
             if self.stop.is_set():
                 return
             self.restarts += 1
@@ -483,6 +507,11 @@ class LogoStage:   # also the home of the filters (vsapp/filters.py): the stage'
         d = (self._last_pts - self._base) & MASK33
         return d / 90000.0 if d < (1 << 32) else 0.0
 
+    def _look_params(self) -> Optional[dict]:
+        """For the look's feeder: the look's settings while it is switched on, None while it is idle (then the feeder sends a blank layer and spends nothing on finding people)."""
+        with self._lock:
+            return dict(self.filter_params) if (self.filter == self.look_fid and self.filter_on) else None
+
     def _pulse_params(self) -> dict:
         """The filter's settings with this pulse's own length, when a beat pulse set one."""
         return {**self.filter_params, "seconds": self._pulse_s} if self._pulse_s else self.filter_params
@@ -575,7 +604,7 @@ class LogoStage:   # also the home of the filters (vsapp/filters.py): the stage'
 
     def status(self) -> dict:
         return {"on": True, "visible": self.visible, "key": self.key_on, "aux_dropped": self.a_dropped, "aux_filled": self.a_filled, "filter": self.filter if self.filter_on else None, "bypassed": self.bypassed, "restarts": self.restarts, "dropped": self.dropped,
-                "last_error": self.last_error()}
+                "last_error": self.last_error(), **({"look": self.look_feed.status()} if self.look_feed is not None else {})}
 
 
 ProgramStage = LogoStage

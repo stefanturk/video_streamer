@@ -5001,7 +5001,16 @@ class App:
             self.log("beat_off", why=tap.error)
             return False
         self.beat_listener = relay.beat_tap = tap
+        self.engine.look_beat = self._look_beat          # the looks (Soft glow, Sparks) glow on it too
         return True
+
+    def _look_beat(self):
+        """(the beat's position 0..1 or None when it is not found, how loud 0..1) for the looks' feeder thread; never raises."""
+        try:
+            det = self.beat_listener.det
+            return det.beat_phase(), min(1.0, max(0.0, float(det.level)))
+        except Exception:
+            return None, 0.0
 
     def _beat_pulse(self, seconds: float):
         fn = getattr(self.engine, "pulse_filter", None)
@@ -5023,7 +5032,8 @@ class App:
         return bool(r is not None and r.packets and r.clock() - r.last_packet < 3.0)
 
     def beat_wanted(self) -> bool:
-        return getattr(self.engine, "beat_filter", None) is not None
+        """An effect that follows the music is on: a pulsing one waiting for its beat, or a look (Soft glow, Sparks)."""
+        return getattr(self.engine, "beat_filter", None) is not None or bool(getattr(self.engine, "look_on", lambda: False)())
 
     def _beat_input_sync(self):
         """Called every tick. While a pulsing effect waits for the beat and no lights sound is arriving, listen to the Mac's own best sound input (opened off this thread: macOS

@@ -475,6 +475,7 @@ class Engine:
         self._logo_want = (None, None)               # the corner logo asked for (path, width)
         self.filter_sig: tuple = ()                   # the armed filter's settings that are baked into its graph (a change builds a new stage)
         self.filter_armed: Optional[str] = None       # the filter whose branch is in the stage's graph (nothing is computed for the others); None: no filter in the stage
+        self.look_beat = lambda: (None, 0.0)           # () -> (the music's beat position 0..1 or None, how loud 0..1): the app sets it once the beat detector runs (the looks glow on the beat)
         self.beat_filter: Optional[str] = None        # the pulsing filter waiting for the music's beat (chosen, but pulsing only when `pulse_filter` says); None: pulses are by tap
         self._f_on_id: Optional[str] = None           # the filter that is on now (a pulse that has run its course is no longer on)
         self.filter_want: tuple = (None, {})          # the latest filter asked for and its settings: a rebuilt stage starts with it
@@ -582,6 +583,11 @@ class Engine:
     def filter_status(self) -> Optional[str]:
         return self._f_on_id
 
+    def look_on(self) -> bool:
+        """A look (Soft glow, Sparks) is the effect that is on: it wants the music's beat, as a pulsing effect does."""
+        from .filters import LOOK_IDS
+        return self._f_on_id in LOOK_IDS
+
     def _gs_build(self) -> Optional[dict]:
         """What the stage's graph needs of the green screen (its background kind is built in: changing it restarts the stage), or None before it has been used."""
         c = self.gs_cfg
@@ -687,7 +693,8 @@ class Engine:
         holder = []
         st = LogoStage(self.pull_ffmpeg, path, lambda c: self._stage_out(holder[0], c), width=width, log=self.log,
                        filters_size=FILTERS_SIZE if self.filter_armed else None, gs=gs, black_key=black, fade=self.fade_armed,
-                       filter_only=self.filter_armed, filter_saved=self.filter_want[1] if self.filter_want[0] == self.filter_armed else None)
+                       filter_only=self.filter_armed, filter_saved=self.filter_want[1] if self.filter_want[0] == self.filter_armed else None,
+                       look_beat=lambda: self.look_beat())
         holder.append(st)
         st.on_filter_end = self._filter_ended
         if self.filter_armed and self._f_on_id == self.filter_armed:

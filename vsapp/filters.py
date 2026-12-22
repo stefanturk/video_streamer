@@ -16,6 +16,10 @@ Two kinds:
   stage types in ten times a second (`anim_commands`: a moving wobble, its size = strength); the others crossfade the plain picture with the effect: `blend all_mode=normal` whose
   `all_opacity` the stage steps from Python ten times a second (ffmpeg's own `all_expr` formula costs 0.38x real time and cannot be changed while running; measured 2026-12-06).
   The weight of the plain picture is always 1 - strength * curve.
+- Looks (2026-12-21: Soft glow, Sparks; `look: True`, steady): the light around the people. Not an ffmpeg filter alone: the stage's graph hands out a small copy of the picture (`LOOK_TAP`), a feeder
+  thread (vsapp/looks.py: Apple Vision finds the people, the look is drawn from the beat) sends back one RGBA layer per copy on a second input, and the graph dims the picture, adds the layer's
+  light and lays the real people back on top through its alpha (`_look`). They glow on the music's beat (the app's detector); with no beat they glow gently. Strength = how bright (live: dims the
+  picture by `looks.dim`, scales the light by `looks.gain`). The stage's graph needs `LOOK_PRIME` blank layers to start (see there).
 - Colour maths is done in gbrp (planar RGB): a blend in a non-`normal` mode on yuv adds the chroma planes too and floods the picture magenta (seen 2026-12-21). `format=gbrp` goes AFTER
   an `eq` (eq cannot take gbrp, ffmpeg would convert back to yuv between the two).
 
@@ -44,7 +48,14 @@ FILTERS = [
     {"id": "warp", "name": "Warp", "kind": "curve", "gates": ["lenscorrection@warp"], "show": None, "strength": 0.7, "lo": "Small", "hi": "Huge"},
     {"id": "rgb", "name": "RGB split", "kind": "curve", "gates": ["overlay@rgb_r", "overlay@rgb_b"], "show": "blend@rgb_x", "strength": 1.0, "lo": "Subtle", "hi": "Strong"},
     {"id": "melt", "name": "Melt", "kind": "curve", "gates": [], "show": "blend@melt_x", "strength": 0.85, "lo": "Subtle", "hi": "Full"},
+    # the looks that glow around the people (2026-12-21; vsapp/looks.py): steady while selected, their light comes from a second input the stage's feeder thread fills
+    {"id": "softglow", "name": "Soft glow", "kind": "steady", "look": True, "gates": ["blend@lk_add"], "show": None, "strength": 0.7, "lo": "Faint", "hi": "Bright"},
+    {"id": "sparks", "name": "Sparks", "kind": "steady", "look": True, "gates": ["blend@lk_add"], "show": None, "strength": 0.7, "lo": "Faint", "hi": "Bright"},
 ]
+LOOK_IDS = tuple(l["id"] for l in FILTERS if l.get("look"))
+LOOK_W, LOOK_H, LOOK_FPS = 480, 270, 15       # the small picture a look's feeder gets (raw RGB) and the layer it sends back (raw RGBA): size and pictures a second
+LOOK_PRIME = 2                                # blank layers the stage starts with. One is needed for ffmpeg to build its graph; with only one the first small picture never comes out (ffmpeg's
+                                              # filter thread reads only the input a blend is waiting for, so the picture that would feed it is never read). Costs LOOK_PRIME pictures of lag in the mask.
 BY_ID = {l["id"]: l for l in FILTERS}
 HEX = re.compile(r"^#?([0-9a-fA-F]{6})$")
 
@@ -66,6 +77,7 @@ TUNING: Dict[str, List[dict]] = {
     "rgb": [_o("amount", "How far apart", 40, 2, 100, 1, graph=True, kind="int", lo_word="Close", hi_word="Wide"),
             _o("spin", "How fast it turns", 0.2, 0.05, 1.0, 0.05, graph=True, lo_word="Slow", hi_word="Fast")],
     "melt": [_o("drip", "Drip speed", 0.004, 0.001, 0.012, 0.001, graph=True, lo_word="Slow", hi_word="Fast")],
+    "sparks": [_o("amount", "How many sparks", 0.5, 0.0, 1.0, 0.05, lo_word="Few", hi_word="Lots")],
 }
 for _f in FILTERS:                 # every pulse can be made longer or shorter
     if _f["kind"] == "curve":
@@ -134,7 +146,7 @@ def public(saved: Optional[Dict[str, dict]] = None) -> List[dict]:
     out = []
     for l in FILTERS:
         p = params(l["id"], saved.get(l["id"]))
-        out.append({"id": l["id"], "name": l["name"], "kind": l["kind"], "strength_lo": l.get("lo", "Less"), "strength_hi": l.get("hi", "More"), **p,
+        out.append({"id": l["id"], "name": l["name"], "kind": l["kind"], "look": bool(l.get("look")), "strength_lo": l.get("lo", "Less"), "strength_hi": l.get("hi", "More"), **p,
                     "options": [{k: o[k] for k in ("key", "label", "min", "max", "step", "kind", "lo", "hi")} | {"value": p[o["key"]]} for o in TUNING.get(l["id"], [])]})
     return out
 
@@ -196,9 +208,31 @@ def _melt_fx(src: str, dst: str, p: dict) -> str:
             f"[melt_cs][melt_bw]scale2ref=flags=bilinear[melt_c][melt_b2];[melt_b2][melt_c]blend=all_mode=screen:all_opacity=0.55[{dst}]")
 
 
-def filters_graph(src: str, out: str, size: Tuple[int, int] = SIZES["1080p"], only: Optional[str] = None, saved: Optional[dict] = None) -> str:
+LOOK_TAP = "lk_tap"                 # the label of the small picture the stage hands to the look's feeder (the stage maps it to its own output)
+
+
+def _look(i: str, o: str, look_in: str) -> str:
+    """Soft glow / Sparks (vsapp/looks.py). The program picture [i] is re-timed to start at 0 (the look's second input, the layer the feeder sends back, starts at 0 too: with a second
+    picture in the stage the inputs keep their own clocks), then split three ways: a small copy for the feeder (`LOOK_TAP`: raw RGB, LOOK_W x LOOK_H, LOOK_FPS a second, one layer comes back for
+    each), the picture to dim, and the picture the people are cut from. The layer is RGBA: its colour is light, ADDED to the dimmed picture (scaled up from 480x270 to the picture's size);
+    its alpha is where the people are, and through it the undimmed picture is laid back on top so the people stay sharp and the world around them glows. Both the dimming
+    (`eq@lk_dim`: a multiply on the brightness only, so the two typed commands never leave a frame with a colour cast, which three separate red, green and blue commands did) and the adding (`blend@lk_add`) are off until told, so an idle look passes the picture on. Colour maths in planar RGB (a non-normal blend on yuv floods magenta)."""
+    return (f"[{i}]setpts=PTS-STARTPTS,split=3[lk_a][lk_b][lk_t];"
+            f"[lk_t]fps={LOOK_FPS},scale={LOOK_W}:{LOOK_H}:flags=fast_bilinear,format=rgb24[{LOOK_TAP}];"
+            f"[{look_in}]format=rgba,split[lk_l1][lk_l2];"
+            "[lk_l1]format=gbrp[lk_g0];[lk_l2]alphaextract[lk_m0];"
+            "[lk_a]eq@lk_dim=contrast=1:brightness=0:saturation=0.85,format=gbrp[lk_d];"
+            "[lk_g0][lk_d]scale2ref=flags=bilinear[lk_g][lk_d2];"
+            "[lk_d2][lk_g]blend@lk_add=all_mode=addition:enable=0[lk_lit];"
+            "[lk_m0][lk_b]scale2ref=flags=bilinear[lk_m][lk_b2];"
+            "[lk_b2]eq@lk_p=saturation=1.12:brightness=0.02,format=yuva420p[lk_pp0];[lk_pp0][lk_m]alphamerge[lk_pp];"
+            f"[lk_lit]format=yuv420p[lk_v];[lk_v][lk_pp]overlay=format=yuv420[{o}]")
+
+
+def filters_graph(src: str, out: str, size: Tuple[int, int] = SIZES["1080p"], only: Optional[str] = None, saved: Optional[dict] = None, look_in: Optional[str] = None) -> str:
     """The filter chain from the label `src` to the label `out`. `only` is the filter in use: its branch alone, switched off (the picture passes through untouched); None
-    builds every filter (the tests). Nothing is computed for a filter that is not there. `saved` is the filter's settings (the graph-baked ones matter here)."""
+    builds every filter (the tests). Nothing is computed for a filter that is not there. `saved` is the filter's settings (the graph-baked ones matter here). `look_in` is the label of
+    the stage's extra input the looks (Soft glow, Sparks) take their light from; without it they are not built (they need it)."""
     del size                       # kept for callers: the graph adapts to the picture's own size
     parts = []
     nxt = [src]
@@ -214,6 +248,9 @@ def filters_graph(src: str, out: str, size: Tuple[int, int] = SIZES["1080p"], on
     link("warp", lambda i, o, p: f"[{i}]lenscorrection@warp=k1=0:k2=0:i=1:enable=0[{o}]")
     link("rgb", lambda i, o, p: _xfade(i, o, "rgb", lambda s_, d_: _rgb_fx(s_, d_, p)))
     link("melt", lambda i, o, p: _xfade(i, o, "melt", lambda s_, d_: _melt_fx(s_, d_, p)))
+    if look_in is not None:
+        for fid in LOOK_IDS:
+            link(fid, lambda i, o, p: _look(i, o, look_in))
     parts.append(f"[{nxt[0]}]null[{out}]")
     return ";".join(parts)
 
@@ -268,6 +305,10 @@ def param_commands(fid: str, p: dict, pic_t0: float = 0.0) -> List[bytes]:
                 _line("eq@neon_d", "brightness", "%.3f" % (0.0 - p["dim"]))]
     if fid == "cycle":
         return [_line("blend@wash", "all_opacity", _weight(p["strength"]))]
+    if fid in LOOK_IDS:
+        from .looks import dim
+        d = dim(p["strength"])
+        return [_line("eq@lk_dim", "contrast", "%.3f" % d), _line("eq@lk_dim", "brightness", "%.3f" % (-0.5 * (1.0 - d)))]       # y * d, written as eq's (y - 0.5) * c + 0.5 + b
     if l["show"] and p["hold"]:
         return [_line(l["show"], "all_opacity", _opacity(p["strength"], 1.0))]
     return []
@@ -289,6 +330,8 @@ def off_commands(fid: str) -> List[bytes]:
     l = BY_ID[fid]
     out = [_line(l["show"], "enable", "0")] if l["show"] else []
     out += [_line(g, "enable", "0") for g in reversed(l["gates"])]
+    if fid in LOOK_IDS:                                        # the picture is not dimmed any more
+        out += [_line("eq@lk_dim", "contrast", "1"), _line("eq@lk_dim", "brightness", "0")]
     return out
 
 

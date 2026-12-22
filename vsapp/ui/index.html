@@ -1211,13 +1211,13 @@ function renderFilters(){
       (fsel ? `<div class="fstate ${isOn ? "on" : "off"}"><b>${esc(name)}</b><span class="fword">${isOn ? "ON" : "OFF"}</span><button data-act="toggle" class="${isOn ? "" : "go"}">${isOn ? "Turn off" : "Turn on"}</button></div>` : "") +
       `<div class="fopts">` + (isGs ? "" : sld("Strength", 'id="fstr" min="0" max="1" step="0.01"', x.strength_lo || "Less", x.strength_hi || "More", "how strong the effect is")) +
       (x.kind === "curve" ? `<label class="rng" title="keep the effect on at this strength instead of pulsing"><input type="checkbox" id="fhold"> Always on</label>` : "") +
-      (x.kind === "curve" && L.beat && !x.hold ? `<span class="rng hint" id="fbeat" title="the effect pulses by itself, slowly, on every 4th beat of the music"></span>` : "") +
+      ((x.kind === "curve" && !x.hold || x.look) && L.beat ? `<span class="rng hint" id="fbeat" title="${x.look ? "the light follows the music's beat" : "the effect pulses by itself, slowly, on every 4th beat of the music"}"></span>` : "") +
       (x.options || []).filter(o => !(L.beat && o.key === "seconds")).map(o => o.kind === "color"
         ? `<label class="rng">${esc(o.label)} <input type="color" data-opt="${esc(o.key)}"></label>`
         : sld(o.label, `data-opt="${esc(o.key)}" min="${o.min}" max="${o.max}" step="${o.step}"`, o.lo, o.hi)).join("") + `</div>`;
   }
   const s = $("#fstr"), h = $("#fhold"), bt = $("#fbeat"), B = L.beat || {};
-  if (bt) bt.textContent = B.locked ? "pulsing on the beat" + (B.bpm ? " (" + Math.round(B.bpm) + " BPM)" : "") : B.problem ? "no sound to follow: " + B.problem : "waiting for the beat" + (B.source && B.source !== "lights" ? " (listening to " + B.source + ")" : "");
+  if (bt) bt.textContent = B.locked ? (x.look ? "glowing on the beat" : "pulsing on the beat") + (B.bpm ? " (" + Math.round(B.bpm) + " BPM)" : "") : B.problem ? "no sound to follow: " + B.problem : (x.look ? "no beat found yet: glowing gently" : "waiting for the beat") + (B.source && B.source !== "lights" ? " (listening to " + B.source + ")" : "");
   if (s && document.activeElement !== s) s.value = x.strength;
   if (h) h.checked = !!x.hold;
   (x.options || []).forEach(o => { const e = el.querySelector && el.querySelector('[data-opt="' + o.key + '"]'); if (e && document.activeElement !== e) e.value = o.value; });

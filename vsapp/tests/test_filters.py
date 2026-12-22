@@ -31,7 +31,7 @@ class FiltersTextTests(unittest.TestCase):
         self.assertNotIn("color", filters.params("melt"))
 
     def test_border_and_echo_trails_are_gone_and_an_old_neon_dim_keeps_its_amount_the_right_way_round(self):
-        self.assertEqual(["neon", "cycle", "warp", "rgb", "melt"], [f["id"] for f in filters.FILTERS])
+        self.assertEqual(["neon", "cycle", "warp", "rgb", "melt", "softglow", "sparks"], [f["id"] for f in filters.FILTERS])
         for gone in ("border", "echo"):
             self.assertNotIn(gone, filters.BY_ID)
         self.assertEqual(0.35, filters.params("neon", {"dim": -0.35})["dim"])             # saved before 2026-12-21, when the slider ran the other way
@@ -96,15 +96,17 @@ class FiltersTextTests(unittest.TestCase):
         self.assertEqual([], filters.step_commands("melt", 2.0, held, 5.0))
 
     def test_every_filter_has_a_name_a_kind_and_known_gates_in_the_graph_and_one_alone_has_only_its_own(self):
-        g = filters.filters_graph("0:v", "lk")
+        g = filters.filters_graph("0:v", "lk", look_in="1:v")                   # the looks are only built when they have the input their light comes from
         for l in filters.FILTERS:
             self.assertIn(l["kind"], ("steady", "curve"))
             for name in l["gates"] + ([l["show"]] if l["show"] else []):
                 self.assertIn(name, g)
-        self.assertEqual(5, len(filters.public())); self.assertNotIn("artsy", [f["id"] for f in filters.public()])
+        self.assertEqual(7, len(filters.public())); self.assertNotIn("artsy", [f["id"] for f in filters.public()])
         for l in filters.FILTERS:
-            one = filters.filters_graph("0:v", "lk", only=l["id"])
+            one = filters.filters_graph("0:v", "lk", only=l["id"], look_in="1:v")
             for o in filters.FILTERS:
+                if o["id"] != l["id"] and o.get("look") and l.get("look"):
+                    continue                                                          # the two looks share their gate names
                 if o["id"] != l["id"]:
                     for name in o["gates"] + ([o["show"]] if o["show"] else []):
                         self.assertNotIn(name, one, (l["id"], name))                   # nothing is computed for a filter that is not there
@@ -118,6 +120,54 @@ class FiltersTextTests(unittest.TestCase):
         self.assertEqual(2, c3.count("-i")); self.assertIn("overlay@lg", " ".join(c3)); self.assertIn("blend@rgb_x", " ".join(c3))
         c4 = logo_cmd("ffmpeg", 7, None, encoder="libx264", filters_size=(1920, 1080), filter_only="neon")
         self.assertIn("blend@neon", " ".join(c4)); self.assertNotIn("blend@rgb_x", " ".join(c4))
+
+
+class LookGraphTests(unittest.TestCase):
+    """Soft glow and Sparks (2026-12-21): the graph, the typed commands and the ffmpeg command line that carries their second input and small-picture output."""
+
+    def test_the_two_looks_are_steady_always_held_effects_that_the_page_can_tell_apart(self):
+        self.assertEqual(("softglow", "sparks"), filters.LOOK_IDS)
+        for fid in filters.LOOK_IDS:
+            self.assertEqual("steady", filters.BY_ID[fid]["kind"]); self.assertTrue(filters.params(fid)["hold"])
+        pub = {f["id"]: f for f in filters.public()}
+        self.assertTrue(pub["softglow"]["look"] and pub["sparks"]["look"]); self.assertFalse(pub["neon"]["look"])
+        self.assertEqual("Faint", pub["softglow"]["strength_lo"]); self.assertEqual("Bright", pub["softglow"]["strength_hi"])
+        self.assertEqual(["amount"], [o["key"] for o in pub["sparks"]["options"]]); self.assertEqual([], pub["softglow"]["options"])
+        self.assertEqual((), filters.graph_sig("sparks")); self.assertEqual((), filters.graph_sig("softglow"))     # no setting rebuilds the stage
+
+    def test_a_look_is_only_built_when_it_is_given_the_input_its_light_comes_from(self):
+        self.assertNotIn("lk_tap", filters.filters_graph("0:v", "lk", only="softglow"))
+        g = filters.filters_graph("0:v", "lk", only="softglow", look_in="2:v")
+        for part in ("setpts=PTS-STARTPTS", "split=3", f"[{filters.LOOK_TAP}]", "[2:v]format=rgba", "alphaextract", "eq@lk_dim", "blend@lk_add=all_mode=addition:enable=0",
+                     "alphamerge", "overlay=format=yuv420[lk"):
+            self.assertIn(part, g)
+        self.assertIn(f"fps={filters.LOOK_FPS},scale={filters.LOOK_W}:{filters.LOOK_H}", g)
+        self.assertNotIn("neon", g)                                      # only the one in use
+
+    def test_a_look_dims_the_picture_by_its_strength_and_switching_it_off_restores_it(self):
+        on = b"".join(filters.on_commands("softglow", filters.params("softglow", {"strength": 1.0}))).decode()
+        self.assertIn("eq@lk_dim -1 contrast 0.350", on); self.assertIn("eq@lk_dim -1 brightness -0.325", on); self.assertIn("blend@lk_add -1 enable 1", on)
+        self.assertNotIn("colorchannelmixer", on)                                   # one brightness multiply: three colour commands left a cyan frame
+        faint = b"".join(filters.param_commands("sparks", filters.params("sparks", {"strength": 0.0}))).decode()
+        self.assertIn("contrast 0.850", faint)
+        off = b"".join(filters.off_commands("sparks")).decode()
+        self.assertIn("blend@lk_add -1 enable 0", off); self.assertIn("eq@lk_dim -1 contrast 1", off); self.assertIn("eq@lk_dim -1 brightness 0", off)
+        self.assertEqual([], filters.step_commands("softglow", 3.0, None, 0.0))        # nothing is stepped: the layer carries the beat
+
+    def test_the_command_line_gets_a_raw_second_input_and_a_second_output_for_the_small_picture_and_the_logo_input_moves_after_it(self):
+        argv = logo_cmd("ffmpeg", 5, "/tmp/logo.png", filters_size=(1920, 1080), filter_only="softglow", look_fds=(8, 9))
+        i = argv.index("/dev/fd/9")
+        self.assertEqual(["-f", "rawvideo", "-pix_fmt", "rgba", "-s", f"{filters.LOOK_W}x{filters.LOOK_H}", "-framerate", str(filters.LOOK_FPS), "-i"], argv[i - 9:i])
+        g = argv[argv.index("-filter_complex") + 1]
+        self.assertIn("[1:v]format=rgba", g); self.assertIn("[2:v]scale=", g)                      # the layer is input 1, the logo input 2
+        self.assertEqual(["-map", f"[{filters.LOOK_TAP}]", "-an", "-f", "rawvideo", "-pix_fmt", "rgb24", "-fps_mode", "passthrough", "-flush_packets", "1", "pipe:8"], argv[-12:])
+        self.assertEqual("pipe:1", argv[-13])                                                       # the program is still the first output
+        plain = logo_cmd("ffmpeg", 5, None, filters_size=(1920, 1080), filter_only="neon", look_fds=(8, 9))
+        self.assertNotIn("/dev/fd/9", plain); self.assertNotIn("rawvideo", plain)                  # another effect never gets the extra input
+
+    def test_the_second_input_comes_after_the_background_picture_when_there_is_one(self):
+        argv = logo_cmd("ffmpeg", 5, None, filters_size=(1920, 1080), filter_only="sparks", fade=True, aux_fd=6, look_fds=(8, 9))
+        self.assertIn("[2:v]format=rgba", argv[argv.index("-filter_complex") + 1])
 
 
 @unittest.skipUnless(FFMPEG, "needs ffmpeg")
@@ -168,6 +218,47 @@ class FiltersFfmpegTests(unittest.TestCase):
         before, during = mean(px[5:45]), mean(px[70:105])
         self.assertGreater(max(abs(a - b) for a, b in zip(before, during)), 6)      # tinted while on (the first frames are lost to ffmpeg's start: ~6 frames earlier than the input's)
         self.assertEqual(0, st.restarts)                                # one ffmpeg the whole time: the stream never broke
+
+    def test_a_look_dims_the_world_and_leaves_the_people_alone_with_one_ffmpeg_and_a_steady_stream(self):
+        """Soft glow on the real stage. Vision is replaced by a mask that says the left half of the picture is a person: that half must stay as bright as it was, the right half must go dark."""
+        from unittest import mock
+        import numpy as np
+        from vsapp import looks
+        d = tempfile.mkdtemp(); self.addCleanup(shutil.rmtree, d)
+        src = os.path.join(d, "in.ts")
+        subprocess.run([FFMPEG, "-v", "error", "-y", "-f", "lavfi", "-i", "color=0x808080:s=640x360:r=30,noise=alls=20:allf=t", "-t", "6", "-c:v", "libx264", "-g", "15", "-bf", "0",
+                        "-b:v", "3M", "-pix_fmt", "yuv420p", "-f", "mpegts", src], check=True)
+        from vsswitch.core import Splitter
+        sp = Splitter()
+        with open(src, "rb") as fh:
+            fr = [f for f in sp.feed(fh.read()) + sp.flush() if f.pts is not None]
+        def left_half(rgb):
+            m = np.zeros((looks.LOOK_H, looks.LOOK_W), np.float32); m[:, : looks.LOOK_W // 2] = 1.0
+            return m
+        got = []
+        with mock.patch("vsapp.people.mask", left_half):
+            st = LogoStage(FFMPEG, None, got.append, encoder="libx264", filters_size=(640, 360), filter_only="softglow", look_beat=lambda: (None, 0.5)); st.start(); self.addCleanup(st.close)
+            for i, f in enumerate(fr[:150]):
+                if i == 30:
+                    st.set_filter("softglow", filters.params("softglow", {"strength": 1.0}))
+                st.write(b"".join(f.psi + f.packets), f.pts, f.key)
+                time.sleep(1 / 30)
+            time.sleep(2.0)
+            fed = st.status().get("look", {}).get("frames", 0)
+        out = os.path.join(d, "out.ts")
+        with open(out, "wb") as fh:
+            fh.write(b"".join(got))
+        def half_means(t):
+            r = subprocess.run([FFMPEG, "-v", "error", "-ss", str(t), "-i", out, "-frames:v", "1", "-vf", "format=gray", "-f", "rawvideo", "-"], capture_output=True, check=True)
+            a = np.frombuffer(r.stdout, np.uint8).reshape(360, 640)
+            return a[:, 20:140].mean(), a[:, 500:620].mean()
+        l1, r1 = half_means(3.5)                                          # while it is on (ffmpeg starts a second behind the input, so the moment it went on cannot be told from the file)
+        self.assertGreater(l1 - r1, 30)                                   # the world dimmed ...
+        self.assertGreater(l1, 110)                                       # ... the person did not (the grey of the source is about 130)
+        self.assertGreater(fed, 30)                                       # the feeder answered the small pictures, one for one
+        self.assertEqual(0, st.restarts)                                  # one ffmpeg the whole time: the stream never broke
+        n = subprocess.run([FFMPEG, "-v", "error", "-i", out, "-f", "null", "-"], capture_output=True)
+        self.assertEqual(0, n.returncode)
 
     def test_a_pulse_ends_by_itself_and_is_off_again_but_a_held_filter_never_does(self):
         st = LogoStage("/no/such/ffmpeg", None, lambda b: None, filters_size=(640, 360))
@@ -249,6 +340,20 @@ class EngineFiltersTests(unittest.TestCase):
         first = e.logo
         e.set_logo(None); self.assertIs(first, e.logo)                 # no logo, but a filter is in use: same stage
 
+    def test_a_look_gets_a_stage_with_its_feeder_and_the_apps_beat_and_is_a_steady_effect_not_a_beat_pulse(self):
+        e = self._engine()
+        e.set_filter("softglow", beat=True); self._promote(e)
+        st = e.logo
+        self.assertEqual("softglow", st.look_fid); self.assertTrue(e.look_on()); self.assertIsNone(e.beat_filter)        # steady: no pulses to wait for
+        self.assertEqual((None, 0.0), st.look_beat())                                                                       # until the app gives the detector's beat
+        e.look_beat = lambda: (0.25, 0.7)
+        self.assertEqual((0.25, 0.7), st.look_beat())                                                                       # the stage asks the engine each time (the app sets it later)
+        self.assertIsNone(e.logo.status().get("look") and None)
+        e.set_filter("sparks"); self.assertEqual("sparks", e._next.look_fid); self.assertIs(st, e.logo)                      # another look: a new stage beside the running one
+        self._promote(e)
+        e.set_filter("sparks"); self.assertFalse(e.look_on())                                                              # tapping the one that is on turns it off (steady)
+        e.set_filter("neon"); self.assertIsNone(e._next.look_fid)                                                          # another effect has no feeder
+
     def test_choosing_another_filter_builds_a_stage_with_only_that_filter_beside_the_running_one(self):
         e = self._engine()
         e.set_filter("neon"); self._promote(e); first = e.logo
@@ -328,7 +433,7 @@ class AppFiltersTests(unittest.TestCase):
         with self.assertRaises(ValueError):
             app.set_filter_params({"id": "cycle", "strength": 0.2})
         app.filters_ok = True
-        self.assertTrue(app.state()["filters"]["available"]); self.assertEqual(5, len(app.state()["filters"]["items"]))
+        self.assertTrue(app.state()["filters"]["available"]); self.assertEqual(7, len(app.state()["filters"]["items"]))
         with self.assertRaises(ValueError):
             app.set_filter("nope")
         with self.assertRaises(ValueError):
@@ -354,6 +459,22 @@ class AppFiltersTests(unittest.TestCase):
         sent = []
         app.engine.pulse_filter = sent.append
         app.beat_listener.on_pulse(1.0); self.assertEqual([1.0], sent)                                  # a pulse from the detector reaches the engine
+
+    def test_a_look_wants_the_beat_like_a_pulsing_effect_and_the_apps_detector_feeds_it(self):
+        from vsapp.showaudio import Relay
+        app = self._app()
+        app.filters_ok = True
+        app.engine.show_audio = Relay()
+        self.assertFalse(app.beat_wanted())
+        self.assertTrue(app.start_beat()); self.addCleanup(app.beat_listener.stop)
+        self.assertEqual(app._look_beat, app.engine.look_beat)                       # the engine's stages ask the app for the beat
+        self.assertEqual((None, 0.0), app._look_beat())                                 # no lock, no sound yet
+        app.beat_listener.det.level = 0.6
+        self.assertEqual((None, 0.6), app._look_beat())
+        app.engine.look_on = lambda: True
+        self.assertTrue(app.beat_wanted())                                              # so the Mac's own sound input opens when no lights sound arrives
+        app.beat_listener = None
+        self.assertEqual((None, 0.0), app._look_beat())                                 # never raises
 
     def test_without_the_lights_sound_the_pulses_listen_to_the_macs_own_input_only_while_an_effect_waits_for_the_beat(self):
         import time as _t

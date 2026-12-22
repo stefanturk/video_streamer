@@ -852,7 +852,8 @@ class PulseOnTheBeatPageTests(unittest.TestCase):
         self.assertNotIn('id="fcol"', src)                                             # Border's colour went with Border
         self.assertIn("waiting for the beat", src)                                    # no lock: nothing pulses, and it says why
         self.assertIn("no sound to follow: ", src)
-        self.assertIn("x.kind === \"curve\" && L.beat", src)                           # only the pulsing filters, and only where the beat is available
+        self.assertIn("(x.kind === \"curve\" && !x.hold || x.look) && L.beat", src)     # only the pulsing filters and the looks, and only where the beat is available
+        self.assertIn("glowing on the beat", src); self.assertIn("no beat found yet: glowing gently", src)       # the looks do not wait for a beat: they glow gently without one
 
 
 class EffectsClickingMakesSenseTests(unittest.TestCase):
@@ -863,7 +864,9 @@ const pick = n => { const m = src.match(new RegExp("(?:async )?function " + n + 
 const code = (src.match(/const sld = [^\n]*\n/)[0]) + ["renderFilters", "fxSwitch", "fxChoose"].map(pick).join("\n") + "\nconst fxIsOn = id => id === 'greenscreen' ? !!(S.greenscreen || {}).on : (S.filters || {}).on === id;";
 const items = [{id: "neon", name: "Neon edges", kind: "steady", strength: 0.8, hold: true},
   {id: "warp", name: "Warp", kind: "curve", strength: 1, hold: false, seconds: 9, options: [{key: "size", label: "Size", kind: "num", min: 0, max: 1, step: 0.01, value: 0.5}]},
-  {id: "cycle", name: "Colour wash", kind: "steady", strength: 0.5, hold: true}];
+  {id: "cycle", name: "Colour wash", kind: "steady", strength: 0.5, hold: true},
+  {id: "softglow", name: "Soft glow", kind: "steady", look: true, strength: 0.7, hold: true},
+  {id: "sparks", name: "Sparks", kind: "steady", look: true, strength: 0.7, hold: true, options: [{key: "amount", label: "How many sparks", kind: "num", min: 0, max: 1, step: 0.05, value: 0.5, lo: "Few", hi: "Lots"}]}];
 const row = {dataset: {}, hidden: false, innerHTML: "", querySelector: () => null};
 const calls = [];
 // a stand-in server: the same on/off rules as the app (tap an effect that is on = off; id null = all off)
@@ -915,6 +918,17 @@ const flip = async () => { scope.fxSwitch(); await Promise.resolve(); row.datase
   check("warp", "Warp after the round trip");
   world.S.filters.on = null; show(); check("warp", "the server turned it off by itself (a pulse ended)");
   world.S.filters.items.find(i => i.id === "warp").hold = true; show(); eq(row.innerHTML.includes('id="fbeat"'), false, "no beat line when held");
+  // the looks (Soft glow, Sparks) behave like every other effect, and follow the beat where there is one
+  await click("softglow"); check("softglow", "first tap on Soft glow");
+  eq(row.innerHTML.includes('id="fbeat"'), false, "no beat line where the beat is not available");
+  world.S.filters.beat = {locked: true, bpm: 120}; row.dataset = {}; show();
+  eq(row.innerHTML.includes('id="fbeat"'), true, "a look says whether it has the beat");
+  await click("sparks"); check("sparks", "tap Sparks"); eq(onBtn("softglow"), false, "Soft glow no longer lit");
+  eq(row.innerHTML.includes('data-opt="amount"'), true, "Sparks has its own slider");
+  eq(row.innerHTML.includes('id="fhold"'), false, "a look has no Always on (it is always on)");
+  await click("neon"); eq(row.innerHTML.includes('id="fbeat"'), false, "a steady effect that is not a look has no beat line");
+  await flip(); check("neon", "Turn off"); await click("sparks"); await flip(); check("sparks", "Sparks off");
+  world.S.filters.beat = null;
 })().catch(e => { console.error(e.message); process.exit(1); });
 """
     def test_the_screen_matches_the_server_after_any_sequence_of_clicks(self):

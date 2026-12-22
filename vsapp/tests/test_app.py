@@ -2985,33 +2985,36 @@ class AppTests(unittest.TestCase):
         d = os.path.join(self.dir, "assets", band); os.makedirs(d, exist_ok=True)
         p = os.path.join(d, "corner-logo.png"); open(p, "wb").write(b"png"); return p
 
-    def test_corner_logo_is_off_by_default_and_not_offered_without_a_file(self):
+    def test_corner_logo_is_on_by_default_and_not_offered_without_a_file(self):
         self._logo(); self.app.reload_assets(); self.app.set_band("The Band")
         self.assertEqual({"available": False, "on": False}, self.app.state()["corner_logo"])
         with self.assertRaises(ValueError):
             self.app.set_logo_on(True)
-        self._corner(); self.app.reload_assets()
-        self.assertEqual({"available": True, "on": False}, self.app.state()["corner_logo"])       # off until the owner turns it on
-        self.assertIsNone(self.eng.last("corner_logo"))
+        p = self._corner(); self.app.reload_assets()
+        self.assertEqual({"available": True, "on": True}, self.app.state()["corner_logo"])        # 2026-12-21: on until the owner turns it off (the switch is in the Effects window)
+        self.assertEqual(p, self.eng.last("corner_logo"))
 
     def test_the_logo_switch_gives_the_engine_the_bands_file_and_off_takes_it_away(self):
         self._logo(); p = self._corner(); self.app.reload_assets(); self.app.set_band("The Band")
+        self.app.set_logo_on(False)
+        self.assertIsNone(self.eng.last("corner_logo"))
+        self.assertFalse(self.app.state()["corner_logo"]["on"])
         self.app.set_logo_on(True)
         self.assertEqual(p, self.eng.last("corner_logo"))
         self.assertTrue(self.app.state()["corner_logo"]["on"])
-        self.app.set_logo_on(False)
-        self.assertIsNone(self.eng.last("corner_logo"))
 
     def test_the_logo_switch_is_per_band_and_remembered(self):
         self._logo("A"); self._logo("B"); pa = self._corner("A"); self._corner("B"); self.app.reload_assets(); self.app.set_band("A")
-        self.app.set_logo_on(True)
+        self.app.set_logo_on(False)
         self.app.set_band("B")
-        self.assertFalse(self.app.state()["corner_logo"]["on"]); self.assertIsNone(self.eng.last("corner_logo"))      # B never turned it on
+        self.assertTrue(self.app.state()["corner_logo"]["on"])                       # B was never switched off: on by default
         self.app.set_band("A")
-        self.assertEqual(pa, self.eng.last("corner_logo"))
+        self.assertFalse(self.app.state()["corner_logo"]["on"]); self.assertIsNone(self.eng.last("corner_logo"))      # A was switched off
+        self.app.set_logo_on(True); self.app.set_logo_on(False)
+        self.assertIsNone(self.eng.last("corner_logo"))
         app2 = App(self.path, self.eng, Registry(), self.audio, assets_dir=os.path.join(self.dir, "assets"), now=lambda: self.t[0])
-        self.assertTrue(app2.state()["corner_logo"]["on"] or app2.s["band"] != "A")        # saved with the other settings
-        self.assertEqual({"A": True}, {k: v for k, v in app2.s["logo_on"].items() if v})
+        self.assertFalse(app2.state()["corner_logo"]["on"] and app2.s["band"] == "A")      # saved with the other settings
+        self.assertEqual({"A": False}, dict(app2.s["logo_on"]))
 
     def test_the_corner_logo_is_blocked_where_the_machine_cannot_afford_it(self):
         """The Pi: the logo overlay re-encodes the program (one core at 100%, dropped frames, lag), so there it is not offered and a saved

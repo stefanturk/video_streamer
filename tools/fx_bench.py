@@ -6,7 +6,7 @@ watches for a while. The table says, per effect: CPU of the whole program (the a
 the worst lateness of the stage's picture; and the worst number of frames waiting in the engine's queue (late/dropped frames show up here first). The effects touch the stream
 only, never a recording. Nothing is saved except the "Always on" settings it put back.
 
-    python3 tools/fx_bench.py [--url http://127.0.0.1:9200] [--seconds 12] [--settle 4] [--only warp,echo]
+    python3 tools/fx_bench.py [--url http://127.0.0.1:9200] [--seconds 12] [--settle 4] [--only warp,melt]
 
 A real run needs the app and live cameras; the parsing below is pure and tested (vsapp/tests/test_fx_bench.py)."""
 import argparse
@@ -18,7 +18,7 @@ import time
 import urllib.request
 from typing import Dict, List, Optional, Tuple
 
-ORDER = ["neon", "cycle", "border", "warp", "echo", "rgb", "melt"]
+ORDER = ["neon", "cycle", "warp", "rgb", "melt"]
 CPU_TIME = re.compile(r"^(?:(\d+):)?(\d+):(\d+(?:\.\d+)?)$")     # ps cputime: [H:]MM:SS.ss
 
 

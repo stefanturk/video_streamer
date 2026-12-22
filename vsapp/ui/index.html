@@ -74,9 +74,11 @@ body{display:grid;grid-template-columns:clamp(150px,15vw,210px) minmax(0,1fr) cl
 .looks .fstate button.go{background:#2e1a3a;border-color:#6a3a8a;color:#dcbcff}
 .looks .rng{display:flex;align-items:center;gap:4px;font-size:11px;color:var(--dim)}
 .looks[hidden]{display:none}
-.looks .fopts{flex-basis:100%;display:grid;grid-template-columns:repeat(auto-fit,minmax(250px,1fr));gap:10px 18px}
-.looks .fopts .rng{display:grid;grid-template-columns:92px minmax(0,1fr);align-items:center;gap:8px;font-size:11px;letter-spacing:1px;text-transform:uppercase}
-.looks .fopts .rng input[type=range]{width:100%;min-width:0}.looks .fopts .rng input[type=color]{justify-self:start}
+.looks .fopts{flex-basis:100%;display:grid;grid-template-columns:minmax(0,1fr);gap:10px 18px}
+.looks .fopts .rng{display:grid;grid-template-columns:110px 54px minmax(0,1fr) 54px;align-items:center;gap:8px;font-size:11px;letter-spacing:1px;text-transform:uppercase}
+.looks .fopts .rng small{font-size:10px;color:#777;letter-spacing:0;text-transform:none;white-space:nowrap}.looks .fopts .rng small:first-of-type{text-align:right}
+.looks .fopts .rng input[type=range]{width:100%;min-width:0}.looks .fopts .rng input[type=color]{justify-self:start;grid-column:2 / 5}
+.looks .fopts label.rng{grid-template-columns:110px minmax(0,1fr)}
 #sheet .looks{padding:0;margin-top:8px}
 @media (max-height:640px){.sheet .qr{max-width:170px}}
 .looks button.on{background:#2e1a3a;border-color:#6a3a8a;color:#dcbcff}
@@ -797,11 +799,8 @@ function openBackdrops(gs){
     <div id="bdwrap">${[["band", "This band", src.filter(x => !x.shared)], ["shared", "Every band", src.filter(x => x.shared)]].map(([zone, title, list]) => (zone === "shared" && !list.length && !mac) ? "" : `<div class="bdzone" data-zone="${zone}"><h3>${title}${zone === "shared" ? ` <small style="font-weight:400;opacity:.7">${mac ? "drag a video here to share it with every band, drag it back to keep it for this band" : "shared by every band"}</small>` : ""}</h3>
       <div class="bdgrid">${list.map(x => `<button class="bdpick ${chosen.has(x.id) ? "on" : ""}" data-id="${esc(x.id)}" ${mac && x.kind === "video" ? 'data-edit="1" draggable="true"' : ""}>
         <img alt="" src="/source/${esc(x.id.replace(/\.ts$/, ""))}.jpg" onerror="this.remove()"><span>${esc(x.name)}<small>${x.kind === "video" ? "video" + (x.bounce ? " · forward and back" : "") : "logo"}</small></span></button>`).join("") || `<div class="hint">${zone === "shared" ? "Nothing shared yet." : "This band has no logos or videos yet."}</div>`}</div></div>`).join("")}</div>
-    ${(S.corner_logo || {}).available ? `<label style="margin-top:14px">Logo in the corner</label>
-      <div class="seg" id="lgseg" style="display:flex"><button data-v="1" class="${S.corner_logo.on ? "on" : ""}">On live video</button><button data-v="0" class="${S.corner_logo.on ? "" : "on"}">Off</button></div>
-      <div class="hint">This band's logo, bottom-left, over live cameras only. Never over the backdrop or a screen share.</div>` : ""}
-    <label style="margin-top:14px">Band</label>
-    <div class="row" id="bands">${(S.bands || []).map(b => `<button class="btn ${b === S.band ? "go" : ""}" data-b="${esc(b)}">${esc(b)}</button>`).join("")}</div>
+    ${gs ? "" : `<label style="margin-top:14px">Band</label>
+    <div class="row" id="bands">${(S.bands || []).map(b => `<button class="btn ${b === S.band ? "go" : ""}" data-b="${esc(b)}">${esc(b)}</button>`).join("")}</div>`}
     <div class="row" style="margin-top:14px"><button class="btn" style="margin-left:auto" onclick="closeSheet()">Done</button></div>`);
   const grid = $("#bdwrap"), stop = () => { clearTimeout(bdHold); bdHold = null; };
   grid.onpointerdown = e => { const b = e.target.closest(".bdpick[data-edit]"); if (!b) return; bdHeld = false; stop(); bdHold = setTimeout(() => { bdHeld = true; openBdMenu(b.dataset.id, gs); }, 550); };
@@ -826,9 +825,8 @@ function openBackdrops(gs){
     const toShared = z.dataset.zone === "shared", isShared = id.startsWith("shared/");
     if (toShared !== isShared) api("/api/backdrop_share", {id, shared: toShared}).catch(err => toast((err && err.message) || "That did not work"));
   };
-  const lg = $("#lgseg");
-  if (lg) lg.onclick = e => { const b = e.target.closest("button"); if (b) api("/api/logo_on", {on: b.dataset.v === "1"}).then(() => lg.querySelectorAll("button").forEach(x => x.classList.toggle("on", x === b))).catch(() => toast("This band has no corner logo")); };
-  $("#bands").onclick = e => { const b = e.target.closest("button"); if (b) api("/api/band", {band: b.dataset.b}).then(closeSheet); };
+  const bandsEl = $("#bands");
+  if (bandsEl) bandsEl.onclick = e => { const b = e.target.closest("button"); if (b) api("/api/band", {band: b.dataset.b}).then(closeSheet); };
 }
 function openBdMenu(id, gs){
   const x = (S.sources || []).find(s => s.id === id); if (!x) return openBackdrops(gs);
@@ -1192,6 +1190,8 @@ function paintAudioCheck(){
   el.innerHTML = ["desk", "sound"].filter(k => ac[k]).map(k => `<span class="${ac[k].ok ? "ok" : "bad"}">${ac[k].ok ? "✓ " : "⚠ "}${esc(ac[k].text)}</span>`).join("");
 }
 let fsel = null, fTimer = null;      // the filter whose settings are showing (the last one tapped)
+// one slider on a row of its own: its name, the word at its left end, the slider, the word at its right end
+const sld = (label, attrs, lo, hi, tip) => `<span class="rng"${tip ? ` title="${esc(tip)}"` : ""}>${esc(label)}<small>${esc(lo || "")}</small><input type="range" ${attrs}><small>${esc(hi || "")}</small></span>`;
 function renderFilters(){
   const el = $("#looks"), L = S.filters || {}, G = S.greenscreen || {};
   el.hidden = !L.available && !G.available;       // Mac only: the effects re-encode the program
@@ -1209,18 +1209,17 @@ function renderFilters(){
     el.innerHTML = items.map(f => `<button data-id="${esc(f.id)}" class="${L.on === f.id ? "on" : ""}${fsel === f.id ? " sel" : ""}" title="${esc(tip(f))}">${esc(f.name)}</button>`).join("") +
       (G.available ? `<button data-id="greenscreen" class="${G.on ? "on" : ""}${isGs ? " sel" : ""}" title="tap to choose it and see its settings: the colour you pick goes see-through">Green screen</button>` : "") +
       (fsel ? `<div class="fstate ${isOn ? "on" : "off"}"><b>${esc(name)}</b><span class="fword">${isOn ? "ON" : "OFF"}</span><button data-act="toggle" class="${isOn ? "" : "go"}">${isOn ? "Turn off" : "Turn on"}</button></div>` : "") +
-      `<div class="fopts">` + (isGs ? "" : `<span class="rng" title="how strong the effect is">Strength <input type="range" id="fstr" min="0" max="1" step="0.01"></span>`) +
+      `<div class="fopts">` + (isGs ? "" : sld("Strength", 'id="fstr" min="0" max="1" step="0.01"', x.strength_lo || "Less", x.strength_hi || "More", "how strong the effect is")) +
       (x.kind === "curve" ? `<label class="rng" title="keep the effect on at this strength instead of pulsing"><input type="checkbox" id="fhold"> Always on</label>` : "") +
       (x.kind === "curve" && L.beat && !x.hold ? `<span class="rng hint" id="fbeat" title="the effect pulses by itself, slowly, on every 4th beat of the music"></span>` : "") +
-      (x.color ? `<label class="rng">Colour <input type="color" id="fcol" title="Border colour"></label>` : "") + (x.options || []).filter(o => !(L.beat && o.key === "seconds")).map(o => o.kind === "color"
+      (x.options || []).filter(o => !(L.beat && o.key === "seconds")).map(o => o.kind === "color"
         ? `<label class="rng">${esc(o.label)} <input type="color" data-opt="${esc(o.key)}"></label>`
-        : `<span class="rng">${esc(o.label)} <input type="range" data-opt="${esc(o.key)}" min="${o.min}" max="${o.max}" step="${o.step}"></span>`).join("") + `</div>`;
+        : sld(o.label, `data-opt="${esc(o.key)}" min="${o.min}" max="${o.max}" step="${o.step}"`, o.lo, o.hi)).join("") + `</div>`;
   }
-  const s = $("#fstr"), h = $("#fhold"), c = $("#fcol"), bt = $("#fbeat"), B = L.beat || {};
+  const s = $("#fstr"), h = $("#fhold"), bt = $("#fbeat"), B = L.beat || {};
   if (bt) bt.textContent = B.locked ? "pulsing on the beat" + (B.bpm ? " (" + Math.round(B.bpm) + " BPM)" : "") : B.problem ? "no sound to follow: " + B.problem : "waiting for the beat" + (B.source && B.source !== "lights" ? " (listening to " + B.source + ")" : "");
   if (s && document.activeElement !== s) s.value = x.strength;
   if (h) h.checked = !!x.hold;
-  if (c && document.activeElement !== c) c.value = x.color;
   (x.options || []).forEach(o => { const e = el.querySelector && el.querySelector('[data-opt="' + o.key + '"]'); if (e && document.activeElement !== e) e.value = o.value; });
 }
 function filterSet(extra){
@@ -1251,7 +1250,6 @@ $("#looks").onclick = e => {
 $("#looks").oninput = e => {
   if (e.target.dataset && e.target.dataset.opt) filterSet({[e.target.dataset.opt]: e.target.type === "color" ? e.target.value : +e.target.value});
   else if (e.target.id === "fstr") filterSet({strength: +e.target.value});
-  else if (e.target.id === "fcol") filterSet({color: e.target.value});
 };
 $("#looks").onchange = e => { if (e.target.id === "fhold") filterSet({hold: e.target.checked}); };
 let gsKey = "", gsTimer = null, gsSaid = "";
@@ -1287,7 +1285,7 @@ function renderGreenscreen(){
       <select id="gsbg" title="what shows behind the people in front of the green screen (every camera is keyed)">${opt([["color", "Flat colour"], ["clip", "Picture or video"]].concat(bgAngles), G.bg)}</select>
       <input type="color" id="gsbgc" value="${esc(G.bg_color)}" title="flat background colour"><button id="gschoose" title="which pictures and videos may show behind the person">Choose…</button>
       <div class="fopts"><label class="rng" title="the colour to remove">Key colour <input type="color" id="gskey" value="${esc(G.key)}"></label>
-      <span class="rng" title="left: only colours very close to the chosen one go; right: more of the picture counts as backdrop (the edge softness follows)">Remove<input type="range" id="gssim" min="0" max="1" step="0.01" value="${gsAmount(G.similarity)}"></span></div>`;
+      ${sld("Remove", `id="gssim" min="0" max="1" step="0.01" value="${gsAmount(G.similarity)}"`, "Exact", "More", "left: only colours very close to the chosen one go; right: more of the picture counts as backdrop (the edge softness follows)")}</div>`;
     $("#gschoose").onclick = () => openBackdrops(true);
     $("#gsbg").onchange = () => { gsSend(); gsShowChoose(); };
     for (const id of ["#gsbgc", "#gskey", "#gssim"]) $(id).oninput = () => gsSend();
@@ -1297,11 +1295,13 @@ function renderGreenscreen(){
 }
 function renderFade(){
   const F = S.fade || {}, L = S.filters || {}, G = S.greenscreen || {};
-  const fb = $("#fxbtn"), any = !!(F.available || L.available || G.available);
+  const fb = $("#fxbtn"), any = !!(F.available || L.available || G.available || (S.corner_logo || {}).available);
   fb.hidden = !any;                               // Mac only (the stage re-encodes the program)
   fb.classList.toggle("on", !!(F.on || L.on || G.on));
   const b = $("#fadebtn");                        // inside the Effects window (only while it is open)
   if (b) { b.hidden = !F.available; b.classList.toggle("on", !!F.on); b.textContent = F.on ? "Fade cuts: ON" : "Fade cuts: off"; }
+  const lb = $("#logobtn"), C = S.corner_logo || {};
+  if (lb) { lb.hidden = !C.available; lb.classList.toggle("on", !!C.on); lb.textContent = C.on ? "Logo and band name: ON" : "Logo and band name: off"; }
 }
 function render(){
   if (!S) return;
@@ -1391,11 +1391,13 @@ function openEffects(){
   showSheet(`<h2>Effects</h2>
     <div class="fxlive"><video id="pv2" autoplay playsinline muted></video><div class="msg" id="pmsg2">connecting…</div></div>
     <div class="hint">On the stream only, never on recordings. Tap an effect to choose it and see its settings; use Turn on / Turn off in its card.</div>
-    <div class="row" style="margin-top:10px"><button class="btn" id="fadebtn" hidden title="Cuts crossfade from the camera you leave over about a second (stream only)">Fade cuts</button></div>
+    <div class="row" style="margin-top:10px"><button class="btn" id="fadebtn" hidden title="Cuts crossfade from the camera you leave over about a second (stream only)">Fade cuts</button>
+      <button class="btn" id="logobtn" hidden title="This band's logo (or its name) in the bottom-left corner, over live cameras only. Never over the backdrop, the green screen or a screen share.">Logo and band name</button></div>
     <div id="fxslot"></div>
     <div class="row" style="margin-top:14px"><button class="btn" style="margin-left:auto" onclick="closeSheet()">Done</button></div>`);
   mountFx();
   $("#fadebtn").onclick = () => api("/api/fade", {on: !(S.fade || {}).on}).catch(() => toast("Fade is not available here"));
+  $("#logobtn").onclick = () => api("/api/logo_on", {on: !(S.corner_logo || {}).on}).catch(() => toast("This band has no logo or name to show"));
   const v = $("#pv2");
   fxPlayer = ProgramPlayer(v, {silent: true, webrtc: () => S && S.webrtc, status: t => { const m = $("#pmsg2"); if (m) { m.style.display = t === null ? "none" : "flex"; if (t !== null) m.textContent = t; } }});
   fxPlayer.start();

@@ -547,7 +547,7 @@ class LogoStage:   # also the home of the filters (vsapp/filters.py): the stage'
     def _curve_loop(self):
         """Steps the running pulse: a crossfade's opacity ten times a second (only when no other command is waiting: the logo's
         frame-exact commands go first), then switches the filter off when its pulse has run. A held filter is never stepped or ended."""
-        from .filters import BY_ID, STEP_S, seconds, step_command
+        from .filters import BY_ID, STEP_S, seconds, step_commands
         while not self.stop.wait(STEP_S):
             f0 = self._fade_t0
             if f0 is not None:                                  # the crossfade after a cut
@@ -559,18 +559,19 @@ class LogoStage:   # also the home of the filters (vsapp/filters.py): the stage'
                     self.cmds.put(("cblend@fade -1 all_opacity %.3f\n" % min(0.999, max(0.0, x / self._fade_secs))).encode())
             with self._lock:
                 l = self.filter
-                if not l or not self.filter_on or BY_ID[l]["kind"] != "curve" or self.filter_params.get("hold"):
+                if not l or not self.filter_on or BY_ID[l]["kind"] != "curve":
                     continue
+                hold = bool(self.filter_params.get("hold"))
                 x = time.monotonic() - self._filter_t0
-                if x >= seconds(l, self._pulse_params()):
+                if not hold and x >= seconds(l, self._pulse_params()):
                     self.filter_on = False                     # over: plain picture again (the filter stays chosen, idle)
                     self._send_filter_off(l)
                     if self.on_filter_end is not None:
                         threading.Thread(target=self.on_filter_end, daemon=True).start()
                     continue
-                c = step_command(l, x, self._pulse_params())
-                if c is not None and self.cmds.empty():
-                    self.cmds.put(c)
+                if self.cmds.empty():                          # a held filter has no crossfade to step, but what moves by itself (Warp's bend) still does
+                    for c in step_commands(l, x, self._pulse_params(), time.monotonic()):
+                        self.cmds.put(c)
 
     def status(self) -> dict:
         return {"on": True, "visible": self.visible, "key": self.key_on, "aux_dropped": self.a_dropped, "aux_filled": self.a_filled, "filter": self.filter if self.filter_on else None, "bypassed": self.bypassed, "restarts": self.restarts, "dropped": self.dropped,

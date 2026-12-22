@@ -778,24 +778,29 @@ class FiltersRowTests(unittest.TestCase):
     def test_the_row_shows_each_filter_and_only_the_selected_ones_settings(self):
         js = r"""
 const src = require("fs").readFileSync(process.argv[1], "utf8");
-const m = src.match(/function renderFilters\(\)\{[\s\S]*?\n\}\n/); if (!m) throw new Error("renderFilters not found");
+const m0 = src.match(/function renderFilters\(\)\{[\s\S]*?\n\}\n/), sm = src.match(/const sld = [^\n]*\n/); if (!m0 || !sm) throw new Error("renderFilters not found");
+const m = [sm[0] + m0[0]];
 const row = {dataset: {}, hidden: false, innerHTML: ""};
 const $ = sel => sel === "#looks" ? row : (row.innerHTML.includes('id="' + sel.slice(1) + '"') ? {value: "", checked: false} : null);
 const esc = s => String(s), document = {activeElement: null};
 let S = {}, fsel = null;
-const items = [{id: "neon", name: "Neon edges", kind: "steady", strength: 0.8, hold: true}, {id: "echo", name: "Echo trails", kind: "curve", strength: 1, hold: false, seconds: 9,
-                options: [{key: "decay", label: "Trail length", kind: "num", min: 0.9, max: 0.999, step: 0.001, value: 0.985}, {key: "c1", label: "Colour 1", kind: "color", value: "#FF0000"}]},
-               {id: "border", name: "Border", kind: "steady", strength: 0.5, hold: true, color: "#FF2D95"}];
+const items = [{id: "neon", name: "Neon edges", kind: "steady", strength: 0.8, hold: true, strength_lo: "Faint", strength_hi: "Vivid"},
+               {id: "melt", name: "Melt", kind: "curve", strength: 1, hold: false, seconds: 9, strength_lo: "Subtle", strength_hi: "Full",
+                options: [{key: "drip", label: "Drip speed", kind: "num", min: 0.001, max: 0.012, step: 0.001, value: 0.004, lo: "Slow", hi: "Fast"}, {key: "c1", label: "Colour 1", kind: "color", value: "#FF0000"}]},
+               {id: "wash", name: "Colour wash", kind: "steady", strength: 0.5, hold: true}];
 const run = (on, sel) => { S = {filters: {available: true, on, curve_s: 9, items}}; fsel = sel; new Function("S", "$", "esc", "document", m[0] + "; renderFilters(); return 0;")(S, $, esc, document); };
 const eq = (a, b) => { if (a !== b) throw new Error(a + " != " + b); };
 S = {filters: {available: false}}; new Function("S", "$", "esc", "document", m[0] + "; renderFilters();")(S, $, esc, document); eq(row.hidden, true);   // not the Mac app
 row.dataset = {}; run(null, "neon");
-eq(row.hidden, false); eq(row.innerHTML.includes(">Neon edges<"), true); eq(row.innerHTML.includes(">Border<"), true); eq(row.innerHTML.includes("Artsy"), false); eq(row.innerHTML.includes(">Looks<"), false);
+eq(row.hidden, false); eq(row.innerHTML.includes(">Neon edges<"), true); eq(row.innerHTML.includes(">Colour wash<"), true); eq(row.innerHTML.includes("Artsy"), false); eq(row.innerHTML.includes(">Looks<"), false);
 eq(row.innerHTML.includes('id="fstr"'), true); eq(row.innerHTML.includes('id="fhold"'), false); eq(row.innerHTML.includes('id="fcol"'), false);   // steady: a slider only
-row.dataset = {}; run(null, "echo"); eq(row.innerHTML.includes('id="fhold"'), true); eq(row.innerHTML.includes('id="fcol"'), false);                  // a pulse can be Always on
-row.dataset = {}; run(null, "echo"); eq(row.innerHTML.includes('data-opt="decay"'), true); eq(row.innerHTML.includes('type="color" data-opt="c1"'), true); eq(row.innerHTML.includes("Trail length"), true);
+eq(row.innerHTML.includes("<small>Faint</small>"), true); eq(row.innerHTML.includes("<small>Vivid</small>"), true);                           // the words at the two ends of the Strength slider
+row.dataset = {}; run(null, "melt"); eq(row.innerHTML.includes('id="fhold"'), true); eq(row.innerHTML.includes('id="fcol"'), false);                  // a pulse can be Always on
+row.dataset = {}; run(null, "melt"); eq(row.innerHTML.includes('data-opt="drip"'), true); eq(row.innerHTML.includes('type="color" data-opt="c1"'), true); eq(row.innerHTML.includes("Drip speed"), true);
+eq(row.innerHTML.includes("<small>Slow</small>"), true); eq(row.innerHTML.includes("<small>Fast</small>"), true);                              // ... and of each tuning slider
+eq((row.innerHTML.match(/<input type="range"/g) || []).length, 2);                                                                              // Strength and Drip speed: each one a row of its own
+eq((row.innerHTML.match(/class="rng"[^>]*>[^<]*<small>[^<]*<\/small><input type="range"[^>]*><small>[^<]*<\/small><\/span>/g) || []).length, 2);
 row.dataset = {}; run(null, "neon"); eq(row.innerHTML.includes("data-opt"), false);                                                                   // no options: none shown
-row.dataset = {}; run(null, "border"); eq(row.innerHTML.includes('id="fcol"'), true); eq(row.innerHTML.includes('id="fhold"'), false);              // Border has its colour
 // Green screen is one of the effects: a button in the row, its own settings (not the Strength slider) only while it is the selected one
 const withGs = (sel, on) => { S = {filters: {available: true, on: null, curve_s: 9, items}, greenscreen: {available: true, on}}; fsel = sel; row.dataset = {};
   new Function("S", "$", "esc", "document", m[0] + "; renderFilters(); return 0;")(S, $, esc, document); };
@@ -844,7 +849,7 @@ class PulseOnTheBeatPageTests(unittest.TestCase):
             self.assertIn(back, src, back)                                             # 2026-12-21: Strength, Always on and the tuning sliders are back
         for gone in ('id="fevery"', "/api/filter/every"):
             self.assertNotIn(gone, src, gone)                                          # one pulse length: every 4th beat
-        self.assertIn('id="fcol"', src)
+        self.assertNotIn('id="fcol"', src)                                             # Border's colour went with Border
         self.assertIn("waiting for the beat", src)                                    # no lock: nothing pulses, and it says why
         self.assertIn("no sound to follow: ", src)
         self.assertIn("x.kind === \"curve\" && L.beat", src)                           # only the pulsing filters, and only where the beat is available
@@ -855,10 +860,10 @@ class EffectsClickingMakesSenseTests(unittest.TestCase):
     JS = r"""
 const src = require("fs").readFileSync(process.argv[1], "utf8");
 const pick = n => { const m = src.match(new RegExp("(?:async )?function " + n + "\\([\\s\\S]*?\n\\}\n")); if (!m) throw new Error(n + " not found"); return m[0]; };
-const code = ["renderFilters", "fxSwitch", "fxChoose"].map(pick).join("\n") + "\nconst fxIsOn = id => id === 'greenscreen' ? !!(S.greenscreen || {}).on : (S.filters || {}).on === id;";
+const code = (src.match(/const sld = [^\n]*\n/)[0]) + ["renderFilters", "fxSwitch", "fxChoose"].map(pick).join("\n") + "\nconst fxIsOn = id => id === 'greenscreen' ? !!(S.greenscreen || {}).on : (S.filters || {}).on === id;";
 const items = [{id: "neon", name: "Neon edges", kind: "steady", strength: 0.8, hold: true},
   {id: "warp", name: "Warp", kind: "curve", strength: 1, hold: false, seconds: 9, options: [{key: "size", label: "Size", kind: "num", min: 0, max: 1, step: 0.01, value: 0.5}]},
-  {id: "border", name: "Border", kind: "steady", strength: 0.5, hold: true, color: "#FF2D95"}];
+  {id: "cycle", name: "Colour wash", kind: "steady", strength: 0.5, hold: true}];
 const row = {dataset: {}, hidden: false, innerHTML: "", querySelector: () => null};
 const calls = [];
 // a stand-in server: the same on/off rules as the app (tap an effect that is on = off; id null = all off)
@@ -900,9 +905,9 @@ const flip = async () => { scope.fxSwitch(); await Promise.resolve(); row.datase
   await flip(); check("neon", "Turn off");                                  // explicit off: settings still there
   eq(world.S.filters.on, null);
   await flip(); check("neon", "Turn on");
-  await click("border"); await flip(); check("border", "border off");       // off, then go elsewhere and come back
-  await click("warp"); await click("border"); check("border", "back to Border (off)");
-  eq(world.S.filters.on, "border", "choosing an off effect turns it on");
+  await click("cycle"); await flip(); check("cycle", "wash off");           // off, then go elsewhere and come back
+  await click("warp"); await click("cycle"); check("cycle", "back to Colour wash (off)");
+  eq(world.S.filters.on, "cycle", "choosing an off effect turns it on");
   await click("greenscreen"); check("greenscreen", "green screen on");
   await click("greenscreen"); check("greenscreen", "tap green screen again keeps it on");
   await flip(); check("greenscreen", "green screen off");
@@ -1070,18 +1075,25 @@ class UsbRecordTileTests(unittest.TestCase):
 
 
 class CornerLogoSwitchTests(unittest.TestCase):
-    """The Logo switch lives in the background (Backdrop) menu, only for a band that has a corner logo file."""
+    """2026-12-21: the logo (or band name) in the corner is an Effects setting, next to Fade cuts; only for a band that has a corner logo file. It is not in the Backdrop or Green screen menus."""
 
     def setUp(self):
         self.html = open(os.path.join(os.path.dirname(__file__), "..", "ui", "index.html"), encoding="utf-8").read()
         self.menu = self.html[self.html.index("function openBackdrops("):self.html.index("// ── the Sound meter")]
+        self.fx = self.html[self.html.index("function openEffects("):self.html.index("function mountFx(")]
 
-    def test_the_switch_is_in_the_backdrop_menu_and_only_when_the_band_has_a_logo(self):
-        self.assertIn('id="lgseg"', self.menu)
-        self.assertIn("(S.corner_logo || {}).available", self.menu)
+    def test_the_switch_is_in_the_effects_window_and_only_when_the_band_has_a_logo(self):
+        self.assertIn('id="logobtn"', self.fx)
+        self.assertIn("Logo and band name", self.html)
+        self.assertIn("lb.hidden = !C.available", self.html)
 
     def test_it_posts_to_the_logo_route(self):
-        self.assertIn('api("/api/logo_on"', self.menu)
+        self.assertIn('api("/api/logo_on"', self.fx)
+
+    def test_the_backdrop_and_green_screen_pictures_do_not_carry_it_and_the_green_screen_one_has_no_band_row(self):
+        for gone in ('id="lgseg"', "Logo in the corner", "/api/logo_on"):
+            self.assertNotIn(gone, self.menu, gone)
+        self.assertIn('${gs ? "" : `<label style="margin-top:14px">Band</label>', self.menu)
 
 
 class ViewerNumbersTests(unittest.TestCase):

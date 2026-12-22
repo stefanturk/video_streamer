@@ -5,14 +5,19 @@ stage beside the running one when the choice changes, so the picture never stops
 and every slider, are typed commands, so nothing restarts for them. One filter is on at a time. Green screen is a filter of another kind and has its own row.
 
 Every filter has the same settings (all saved in settings.json under "filters", one entry per filter): `strength` (the slider, 0..1: how much of the effect shows), `hold` ("Always on":
-stays at that strength until turned off; only the pulsing filters can be pulses), `color` (Border only) and its tuning options (TUNING: pulse length, trail length, speeds, colours...).
+stays at that strength until turned off; only the pulsing filters can be pulses) and its tuning options (TUNING: pulse length, speeds, colours...). Every slider has a left and a right
+word (`strength_lo`/`strength_hi`, and `lo`/`hi` on each option) and sits on a row of its own on the page; an effect has at most three.
 An option is either live (a typed command, nothing restarts) or baked into the graph (`graph=True`: changing it builds a new stage beside the running one).
+2026-12-21: Border and Echo trails were removed; Neon, Warp, RGB split and Melt were remade (see each graph below).
 
 Two kinds:
-- steady: on while it is selected (neon, cycle, border). Always held.
-- curve: builds over CURVE_S seconds and settles back to normal (warp, echo, rgb, melt), unless `hold` is on. A tap starts it again. Warp turns the picture with a wobble whose size
-  varies; the others crossfade the plain picture with the effect: `blend all_mode=normal` whose `all_opacity` the stage steps from Python ten times a second (ffmpeg's own
-  `all_expr` formula costs 0.38x real time and cannot be changed while running; measured 2026-12-06). The weight of the plain picture is always 1 - strength * curve.
+- steady: on while it is selected (neon, cycle). Always held.
+- curve: builds over CURVE_S seconds and settles back to normal (warp, rgb, melt), unless `hold` is on. A tap starts it again. Warp bends the picture with a lens whose bulge the
+  stage types in ten times a second (`anim_commands`: a moving wobble, its size = strength); the others crossfade the plain picture with the effect: `blend all_mode=normal` whose
+  `all_opacity` the stage steps from Python ten times a second (ffmpeg's own `all_expr` formula costs 0.38x real time and cannot be changed while running; measured 2026-12-06).
+  The weight of the plain picture is always 1 - strength * curve.
+- Colour maths is done in gbrp (planar RGB): a blend in a non-`normal` mode on yuv adds the chroma planes too and floods the picture magenta (seen 2026-12-21). `format=gbrp` goes AFTER
+  an `eq` (eq cannot take gbrp, ffmpeg would convert back to yuv between the two).
 
 This file is pure: graph text and command bytes, no I/O."""
 import math
@@ -32,40 +37,39 @@ def bump(x: float, d: float = CURVE_S) -> float:
     return math.sin(math.pi * x / d) ** 2
 
 
-# id, name, kind, the filter instances switched on with it (in order), the blend that shows it (None: the gates alone), its starting strength, whether it has a colour
+# id, name, kind, the filter instances switched on with it (in order), the blend that shows it (None: the gates alone), its starting strength, and the words at the ends of its Strength slider
 FILTERS = [
-    {"id": "neon", "name": "Neon edges", "kind": "steady", "gates": ["eq@neon_d", "edgedetect@neon"], "show": "blend@neon", "strength": 0.8},
-    {"id": "cycle", "name": "Colour wash", "kind": "steady", "gates": [], "show": "blend@wash", "strength": 0.6},
-    {"id": "border", "name": "Border", "kind": "steady", "gates": ["drawbox@bd"], "show": None, "strength": 0.5, "color": "#FF2D95"},
-    {"id": "warp", "name": "Warp", "kind": "curve", "gates": ["rotate@warp"], "show": None, "strength": 0.7},
-    {"id": "echo", "name": "Echo trails", "kind": "curve", "gates": ["lagfun@echo"], "show": "blend@echo_x", "strength": 1.0},
-    {"id": "rgb", "name": "RGB split", "kind": "curve", "gates": ["rgbashift@rgb"], "show": "blend@rgb_x", "strength": 1.0},
-    {"id": "melt", "name": "Melt", "kind": "curve", "gates": ["tmix@melt"], "show": "blend@melt_x", "strength": 0.45},
+    {"id": "neon", "name": "Neon edges", "kind": "steady", "gates": ["eq@neon_d", "edgedetect@neon", "colorchannelmixer@neon_g"], "show": "blend@neon", "strength": 0.9, "lo": "Faint", "hi": "Vivid"},
+    {"id": "cycle", "name": "Colour wash", "kind": "steady", "gates": [], "show": "blend@wash", "strength": 0.6, "lo": "Subtle", "hi": "Strong"},
+    {"id": "warp", "name": "Warp", "kind": "curve", "gates": ["lenscorrection@warp"], "show": None, "strength": 0.7, "lo": "Small", "hi": "Huge"},
+    {"id": "rgb", "name": "RGB split", "kind": "curve", "gates": ["overlay@rgb_r", "overlay@rgb_b"], "show": "blend@rgb_x", "strength": 1.0, "lo": "Subtle", "hi": "Strong"},
+    {"id": "melt", "name": "Melt", "kind": "curve", "gates": [], "show": "blend@melt_x", "strength": 0.85, "lo": "Subtle", "hi": "Full"},
 ]
 BY_ID = {l["id"]: l for l in FILTERS}
 HEX = re.compile(r"^#?([0-9a-fA-F]{6})$")
 
 
-def _o(key: str, label: str, default, lo=0.0, hi=1.0, step=0.01, graph: bool = False, kind: str = "num") -> dict:
-    """One tuning option: its settings key, the name on the page, default, range, slider step, whether it is baked into the graph (a new stage) or live, and its kind ("num",
-    "int" or "color")."""
-    return {"key": key, "label": label, "default": default, "min": lo, "max": hi, "step": step, "graph": graph, "kind": kind}
+def _o(key: str, label: str, default, lo=0.0, hi=1.0, step=0.01, graph: bool = False, kind: str = "num", lo_word: str = "", hi_word: str = "") -> dict:
+    """One tuning option: its settings key, the name on the page, default, range, slider step, whether it is baked into the graph (a new stage) or live, its kind ("num",
+    "int" or "color") and the words at the left and right ends of its slider."""
+    return {"key": key, "label": label, "default": default, "min": lo, "max": hi, "step": step, "graph": graph, "kind": kind, "lo": lo_word, "hi": hi_word}
 
 
 TUNING: Dict[str, List[dict]] = {
-    "neon": [_o("dim", "Dim the picture", -0.35, -0.9, 0.0, 0.01), _o("edge", "Edge sensitivity", 0.15, 0.03, 0.5, 0.01, graph=True)],
-    "cycle": [_o("speed", "Speed", 1.0, 0.2, 4.0, 0.1, graph=True), _o("blur", "Softness", 3, 1, 12, 1, graph=True, kind="int"),
+    # Dim: 0 = the picture as it is, 1 = nearly black (2026-12-21: it ran the other way round)
+    "neon": [_o("dim", "Dim the picture", 0.15, 0.0, 0.9, 0.01, lo_word="Clear", hi_word="Dim")],
+    "cycle": [_o("speed", "Speed", 1.0, 0.2, 4.0, 0.1, graph=True, lo_word="Slow", hi_word="Fast"), _o("blur", "Softness", 3, 1, 12, 1, graph=True, kind="int", lo_word="Sharp", hi_word="Soft"),
               _o("c1", "Colour 1", "#FF2060", graph=True, kind="color"), _o("c2", "Colour 2", "#2080FF", graph=True, kind="color"),
               _o("c3", "Colour 3", "#FFC020", graph=True, kind="color"), _o("c4", "Colour 4", "#20D080", graph=True, kind="color")],
-    "border": [_o("opacity", "Opacity", 0.9, 0.1, 1.0, 0.05), _o("thick_min", "Thinnest", 0.012, 0.002, 0.1, 0.002), _o("thick_max", "Thickest", 0.112, 0.02, 0.3, 0.002)],
-    "warp": [_o("amount", "Size", 0.22, 0.05, 0.6, 0.01), _o("speed", "Speed", 1.0, 0.2, 3.0, 0.1)],
-    "echo": [_o("decay", "Trail length", 0.985, 0.9, 0.999, 0.001, graph=True)],
-    "rgb": [_o("shift_x", "Sideways shift", 36, 0, 100, 1, graph=True, kind="int"), _o("shift_y", "Vertical shift", 6, 0, 30, 1, graph=True, kind="int")],
-    "melt": [_o("frames", "Blend frames", 6, 2, 16, 1, graph=True, kind="int")],
+    "warp": [_o("speed", "Speed", 1.0, 0.2, 3.0, 0.1, lo_word="Slow", hi_word="Fast")],
+    # the split's push turns all the time: one knob for how far, one for how fast it turns (turns per second)
+    "rgb": [_o("amount", "How far apart", 40, 2, 100, 1, graph=True, kind="int", lo_word="Close", hi_word="Wide"),
+            _o("spin", "How fast it turns", 0.2, 0.05, 1.0, 0.05, graph=True, lo_word="Slow", hi_word="Fast")],
+    "melt": [_o("drip", "Drip speed", 0.004, 0.001, 0.012, 0.001, graph=True, lo_word="Slow", hi_word="Fast")],
 }
 for _f in FILTERS:                 # every pulse can be made longer or shorter
     if _f["kind"] == "curve":
-        TUNING[_f["id"]].append(_o("seconds", "Pulse length (s)", CURVE_S, 3.0, 30.0, 0.5))
+        TUNING[_f["id"]].append(_o("seconds", "Pulse length (s)", CURVE_S, 3.0, 30.0, 0.5, lo_word="Short", hi_word="Long"))
 
 
 def clean_color(v, default: str = "#FF2D95") -> str:
@@ -86,7 +90,7 @@ def _clean_opt(o: dict, v):
 
 
 def params(fid: str, saved: Optional[dict] = None) -> dict:
-    """The filter's settings: what was saved over the defaults, made safe. {"strength": 0..1, "hold": bool, ["color": "#RRGGBB"], and each TUNING option by its key}. Steady
+    """The filter's settings: what was saved over the defaults, made safe. {"strength": 0..1, "hold": bool, and each TUNING option by its key}. Steady
     filters are always held."""
     l = BY_ID[fid]
     s = saved or {}
@@ -95,18 +99,20 @@ def params(fid: str, saved: Optional[dict] = None) -> dict:
     except (TypeError, ValueError):
         st = l["strength"]
     out = {"strength": round(min(1.0, max(0.0, st)), 3), "hold": True if l["kind"] == "steady" else bool(s.get("hold", False))}
-    if "color" in l:
-        out["color"] = clean_color(s.get("color"), l["color"])
     for o in TUNING.get(fid, []):
-        out[o["key"]] = _clean_opt(o, s.get(o["key"], o["default"]))
-    if fid == "border" and out["thick_max"] < out["thick_min"]:
-        out["thick_max"] = out["thick_min"]
+        v = s.get(o["key"], o["default"])
+        if fid == "neon" and o["key"] == "dim":
+            try:
+                v = abs(float(v)) if float(v) < 0 else v        # before 2026-12-21 the slider was negative (-0.9..0): the same dimming, turned the right way round
+            except (TypeError, ValueError):
+                v = o["default"]
+        out[o["key"]] = _clean_opt(o, v)
     return out
 
 
 def option_keys(fid: str) -> List[str]:
     """Every settings key a filter accepts."""
-    return ["strength", "hold"] + (["color"] if "color" in BY_ID[fid] else []) + [o["key"] for o in TUNING.get(fid, [])]
+    return ["strength", "hold"] + [o["key"] for o in TUNING.get(fid, [])]
 
 
 def graph_sig(fid: Optional[str], p: Optional[dict] = None) -> tuple:
@@ -128,26 +134,66 @@ def public(saved: Optional[Dict[str, dict]] = None) -> List[dict]:
     out = []
     for l in FILTERS:
         p = params(l["id"], saved.get(l["id"]))
-        out.append({"id": l["id"], "name": l["name"], "kind": l["kind"], **p,
-                    "options": [{k: o[k] for k in ("key", "label", "min", "max", "step", "kind")} | {"value": p[o["key"]]} for o in TUNING.get(l["id"], [])]})
+        out.append({"id": l["id"], "name": l["name"], "kind": l["kind"], "strength_lo": l.get("lo", "Less"), "strength_hi": l.get("hi", "More"), **p,
+                    "options": [{k: o[k] for k in ("key", "label", "min", "max", "step", "kind", "lo", "hi")} | {"value": p[o["key"]]} for o in TUNING.get(l["id"], [])]})
     return out
 
 
 def _crossfade(i: str, o: str, name: str, fx: str) -> str:
-    """The plain picture [i] against the same picture through `fx`, mixed by blend@<name>_x (blend's all_opacity is the weight of its FIRST input, the plain picture: 0.999 = plain, 0 = the effect)."""
-    return (f"[{i}]split[{name}_a][{name}_b];[{name}_b]{fx}[{name}_e];"
+    """The plain picture [i] against the same picture through `fx` (one chain), mixed by blend@<name>_x (blend's all_opacity is the weight of its FIRST input, the plain picture: 0.999 =
+    plain, 0 = the effect)."""
+    return _xfade(i, o, name, lambda src, dst: f"[{src}]{fx}[{dst}]")
+
+
+def _xfade(i: str, o: str, name: str, build) -> str:
+    """The same, for an effect that needs a graph of its own: `build(src_label, dst_label)` returns its segments."""
+    return (f"[{i}]split[{name}_a][{name}_b];{build(name + '_b', name + '_e')};"
             f"[{name}_a][{name}_e]blend@{name}_x=all_mode=normal:all_opacity=0.999:enable=0[{o}]")
 
 
 def _wash(i: str, o: str, p: dict) -> str:
-    """Colour wash: two slow, different-coloured gradients turning in opposite directions (one mirrored), averaged and laid on the picture with soft light, so colours drift
-    across the screen instead of the whole picture changing hue. The gradients are tiny and scaled to the picture's own size. Speed, softness and the four colours are settings."""
+    """Colour wash: two slow, different-coloured gradients turning in opposite directions (one mirrored), averaged and laid on the picture with hard light, so colours drift
+    across the screen instead of the whole picture changing hue. The gradients are tiny and scaled to the picture's own size. Speed, softness and the four colours are settings.
+    Hard light, in planar RGB (2026-12-21): the soft light on yuv it used was too faint to see on a dark stage."""
     a, b = 0.005 * p["speed"], 0.0035 * p["speed"]
     c = {k: "0x" + p[k][1:] for k in ("c1", "c2", "c3", "c4")}
     return (f"gradients=s=64x36:r=30:speed={a:.5f}:nb_colors=3:c0={c['c1']}:c1={c['c2']}:c2={c['c1']}:type=linear,hflip[wa];"
             f"gradients=s=64x36:r=30:speed={b:.5f}:nb_colors=3:c0={c['c3']}:c1={c['c4']}:c2={c['c3']}:type=linear,vflip[wb];"
-            f"[wa][wb]blend=all_mode=average,gblur=sigma={p['blur']},format=rgb24[w];"
-            f"[w][{i}]scale2ref=flags=bilinear[ws][wp];[wp][ws]blend@wash=all_mode=softlight:all_opacity=0.6:enable=0[{o}]")
+            f"[wa][wb]blend=all_mode=average,gblur=sigma={p['blur']},format=gbrp[w];"
+            f"[w][{i}]scale2ref=flags=bilinear[ws][wp];[wp]format=gbrp[wpg];[wpg][ws]blend@wash=all_mode=hardlight:all_opacity=0.6:enable=0[{o}]")
+
+
+def _neon(i: str, o: str, p: dict) -> str:
+    """Neon edges: the outlines of everything (found on a small copy, scaled back up) glow in the picture's own colours, made vivid, and are ADDED to the picture, which can be dimmed
+    (its colours stay: nothing goes grey). The edge copy is small and scaled to the picture's own size (scale2ref), so any stream size works (a phone's 4K, a 720p guest). The dim, the
+    glow's gain (strength) and the glow's weight (strength) are typed commands."""
+    del p
+    return (f"[{i}]split=3[neon_o][neon_c][neon_v];"
+            f"[neon_c]scale=trunc(iw/8)*2:trunc(ih/8)*2,format=gray,edgedetect@neon=mode=wires:high=0.08:low=0.027:enable=0[neon_w];"
+            f"[neon_w][neon_v]scale2ref=flags=bilinear[neon_ws][neon_vv];"
+            f"[neon_ws]format=gbrp,colorchannelmixer@neon_g=rr=1:gg=1:bb=1:enable=0,gblur=sigma=1.2[neon_wg];"
+            f"[neon_vv]eq=saturation=3:brightness=0.25:contrast=1.3,format=gbrp[neon_vc];[neon_vc][neon_wg]blend=all_mode=multiply[neon_glow];"
+            f"[neon_o]eq@neon_d=brightness=0:enable=0,format=gbrp[neon_dim];"
+            f"[neon_dim][neon_glow]blend@neon=all_mode=addition:all_opacity=0.9:enable=0[{o}]")
+
+
+def _rgb_fx(src: str, dst: str, p: dict) -> str:
+    """The red and blue pictures pushed apart in opposite directions, the push turning round all the time (so the sideways and the vertical push take turns at being the larger),
+    the green one staying: the planes are split out, each one is laid over its own copy at an offset worked out per frame from the picture's time, and put back together. How far and
+    how fast it turns are baked in (a change builds a new stage)."""
+    amp, w = p["amount"], 6.28318 * p["spin"]
+    return (f"[{src}]format=gbrp,extractplanes=r+g+b[rgb_r][rgb_g][rgb_b];[rgb_r]split[rgb_r1][rgb_r2];[rgb_b]split[rgb_b1][rgb_b2];"
+            f"[rgb_r1][rgb_r2]overlay@rgb_r=x='{amp}*cos({w:.4f}*t)':y='{amp}*sin({w:.4f}*t)':eval=frame:shortest=1:enable=0[rgb_sr];"
+            f"[rgb_b1][rgb_b2]overlay@rgb_b=x='-{amp}*cos({w:.4f}*t)':y='-{amp}*sin({w:.4f}*t)':eval=frame:shortest=1:enable=0[rgb_sb];"
+            f"[rgb_g][rgb_sb][rgb_sr]mergeplanes=0x001020:gbrp[{dst}]")
+
+
+def _melt_fx(src: str, dst: str, p: dict) -> str:
+    """The picture in black and white with its colours melting out of it: a vivid, very blurred copy (made small, so it is cheap) whose hue turns round with time and which drips down
+    the screen, laid over the black and white picture with `screen`. How fast it drips is baked in."""
+    return (f"[{src}]split[melt_p][melt_q];[melt_p]hue=s=0,format=gbrp[melt_bw];"
+            f"[melt_q]scale=trunc(iw/8)*2:trunc(ih/8)*2,eq=saturation=3:contrast=1.4:brightness=0.1,hue=h='70*t',gblur=sigma=6,scroll=v={p['drip']},format=gbrp[melt_cs];"
+            f"[melt_cs][melt_bw]scale2ref=flags=bilinear[melt_c][melt_b2];[melt_b2][melt_c]blend=all_mode=screen:all_opacity=0.55[{dst}]")
 
 
 def filters_graph(src: str, out: str, size: Tuple[int, int] = SIZES["1080p"], only: Optional[str] = None, saved: Optional[dict] = None) -> str:
@@ -163,17 +209,11 @@ def filters_graph(src: str, out: str, size: Tuple[int, int] = SIZES["1080p"], on
         o = f"lk{len(parts)}"
         parts.append(text_fn(nxt[0], o, params(fid, saved))); nxt[0] = o
 
-    # the edge copy is made small and scaled to the picture's own size (scale2ref), so any stream size works (a phone's 4K, a 720p guest)
-    link("neon", lambda i, o, p: (f"[{i}]split[neon_o][neon_c];[neon_c]scale=trunc(iw/8)*2:trunc(ih/8)*2,"
-                                  f"edgedetect@neon=mode=colormix:high={p['edge']}:low={min(0.03, p['edge'] / 2):.3f}:enable=0[neon_s];"
-                                  f"[neon_s][neon_o]scale2ref=flags=bilinear[neon_x][neon_o2];[neon_o2]eq@neon_d=brightness={p['dim']}:saturation=0:enable=0[neon_dim];"
-                                  f"[neon_dim][neon_x]blend@neon=all_mode=lighten:all_opacity=0.8:enable=0[{o}]"))
+    link("neon", _neon)
     link("cycle", _wash)
-    link("border", lambda i, o, p: f"[{i}]drawbox@bd=x=0:y=0:w=iw:h=ih:t=ih*0.05:color=0xFF2D95@0.9:enable=0[{o}]")
-    link("warp", lambda i, o, p: f"[{i}]rotate@warp=a=0:ow=iw:oh=ih:c=black:bilinear=0:enable=0[{o}]")
-    link("echo", lambda i, o, p: _crossfade(i, o, "echo", f"lagfun@echo=decay={p['decay']}:enable=0"))
-    link("rgb", lambda i, o, p: _crossfade(i, o, "rgb", f"rgbashift@rgb=rh=-{p['shift_x']}:rv=-{p['shift_y']}:bh={p['shift_x']}:bv={p['shift_y']}:enable=0"))
-    link("melt", lambda i, o, p: _crossfade(i, o, "melt", f"tmix@melt=frames={p['frames']}:enable=0"))
+    link("warp", lambda i, o, p: f"[{i}]lenscorrection@warp=k1=0:k2=0:i=1:enable=0[{o}]")
+    link("rgb", lambda i, o, p: _xfade(i, o, "rgb", lambda s_, d_: _rgb_fx(s_, d_, p)))
+    link("melt", lambda i, o, p: _xfade(i, o, "melt", lambda s_, d_: _melt_fx(s_, d_, p)))
     parts.append(f"[{nxt[0]}]null[{out}]")
     return ";".join(parts)
 
@@ -183,15 +223,26 @@ def _line(target: str, cmd: str, arg: str) -> bytes:
     return f"c{target} -1 {cmd} {arg}\n".encode()
 
 
-def warp_angle(t0: float, p: Optional[dict] = None) -> str:
-    """The rotate angle (radians) as an ffmpeg formula of the picture time `t`: a wobble whose size swells and fades (and whose speed drifts) as the picture runs, so it never
-    shakes the same way twice. Pulsed, it also rises and falls once over the pulse length from the picture time t0; held, it just keeps varying. Size and speed are settings."""
+def warp_k(p: dict, clock: float, elapsed: Optional[float] = None) -> Tuple[float, float]:
+    """The lens's two bend factors (lenscorrection k1, k2) at the wall-clock time `clock`: a wobble whose bulge swells and fades and whose speed drifts, so it never bends the same way
+    twice; mostly the pull-in that fills the screen with a stretched middle, sometimes pushing out the other way. Its size is the strength. Pulsed, it also rises and falls once over the
+    pulse length (`elapsed` seconds in); held (`elapsed` None) it just keeps moving."""
     p = params("warp", p)
-    amp = p["amount"] * p["strength"]
     sp = p["speed"]
-    x = f"(t-{t0:.3f})"
-    env = "1" if p["hold"] else f"pow(sin(PI*clip({x}/{p['seconds']:g},0,1)),2)"
-    return f"{amp:.4f}*{env}*(0.55+0.45*sin({0.9 * sp:.3f}*{x}))*sin({2.4 * sp:.3f}*{x}+0.8*sin({0.5 * sp:.3f}*{x}))"
+    env = 1.0 if elapsed is None or p["hold"] else bump(elapsed, p["seconds"])
+    amp = min(0.95, 1.05 * p["strength"]) * env
+    swing = 0.5 + 0.5 * math.sin(1.3 * sp * clock)
+    k1 = -amp * (0.1 + 0.9 * swing) + 0.3 * amp * math.sin(2.9 * sp * clock + 1.0) * (1 - swing)
+    k2 = 0.6 * amp * math.sin(0.8 * sp * clock + 2.0)
+    return round(max(-1.0, min(1.0, k1)), 4), round(max(-1.0, min(1.0, k2)), 4)
+
+
+def anim_commands(fid: str, p: Optional[dict], clock: float, elapsed: Optional[float] = None) -> List[bytes]:
+    """What moves by itself while a filter is on, typed in about ten times a second (only Warp: the lens bend). Nothing for the others."""
+    if fid != "warp":
+        return []
+    k1, k2 = warp_k(p, clock, elapsed)
+    return [_line("lenscorrection@warp", "k1", "%.4f" % k1), _line("lenscorrection@warp", "k2", "%.4f" % k2)]
 
 
 def _opacity(strength: float, level: float) -> str:
@@ -206,18 +257,17 @@ def _weight(strength: float) -> str:
 
 
 def param_commands(fid: str, p: dict, pic_t0: float = 0.0) -> List[bytes]:
-    """The commands that put a filter's settings into the running ffmpeg (while it is on: a slider moved, or just switched on)."""
+    """The commands that put a filter's settings into the running ffmpeg (while it is on: a slider moved, or just switched on). `pic_t0` is kept for callers (nothing needs it now)."""
+    del pic_t0
     l = BY_ID[fid]
     p = params(fid, p)                     # a partial dict gets its defaults
     if fid == "neon":
-        return [_line("blend@neon", "all_opacity", _weight(p["strength"])), _line("eq@neon_d", "brightness", "%.3f" % p["dim"])]
+        s = p["strength"]
+        return [_line("blend@neon", "all_opacity", _weight(0.3 + 0.7 * s)), _line("colorchannelmixer@neon_g", "rr", "%.3f" % (0.7 + 1.3 * s)),
+                _line("colorchannelmixer@neon_g", "gg", "%.3f" % (0.7 + 1.3 * s)), _line("colorchannelmixer@neon_g", "bb", "%.3f" % (0.7 + 1.3 * s)),
+                _line("eq@neon_d", "brightness", "%.3f" % (0.0 - p["dim"]))]
     if fid == "cycle":
         return [_line("blend@wash", "all_opacity", _weight(p["strength"]))]
-    if fid == "border":
-        thick = "ih*%.4f" % (p["thick_min"] + (p["thick_max"] - p["thick_min"]) * p["strength"])
-        return [_line("drawbox@bd", "t", thick), _line("drawbox@bd", "color", "0x%s@%.2f" % (p["color"][1:], p["opacity"]))]
-    if fid == "warp":
-        return [_line("rotate@warp", "a", warp_angle(pic_t0, p))]
     if l["show"] and p["hold"]:
         return [_line(l["show"], "all_opacity", _opacity(p["strength"], 1.0))]
     return []
@@ -251,3 +301,13 @@ def step_command(fid: str, elapsed: float, p: Optional[dict] = None) -> Optional
     if l["kind"] != "curve" or fid == "warp" or p["hold"]:
         return None
     return _line(l["show"], "all_opacity", _opacity(p["strength"], bump(elapsed, seconds(fid, p))))
+
+
+def step_commands(fid: str, elapsed: float, p: Optional[dict], clock: float) -> List[bytes]:
+    """Everything the stage types in each step (about ten times a second) while a curve filter is on: a pulse's crossfade opacity (not when held) and whatever moves by itself."""
+    p = params(fid, p)
+    out = []
+    c = step_command(fid, elapsed, p)
+    if c is not None:
+        out.append(c)
+    return out + anim_commands(fid, p, clock, None if p["hold"] else elapsed)

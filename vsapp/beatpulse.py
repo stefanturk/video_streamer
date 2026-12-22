@@ -1,4 +1,4 @@
-"""Pulses on the music's beat (2026-12-21): the pulsing filters (Warp, Echo trails, RGB split, Melt) fire by themselves every 4th beat of the music, as a slow rise and fall
+"""Pulses on the music's beat (2026-12-21): the pulsing filters (Warp, RGB split, Melt) fire by themselves every 4th beat of the music, as a slow rise and fall
 over about 1.5 beats, instead of one pulse per tap.
 
 The beat comes from the detector copied from Stage Lighting (vsapp/beat: kick/snare onsets steer a phase lock and a tempo estimate). It is fed with the show sound the Relay

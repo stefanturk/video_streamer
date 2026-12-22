@@ -5054,7 +5054,7 @@ class App:
             self._mic_opening = False
 
     def set_filter_params(self, body: dict):
-        """A filter's settings (the slider, Always on, Border's colour, and every tuning option: speeds, colours, trail length, pulse length...): saved in settings.json under "filters" and applied at once if it is the filter on."""
+        """A filter's settings (the slider, Always on, and every tuning option: speeds, colours, how far apart, pulse length...): saved in settings.json under "filters" and applied at once if it is the filter on."""
         if not self.filters_ok:
             raise ValueError("filters are not available on this machine")
         fid = body.get("id")
@@ -5082,10 +5082,11 @@ class App:
         return corner_logo_path(os.path.dirname(d), self.s["band"]) if d else None
 
     def logo_on(self) -> bool:
-        return bool((self.s.get("logo_on") or {}).get(self.s["band"] or "", False)) and self.corner_logo() is not None
+        saved = (self.s.get("logo_on") or {}).get(self.s["band"] or "")       # 2026-12-21: on unless this band was switched off (the switch is in the Effects window)
+        return (True if saved is None else bool(saved)) and self.corner_logo() is not None
 
     def set_logo_on(self, on: bool):
-        """The Logo switch in the background menu (per band, off until turned on): the band's logo in the bottom-left over live cameras."""
+        """The "Logo and band name" switch in the Effects window (per band, on until turned off): the band's logo in the bottom-left over live cameras."""
         with self.lock:
             if self.corner_logo() is None:
                 raise ValueError("this band has no corner logo")

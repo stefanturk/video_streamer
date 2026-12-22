@@ -49,7 +49,12 @@ FILTERS = [
     {"id": "rgb", "name": "RGB split", "kind": "curve", "gates": ["overlay@rgb_r", "overlay@rgb_b"], "show": "blend@rgb_x", "strength": 1.0, "lo": "Subtle", "hi": "Strong"},
     {"id": "melt", "name": "Melt", "kind": "curve", "gates": [], "show": "blend@melt_x", "strength": 0.85, "lo": "Subtle", "hi": "Full"},
     # the looks that glow around the people (2026-12-21; vsapp/looks.py): steady while selected, their light comes from a second input the stage's feeder thread fills
+    {"id": "classic", "name": "Classic glow", "kind": "steady", "look": True, "gates": ["blend@lk_add"], "show": None, "strength": 0.7, "lo": "Faint", "hi": "Bright"},
     {"id": "softglow", "name": "Soft glow", "kind": "steady", "look": True, "gates": ["blend@lk_add"], "show": None, "strength": 0.7, "lo": "Faint", "hi": "Bright"},
+    {"id": "ripple", "name": "Ripple", "kind": "steady", "look": True, "gates": ["blend@lk_add"], "show": None, "strength": 0.7, "lo": "Faint", "hi": "Bright"},
+    {"id": "ring", "name": "Neon ring", "kind": "steady", "look": True, "gates": ["blend@lk_add"], "show": None, "strength": 0.7, "lo": "Faint", "hi": "Bright"},
+    {"id": "aura", "name": "Aura trails", "kind": "steady", "look": True, "gates": ["blend@lk_add"], "show": None, "strength": 0.7, "lo": "Faint", "hi": "Bright"},
+    {"id": "bloom", "name": "Bloom flash", "kind": "steady", "look": True, "gates": ["blend@lk_add"], "show": None, "strength": 0.7, "lo": "Faint", "hi": "Bright"},
     {"id": "sparks", "name": "Sparks", "kind": "steady", "look": True, "gates": ["blend@lk_add"], "show": None, "strength": 0.7, "lo": "Faint", "hi": "Bright"},
 ]
 LOOK_IDS = tuple(l["id"] for l in FILTERS if l.get("look"))
@@ -76,7 +81,7 @@ TUNING: Dict[str, List[dict]] = {
     # the split's push turns all the time: one knob for how far, one for how fast it turns (turns per second)
     "rgb": [_o("amount", "How far apart", 40, 2, 100, 1, graph=True, kind="int", lo_word="Close", hi_word="Wide"),
             _o("spin", "How fast it turns", 0.2, 0.05, 1.0, 0.05, graph=True, lo_word="Slow", hi_word="Fast")],
-    "melt": [_o("drip", "Drip speed", 0.004, 0.001, 0.012, 0.001, graph=True, lo_word="Slow", hi_word="Fast")],
+    "melt": [_o("drip", "Drip speed", 0.0025, 0.0005, 0.008, 0.0005, graph=True, lo_word="Slow", hi_word="Fast")],
     "sparks": [_o("amount", "How many sparks", 0.5, 0.0, 1.0, 0.05, lo_word="Few", hi_word="Lots")],
 }
 for _f in FILTERS:                 # every pulse can be made longer or shorter
@@ -202,9 +207,11 @@ def _rgb_fx(src: str, dst: str, p: dict) -> str:
 
 def _melt_fx(src: str, dst: str, p: dict) -> str:
     """The picture in black and white with its colours melting out of it: a vivid, very blurred copy (made small, so it is cheap) whose hue turns round with time and which drips down
-    the screen, laid over the black and white picture with `screen`. How fast it drips is baked in."""
+    the screen, laid over the black and white picture with `screen`. How fast it drips is baked in. The colours are scrolled as a picture stacked with its own mirror image: a plain scroll wraps
+    the bottom round to the top, and that join was a hard line crossing the picture and climbing it (seen 2026-12-21); a mirrored join has no seam, so the colours just drift."""
     return (f"[{src}]split[melt_p][melt_q];[melt_p]hue=s=0,format=gbrp[melt_bw];"
-            f"[melt_q]scale=trunc(iw/8)*2:trunc(ih/8)*2,eq=saturation=3:contrast=1.4:brightness=0.1,hue=h='70*t',gblur=sigma=6,scroll=v={p['drip']},format=gbrp[melt_cs];"
+            f"[melt_q]scale=trunc(iw/8)*2:trunc(ih/8)*2,eq=saturation=3:contrast=1.4:brightness=0.1,hue=h='70*t',gblur=sigma=6,split[melt_u][melt_v];[melt_v]vflip[melt_vf];"
+            f"[melt_u][melt_vf]vstack,scroll=v={p['drip']},crop=iw:ih/2:0:0,format=gbrp[melt_cs];"
             f"[melt_cs][melt_bw]scale2ref=flags=bilinear[melt_c][melt_b2];[melt_b2][melt_c]blend=all_mode=screen:all_opacity=0.55[{dst}]")
 
 
@@ -307,7 +314,7 @@ def param_commands(fid: str, p: dict, pic_t0: float = 0.0) -> List[bytes]:
         return [_line("blend@wash", "all_opacity", _weight(p["strength"]))]
     if fid in LOOK_IDS:
         from .looks import dim
-        d = dim(p["strength"])
+        d = dim(p["strength"], fid)
         return [_line("eq@lk_dim", "contrast", "%.3f" % d), _line("eq@lk_dim", "brightness", "%.3f" % (-0.5 * (1.0 - d)))]       # y * d, written as eq's (y - 0.5) * c + 0.5 + b
     if l["show"] and p["hold"]:
         return [_line(l["show"], "all_opacity", _opacity(p["strength"], 1.0))]

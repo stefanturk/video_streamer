@@ -6,8 +6,11 @@ The stage's ffmpeg dims the real picture, adds the light, then draws the real pe
 Nothing here touches the program's own picture: the glow is a small layer the stage scales up.
 
 Everything that depends on the music is the beat position (0..1, 0 = on the beat; None = no beat found) and the recent loudness, taken from the beat detector (vsapp/beatpulse.py).
-The pictures are built from itunes_visualizer/web/index.html's looks 2 (soft glow: a tight rim, a mid halo and a wide halo that follow one another on each beat, centre outwards) and 7 (sparks:
-born inside the people on each beat, drifting up behind them). One colour per beat, the hue stepping 47 degrees each time."""
+The pictures are built from itunes_visualizer/web/index.html's seven looks: 1 classic glow (a sharp hit on the beat), 2 soft glow (a tight rim, a mid halo and a wide halo that follow one another on each
+beat, centre outwards), 3 ripple (soft rings leave each person), 4 neon ring (a dark world, a light-tube hugging each person), 5 aura trails (delayed ghosts fanning out in rainbow colours), 6 bloom flash (the people
+bloom hard) and 7 sparks (born inside the people on each beat, drifting up behind them). One colour per beat, the hue stepping 47 degrees each time. What cannot come over: the people themselves are laid back sharp and
+untouched on top (so bloom flash's colour-wash of the dancers is only the light spilling past their edges)."""
+import collections
 import colorsys
 import math
 import os
@@ -21,7 +24,9 @@ import numpy as np
 from .filters import LOOK_FPS, LOOK_H, LOOK_PRIME, LOOK_W      # the small picture the stage hands out and takes back (16:9), how often, and how many blank layers it starts with
 TAP_BYTES = LOOK_W * LOOK_H * 3
 LAYER_BYTES = LOOK_W * LOOK_H * 4
-LOOKS = ("softglow", "sparks")
+LOOKS = ("classic", "softglow", "ripple", "ring", "aura", "bloom", "sparks")
+DIM_SCALE = {"ring": 0.6, "aura": 0.8, "bloom": 0.85, "ripple": 0.95}      # the world is darker under some looks (itunes_visualizer: neon ring 0.30, aura 0.42, bloom ducks); Soft glow, Classic glow and Sparks as before
+ECHOES = 7                                    # Aura trails: how many small pictures back its ghosts reach (7 at 15 a second = about the 14 at 30 a second itunes_visualizer used)
 S = LOOK_W / 1280.0                           # itunes_visualizer's pixel sizes were for a 1280-wide picture
 MAX_SPARKS = 1500
 STALL_S = 0.15                                # no small picture for this long: send a layer in its place (see LookFeed._run)
@@ -33,9 +38,9 @@ def gain(strength: float) -> float:
     return 0.3 + 1.0 * max(0.0, min(1.0, strength))
 
 
-def dim(strength: float) -> float:
-    """What the real picture is multiplied by (the world ducks as the light comes up): 0.85 at 0, 0.5 at the default 0.7, 0.35 at 1."""
-    return 0.85 - 0.5 * max(0.0, min(1.0, strength))
+def dim(strength: float, kind: str = "softglow") -> float:
+    """What the real picture is multiplied by (the world ducks as the light comes up): 0.85 at 0, 0.5 at the default 0.7, 0.35 at 1; darker for the looks in DIM_SCALE."""
+    return (0.85 - 0.5 * max(0.0, min(1.0, strength))) * DIM_SCALE.get(kind, 1.0)
 
 
 def hue_rgb(h: float, light: float = 0.6) -> np.ndarray:
@@ -48,7 +53,7 @@ class Envelope:
     attack, slower release) fed by the one before it. `step(phase, level, dt)` returns (p, h, o, new_beat). With no beat found the glow idles gently."""
 
     def __init__(self):
-        self.p = self.h = self.o = 0.0
+        self.p = self.h = self.o = self.raw = 0.0
         self.prev: Optional[float] = None
         self.hue = 200.0
 
@@ -65,6 +70,7 @@ class Envelope:
             self.hue = (self.hue + 47.0) % 360.0
         def st(e, x, ta, tr):
             return e + (x - e) * (1 - math.exp(-dt / (ta if x > e else tr)))
+        self.raw = raw                                # the beat's own shape, before the smoothing (Classic glow hits sharp)
         self.p = st(self.p, raw, 0.045, 0.30)
         self.h = st(self.h, self.p, 0.10, 0.42)
         self.o = st(self.o, self.h, 0.17, 0.60)
@@ -153,8 +159,10 @@ class Look:
         self.env = Envelope()
         self.sparks = Sparks(rng) if kind == "sparks" else None
         self._mask: Optional[np.ndarray] = None
+        self.t = 0.0                                              # free-running time for the looks that move without a beat (the ripples)
+        self.echo: "collections.deque" = collections.deque(maxlen=ECHOES + 1)      # Aura trails: the last few masks, newest first
 
-    def render(self, mask: Optional[np.ndarray], phase: Optional[float], level: float, strength: float, dt: float, amount: float = 0.5) -> np.ndarray:
+    def render(self, mask: Optional[np.ndarray], phase: Optional[float], level: float, strength: float, dt: float, amount: float = 0.5, frame: Optional[np.ndarray] = None) -> np.ndarray:
         dt = max(0.001, min(0.2, dt))
         p, h, o, new = self.env.step(phase, level, dt)
         if mask is None:
@@ -166,7 +174,45 @@ class Look:
         self._mask = m
         g = gain(strength)
         col = hue_rgb(self.env.hue, 0.6)
-        if self.kind == "softglow":
+        self.t += dt
+        I = 0.15 + 0.85 * max(0.0, min(1.0, level))                 # how hard the music is hitting scales every look
+        if self.kind == "classic":                                  # the original: a sharp hit on the beat, one colour per beat
+            q = self.env.raw
+            halo = (0.25 * I + 0.75 * q) * _blur(m, 28 * S) + 0.35 * q * _blur(m, 8 * S)
+            light = halo[:, :, None] * col[None, None, :] * g
+        elif self.kind == "ripple":                                 # soft rings leave each person on the beat and spread outward
+            fr0 = phase if phase is not None else (self.t * 0.5) % 1.0
+            sharp = _blur(m, 1.0 * S)
+            halo = np.zeros_like(m)
+            for j in (0, 1):
+                fr = (fr0 + j * 0.5) % 1.0
+                r = (4 + 90 * fr ** 0.8) * S
+                a = min(1.0, (1 - fr) ** 1.3 * (0.4 + 1.1 * I) * (0.7 if j else 1.2))
+                halo += a * _blur(m, r) * (1.0 - sharp)
+            light = halo[:, :, None] * col[None, None, :] * g
+        elif self.kind == "ring":                                   # a dark world and a coloured light-tube hugging each person
+            sharp = _blur(m, 1.0 * S)
+            outer = _blur(m, 14 * S) * (1.0 - sharp)
+            inner = _blur(_blur(m, 5 * S) * (1.0 - m), 2 * S)
+            light = ((0.6 + 0.4 * p) * outer)[:, :, None] * hue_rgb(self.env.hue, 0.58)[None, None, :] * g \
+                + ((0.5 + 0.5 * p) * inner)[:, :, None] * hue_rgb(self.env.hue + 40.0, 0.75)[None, None, :] * g
+        elif self.kind == "aura":                                   # delayed ghosts of each person fan out in rainbow colours on the beat
+            self.echo.appendleft(m)
+            light = np.zeros((LOOK_H, LOOK_W, 3), np.float32)
+            for j in range(min(len(self.echo) - 1, ECHOES), 0, -1):
+                k = 2 * j                                           # itunes_visualizer's steps of 2 (it ran at 30 a second, this at 15)
+                sc = 1 + k * (0.004 + 0.02 * p)
+                a = (1 - k / 14.0) * (0.22 + 0.5 * p)
+                ghost = _blur(_scaled(self.echo[j], sc, LOOK_W / 2.0, LOOK_H * 0.7), 3 * S)
+                light += (a * ghost)[:, :, None] * hue_rgb(self.env.hue + k * 28.0, 0.58)[None, None, :] * g
+            light += ((0.3 + 0.6 * p) * _blur(m, 20 * S))[:, :, None] * col[None, None, :] * g
+        elif self.kind == "bloom":                                  # the people bloom hard on the beat
+            people = m[:, :, None] * (frame.astype(np.float32) / 255.0 if frame is not None else np.ones((LOOK_H, LOOK_W, 3), np.float32) * 0.8)
+            wash = 0.45 * people + 0.55 * m[:, :, None] * hue_rgb(self.env.hue, 0.6)[None, None, :]      # a dancer in dark clothes still blooms in the beat's colour
+            wide = np.stack([_blur(np.clip(wash[:, :, c] * 1.6, 0, 1), 34 * S) for c in range(3)], axis=2)
+            tight = np.stack([_blur(np.clip(wash[:, :, c] * 1.3, 0, 1), 10 * S) for c in range(3)], axis=2)
+            light = (1.5 * p * wide + 0.8 * p * tight) * g
+        elif self.kind == "softglow":
             a_o, a_h, a_p = 0.05 + 0.75 * o, 0.15 + 0.7 * h, 0.35 * p
             halo = a_o * _blur(m, 60 * S) + a_h * _blur(m, 26 * S) + a_p * _blur(m, 8 * S)
             light = halo[:, :, None] * col[None, None, :] * g
@@ -180,6 +226,14 @@ class Look:
         rgb = (np.clip(light, 0, 1) * 255).astype(np.uint8)
         a = (np.clip(_blur(m, 1.5), 0, 1) * 255).astype(np.uint8)       # Vision's mask is coarse: a soft edge hides its steps when the picture is scaled up
         return np.dstack([rgb, a])
+
+
+def _scaled(a: np.ndarray, sc: float, cx: float, cy: float) -> np.ndarray:
+    """A float 0..1 picture scaled by `sc` about (cx, cy) (a ghost spreading out from the dancers' feet)."""
+    from PIL import Image
+    im = Image.fromarray((np.clip(a, 0, 1) * 255).astype(np.uint8), "L")
+    coeffs = (1.0 / sc, 0.0, cx - cx / sc, 0.0, 1.0 / sc, cy - cy / sc)
+    return np.asarray(im.transform(im.size, Image.AFFINE, coeffs, Image.BILINEAR), dtype=np.float32) / 255.0
 
 
 def blank_layer() -> bytes:
@@ -256,12 +310,13 @@ class LookFeed:
                         layer = blank_layer()
                         last = time.monotonic()
                     else:
-                        m = self.mask_fn(np.frombuffer(raw, np.uint8).reshape(LOOK_H, LOOK_W, 3))
+                        pic = np.frombuffer(raw, np.uint8).reshape(LOOK_H, LOOK_W, 3)
+                        m = self.mask_fn(pic)
                         if m is None:
                             self.no_people += 1
                         phase, level = self.beat()
                         now = time.monotonic()
-                        layer = self.look.render(m, phase, level, float(p.get("strength", 0.7)), now - last, float(p.get("amount", 0.5))).tobytes()
+                        layer = self.look.render(m, phase, level, float(p.get("strength", 0.7)), now - last, float(p.get("amount", 0.5)), pic).tobytes()
                         last = now
                 except Exception as e:                  # a bad picture must not end the look: send the people-less layer
                     try:
@@ -270,10 +325,10 @@ class LookFeed:
                         pass
                     layer = blank_layer()
                 prev = layer
-                self._write(layer)
-                self.frames += 1
+                self.frames += 1                        # (counted before the write: whoever reads the layer may look at the count at once)
                 self.ms += ((time.monotonic() - t0) * 1000 - self.ms) * 0.1 if self.frames > 1 else (time.monotonic() - t0) * 1000
                 self.cpu_ms += ((time.thread_time() - c0) * 1000 - self.cpu_ms) * 0.1 if self.frames > 1 else (time.thread_time() - c0) * 1000
+                self._write(layer)
         except (OSError, ValueError):
             pass
         finally:

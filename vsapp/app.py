@@ -209,6 +209,7 @@ class App:
         self.trash_dir = os.path.expanduser("~/.Trash")
         self.beat_input = None                      # a vsapp.beatinput.MacInput while the pulses listen to the Mac's own sound input (no lights sound coming)
         self._mic_opening, self._mic_error = False, None
+        self._tap_refused = -1e9                    # when the Computer output helper last delivered only silence (the microphone is used for 5 minutes after)
         self.beat_listener = None                   # a vsapp.beatpulse.BeatTap while the pulsing filters follow the music's beat (start_beat)
         self.filters_ok = False                     # True on the Mac only (set in __main__): live picture effects need the stage's re-encode (vsapp/looks.py)
         self.corner_logo_ok = True                # False on the Pi (set in __main__): the overlay re-encodes the program, ~1 core, and lags the show
@@ -5036,8 +5037,8 @@ class App:
         return getattr(self.engine, "beat_filter", None) is not None or bool(getattr(self.engine, "look_on", lambda: False)())
 
     def _beat_input_sync(self):
-        """Called every tick. While a pulsing effect waits for the beat and no lights sound is arriving, listen to the Mac's own best sound input (opened off this thread: macOS
-        may ask for permission); stop listening when it is not needed. Never opened at launch."""
+        """Called every tick. While an effect that follows the music is on and no lights sound is arriving, listen to what this Mac plays (the app's Computer output helper), and
+        to the microphone when that is refused or not there; stop listening when it is not needed. Opened off this thread (macOS may ask for permission); never at launch."""
         if self.beat_listener is None:
             return
         need = self.beat_wanted() and not self._relay_sound()
@@ -5048,18 +5049,30 @@ class App:
         elif not need and mi is not None:
             self.beat_input = None
             mi.stop()
+        elif need and isinstance(mi, beatinput_mod.TapInput) and mi.silent_for_good() and not self._mic_opening:
+            self.beat_input = None                       # the helper is only delivering silence (macOS has not allowed it): use the microphone
+            mi.stop()
+            self._tap_refused = time.monotonic()      # leave it alone for 5 minutes (music may just be paused), then try again
+            self.log("beat_input", error="Computer output is silent: allow it in Privacy and Security, using the microphone")
 
     def _mic_open(self):
         try:
-            mi = beatinput_mod.MacInput(self.beat_listener.feed)
-            if mi.start():
-                if self.beat_wanted() and not self._relay_sound():
-                    self.beat_input, self._mic_error = mi, None
-                else:
-                    mi.stop()
-            else:
-                self._mic_error = mi.error
-                self.log("beat_input", error=mi.error)
+            candidates = []
+            if time.monotonic() - self._tap_refused > 300.0 and beatinput_mod.tap_helper_path():
+                candidates.append(beatinput_mod.TapInput)
+            candidates.append(beatinput_mod.MacInput)
+            last = None
+            for cls in candidates:
+                mi = cls(self.beat_listener.feed)
+                if mi.start():
+                    if self.beat_wanted() and not self._relay_sound():
+                        self.beat_input, self._mic_error = mi, None
+                    else:
+                        mi.stop()
+                    return
+                last = mi.error
+            self._mic_error = last
+            self.log("beat_input", error=last)
         finally:
             self._mic_opening = False
 

@@ -227,6 +227,84 @@ if __name__ == "__main__":
     unittest.main()
 
 
+def settle(look, mask, phase, level=0.8, n=8, strength=0.7, frame=None):
+    out = None
+    for _ in range(n):
+        out = look.render(mask, phase, level, strength, 1 / 15, frame=frame)
+    return out
+
+
+class NewLooksTests(unittest.TestCase):
+    """Classic glow, Ripple, Neon ring, Aura trails and Bloom flash (the other five itunes_visualizer looks): each is light around the people with the people as the alpha."""
+    KINDS = ("classic", "ripple", "ring", "aura", "bloom")
+
+    def test_every_look_makes_a_layer_of_light_around_a_person_and_nothing_without_one(self):
+        m = blob()
+        for kind in self.KINDS:
+            out = settle(Look(kind), m, 0.02)
+            self.assertEqual((LOOK_H, LOOK_W, 4), out.shape, kind); self.assertEqual("uint8", str(out.dtype), kind)
+            self.assertGreater(int(out[:, :, :3].max()), 40, kind)                                  # there is light
+            self.assertGreater(int(out[135, 240, 3]), 200, kind)                                    # the person is the alpha
+            self.assertEqual(0, int(out[5, 5, 3]), kind)
+            self.assertEqual(0, int(settle(Look(kind), None, 0.02)[:, :, :3].max()), kind)          # nobody: no light
+
+    def test_a_hit_on_the_beat_is_brighter_than_the_quiet_between_beats(self):
+        m = blob()
+        for kind in ("classic", "ring", "aura", "bloom"):
+            hit, quiet = settle(Look(kind), m, 0.0, n=3), settle(Look(kind), m, 0.9, n=30)
+            self.assertGreater(float(hit[:, :, :3].mean()), float(quiet[:, :, :3].mean()), kind)
+
+    def test_ripples_spread_outward_after_the_beat(self):
+        m = blob(r=20)
+        near = settle(Look("ripple"), m, 0.1, n=2)[:, :, :3].astype(float).sum(axis=2)
+        far = settle(Look("ripple"), m, 0.6, n=2)[:, :, :3].astype(float).sum(axis=2)
+        d = lambda a: float((a * np.hypot(*(np.mgrid[0:LOOK_H, 0:LOOK_W] - np.array([135, 240])[:, None, None]))).sum() / max(1.0, a.sum()))
+        self.assertGreater(d(far), d(near))                                                        # the light's average distance from the person grows
+
+    def test_neon_ring_hugs_the_person_outside_the_body_not_inside(self):
+        out = settle(Look("ring"), blob(r=50), 0.0, n=4)
+        self.assertLess(int(out[135, 240, :3].max()), 20)                                          # inside the body: no light (the person is drawn there)
+        self.assertGreater(int(out[135, 240 + 56, :3].max()), 12)                                  # just outside the edge: the tube
+        self.assertGreater(int(out[135, 240 + 56, :3].max()), 3 * int(out[135, 240, :3].max()))
+
+    def test_aura_ghosts_follow_where_the_person_was(self):
+        look = Look("aura")
+        for k in range(8):
+            look.render(blob(cx=140 + 12 * k), 0.1, 0.8, 0.7, 1 / 15)                              # walks to the right
+        out = look.render(blob(cx=236), 0.1, 0.8, 0.7, 1 / 15)
+        self.assertGreater(int(out[135, 150:200, :3].max()), 15)                                   # a ghost is left behind on the left
+
+    def test_bloom_blooms_what_the_picture_shows_a_bright_dancer_blooms_more_than_a_dark_one(self):
+        m = blob(r=40)
+        bright, dark = np.full((LOOK_H, LOOK_W, 3), 255, np.uint8), np.zeros((LOOK_H, LOOK_W, 3), np.uint8)
+        lit = settle(Look("bloom"), m, 0.0, n=3, frame=bright)[:, :, :3].astype(float).mean()
+        unlit = settle(Look("bloom"), m, 0.0, n=3, frame=dark)[:, :, :3].astype(float).mean()
+        self.assertGreater(lit, unlit * 1.2)                                                       # a dark dancer still blooms in the beat colour, a bright one a good deal more
+
+    def test_the_darker_looks_dim_the_world_more_and_the_others_are_as_before(self):
+        self.assertAlmostEqual(0.5, looks.dim(0.7), places=6); self.assertAlmostEqual(0.5, looks.dim(0.7, "softglow"), places=6)
+        self.assertAlmostEqual(0.5, looks.dim(0.7, "classic"), places=6); self.assertAlmostEqual(0.5, looks.dim(0.7, "sparks"), places=6)
+        self.assertLess(looks.dim(0.7, "ring"), looks.dim(0.7, "aura")); self.assertLess(looks.dim(0.7, "aura"), looks.dim(0.7, "classic"))
+
+    def test_the_feed_gives_the_look_the_picture_it_is_working_on(self):
+        seen = []
+        orig = looks.Look.render
+        def spy(self, *a, **k):
+            seen.append(a[-1] if a and isinstance(a[-1], np.ndarray) and a[-1].ndim == 3 else k.get("frame"))
+            return orig(self, *a, **k)
+        looks.Look.render = spy
+        self.addCleanup(lambda: setattr(looks.Look, "render", orig))
+        tap_r, tap_w = os.pipe(); lay_r, lay_w = os.pipe()
+        self.addCleanup(lambda: [FeedTests._close(fd) for fd in (tap_w, lay_r)])
+        feed = LookFeed("bloom", tap_r, lay_w, lambda: (0.0, 0.8), lambda: {"strength": 0.7}, mask_fn=lambda f: blob(), stall_s=30).start()
+        for _ in range(looks.LOOK_PRIME):
+            looks._read_exact(lay_r, looks.LAYER_BYTES)
+        os.write(tap_w, bytes([77]) * looks.TAP_BYTES)
+        looks._read_exact(lay_r, looks.LAYER_BYTES)
+        os.close(tap_w); feed.thread.join(3)
+        self.assertEqual(1, len(seen)); self.assertEqual(77, int(seen[0][0, 0, 0]))
+
+
 class StallTests(unittest.TestCase):
     """The camera dropped frames: the small pictures stop coming. ffmpeg's blend then waits for a layer, so the feed sends one in place of each missing picture and skips the same
     number of later pictures (found by review, 2026-12-21: three lost frames in a row froze the program for good)."""

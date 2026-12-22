@@ -98,5 +98,61 @@ class TapTests(unittest.TestCase):
         self.assertEqual(tap.dropped, 5)
 
 
+def kick_train(seconds=12.0, bpm=120, rate=48000, level=1.0):
+    import numpy as np
+    n = int(seconds * rate)
+    x = np.zeros(n)
+    period = int(rate * 60 / bpm)
+    t = np.arange(int(rate * 0.12)) / rate
+    thump = np.sin(2 * np.pi * (110 - 400 * t) * t) * np.exp(-t * 30)
+    for i in range(0, n - len(thump), period):
+        x[i:i + len(thump)] += thump
+    return x * level
+
+
+class AutoGainTests(unittest.TestCase):
+    """The detector's kick floor is fixed and was tuned on the mixer's feed: a source a tenth as loud (a Mac mic hearing a room) never locked (measured on a real clip, 2026-12-21)."""
+
+    def lock_time(self, x):
+        from vsapp.beat.detector import BeatDetector
+        d, ag, first = BeatDetector(48000), bp.AutoGain(), None
+        for i in range(0, len(x), 960):
+            d.feed(ag.apply(x[i:i + 960], 0.02))
+            if first is None and d.beat_phase() is not None:
+                first = i / 48000
+        return first
+
+    def test_a_quiet_beat_locks_as_well_as_a_loud_one(self):
+        loud, quiet = self.lock_time(kick_train(level=0.9)), self.lock_time(kick_train(level=0.04))
+        self.assertIsNotNone(loud); self.assertIsNotNone(quiet)
+        self.assertLess(quiet, loud + 3.0)
+
+    def test_hiss_and_silence_are_not_lifted_into_a_beat(self):
+        import numpy as np
+        rng = np.random.default_rng(3)
+        self.assertIsNone(self.lock_time(rng.normal(0, 0.002, 48000 * 12)))
+        self.assertIsNone(self.lock_time(np.zeros(48000 * 6)))
+
+    def test_a_loud_feed_is_left_exactly_alone(self):
+        import numpy as np
+        ag = bp.AutoGain()
+        x = np.sin(np.linspace(0, 200, 960)) * 0.9
+        self.assertTrue(np.array_equal(x, ag.apply(x, 0.02)))
+
+    def test_the_gain_is_capped(self):
+        import numpy as np
+        ag = bp.AutoGain()
+        ag.apply(np.full(960, 0.002), 0.02)                   # a quiet block first: the source swings, so it is lifted
+        out = ag.apply(np.full(960, 0.01), 0.02)
+        self.assertAlmostEqual(0.01 * bp.AutoGain.MAX_GAIN, float(np.max(out)), places=6)
+
+    def test_steady_noise_is_not_lifted_at_all(self):
+        import numpy as np
+        ag = bp.AutoGain()
+        for _ in range(200):
+            out = ag.apply(np.full(960, 0.01), 0.02)
+        self.assertAlmostEqual(0.01, float(np.max(out)), places=9)
+
+
 if __name__ == "__main__":
     unittest.main()

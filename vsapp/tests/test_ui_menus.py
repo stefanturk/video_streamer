@@ -800,6 +800,13 @@ row.dataset = {}; run(null, "melt"); eq(row.innerHTML.includes('data-opt="drip"'
 eq(row.innerHTML.includes("<small>Slow</small>"), true); eq(row.innerHTML.includes("<small>Fast</small>"), true);                              // ... and of each tuning slider
 eq((row.innerHTML.match(/<input type="range"/g) || []).length, 2);                                                                              // Strength and Drip speed: each one a row of its own
 eq((row.innerHTML.match(/class="rng"[^>]*>[^<]*<small>[^<]*<\/small><input type="range"[^>]*><small>[^<]*<\/small><\/span>/g) || []).length, 2);
+// "Always on" is at the top, above every slider (2026-12-21: it sat between Strength and the tuning sliders); the colours share ONE line, after the sliders
+row.dataset = {}; run(null, "melt"); eq(row.innerHTML.indexOf('id="fhold"') < row.innerHTML.indexOf('id="fstr"'), true); eq(row.innerHTML.indexOf('id="fhold"') < row.innerHTML.indexOf('data-opt="drip"'), true);
+items.push({id: "four", name: "Four colours", kind: "steady", strength: 0.5, options: [{key: "speed", label: "Speed", kind: "num", min: 0, max: 1, step: 0.1, value: 0.5, lo: "Slow", hi: "Fast"}].concat([1, 2, 3, 4].map(n => ({key: "c" + n, label: "Colour " + n, kind: "color", value: "#FF0000"})))});
+row.dataset = {}; run(null, "four");
+eq((row.innerHTML.match(/class="rng crow"/g) || []).length, 1); eq((row.innerHTML.match(/type="color" data-opt="c\d"/g) || []).length, 4); eq(row.innerHTML.includes(">Colours<"), true);
+eq(row.innerHTML.indexOf('data-opt="speed"') < row.innerHTML.indexOf('class="rng crow"'), true); eq(row.innerHTML.includes("Colour 1 <input"), false);
+items.pop();
 row.dataset = {}; run(null, "neon"); eq(row.innerHTML.includes("data-opt"), false);                                                                   // no options: none shown
 // Green screen is one of the effects: a button in the row, its own settings (not the Strength slider) only while it is the selected one
 const withGs = (sel, on) => { S = {filters: {available: true, on: null, curve_s: 9, items}, greenscreen: {available: true, on}}; fsel = sel; row.dataset = {};

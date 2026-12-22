@@ -22,6 +22,40 @@ def pulse_seconds(period: Optional[float]) -> float:
     return min(LENGTH_MAX_S, max(LENGTH_MIN_S, LENGTH_BEATS * period))
 
 
+class AutoGain:
+    """A quiet source (the Mac's microphone hearing music in the room, a low line) lifted to a level the detector can use. The detector's kick floor is fixed and was tuned on
+    the mixer's feed: measured on a real clip, it locks at full volume and never at a tenth of it. The gain follows a slow peak (about 4 s), is never below 1 (a loud feed is
+    left alone) and never above MAX_GAIN. Steady noise is not lifted: this Mac's microphone sits at about 0.008 in a silent room and lifting that 40 times would make a "beat"
+    out of hiss, so the source must also swing in loudness the way music does (its loudest recent block at least SWING times its quietest) before it is lifted at all."""
+    TARGET = 0.5
+    MAX_GAIN = 40.0
+    HISS = 0.004                                         # a peak under this is silence
+    SWING = 1.8
+    DECAY_S = 4.0
+    FLOOR_CREEP_S = 8.0                                  # the quiet floor drifts up this slowly (it is a minimum, so a quieter block pulls it down at once)
+
+    def __init__(self):
+        self.env = 0.0                                   # slow peak
+        self.loud = 0.0                                  # slow maximum of the block loudness (rms)
+        self.floor = None                                # slow minimum of it
+
+    def apply(self, x, seconds: float):
+        """`x`: a block of floats -1..1 lasting `seconds`; returns it scaled (a new array when it is scaled)."""
+        import math
+        import numpy as np
+        if not len(x):
+            return x
+        pk = float(np.max(np.abs(x)))
+        rms = float(np.sqrt(np.mean(np.square(x))))
+        self.env = max(pk, self.env * math.exp(-seconds / self.DECAY_S))
+        self.loud = max(rms, self.loud * math.exp(-seconds / self.DECAY_S))
+        self.floor = rms if self.floor is None else min(rms, self.floor * math.exp(seconds / self.FLOOR_CREEP_S))
+        if self.env < self.HISS or self.loud < self.SWING * max(self.floor, 1e-6):
+            return x
+        g = min(self.MAX_GAIN, max(1.0, self.TARGET / self.env))
+        return np.clip(x * g, -1.0, 1.0) if g > 1.0 else x
+
+
 class PulseGate:
     """Counts beats from the detector's position in the beat (0..1, 0 = on the beat; None = no lock) and says when to pulse: every `every`th beat of an unbroken lock. Losing
     the lock starts the count again, so a pulse never fires from a guess."""
@@ -59,6 +93,7 @@ class BeatTap:
         self.dropped = 0
         self.pulses = 0
         self.det = None
+        self.agc = AutoGain()
         self.locked = False
         self.bpm: Optional[float] = None
         self._stop = threading.Event()
@@ -107,7 +142,8 @@ class BeatTap:
     def process(self, pcm: bytes):
         import numpy as np
         a = np.frombuffer(pcm[: len(pcm) - len(pcm) % 4], dtype="<i2").reshape(-1, 2).astype(np.float64) / 32768.0
-        self.det.feed(a.mean(axis=1))
+        m = a.mean(axis=1)
+        self.det.feed(self.agc.apply(m, len(m) / self.rate))
         ph = self.det.beat_phase()
         self.locked = ph is not None
         self.bpm = self.det.bpm if self.locked else None

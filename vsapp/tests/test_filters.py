@@ -31,7 +31,7 @@ class FiltersTextTests(unittest.TestCase):
         self.assertNotIn("color", filters.params("melt"))
 
     def test_border_and_echo_trails_are_gone_and_an_old_neon_dim_keeps_its_amount_the_right_way_round(self):
-        self.assertEqual(["neon", "cycle", "warp", "rgb", "melt", "softglow", "sparks"], [f["id"] for f in filters.FILTERS])
+        self.assertEqual(["neon", "cycle", "warp", "rgb", "melt", "classic", "softglow", "ripple", "ring", "aura", "bloom", "sparks"], [f["id"] for f in filters.FILTERS])
         for gone in ("border", "echo"):
             self.assertNotIn(gone, filters.BY_ID)
         self.assertEqual(0.35, filters.params("neon", {"dim": -0.35})["dim"])             # saved before 2026-12-21, when the slider ran the other way
@@ -101,7 +101,7 @@ class FiltersTextTests(unittest.TestCase):
             self.assertIn(l["kind"], ("steady", "curve"))
             for name in l["gates"] + ([l["show"]] if l["show"] else []):
                 self.assertIn(name, g)
-        self.assertEqual(7, len(filters.public())); self.assertNotIn("artsy", [f["id"] for f in filters.public()])
+        self.assertEqual(12, len(filters.public())); self.assertNotIn("artsy", [f["id"] for f in filters.public()])
         for l in filters.FILTERS:
             one = filters.filters_graph("0:v", "lk", only=l["id"], look_in="1:v")
             for o in filters.FILTERS:
@@ -126,7 +126,7 @@ class LookGraphTests(unittest.TestCase):
     """Soft glow and Sparks (2026-12-21): the graph, the typed commands and the ffmpeg command line that carries their second input and small-picture output."""
 
     def test_the_two_looks_are_steady_always_held_effects_that_the_page_can_tell_apart(self):
-        self.assertEqual(("softglow", "sparks"), filters.LOOK_IDS)
+        self.assertEqual(("classic", "softglow", "ripple", "ring", "aura", "bloom", "sparks"), filters.LOOK_IDS)
         for fid in filters.LOOK_IDS:
             self.assertEqual("steady", filters.BY_ID[fid]["kind"]); self.assertTrue(filters.params(fid)["hold"])
         pub = {f["id"]: f for f in filters.public()}
@@ -308,7 +308,7 @@ class FiltersFfmpegTests(unittest.TestCase):
 class EngineFiltersTests(unittest.TestCase):
     def test_unusual_settings_still_make_graphs_ffmpeg_accepts_and_the_live_commands_are_understood(self):
         odd = {"neon": {"dim": 0.9, "strength": 1.0}, "cycle": {"speed": 4, "blur": 12, "c1": "#000000", "c4": "#FFFFFF"}, "warp": {"speed": 3}, "rgb": {"amount": 100, "spin": 1.0},
-               "melt": {"drip": 0.012}}
+               "melt": {"drip": 0.008}}
         for fid, saved in odd.items():
             g = filters.filters_graph("0:v", "lk", only=fid, saved=saved)
             r = subprocess.run([FFMPEG, "-v", "error", "-f", "lavfi", "-i", "testsrc2=s=640x360:r=30,format=yuv420p", "-t", "1", "-filter_complex", g + ";[lk]null[o]", "-map", "[o]",
@@ -433,7 +433,7 @@ class AppFiltersTests(unittest.TestCase):
         with self.assertRaises(ValueError):
             app.set_filter_params({"id": "cycle", "strength": 0.2})
         app.filters_ok = True
-        self.assertTrue(app.state()["filters"]["available"]); self.assertEqual(7, len(app.state()["filters"]["items"]))
+        self.assertTrue(app.state()["filters"]["available"]); self.assertEqual(12, len(app.state()["filters"]["items"]))
         with self.assertRaises(ValueError):
             app.set_filter("nope")
         with self.assertRaises(ValueError):
@@ -571,7 +571,7 @@ class AppFiltersTests(unittest.TestCase):
         with open(app.path, "w") as fh:
             json.dump({"filters": {"rgb": {"amount": 500, "seconds": "x"}, "melt": {"drip": 9}, "neon": {"dim": -5}}}, fh)
         s = app._load()["filters"]
-        self.assertEqual(100, s["rgb"]["amount"]); self.assertEqual(9.0, s["rgb"]["seconds"]); self.assertEqual(0.012, s["melt"]["drip"]); self.assertEqual(0.9, s["neon"]["dim"])
+        self.assertEqual(100, s["rgb"]["amount"]); self.assertEqual(9.0, s["rgb"]["seconds"]); self.assertEqual(0.008, s["melt"]["drip"]); self.assertEqual(0.9, s["neon"]["dim"])
 
     def test_an_option_is_saved_clamped_and_reaches_the_engine_and_a_filter_ignores_another_filters_keys(self):
         app = self._app(); app.filters_ok = True

@@ -18,7 +18,7 @@ import time
 import urllib.request
 from typing import Dict, List, Optional, Tuple
 
-ORDER = ["neon", "cycle", "warp", "rgb", "melt", "classic", "softglow", "ripple", "ring", "aura", "bloom", "sparks"]
+ORDER = ["neon", "cycle", "warp", "rgb", "melt", "softglow", "ripple", "ring", "aura", "bloom", "sparks"]
 CPU_TIME = re.compile(r"^(?:(\d+):)?(\d+):(\d+(?:\.\d+)?)$")     # ps cputime: [H:]MM:SS.ss
 
 

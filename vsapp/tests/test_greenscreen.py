@@ -21,7 +21,7 @@ class TextTests(unittest.TestCase):
                 gsm.clean_hex(bad)
 
     def test_sliders_are_clamped_and_numbers_are_required(self):
-        self.assertEqual(0.5, gsm.clamp(9, gsm.SIM_MIN, gsm.SIM_MAX)); self.assertEqual(0.01, gsm.clamp(-1, gsm.SIM_MIN, gsm.SIM_MAX))
+        self.assertEqual(0.6, gsm.clamp(9, gsm.SIM_MIN, gsm.SIM_MAX)); self.assertEqual(0.01, gsm.clamp(-1, gsm.SIM_MIN, gsm.SIM_MAX))
         for bad in ("x", None, float("nan")):
             with self.assertRaises(ValueError):
                 gsm.clamp(bad, 0, 1)
@@ -249,7 +249,7 @@ class AppTests(unittest.TestCase):
             t.app.set_greenscreen({"bg": "nobody"})
         t.app.set_greenscreen({"key": "#00ff00", "similarity": 9})   # saved, clamped, off
         g = t.app.state()["greenscreen"]
-        self.assertEqual(0.5, g["similarity"]); self.assertFalse(g["on"])
+        self.assertEqual(0.6, g["similarity"]); self.assertFalse(g["on"])
 
 
 class BackgroundCameraTests(unittest.TestCase):

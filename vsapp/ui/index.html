@@ -1196,30 +1196,28 @@ function paintAudioCheck(){
   el.hidden = false;
   el.innerHTML = ["desk", "sound"].filter(k => ac[k]).map(k => `<span class="${ac[k].ok ? "ok" : "bad"}">${ac[k].ok ? "✓ " : "⚠ "}${esc(ac[k].text)}</span>`).join("");
 }
-let fsel = null, fTimer = null;      // the filter whose settings are showing (the last one tapped)
+let fsel = null, fTimer = null;      // the filter whose settings are showing (the one that is on)
 // one slider on a row of its own: its name, the word at its left end, the slider, the word at its right end
 const sld = (label, attrs, lo, hi, tip) => `<span class="rng"${tip ? ` title="${esc(tip)}"` : ""}>${esc(label)}<small>${esc(lo || "")}</small><input type="range" ${attrs}><small>${esc(hi || "")}</small></span>`;
 function renderFilters(){
-  const FX_LONG = {neon: "Cartoon (Neon edges)", cycle: "Wash (Colour wash)", rgb: "RGB (RGB split)", classic: "Glow (Classic glow)", softglow: "Soft (Soft glow)", ring: "Ring (Neon ring)", aura: "Aura (Aura trails)", bloom: "Bloom (Bloom flash)"};
+  const FX_LONG = {neon: "Cartoon (Neon edges)", cycle: "Wash (Colour wash)", rgb: "RGB (RGB split)", softglow: "Glow (Soft glow)", ring: "Ring (Neon ring)", aura: "Aura (Rising glow)", bloom: "Flares (Light leaks)"};
   const el = $("#looks"), L = S.filters || {};
   el.hidden = !L.available;       // Mac only: the effects re-encode the program
   if (el.hidden) return;
   const items = L.items || [];
-  if (!fsel || !items.some(x => x.id === fsel)) fsel = L.on || (items[0] && items[0].id) || null;
-  const x = items.find(i => i.id === fsel) || {};      // one effect's settings show at a time (the one chosen); Green screen has its own section below
-  const isOn = L.on === fsel;      // what the server says right now: the buttons, the On/Off label and the Turn on/off button all read this
+  fsel = items.some(x => x.id === L.on) ? L.on : null;
+  const x = items.find(i => i.id === fsel) || {};      // one effect's settings show at a time: the one that is on (nothing shows while none is on); Green screen has its own section below
   // everything drawn from the server's state is in the key, so a change from anywhere (another screen, a pulse that ended by itself) redraws it
-  const key = (L.on || "") + "|" + fsel + "|" + items.length + "|" + (x.bounce ? 1 : 0) + "|" + (L.beat ? "b" : "");
+  const key = (fsel || "") + "|" + items.length + "|" + (x.bounce ? 1 : 0) + "|" + (L.beat ? "b" : "");
   if (el.dataset.key !== key) {
     el.dataset.key = key;
-    const tip = f => (FX_LONG[f.id] || f.name) + ": tap to choose it and see its settings";
+    const tip = f => (FX_LONG[f.id] || f.name) + (L.on === f.id ? ": on (tap to turn it off)" : ": tap to turn it on");
     const cols = (x.options || []).filter(o => o.kind === "color");      // the colours share one line, after the sliders
-    el.innerHTML = `<div class="fbtns">` + items.map(f => `<button data-id="${esc(f.id)}" class="${L.on === f.id ? "on" : ""}${fsel === f.id ? " sel" : ""}" title="${esc(tip(f))}">${esc(f.name)}</button>`).join("") + `</div>` +
-      (fsel ? `<div class="fstate ${isOn ? "on" : "off"}"><b>${esc(FX_LONG[x.id] || x.name || "")}</b><span class="fword">${isOn ? "ON" : "OFF"}</span><button data-act="toggle" class="${isOn ? "" : "go"}">${isOn ? "Turn off" : "Turn on"}</button></div>` : "") +
-      `<div class="fopts"><div class="rng bnc"><label title="on: the effect follows the music's beat (it swells on every 4th beat). off: it is just on, at the strength below"><input type="checkbox" id="fbounce"> Beat Bounce</label><small id="fbeat"></small></div>` +
+    el.innerHTML = `<div class="fbtns">` + items.map(f => `<button data-id="${esc(f.id)}" class="${L.on === f.id ? "on sel" : ""}" title="${esc(tip(f))}">${esc(f.name)}</button>`).join("") + `</div>` +
+      (fsel ? `<div class="fopts"><div class="rng bnc"><label title="on: the effect follows the music's beat (it swells on every 4th beat). off: it is just on, at the strength below"><input type="checkbox" id="fbounce"> Beat Bounce</label><small id="fbeat"></small></div>` +
       sld("Strength", 'id="fstr" min="0" max="1" step="0.01"', x.strength_lo || "Less", x.strength_hi || "More", "how strong the effect is" + (x.bounce ? " at its peak" : "")) +
       (x.options || []).filter(o => o.kind !== "color" && !(o.key === "seconds" && (L.beat || !x.bounce))).map(o => sld(o.label, `data-opt="${esc(o.key)}" min="${o.min}" max="${o.max}" step="${o.step}"`, o.lo, o.hi)).join("") +
-      (cols.length ? `<div class="rng crow"><span>${cols.length > 1 ? "Colours" : esc(cols[0].label)}</span>` + cols.map(o => `<input type="color" data-opt="${esc(o.key)}" title="${esc(o.label)}">`).join("") + `</div>` : "") + `</div>`;
+      (cols.length ? `<div class="rng crow"><span>${cols.length > 1 ? "Colours" : esc(cols[0].label)}</span>` + cols.map(o => `<input type="color" data-opt="${esc(o.key)}" title="${esc(o.label)}">`).join("") + `</div>` : "") + `</div>` : "");
   }
   const s = $("#fstr"), h = $("#fbounce"), bt = $("#fbeat"), B = L.beat || {};
   if (bt) {
@@ -1236,22 +1234,14 @@ function filterSet(extra){
   clearTimeout(fTimer);
   fTimer = setTimeout(() => api("/api/filter/set", Object.assign({id: fsel}, extra)).catch(() => toast("That filter is not available here")), 120);
 }
-// One rule, always the same: tapping an effect CHOOSES it (its settings show, on or off). If it was off, choosing it also turns it on, so a first tap does what you expect;
-// if it is already on, the tap only shows its settings and never switches it off. "Turn off" / "Turn on" in the settings card is the only switch after that.
+// One rule: tapping an effect turns it on (its settings appear below it); tapping the one that is on turns it off (its settings go). Only the effect that is on is lit.
 const fxIsOn = id => (S.filters || {}).on === id;
-function fxSwitch(){                                            // the settings card's own switch: Turn on / Turn off the effect being shown
-  api("/api/filter", {id: fxIsOn(fsel) ? null : fsel}).catch(() => toast("That filter is not available here"));
-}
-function fxChoose(id){                                          // an effect's button: choose it; turn it on only if it was off
-  fsel = id;
-  $("#looks").dataset.key = "";                    // show this filter's settings now
-  if (!fxIsOn(id)) api("/api/filter", {id}).catch(() => toast("That filter is not available here"));
-  renderFilters();
+function fxTap(id){
+  api("/api/filter", {id: fxIsOn(id) ? null : id}).catch(() => toast("That filter is not available here"));
 }
 $("#looks").onclick = e => {
-  if (e.target.closest("button[data-act]")) return fxSwitch();
   const b = e.target.closest("button[data-id]");
-  if (b) fxChoose(b.dataset.id);
+  if (b) fxTap(b.dataset.id);
 };
 $("#looks").oninput = e => {
   if (e.target.dataset && e.target.dataset.opt) filterSet({[e.target.dataset.opt]: e.target.type === "color" ? e.target.value : +e.target.value});
@@ -1260,14 +1250,14 @@ $("#looks").oninput = e => {
 $("#looks").onchange = e => { if (e.target.id === "fbounce") filterSet({bounce: e.target.checked}); };
 let gsKey = "", gsTimer = null, gsSaid = "";
 // one knob: how much counts as backdrop. 0 = only the exact colour, 1 = a lot; the soft edge rides along (measured: a wide edge with a tight match makes dark parts of the subject see-through)
-const gsAmount = sim => Math.min(1, Math.max(0, (sim - 0.01) / 0.3)).toFixed(2);
-const gsSim = v => +(0.01 + 0.3 * v).toFixed(3), gsBlend = v => +(0.02 + 0.08 * v).toFixed(3);
+const gsAmount = sim => Math.min(1, Math.max(0, (sim - 0.01) / 0.59)).toFixed(2);
+const gsSim = v => +(0.01 + 0.59 * v).toFixed(3), gsBlend = v => +(0.2 * v).toFixed(3), gsSoft = b => Math.min(1, Math.max(0, b / 0.2)).toFixed(2);
 function gsSend(extra){
   clearTimeout(gsTimer);
   gsTimer = setTimeout(() => {
     const g = $("#gsrow");
     api("/api/greenscreen", Object.assign({bg: $("#gsbg").value, key: $("#gskey").value, bg_color: $("#gsbgc").value,
-      similarity: gsSim(+$("#gssim").value), blend: gsBlend(+$("#gssim").value)}, extra || {})).catch(e => toast((e && e.message) || "Green screen: check the camera and background"));
+      similarity: gsSim(+$("#gssim").value), blend: gsBlend(+$("#gssoft").value)}, extra || {})).catch(e => toast((e && e.message) || "Green screen: check the camera and background"));
   }, 120);
 }
 function gsShowChoose(){ const c = $("#gschoose"); if (c) c.hidden = $("#gsbg").value !== "clip"; }
@@ -1292,11 +1282,12 @@ function renderGreenscreen(){
       <select id="gsbg" title="what shows behind the people in front of the green screen (every camera is keyed)">${opt([["color", "Flat colour"], ["clip", "Picture or video"]].concat(bgAngles), G.bg)}</select>
       <input type="color" id="gsbgc" value="${esc(G.bg_color)}" title="flat background colour"><button id="gschoose" title="which pictures and videos may show behind the person">Choose…</button>
       <div class="fopts"><label class="rng" title="the colour to remove">Key colour <input type="color" id="gskey" value="${esc(G.key)}"></label>
-      ${sld("Remove", `id="gssim" min="0" max="1" step="0.01" value="${gsAmount(G.similarity)}"`, "Exact", "More", "left: only colours very close to the chosen one go; right: more of the picture counts as backdrop (the edge softness follows)")}</div></div>`;
+      ${sld("Remove", `id="gssim" min="0" max="1" step="0.01" value="${gsAmount(G.similarity)}"`, "Exact", "Everything", "left: only colours very close to the chosen one go; right: a lot more of the picture counts as backdrop (crank it up if green is left over)") +
+      sld("Soft edge", `id="gssoft" min="0" max="1" step="0.01" value="${gsSoft(G.blend)}"`, "Sharp", "Soft", "how soft the cut-out edge around the people is (too soft and dark clothes turn see-through)")}</div></div>`;
     $("#gsswitch").onclick = () => gsSend({on: !(S.greenscreen || {}).on});
     $("#gschoose").onclick = () => openBackdrops(true);
     $("#gsbg").onchange = () => { gsSend(); gsShowChoose(); };
-    for (const id of ["#gsbgc", "#gskey", "#gssim"]) $(id).oninput = () => gsSend();
+    for (const id of ["#gsbgc", "#gskey", "#gssim", "#gssoft"]) $(id).oninput = () => gsSend();
   }
   $("#gshead").className = "fstate " + (G.on ? "on" : "off");
   $("#gshead .fword").textContent = G.on ? "ON" : "OFF";

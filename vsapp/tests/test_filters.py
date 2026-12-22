@@ -25,13 +25,13 @@ class FiltersTextTests(unittest.TestCase):
             if f["kind"] == "steady":
                 self.assertTrue(p["hold"])
         self.assertTrue(filters.params("neon", {"hold": False})["hold"])                       # steady: cannot be a pulse
-        self.assertFalse(filters.params("melt")["hold"]); self.assertTrue(filters.params("melt", {"hold": True})["hold"])
+        self.assertTrue(filters.params("melt")["hold"]); self.assertFalse(filters.params("melt", {"bounce": True})["hold"])
         self.assertEqual(1.0, filters.params("melt", {"strength": 7})["strength"]); self.assertEqual(0.0, filters.params("melt", {"strength": -1})["strength"])
         self.assertEqual(filters.params("melt")["strength"], filters.params("melt", {"strength": "x"})["strength"])
         self.assertNotIn("color", filters.params("melt"))
 
     def test_border_and_echo_trails_are_gone_and_an_old_neon_dim_keeps_its_amount_the_right_way_round(self):
-        self.assertEqual(["neon", "cycle", "warp", "rgb", "melt", "classic", "softglow", "ripple", "ring", "aura", "bloom", "sparks"], [f["id"] for f in filters.FILTERS])
+        self.assertEqual(["neon", "cycle", "warp", "rgb", "melt", "softglow", "ripple", "ring", "aura", "bloom", "sparks"], [f["id"] for f in filters.FILTERS])
         for gone in ("border", "echo"):
             self.assertNotIn(gone, filters.BY_ID)
         self.assertEqual(0.35, filters.params("neon", {"dim": -0.35})["dim"])             # saved before 2026-12-21, when the slider ran the other way
@@ -76,10 +76,10 @@ class FiltersTextTests(unittest.TestCase):
 
     def test_warp_bends_the_picture_with_a_lens_a_lot_swells_with_the_slider_and_keeps_moving_when_held(self):
         c = [x.decode() for x in filters.anim_commands("warp", {"strength": 0.7, "hold": True}, 3.0)]
-        self.assertEqual(2, len(c)); self.assertTrue(c[0].startswith("clenscorrection@warp -1 k1 ") and c[1].startswith("clenscorrection@warp -1 k2 "), c)
+        self.assertEqual(4, len(c)); self.assertEqual(["k1", "k2", "cx", "cy"], [x.split(" ")[2] for x in c], c)      # the bend AND where the lens is
         peak = lambda strength: max(abs(filters.warp_k({"strength": strength, "hold": True}, t / 10.0)[0]) for t in range(0, 400))
-        self.assertLess(peak(0.2), peak(1.0)); self.assertGreater(peak(0.7), 0.5)                  # "warp a lot": the bend gets far past a nudge
-        self.assertLessEqual(peak(1.0), 1.0)                                                       # lenscorrection takes -1..1
+        self.assertLess(peak(0.2), peak(1.0)); self.assertGreater(peak(1.0), 0.3)                  # it still bends a lot at the top ...
+        self.assertLessEqual(peak(1.0), filters.WARP_MAX)                                          # ... but no more than WARP_MAX (it was about 1.0 before 2026-12-22)
         held = {filters.warp_k({"strength": 1.0, "hold": True}, t / 3.0) for t in range(30)}
         self.assertGreater(len(held), 10)                                                          # held: it keeps moving
         self.assertEqual((0.0, 0.0), filters.warp_k({"strength": 1.0, "hold": False}, 5.0, 0.0))    # a pulse begins flat ...
@@ -92,7 +92,7 @@ class FiltersTextTests(unittest.TestCase):
         pulse, held = {"strength": 1.0, "hold": False}, {"strength": 1.0, "hold": True}
         self.assertEqual(1, len(filters.step_commands("rgb", 2.0, pulse, 5.0))); self.assertIn(b"cblend@rgb_x", filters.step_commands("rgb", 2.0, pulse, 5.0)[0])
         self.assertEqual([], filters.step_commands("rgb", 2.0, held, 5.0))
-        self.assertEqual(2, len(filters.step_commands("warp", 2.0, pulse, 5.0))); self.assertEqual(2, len(filters.step_commands("warp", 2.0, held, 5.0)))
+        self.assertEqual(4, len(filters.step_commands("warp", 2.0, pulse, 5.0))); self.assertEqual(4, len(filters.step_commands("warp", 2.0, held, 5.0)))
         self.assertEqual([], filters.step_commands("melt", 2.0, held, 5.0))
 
     def test_every_filter_has_a_name_a_kind_and_known_gates_in_the_graph_and_one_alone_has_only_its_own(self):
@@ -101,7 +101,7 @@ class FiltersTextTests(unittest.TestCase):
             self.assertIn(l["kind"], ("steady", "curve"))
             for name in l["gates"] + ([l["show"]] if l["show"] else []):
                 self.assertIn(name, g)
-        self.assertEqual(12, len(filters.public())); self.assertNotIn("artsy", [f["id"] for f in filters.public()])
+        self.assertEqual(11, len(filters.public())); self.assertNotIn("artsy", [f["id"] for f in filters.public()])
         for l in filters.FILTERS:
             one = filters.filters_graph("0:v", "lk", only=l["id"], look_in="1:v")
             for o in filters.FILTERS:
@@ -126,7 +126,7 @@ class LookGraphTests(unittest.TestCase):
     """Soft glow and Sparks (2026-12-21): the graph, the typed commands and the ffmpeg command line that carries their second input and small-picture output."""
 
     def test_the_two_looks_are_steady_always_held_effects_that_the_page_can_tell_apart(self):
-        self.assertEqual(("classic", "softglow", "ripple", "ring", "aura", "bloom", "sparks"), filters.LOOK_IDS)
+        self.assertEqual(("softglow", "ripple", "ring", "aura", "bloom", "sparks"), filters.LOOK_IDS)
         for fid in filters.LOOK_IDS:
             self.assertEqual("steady", filters.BY_ID[fid]["kind"]); self.assertTrue(filters.params(fid)["hold"])
         pub = {f["id"]: f for f in filters.public()}
@@ -267,7 +267,7 @@ class FiltersFfmpegTests(unittest.TestCase):
         filters.seconds, was = (lambda fid, p=None: 0.3), filters.seconds         # a pulse that runs for 0.3 s (the setting itself cannot be below 3 s)
         self.addCleanup(setattr, filters, "seconds", was)
         ended = []; st.on_filter_end = lambda: ended.append(1)
-        st.set_filter("rgb"); self.assertEqual("rgb", st.status()["filter"])
+        st.set_filter("rgb", {"bounce": True}); self.assertEqual("rgb", st.status()["filter"])
         st.stop.clear(); import threading
         threading.Thread(target=st._curve_loop, daemon=True).start(); self.addCleanup(st.stop.set)
         time.sleep(0.8)
@@ -334,17 +334,17 @@ class EngineFiltersTests(unittest.TestCase):
 
     def test_the_engine_passes_a_beat_to_a_swelling_effect_and_not_when_bounce_is_off(self):
         e = self._engine()
-        e.set_filter("neon", filters.params("neon"), beat=True); self._promote(e)
+        e.set_filter("neon", filters.params("neon", {"bounce": True}), beat=True); self._promote(e)
         self.assertTrue(e.swell_on()); self.assertFalse(e.look_on()); self.assertIsNone(e.beat_filter)
         e.pulse_filter(1.0); self.assertIsNotNone(e.logo._swell_t0)                                 # the beat reaches the stage that carries it
         e.set_filter_params("neon", filters.params("neon", {"bounce": False})); self.assertFalse(e.swell_on())
         e.logo._swell_t0 = None; e.pulse_filter(1.0); self.assertIsNone(e.logo._swell_t0)           # bounce off: just on, no swell
         e.set_filter("softglow", filters.params("softglow", {"bounce": False})); self.assertFalse(e.look_on())     # a look without bounce does not ask for the beat
-        e.set_filter_params("softglow", filters.params("softglow")); self.assertTrue(e.look_on())                    # ticked again
+        e.set_filter_params("softglow", filters.params("softglow", {"bounce": True})); self.assertTrue(e.look_on())                    # ticked again
 
     def test_beat_bounce_turned_on_and_off_on_a_pulsing_effect_waits_for_the_beat_or_just_stays_on(self):
         e = self._engine()
-        e.set_filter("rgb", filters.params("rgb"), beat=True); self._promote(e)
+        e.set_filter("rgb", filters.params("rgb", {"bounce": True}), beat=True); self._promote(e)
         self.assertEqual("rgb", e.beat_filter); self.assertFalse(e.logo.filter_on)                  # waiting for a beat
         e.set_filter_params("rgb", filters.params("rgb", {"bounce": False}))
         self.assertIsNone(e.beat_filter); self.assertTrue(e.logo.filter_on)                         # Beat Bounce off: just on, now
@@ -451,7 +451,7 @@ class AppFiltersTests(unittest.TestCase):
         with self.assertRaises(ValueError):
             app.set_filter_params({"id": "cycle", "strength": 0.2})
         app.filters_ok = True
-        self.assertTrue(app.state()["filters"]["available"]); self.assertEqual(12, len(app.state()["filters"]["items"]))
+        self.assertTrue(app.state()["filters"]["available"]); self.assertEqual(11, len(app.state()["filters"]["items"]))
         with self.assertRaises(ValueError):
             app.set_filter("nope")
         with self.assertRaises(ValueError):
@@ -542,7 +542,7 @@ class AppFiltersTests(unittest.TestCase):
         import json
         app = self._app()
         with open(app.path, "w") as fh:
-            json.dump({"filters": {"melt": {"hold": True}, "neon": {}, "border": {"strength": 0.2}, "echo": {"hold": True}}}, fh)
+            json.dump({"filters": {"melt": {"hold": True}, "neon": {}, "warp": {"bounce": True}, "border": {"strength": 0.2}, "echo": {"hold": True}}}, fh)
         s = app._load()["filters"]
         self.assertNotIn("border", s); self.assertNotIn("echo", s)                                  # effects that were removed are dropped from the file
         self.assertTrue(s["melt"]["hold"]); self.assertTrue(s["neon"]["hold"]); self.assertFalse(s["warp"]["hold"])
@@ -568,7 +568,7 @@ class AppFiltersTests(unittest.TestCase):
         self.assertEqual({"strength": 0.85, "hold": True}, {k: saved["melt"][k] for k in ("strength", "hold")})
         self.assertEqual(("neon", saved["neon"]), told[0])
         items = {i["id"]: i for i in app.state()["filters"]["items"]}
-        self.assertEqual(0.9, items["neon"]["strength"]); self.assertTrue(items["melt"]["hold"]); self.assertFalse(items["rgb"]["hold"])
+        self.assertEqual(0.9, items["neon"]["strength"]); self.assertTrue(items["melt"]["hold"]); self.assertFalse(items["rgb"]["bounce"])
         self.assertTrue(items["neon"]["strength_lo"] and items["neon"]["strength_hi"])                  # the words at the ends of the slider reach the page
         app.set_filter("melt"); self.assertEqual(("on", "melt", saved["melt"]), told[-1])          # tapping it uses what was saved
         app.set_filter_params({"id": "melt", "strength": 7}); self.assertEqual(1.0, app.s["filters"]["melt"]["strength"])    # clamped
@@ -606,8 +606,8 @@ class AppFiltersTests(unittest.TestCase):
 
 class FilterOptionsTextTests(unittest.TestCase):
     def test_options_reach_the_graph_or_the_commands_as_they_say(self):
-        g = filters.filters_graph("0:v", "o", only="rgb", saved={"amount": 20, "spin": 0.5})
-        self.assertIn("x='20*cos(3.1416*t)'", g); self.assertIn("y='-20*sin(3.1416*t)'", g)       # the push turns once every 2 s, red one way and blue the other
+        g = filters.filters_graph("0:v", "o", only="rgb", saved={"amount": 20, "spin": 0.25})
+        self.assertIn("x='20*cos(1.5708*t)'", g); self.assertIn("y='-20*sin(1.5708*t)'", g)       # the push turns once every 4 s (the slowest setting is 4 times slower than before 2026-12-22), red one way and blue the other
         self.assertIn("scroll=v=0.008", filters.filters_graph("0:v", "o", only="melt", saved={"drip": 0.008}))
         w = filters.filters_graph("0:v", "o", only="cycle", saved={"c1": "#112233", "c4": "#FEDCBA", "speed": 2, "blur": 7})
         for want in ("0x112233", "0xFEDCBA", "speed=0.01000", "sigma=7", "hardlight"):
@@ -628,8 +628,8 @@ class FilterOptionsTextTests(unittest.TestCase):
         a = filters.warp_k(filters.params("warp", {"hold": True, "speed": 2, "strength": 1.0}), 1.0)
         b = filters.warp_k(filters.params("warp", {"hold": True, "speed": 1, "strength": 1.0}), 1.0)
         self.assertNotEqual(a, b)                                                                # speed changes where the wobble is
-        pulse = filters.warp_k(filters.params("warp", {"seconds": 20}), 7.0, 10.0)             # the middle of a 20 s pulse is at its fullest
-        short = filters.warp_k(filters.params("warp", {"seconds": 9}), 7.0, 10.0)               # 10 s into a 9 s pulse: already over
+        pulse = filters.warp_k(filters.params("warp", {"bounce": True, "seconds": 20}), 7.0, 10.0)             # the middle of a 20 s pulse is at its fullest
+        short = filters.warp_k(filters.params("warp", {"bounce": True, "seconds": 9}), 7.0, 10.0)               # 10 s into a 9 s pulse: already over
         self.assertNotEqual((0.0, 0.0), pulse); self.assertEqual((0.0, 0.0), short)
 
     def test_a_pulse_follows_its_own_length(self):
@@ -657,11 +657,12 @@ class FilterOptionsTextTests(unittest.TestCase):
 
 
 class BeatBounceTests(unittest.TestCase):
-    """2026-12-21: "Always on" became Beat Bounce (on by default, for every effect): on = the effect follows the music's beat, off = just on at its strength."""
-    def test_every_effect_bounces_by_default_and_the_old_always_on_is_its_opposite(self):
+    """2026-12-21: "Always on" became Beat Bounce (2026-12-22: off by default, for every effect): on = the effect follows the music's beat, off = just on at its strength."""
+    def test_no_effect_bounces_by_default_and_the_old_always_on_is_its_opposite(self):
         for l in filters.FILTERS:
-            self.assertTrue(filters.params(l["id"])["bounce"], l["id"])
-        self.assertFalse(filters.params("melt")["hold"]); self.assertTrue(filters.params("melt", {"bounce": False})["hold"])
+            self.assertFalse(filters.params(l["id"])["bounce"], l["id"])
+            self.assertTrue(filters.params(l["id"], {"bounce": True})["bounce"], l["id"])
+        self.assertTrue(filters.params("melt")["hold"]); self.assertFalse(filters.params("melt", {"bounce": True})["hold"])
         self.assertFalse(filters.params("melt", {"hold": True})["bounce"]); self.assertTrue(filters.params("melt", {"hold": False})["bounce"])      # settings saved before the rename
         self.assertTrue(filters.params("neon", {"bounce": False})["hold"]); self.assertFalse(filters.params("neon", {"bounce": False})["bounce"])  # steady: always held, bounce is its own choice
         self.assertIn("bounce", filters.option_keys("neon")); self.assertEqual(["Cartoon", "Wash"], [filters.BY_ID[i]["name"] for i in ("neon", "cycle")])
@@ -675,7 +676,7 @@ class BeatBounceTests(unittest.TestCase):
     def test_a_stage_swells_a_steady_effect_on_each_beat_pulse_and_only_with_beat_bounce(self):
         st = LogoStage("/no/such/ffmpeg", None, lambda b: None, filters_size=(640, 360))
         sent = []; st.cmds.put = sent.append
-        st.set_filter("cycle", filters.params("cycle", {"strength": 0.8}))
+        st.set_filter("cycle", filters.params("cycle", {"strength": 0.8, "bounce": True}))
         sent.clear(); st._swell_step(); self.assertEqual([], sent)                                 # no beat yet: it just stays at its strength
         st.pulse(1.0); self.assertIsNotNone(st._swell_t0); self.assertEqual([], sent)               # the pulse only starts the swell; the step types it
         st._swell_t0 = time.monotonic() - 0.5; st._swell_step()
@@ -685,6 +686,28 @@ class BeatBounceTests(unittest.TestCase):
         st._swell_t0 = time.monotonic() - 30.0; sent.clear(); st._swell_step(); self.assertIn(b"cblend@wash -1 all_opacity 0.800\n", sent)   # beat lost: full again
         st.set_filter_params("cycle", filters.params("cycle", {"strength": 0.8, "bounce": False}))
         self.assertIsNone(st._swell_t0); sent.clear(); st.pulse(1.0); st._swell_step(); self.assertEqual([], [c for c in sent if b"all_opacity" in c and b"0.280" in c])
+
+
+class WarpWiggleTests(unittest.TestCase):
+    """2026-12-22: Warp never lets black in at the edges, wanders off centre and is gentler at the top."""
+    def test_the_picture_always_fills_the_screen_at_every_moment_speed_and_strength(self):
+        for strength in (0.2, 0.7, 1.0):
+            for speed in (0.2, 1.0, 3.0):
+                for t in range(0, 900):
+                    st = filters.warp_state({"strength": strength, "speed": speed, "bounce": False}, t / 10.0)
+                    self.assertFalse(filters.warp_black(*st), (strength, speed, t, st))
+
+    def test_the_black_check_agrees_with_what_the_lens_does(self):
+        self.assertTrue(filters.warp_black(0.3, 0.0, 0.5, 0.5))                  # measured on the real filter: 24% of the picture was black
+        self.assertTrue(filters.warp_black(-0.6, -0.4, 0.9, 0.1))                # 37% black
+        self.assertFalse(filters.warp_black(-0.3, 0.2, 0.5, 0.5)); self.assertFalse(filters.warp_black(-0.8, 0.5, 0.5, 0.5))
+
+    def test_the_lens_wanders_and_ripples_instead_of_sitting_in_the_middle(self):
+        states = [filters.warp_state({"strength": 1.0, "speed": 1.0, "bounce": False}, t / 5.0) for t in range(300)]
+        self.assertGreater(max(s[2] for s in states) - min(s[2] for s in states), 0.2)        # the centre moves across the picture ...
+        self.assertGreater(max(s[3] for s in states) - min(s[3] for s in states), 0.2)
+        self.assertTrue(any(s[1] > 0.05 for s in states) and any(s[1] < -0.05 for s in states))    # ... and the second bend changes sign (a ripple, not just a bulge)
+        self.assertLessEqual(max(abs(s[0]) for s in states), filters.WARP_MAX)
 
 
 if __name__ == "__main__":

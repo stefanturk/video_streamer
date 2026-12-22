@@ -52,12 +52,11 @@ FILTERS = [
     {"id": "rgb", "name": "RGB", "kind": "curve", "gates": ["overlay@rgb_r", "overlay@rgb_b"], "show": "blend@rgb_x", "strength": 1.0, "lo": "Subtle", "hi": "Strong"},
     {"id": "melt", "name": "Melt", "kind": "curve", "gates": [], "show": "blend@melt_x", "strength": 0.85, "lo": "Subtle", "hi": "Full"},
     # the looks that glow around the people (2026-12-21; vsapp/looks.py): steady while selected, their light comes from a second input the stage's feeder thread fills
-    {"id": "classic", "name": "Glow", "kind": "steady", "look": True, "gates": ["blend@lk_add"], "show": None, "strength": 0.7, "lo": "Faint", "hi": "Bright"},
-    {"id": "softglow", "name": "Soft", "kind": "steady", "look": True, "gates": ["blend@lk_add"], "show": None, "strength": 0.7, "lo": "Faint", "hi": "Bright"},
+    {"id": "softglow", "name": "Glow", "kind": "steady", "look": True, "gates": ["blend@lk_add"], "show": None, "strength": 0.7, "lo": "Faint", "hi": "Bright"},
     {"id": "ripple", "name": "Ripple", "kind": "steady", "look": True, "gates": ["blend@lk_add"], "show": None, "strength": 0.7, "lo": "Faint", "hi": "Bright"},
     {"id": "ring", "name": "Ring", "kind": "steady", "look": True, "gates": ["blend@lk_add"], "show": None, "strength": 0.7, "lo": "Faint", "hi": "Bright"},
     {"id": "aura", "name": "Aura", "kind": "steady", "look": True, "gates": ["blend@lk_add"], "show": None, "strength": 0.7, "lo": "Faint", "hi": "Bright"},
-    {"id": "bloom", "name": "Bloom", "kind": "steady", "look": True, "gates": ["blend@lk_add"], "show": None, "strength": 0.7, "lo": "Faint", "hi": "Bright"},
+    {"id": "bloom", "name": "Flares", "kind": "steady", "look": True, "gates": ["blend@lk_add"], "show": None, "strength": 0.7, "lo": "Faint", "hi": "Bright"},
     {"id": "sparks", "name": "Sparks", "kind": "steady", "look": True, "gates": ["blend@lk_add"], "show": None, "strength": 0.7, "lo": "Faint", "hi": "Bright"},
 ]
 LOOK_IDS = tuple(l["id"] for l in FILTERS if l.get("look"))
@@ -83,7 +82,7 @@ TUNING: Dict[str, List[dict]] = {
     "warp": [_o("speed", "Speed", 1.0, 0.2, 3.0, 0.1, lo_word="Slow", hi_word="Fast")],
     # the split's push turns all the time: one knob for how far, one for how fast it turns (turns per second)
     "rgb": [_o("amount", "How far apart", 40, 2, 100, 1, graph=True, kind="int", lo_word="Close", hi_word="Wide"),
-            _o("spin", "How fast it turns", 0.2, 0.05, 1.0, 0.05, graph=True, lo_word="Slow", hi_word="Fast")],
+            _o("spin", "How fast it turns", 0.05, 0.0125, 0.25, 0.0125, graph=True, lo_word="Slow", hi_word="Fast")],
     "melt": [_o("drip", "Drip speed", 0.0025, 0.0005, 0.008, 0.0005, graph=True, lo_word="Slow", hi_word="Fast")],
     "sparks": [_o("amount", "How many sparks", 0.5, 0.0, 1.0, 0.05, lo_word="Few", hi_word="Lots")],
 }
@@ -129,7 +128,7 @@ def params(fid: str, saved: Optional[dict] = None) -> dict:
     elif l["kind"] == "curve" and "hold" in s:
         bounce = not bool(s["hold"])
     else:
-        bounce = True
+        bounce = False                         # 2026-12-22: Beat Bounce starts off for every effect (just on); tick it to follow the beat
     out = {"strength": round(min(1.0, max(0.0, st)), 3), "bounce": bounce, "hold": True if l["kind"] == "steady" else not bounce}
     for o in TUNING.get(fid, []):
         v = s.get(o["key"], o["default"])
@@ -282,26 +281,63 @@ def _line(target: str, cmd: str, arg: str) -> bytes:
     return f"c{target} -1 {cmd} {arg}\n".encode()
 
 
-def warp_k(p: dict, clock: float, elapsed: Optional[float] = None) -> Tuple[float, float]:
-    """The lens's two bend factors (lenscorrection k1, k2) at the wall-clock time `clock`: a wobble whose bulge swells and fades and whose speed drifts, so it never bends the same way
-    twice; mostly the pull-in that fills the screen with a stretched middle, sometimes pushing out the other way. Its size is the strength. Pulsed, it also rises and falls once over the
-    pulse length (`elapsed` seconds in); held (`elapsed` None) it just keeps moving."""
+WARP_MAX = 0.5                       # the lens's strongest bend (k1) at full Strength (it was about 1.0 before 2026-12-22)
+_GRID = [(i / 23.0, j / 13.0) for i in range(24) for j in range(14)]      # a coarse grid of the picture (pure Python: this runs ten times a second, 2000 sums each)
+
+
+def warp_black(k1: float, k2: float, cx: float, cy: float) -> bool:
+    """Would ffmpeg's lenscorrection leave black at the edge of a 16:9 picture with these settings? (Its rule, measured against the real filter: each pixel takes its colour from the point
+    centre + (pixel - centre) * (1 + k1 r^2 + k2 r^4), r = distance from the centre / half the diagonal; a point outside the picture is black.)"""
+    w, h, dd = 16.0, 9.0, 337.0 / 4.0        # (w*w + h*h) / 4: r squared is the distance squared over this
+    for gx, gy in _GRID:
+        dx, dy = (gx - cx) * w, (gy - cy) * h
+        r2 = (dx * dx + dy * dy) / dd
+        m = 1.0 + k1 * r2 + k2 * r2 * r2
+        sx, sy = cx * w + dx * m, cy * h + dy * m
+        if sx < 0 or sx > w or sy < 0 or sy > h:
+            return True
+    return False
+
+
+def warp_state(p: dict, clock: float, elapsed: Optional[float] = None) -> Tuple[float, float, float, float]:
+    """The lens at the wall-clock time `clock`: (k1, k2, cx, cy). Not a round bulge in the middle any more (2026-12-22): the lens's centre wanders about the picture and both of its bend
+    factors wobble and change sign, so the picture sways and ripples a different way each moment; whatever it works out to is shrunk until no black comes in at the edges (warp_black), so
+    the picture always fills the screen. Its size is the strength (at most WARP_MAX). Pulsed, it also rises and falls once over the pulse length (`elapsed` seconds in); held (`elapsed`
+    None) it just keeps moving."""
     p = params("warp", p)
     sp = p["speed"]
     env = 1.0 if elapsed is None or p["hold"] else bump(elapsed, p["seconds"])
-    amp = min(0.95, 1.05 * p["strength"]) * env
-    swing = 0.5 + 0.5 * math.sin(1.3 * sp * clock)
-    k1 = -amp * (0.1 + 0.9 * swing) + 0.3 * amp * math.sin(2.9 * sp * clock + 1.0) * (1 - swing)
-    k2 = 0.6 * amp * math.sin(0.8 * sp * clock + 2.0)
-    return round(max(-1.0, min(1.0, k1)), 4), round(max(-1.0, min(1.0, k2)), 4)
+    amp = WARP_MAX * p["strength"] * env
+    k1 = -amp * (0.35 + 0.65 * (0.5 + 0.5 * math.sin(1.3 * sp * clock)))
+    k2 = amp * 0.9 * math.sin(1.9 * sp * clock + 1.0) * (0.6 + 0.4 * math.sin(0.7 * sp * clock))
+    wander = min(1.0, 3.0 * env)
+    cx = 0.5 + 0.2 * wander * math.sin(0.9 * sp * clock + 0.5) * math.cos(0.37 * sp * clock)
+    cy = 0.5 + 0.2 * wander * math.sin(1.3 * sp * clock + 2.0)
+    # Black only comes in where a pixel would take its colour from OUTSIDE the picture, i.e. where the factor m = 1 + k1 r^2 + k2 r^4 is above 1. k1 is never positive, so keeping
+    # k1 + k2 r^2 at or below 0 out to the farthest corner (r2max) keeps m at or below 1 everywhere: the picture always fills the screen. And m must not fall near 0 (the picture would fold).
+    r2max = (max(cx, 1 - cx) ** 2 * 256.0 + max(cy, 1 - cy) ** 2 * 81.0) / 84.25
+    k2 = min(k2, 0.95 * -k1 / r2max)
+    f = 1.0
+    low = min(1.0 + f * (k1 * r2 + k2 * r2 * r2) for r2 in (r2max * i / 12.0 for i in range(13)))
+    if low < 0.3:
+        f = (1.0 - 0.3) / (1.0 - low)
+    k1, k2 = k1 * f, k2 * f
+    if warp_black(k1, k2, cx, cy):          # (belt and braces: cannot happen by the reasoning above)
+        k1 = k2 = 0.0
+    return round(k1, 4), round(k2, 4), round(cx, 4), round(cy, 4)
+
+
+def warp_k(p: dict, clock: float, elapsed: Optional[float] = None) -> Tuple[float, float]:
+    """The lens's two bend factors (k1, k2) at `clock` (see warp_state)."""
+    return warp_state(p, clock, elapsed)[:2]
 
 
 def anim_commands(fid: str, p: Optional[dict], clock: float, elapsed: Optional[float] = None) -> List[bytes]:
-    """What moves by itself while a filter is on, typed in about ten times a second (only Warp: the lens bend). Nothing for the others."""
+    """What moves by itself while a filter is on, typed in about ten times a second (only Warp: the lens). Nothing for the others."""
     if fid != "warp":
         return []
-    k1, k2 = warp_k(p, clock, elapsed)
-    return [_line("lenscorrection@warp", "k1", "%.4f" % k1), _line("lenscorrection@warp", "k2", "%.4f" % k2)]
+    k1, k2, cx, cy = warp_state(p, clock, elapsed)
+    return [_line("lenscorrection@warp", c, "%.4f" % v) for c, v in (("k1", k1), ("k2", k2), ("cx", cx), ("cy", cy))]
 
 
 def _opacity(strength: float, level: float) -> str:

@@ -63,9 +63,13 @@ class LookRenderTests(unittest.TestCase):
     def test_nobody_in_the_picture_means_no_light_and_no_people(self):
         for kind in looks.LOOKS:
             out = Look(kind).render(None, 0.0, 0.9, 0.7, 1 / 15)
-            self.assertEqual(0, int(out.max()), kind)
+            self.assertEqual(0, int(out[:, :, 3].max()), kind)                       # nobody: no people in the alpha ...
+            if kind != "bloom":                                                      # ... and no light (the flares are light leaks at the edges: they need nobody)
+                self.assertEqual(0, int(out.max()), kind)
             out = Look(kind).render(np.zeros((LOOK_H, LOOK_W), np.float32), 0.0, 0.9, 0.7, 1 / 15)
-            self.assertEqual(0, int(out.max()), kind)
+            self.assertEqual(0, int(out[:, :, 3].max()), kind)
+            if kind != "bloom":
+                self.assertEqual(0, int(out.max()), kind)
 
     def test_the_strength_slider_makes_the_light_brighter(self):
         def light(s):
@@ -246,8 +250,13 @@ def settle(look, mask, phase, level=0.8, n=8, strength=0.7, frame=None):
 
 
 class NewLooksTests(unittest.TestCase):
-    """Classic glow, Ripple, Neon ring, Aura trails and Bloom flash (the other five itunes_visualizer looks): each is light around the people with the people as the alpha."""
-    KINDS = ("classic", "ripple", "ring", "aura", "bloom")
+    """Ripple, Ring, Aura and Flares (2026-12-22: Classic glow was dropped, the other three remade): each is light with the people as the alpha."""
+    KINDS = ("ripple", "ring", "aura", "bloom")
+
+    def test_classic_glow_is_gone(self):
+        self.assertNotIn("classic", looks.LOOKS)
+        with self.assertRaises(ValueError):
+            Look("classic")
 
     def test_every_look_makes_a_layer_of_light_around_a_person_and_nothing_without_one(self):
         m = blob()
@@ -257,11 +266,12 @@ class NewLooksTests(unittest.TestCase):
             self.assertGreater(int(out[:, :, :3].max()), 40, kind)                                  # there is light
             self.assertGreater(int(out[135, 240, 3]), 200, kind)                                    # the person is the alpha
             self.assertEqual(0, int(out[5, 5, 3]), kind)
-            self.assertEqual(0, int(settle(Look(kind), None, 0.02)[:, :, :3].max()), kind)          # nobody: no light
+            if kind != "bloom":                                                                      # (flares are light leaks at the edges: they need nobody)
+                self.assertEqual(0, int(settle(Look(kind), None, 0.02)[:, :, :3].max()), kind)      # nobody: no light
 
     def test_a_hit_on_the_beat_is_brighter_than_the_quiet_between_beats(self):
         m = blob()
-        for kind in ("classic", "ring", "aura", "bloom"):
+        for kind in ("ring", "bloom"):                                                             # (not Aura: its smoke piles up the longer it runs)
             hit, quiet = settle(Look(kind), m, 0.0, n=3), settle(Look(kind), m, 0.9, n=30)
             self.assertGreater(float(hit[:, :, :3].mean()), float(quiet[:, :, :3].mean()), kind)
 
@@ -272,30 +282,40 @@ class NewLooksTests(unittest.TestCase):
         d = lambda a: float((a * np.hypot(*(np.mgrid[0:LOOK_H, 0:LOOK_W] - np.array([135, 240])[:, None, None]))).sum() / max(1.0, a.sum()))
         self.assertGreater(d(far), d(near))                                                        # the light's average distance from the person grows
 
-    def test_neon_ring_hugs_the_person_outside_the_body_not_inside(self):
-        out = settle(Look("ring"), blob(r=50), 0.0, n=4)
+    def test_neon_ring_hugs_the_person_outside_the_body_not_inside_and_shoots_rings_outward_on_each_beat(self):
+        look = Look("ring")
+        m = blob(r=50)
+        for ph in (0.9, 0.95, 0.02):                                                               # the beat comes (the position wraps round)
+            out = look.render(m, ph, 0.8, 0.7, 1 / 15)
         self.assertLess(int(out[135, 240, :3].max()), 20)                                          # inside the body: no light (the person is drawn there)
-        self.assertGreater(int(out[135, 240 + 56, :3].max()), 12)                                  # just outside the edge: the tube
-        self.assertGreater(int(out[135, 240 + 56, :3].max()), 3 * int(out[135, 240, :3].max()))
+        self.assertEqual(1, len(look.rings))                                                       # a ring left on the beat
+        first = []
+        for k in range(14):
+            out = look.render(m, 0.1 + 0.05 * k, 0.8, 0.7, 1 / 15)
+            lit = out[135, 291:480, :3].astype(float).sum(axis=1)                                  # along a line out to the right of the person
+            first.append(int(np.argmax(lit)))
+        self.assertGreater(first[-1], first[0] + 15)                                               # the brightest ring travels outward as time passes
+        self.assertGreater(int(out[:, :, :3].max()), 40)
 
-    def test_aura_ghosts_follow_where_the_person_was(self):
-        look = Look("aura")
-        for k in range(8):
-            look.render(blob(cx=140 + 12 * k), 0.1, 0.8, 0.7, 1 / 15)                              # walks to the right
-        out = look.render(blob(cx=236), 0.1, 0.8, 0.7, 1 / 15)
-        self.assertGreater(int(out[135, 150:200, :3].max()), 15)                                   # a ghost is left behind on the left
+    def test_aura_light_keeps_rising_off_the_person_above_them_more_than_below(self):
+        out = settle(Look("aura"), blob(r=30), 0.1, n=20)
+        above, below = int(out[40:80, 200:280, :3].max()), int(out[190:230, 200:280, :3].max())
+        self.assertGreater(above, 25)                                                              # light has climbed to well above the head (the head is at row 105)
+        self.assertGreater(above, below)
 
-    def test_bloom_blooms_what_the_picture_shows_a_bright_dancer_blooms_more_than_a_dark_one(self):
-        m = blob(r=40)
-        bright, dark = np.full((LOOK_H, LOOK_W, 3), 255, np.uint8), np.zeros((LOOK_H, LOOK_W, 3), np.uint8)
-        lit = settle(Look("bloom"), m, 0.0, n=3, frame=bright)[:, :, :3].astype(float).mean()
-        unlit = settle(Look("bloom"), m, 0.0, n=3, frame=dark)[:, :, :3].astype(float).mean()
-        self.assertGreater(lit, unlit * 1.2)                                                       # a dark dancer still blooms in the beat colour, a bright one a good deal more
+    def test_flares_are_light_leaks_that_come_in_from_the_edges_and_need_nobody(self):
+        out = settle(Look("bloom", np.random.default_rng(5)), None, 0.0, n=12)[:, :, :3].astype(float).sum(axis=2)
+        edges, middle = float(out[:, :60].mean() + out[:, -60:].mean()), float(out[:, 200:280].mean())
+        self.assertGreater(edges, 5 * middle + 1.0)                                                # the light sits at the sides of the picture, not in the middle
+        look = Look("bloom", np.random.default_rng(5))
+        for ph in (0.9, 0.95, 0.02):
+            look.render(None, ph, 0.8, 0.7, 1 / 15)
+        self.assertEqual(1, len(look.flares))                                                      # a new flare on each beat
 
     def test_the_darker_looks_dim_the_world_more_and_the_others_are_as_before(self):
         self.assertAlmostEqual(0.5, looks.dim(0.7), places=6); self.assertAlmostEqual(0.5, looks.dim(0.7, "softglow"), places=6)
-        self.assertAlmostEqual(0.5, looks.dim(0.7, "classic"), places=6); self.assertAlmostEqual(0.5, looks.dim(0.7, "sparks"), places=6)
-        self.assertLess(looks.dim(0.7, "ring"), looks.dim(0.7, "aura")); self.assertLess(looks.dim(0.7, "aura"), looks.dim(0.7, "classic"))
+        self.assertAlmostEqual(0.5, looks.dim(0.7, "sparks"), places=6)
+        self.assertLess(looks.dim(0.7, "ring"), looks.dim(0.7, "aura")); self.assertLess(looks.dim(0.7, "aura"), looks.dim(0.7, "softglow"))
 
     def test_the_feed_gives_the_look_the_picture_it_is_working_on(self):
         seen = []

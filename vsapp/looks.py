@@ -6,11 +6,11 @@ The stage's ffmpeg dims the real picture, adds the light, then draws the real pe
 Nothing here touches the program's own picture: the glow is a small layer the stage scales up.
 
 Everything that depends on the music is the beat position (0..1, 0 = on the beat; None = no beat found) and the recent loudness, taken from the beat detector (vsapp/beatpulse.py).
-The pictures are built from itunes_visualizer/web/index.html's seven looks: 1 classic glow (a sharp hit on the beat), 2 soft glow (a tight rim, a mid halo and a wide halo that follow one another on each
-beat, centre outwards), 3 ripple (soft rings leave each person), 4 neon ring (a dark world, a light-tube hugging each person), 5 aura trails (delayed ghosts fanning out in rainbow colours), 6 bloom flash (the people
-bloom hard) and 7 sparks (born inside the people on each beat, drifting up behind them). One colour per beat, the hue stepping 47 degrees each time. What cannot come over: the people themselves are laid back sharp and
-untouched on top (so bloom flash's colour-wash of the dancers is only the light spilling past their edges)."""
-import collections
+The looks: Glow (itunes_visualizer's soft glow: a tight rim, a mid halo and a wide halo that follow one another on each beat, centre outwards), Ripple (soft rings leave each person), Ring (a dark world,
+a light-tube hugging each person, and thin neon rings shot outward from them on each beat), Aura (the glow keeps RISING off the people like smoke or a halo, its colour drifting as it climbs),
+Flares (light leaks: big soft coloured lights drift in from the edges of the picture, a new flare on each beat) and Sparks (born inside the people on each beat, drifting up behind them). One colour
+per beat, the hue stepping 47 degrees each time. The people themselves are laid back sharp and untouched on top. (Classic glow was dropped 2026-12-22: too like Glow. Ring, Aura and Bloom were
+remade the same day because they looked like Glow too; Bloom is now Flares.)"""
 import colorsys
 import math
 import os
@@ -24,9 +24,8 @@ import numpy as np
 from .filters import LOOK_FPS, LOOK_H, LOOK_PRIME, LOOK_W      # the small picture the stage hands out and takes back (16:9), how often, and how many blank layers it starts with
 TAP_BYTES = LOOK_W * LOOK_H * 3
 LAYER_BYTES = LOOK_W * LOOK_H * 4
-LOOKS = ("classic", "softglow", "ripple", "ring", "aura", "bloom", "sparks")
-DIM_SCALE = {"ring": 0.6, "aura": 0.8, "bloom": 0.85, "ripple": 0.95}      # the world is darker under some looks (itunes_visualizer: neon ring 0.30, aura 0.42, bloom ducks); Soft glow, Classic glow and Sparks as before
-ECHOES = 7                                    # Aura trails: how many small pictures back its ghosts reach (7 at 15 a second = about the 14 at 30 a second itunes_visualizer used)
+LOOKS = ("softglow", "ripple", "ring", "aura", "bloom", "sparks")
+DIM_SCALE = {"ring": 0.6, "aura": 0.8, "bloom": 0.85, "ripple": 0.95}      # the world is darker under some looks (itunes_visualizer: neon ring 0.30, aura 0.42, bloom ducks); Glow and Sparks as before
 S = LOOK_W / 1280.0                           # itunes_visualizer's pixel sizes were for a 1280-wide picture
 MAX_SPARKS = 1500
 STALL_S = 0.15                                # no small picture for this long: send a layer in its place (see LookFeed._run)
@@ -82,6 +81,22 @@ def _blur(a: np.ndarray, sigma: float) -> np.ndarray:
     from PIL import Image, ImageFilter
     im = Image.fromarray((np.clip(a, 0, 1) * 255).astype(np.uint8), "L").filter(ImageFilter.GaussianBlur(max(0.1, sigma)))
     return np.asarray(im, dtype=np.float32) / 255.0
+
+
+RING_LIFE_S = 1.6                             # Ring: how long a ring takes to reach its full size and fade
+FLARE_LIFE_S = 1.8                            # Flares: how long a flare that came in on a beat lasts
+
+
+def _outside_distance(m: np.ndarray) -> Optional[np.ndarray]:
+    """For every pixel, how far (in small-picture pixels) it is from the nearest person (0 inside them), or None when scipy is not there or nobody is in the picture."""
+    try:
+        from scipy import ndimage
+    except Exception:
+        return None
+    people = m > 0.5
+    if not people.any():
+        return None
+    return ndimage.distance_transform_edt(~people).astype(np.float32)
 
 
 class Sparks:
@@ -160,7 +175,13 @@ class Look:
         self.sparks = Sparks(rng) if kind == "sparks" else None
         self._mask: Optional[np.ndarray] = None
         self.t = 0.0                                              # free-running time for the looks that move without a beat (the ripples)
-        self.echo: "collections.deque" = collections.deque(maxlen=ECHOES + 1)      # Aura trails: the last few masks, newest first
+        self.rng = rng or np.random.default_rng()
+        self.rings: list = []                                    # Ring: [birth time, hue] of each ring in flight
+        self.rise: Optional[np.ndarray] = None                   # Aura: the light that is rising (H x W x 3 float), carried from one picture to the next
+        self._rise_px = 0.0                                      # ... and the part of a row it still owes
+        self.flares: list = []                                   # Flares: [x, y, radius, hue, birth time] of each flare that came in on a beat
+        self._spawn_t = -9.0                                     # when a ring / flare last came without a beat (the idle ones)
+        self._yy, self._xx = np.mgrid[0:LOOK_H, 0:LOOK_W].astype(np.float32)
 
     def render(self, mask: Optional[np.ndarray], phase: Optional[float], level: float, strength: float, dt: float, amount: float = 0.5, frame: Optional[np.ndarray] = None) -> np.ndarray:
         dt = max(0.001, min(0.2, dt))
@@ -176,11 +197,7 @@ class Look:
         col = hue_rgb(self.env.hue, 0.6)
         self.t += dt
         I = 0.15 + 0.85 * max(0.0, min(1.0, level))                 # how hard the music is hitting scales every look
-        if self.kind == "classic":                                  # the original: a sharp hit on the beat, one colour per beat
-            q = self.env.raw
-            halo = (0.25 * I + 0.75 * q) * _blur(m, 28 * S) + 0.35 * q * _blur(m, 8 * S)
-            light = halo[:, :, None] * col[None, None, :] * g
-        elif self.kind == "ripple":                                 # soft rings leave each person on the beat and spread outward
+        if self.kind == "ripple":                                 # soft rings leave each person on the beat and spread outward
             fr0 = phase if phase is not None else (self.t * 0.5) % 1.0
             sharp = _blur(m, 1.0 * S)
             halo = np.zeros_like(m)
@@ -190,28 +207,54 @@ class Look:
                 a = min(1.0, (1 - fr) ** 1.3 * (0.4 + 1.1 * I) * (0.7 if j else 1.2))
                 halo += a * _blur(m, r) * (1.0 - sharp)
             light = halo[:, :, None] * col[None, None, :] * g
-        elif self.kind == "ring":                                   # a dark world and a coloured light-tube hugging each person
+        elif self.kind == "ring":                                   # a dark world, a light-tube hugging each person, and thin neon rings shot outward from them on each beat
             sharp = _blur(m, 1.0 * S)
-            outer = _blur(m, 14 * S) * (1.0 - sharp)
             inner = _blur(_blur(m, 5 * S) * (1.0 - m), 2 * S)
-            light = ((0.6 + 0.4 * p) * outer)[:, :, None] * hue_rgb(self.env.hue, 0.58)[None, None, :] * g \
-                + ((0.5 + 0.5 * p) * inner)[:, :, None] * hue_rgb(self.env.hue + 40.0, 0.75)[None, None, :] * g
-        elif self.kind == "aura":                                   # delayed ghosts of each person fan out in rainbow colours on the beat
-            self.echo.appendleft(m)
+            light = (0.25 * _blur(m, 10 * S) * (1.0 - sharp))[:, :, None] * hue_rgb(self.env.hue, 0.58)[None, None, :] * g \
+                + ((0.35 + 0.4 * p) * inner)[:, :, None] * hue_rgb(self.env.hue + 40.0, 0.75)[None, None, :] * g
+            if new or self.t - self._spawn_t > 1.4 and phase is None:      # a ring on each beat (a slow one every so often when there is no beat to follow)
+                self.rings.append([self.t, self.env.hue])
+                self._spawn_t = self.t
+            self.rings = [r for r in self.rings if self.t - r[0] < RING_LIFE_S][-6:]
+            d = _outside_distance(m)
+            if d is not None:
+                for born, hue in self.rings:
+                    age = (self.t - born) / RING_LIFE_S
+                    radius, width = (3 + 105 * age ** 0.75) * S, (2.2 + 2.0 * age) * S
+                    band = np.exp(-((d - radius) / width) ** 2) * (d > 0.5) * ((1.0 - age) ** 1.2) * (0.5 + 0.8 * I)      # (outside the people only: they are drawn over it anyway)
+                    light += band[:, :, None] * hue_rgb(hue, 0.62)[None, None, :] * g * 2.0
+        elif self.kind == "aura":                                   # the glow keeps rising off the people, like a halo or smoke, its colour drifting as it climbs
+            if self.rise is None:
+                self.rise = np.zeros((LOOK_H, LOOK_W, 3), np.float32)
+            self._rise_px += 62.0 * S * dt * 2.0
+            k = int(self._rise_px)
+            self._rise_px -= k
+            if k > 0:
+                self.rise = np.concatenate([self.rise[k:], np.zeros((min(k, LOOK_H), LOOK_W, 3), np.float32)])[:LOOK_H]
+            self.rise *= math.exp(-dt / 0.85)
+            for c in range(3):                                      # a little spread each picture, so it thins out like smoke
+                self.rise[:, :, c] = _blur(self.rise[:, :, c], 1.2)
+            inject = (0.35 + 0.6 * p) * _blur(m, 9 * S)
+            self.rise += inject[:, :, None] * hue_rgb(self.t * 42.0 + self.env.hue, 0.6)[None, None, :] * 0.55
+            np.clip(self.rise, 0.0, 1.0, out=self.rise)
+            light = self.rise * g + ((0.2 + 0.4 * p) * _blur(m, 16 * S))[:, :, None] * col[None, None, :] * g
+        elif self.kind == "bloom":                                  # Flares: light leaks. Big soft coloured lights drift in from the edges, a new one flares up on each beat
+            if new or self.t - self._spawn_t > 2.5 and phase is None:
+                edge = int(self.rng.integers(0, 4))
+                u = float(self.rng.random())
+                x, y = ((-0.02, u), (1.02, u), (u, -0.02), (u, 1.02))[edge]
+                self.flares.append([x * LOOK_W, y * LOOK_H, (60 + 50 * float(self.rng.random())) * S * 2.0, self.env.hue + 30.0 * float(self.rng.random()), self.t])
+                self._spawn_t = self.t
+            self.flares = [f for f in self.flares if self.t - f[4] < FLARE_LIFE_S][-6:]
             light = np.zeros((LOOK_H, LOOK_W, 3), np.float32)
-            for j in range(min(len(self.echo) - 1, ECHOES), 0, -1):
-                k = 2 * j                                           # itunes_visualizer's steps of 2 (it ran at 30 a second, this at 15)
-                sc = 1 + k * (0.004 + 0.02 * p)
-                a = (1 - k / 14.0) * (0.22 + 0.5 * p)
-                ghost = _blur(_scaled(self.echo[j], sc, LOOK_W / 2.0, LOOK_H * 0.7), 3 * S)
-                light += (a * ghost)[:, :, None] * hue_rgb(self.env.hue + k * 28.0, 0.58)[None, None, :] * g
-            light += ((0.3 + 0.6 * p) * _blur(m, 20 * S))[:, :, None] * col[None, None, :] * g
-        elif self.kind == "bloom":                                  # the people bloom hard on the beat
-            people = m[:, :, None] * (frame.astype(np.float32) / 255.0 if frame is not None else np.ones((LOOK_H, LOOK_W, 3), np.float32) * 0.8)
-            wash = 0.45 * people + 0.55 * m[:, :, None] * hue_rgb(self.env.hue, 0.6)[None, None, :]      # a dancer in dark clothes still blooms in the beat's colour
-            wide = np.stack([_blur(np.clip(wash[:, :, c] * 1.6, 0, 1), 34 * S) for c in range(3)], axis=2)
-            tight = np.stack([_blur(np.clip(wash[:, :, c] * 1.3, 0, 1), 10 * S) for c in range(3)], axis=2)
-            light = (1.5 * p * wide + 0.8 * p * tight) * g
+            drift = [(0.5 + 0.5 * math.sin(self.t * 0.21 + j * 2.1), 0.5 + 0.5 * math.sin(self.t * 0.17 + j * 1.3 + 1.0), j) for j in range(3)]      # three slow ambient leaks along the edges
+            blobs = [((-0.05 if j % 2 == 0 else 1.05) * LOOK_W, (0.15 + 0.7 * v) * LOOK_H, 85 * S * 2.0, self.env.hue + 70.0 * j, 0.22 + 0.35 * p) for u_, v, j in drift] \
+                + [(f[0], f[1], f[2] * (0.8 + 0.5 * ((self.t - f[4]) / FLARE_LIFE_S)), f[3], (min(1.0, (self.t - f[4]) / 0.18)) * (1.0 - (self.t - f[4]) / FLARE_LIFE_S) ** 1.5 * (0.5 + 0.7 * I)) for f in self.flares]
+            for bx, by, rad, hue, amp in blobs:
+                blob = np.exp(-(((self._xx - bx) ** 2 + (self._yy - by) ** 2) / (2.0 * rad * rad))).astype(np.float32)
+                tint = hue_rgb(hue, 0.58) * 0.85 + 0.15
+                light += (amp * blob)[:, :, None] * tint[None, None, :]
+            light *= g * 0.9
         elif self.kind == "softglow":
             a_o, a_h, a_p = 0.05 + 0.75 * o, 0.15 + 0.7 * h, 0.35 * p
             halo = a_o * _blur(m, 60 * S) + a_h * _blur(m, 26 * S) + a_p * _blur(m, 8 * S)

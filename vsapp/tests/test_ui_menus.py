@@ -788,7 +788,7 @@ const items = [{id: "neon", name: "Neon edges", kind: "steady", strength: 0.8, h
                {id: "melt", name: "Melt", kind: "curve", strength: 1, hold: false, bounce: true, seconds: 9, strength_lo: "Subtle", strength_hi: "Full",
                 options: [{key: "drip", label: "Drip speed", kind: "num", min: 0.001, max: 0.012, step: 0.001, value: 0.004, lo: "Slow", hi: "Fast"}, {key: "c1", label: "Colour 1", kind: "color", value: "#FF0000"}]},
                {id: "wash", name: "Colour wash", kind: "steady", strength: 0.5, hold: true, bounce: true}];
-const run = (on, sel) => { S = {filters: {available: true, on, curve_s: 9, items}}; fsel = sel; new Function("S", "$", "esc", "document", m[0] + "; renderFilters(); return 0;")(S, $, esc, document); };
+const run = (on, sel) => { S = {filters: {available: true, on: sel, curve_s: 9, items}}; fsel = sel; new Function("S", "$", "esc", "document", m[0] + "; renderFilters(); return 0;")(S, $, esc, document); };
 const eq = (a, b) => { if (a !== b) throw new Error(a + " != " + b); };
 S = {filters: {available: false}}; new Function("S", "$", "esc", "document", m[0] + "; renderFilters();")(S, $, esc, document); eq(row.hidden, true);   // not the Mac app
 row.dataset = {}; run(null, "neon");
@@ -810,14 +810,29 @@ eq((row.innerHTML.match(/class="rng crow"/g) || []).length, 1); eq((row.innerHTM
 eq(row.innerHTML.indexOf('data-opt="speed"') < row.innerHTML.indexOf('class="rng crow"'), true); eq(row.innerHTML.includes("Colour 1 <input"), false);
 items.pop();
 row.dataset = {}; run(null, "neon"); eq(row.innerHTML.includes("data-opt"), false);                                                                   // no options: none shown
+// 2026-12-22: no On/Off row; the effect that is on is lit and its settings show; with none on there are no settings at all
+row.dataset = {}; run(null, "neon"); eq(row.innerHTML.includes("fstate"), false); eq(row.innerHTML.includes("Turn on"), false); eq(row.innerHTML.includes("Turn off"), false);
+eq(/data-id="neon" class="on sel"/.test(row.innerHTML), true); eq(/data-id="melt" class=""/.test(row.innerHTML), true);
+row.dataset = {}; run(null, null); eq(row.innerHTML.includes('id="fstr"'), false); eq(row.innerHTML.includes('id="fbounce"'), false); eq(row.innerHTML.includes('data-id="melt"'), true);
 // Green screen is NOT in the row any more: it has its own section below, with its own switch
-const withGs = (sel, on) => { S = {filters: {available: true, on: null, curve_s: 9, items}, greenscreen: {available: true, on}}; fsel = sel; row.dataset = {};
+const withGs = (sel, on) => { S = {filters: {available: true, on: sel, curve_s: 9, items}, greenscreen: {available: true, on}}; fsel = sel; row.dataset = {};
   new Function("S", "$", "esc", "document", m[0] + "; renderFilters(); return 0;")(S, $, esc, document); };
 withGs("neon", false); eq(row.innerHTML.includes('data-id="greenscreen"'), false); eq(row.innerHTML.includes('id="fstr"'), true); eq(row.innerHTML.includes("Green screen"), false);
 withGs("neon", true); eq(row.innerHTML.includes('id="fstr"'), true, "the effect keeps its settings while green screen is on");
 """
         r = subprocess.run(["node", "-e", js, PAGE], capture_output=True, text=True, timeout=30)
         self.assertEqual(0, r.returncode, r.stderr)
+
+
+class GreenScreenTwoSlidersTests(unittest.TestCase):
+    """2026-12-22: Remove reaches much further (similarity up to 0.6) and a second slider, Soft edge, sets the edge softness on its own."""
+    def test_remove_reaches_the_top_of_the_range_and_soft_edge_is_its_own_slider(self):
+        with open(PAGE, encoding="utf-8") as fh:
+            src = fh.read()
+        self.assertIn('id="gssim"', src); self.assertIn('id="gssoft"', src)
+        self.assertIn("gsSim = v => +(0.01 + 0.59 * v)", src)                                      # the far end of Remove is 0.6
+        self.assertIn("blend: gsBlend(+$(\"#gssoft\").value)", src)                               # the edge softness comes from its own slider
+        self.assertLess(src.index('id="gssim"'), src.index('id="gssoft"'))
 
 
 class MacCameraSwitchPageTests(unittest.TestCase):
@@ -868,7 +883,7 @@ class EffectsClickingMakesSenseTests(unittest.TestCase):
     JS = r"""
 const src = require("fs").readFileSync(process.argv[1], "utf8");
 const pick = n => { const m = src.match(new RegExp("(?:async )?function " + n + "\\([\\s\\S]*?\n\\}\n")); if (!m) throw new Error(n + " not found"); return m[0]; };
-const code = (src.match(/const sld = [^\n]*\n/)[0]) + ["renderFilters", "fxSwitch", "fxChoose"].map(pick).join("\n") + "\nconst fxIsOn = id => (S.filters || {}).on === id;";
+const code = (src.match(/const sld = [^\n]*\n/)[0]) + ["renderFilters", "fxTap"].map(pick).join("\n") + "\nconst fxIsOn = id => (S.filters || {}).on === id;";
 const items = [{id: "neon", name: "Neon edges", kind: "steady", strength: 0.8, hold: true, bounce: true},
   {id: "warp", name: "Warp", kind: "curve", strength: 1, hold: false, bounce: true, seconds: 9, options: [{key: "size", label: "Size", kind: "num", min: 0, max: 1, step: 0.01, value: 0.5}]},
   {id: "cycle", name: "Colour wash", kind: "steady", strength: 0.5, hold: true, bounce: true},
@@ -887,51 +902,40 @@ const renderGreenscreen = () => {};
 // build one scope with S and fsel as live variables
 const scope = new Function("world", "$", "esc", "document", "api", "gsSend", "toast", "renderGreenscreen",
   "let fsel = null; const g = () => world.S; " + code.replace(/\bS\b/g, "world.S") +
-  "; return {renderFilters, fxSwitch, fxChoose, get fsel(){return fsel;}, set fsel(v){fsel = v;}};")(world, $, esc, document, api, gsSend, toast, renderGreenscreen);
+  "; return {renderFilters, fxTap, get fsel(){return fsel;}, set fsel(v){fsel = v;}};")(world, $, esc, document, api, gsSend, toast, renderGreenscreen);
 const eq = (a, b, m) => { if (a !== b) throw new Error((m || "") + " got " + a + " want " + b); };
 const show = () => { scope.renderFilters(); };
 const onBtn = id => new RegExp('data-id="' + id + '" class="[^"]*\\bon\\b').test(row.innerHTML);
-const word = () => (row.innerHTML.match(/class="fword">(ON|OFF)</) || [])[1];
-const sw = () => (row.innerHTML.match(/data-act="toggle"[^>]*>([^<]*)</) || [])[1];
 const hasSliders = () => row.innerHTML.includes('id="fstr"');
-const check = (id, label) => {            // the screen must match the server, whatever was clicked
-  const on = world.S.filters.on === id;
-  eq(word(), on ? "ON" : "OFF", label + " word");
-  eq(sw(), on ? "Turn off" : "Turn on", label + " switch");
-  eq(onBtn(id), on, label + " button lit");
-  eq(hasSliders(), true, label + " sliders always shown");
-  eq(row.innerHTML.includes('id="fbounce"'), true, label + " has Beat Bounce");
+const check = (label) => {                // the screen must match the server, whatever was clicked: the lit button is the effect that is on, and its settings are showing (none on: none showing)
+  const on = world.S.filters.on;
+  for (const f of world.S.filters.items) eq(onBtn(f.id), on === f.id, label + " button " + f.id);
+  eq(hasSliders(), on !== null, label + " sliders only while an effect is on");
+  eq(row.innerHTML.includes('id="fbounce"'), on !== null, label + " Beat Bounce with the sliders");
+  eq(row.innerHTML.includes("fstate"), false, label + " no On/Off row");
 };
-const click = async (id) => { row.dataset = {}; scope.fxChoose(id); await Promise.resolve(); show(); };
-const flip = async () => { scope.fxSwitch(); await Promise.resolve(); row.dataset = {}; show(); };
+const click = async (id) => { scope.fxTap(id); await Promise.resolve(); row.dataset = {}; show(); };
 (async () => {
-  show();
-  await click("warp"); check("warp", "first tap on Warp");                  // chooses AND turns on
-  eq(world.S.filters.on, "warp");
-  await click("neon"); check("neon", "tap Neon");                           // one filter at a time: Warp goes off
-  eq(onBtn("warp"), false, "warp no longer lit");
-  await click("neon"); check("neon", "tap Neon again");                     // already on: only shows settings, never turns it off
-  eq(world.S.filters.on, "neon", "a second tap does not switch it off");
-  await flip(); check("neon", "Turn off");                                  // explicit off: settings still there
-  eq(world.S.filters.on, null);
-  await flip(); check("neon", "Turn on");
-  await click("cycle"); await flip(); check("cycle", "wash off");           // off, then go elsewhere and come back
-  await click("warp"); await click("cycle"); check("cycle", "back to Colour wash (off)");
-  eq(world.S.filters.on, "cycle", "choosing an off effect turns it on");
-  await click("warp"); await click("neon"); await click("warp");   // coming back to an effect that is on shows it ON
-  check("warp", "Warp after the round trip");
-  world.S.filters.on = null; show(); check("warp", "the server turned it off by itself (a pulse ended)");
-  world.S.filters.items.find(i => i.id === "warp").bounce = false; row.dataset = {}; show(); eq(row.innerHTML.includes('id="fbounce"'), true, "Beat Bounce stays, unticked, when the effect is just on");
-  // the looks (Soft glow, Sparks) behave like every other effect, and follow the beat where there is one
-  await click("softglow"); check("softglow", "first tap on Soft glow");
+  show(); check("start");
+  await click("warp"); check("first tap on Warp"); eq(world.S.filters.on, "warp");           // turns it on, its settings appear
+  await click("neon"); check("tap Neon"); eq(world.S.filters.on, "neon");                    // one filter at a time: Warp goes off
+  await click("neon"); check("tap Neon again"); eq(world.S.filters.on, null);                 // tapping the one that is on turns it off, and its settings go
+  await click("neon"); check("Neon back on");
+  await click("cycle"); await click("cycle"); check("wash on then off"); eq(world.S.filters.on, null);
+  await click("warp"); await click("cycle"); check("back to Colour wash"); eq(world.S.filters.on, "cycle");
+  await click("warp"); await click("neon"); await click("warp"); check("Warp after the round trip");
+  world.S.filters.on = null; row.dataset = {}; show(); check("the server turned it off by itself");
+  await click("warp"); world.S.filters.items.find(i => i.id === "warp").bounce = false; row.dataset = {}; show(); eq(row.innerHTML.includes('id="fbounce"'), true, "Beat Bounce stays, unticked, when the effect is just on");
+  // the looks (Glow, Sparks) behave like every other effect, and follow the beat where there is one
+  await click("softglow"); check("first tap on Glow");
   eq(row.innerHTML.includes('id="fbeat"'), true, "the note is always on the Beat Bounce row");
   world.S.filters.beat = {locked: true, bpm: 120}; row.dataset = {}; show();
   eq(row.innerHTML.includes('id="fbeat"'), true, "a look says whether it has the beat");
-  await click("sparks"); check("sparks", "tap Sparks"); eq(onBtn("softglow"), false, "Soft glow no longer lit");
+  await click("sparks"); check("tap Sparks"); eq(onBtn("softglow"), false, "Glow no longer lit");
   eq(row.innerHTML.includes('data-opt="amount"'), true, "Sparks has its own slider");
   eq(row.innerHTML.includes('id="fhold"'), false, "Always on is gone: it is Beat Bounce now");
   await click("neon"); eq(row.innerHTML.includes('id="fbounce"'), true, "Cartoon has Beat Bounce too");
-  await flip(); check("neon", "Turn off"); await click("sparks"); await flip(); check("sparks", "Sparks off");
+  await click("neon"); check("Cartoon off"); await click("sparks"); await click("sparks"); check("Sparks off");
   world.S.filters.beat = null;
 })().catch(e => { console.error(e.message); process.exit(1); });
 """
